@@ -27,10 +27,28 @@ private struct ComposerSelectionPayload: Decodable, Equatable {
   let end: Int
 }
 
+private struct ComposerParagraphDirectionPayload: Decodable, ComposerParagraphRange {
+  enum Direction: String, Decodable {
+    case ltr
+    case rtl
+
+    var writingDirection: NSWritingDirection {
+      self == .rtl ? .rightToLeft : .leftToRight
+    }
+  }
+
+  let start: Int
+  let end: Int
+  let direction: Direction
+  let block: String?
+  var writingDirection: NSWritingDirection { direction.writingDirection }
+}
+
 private struct ComposerControlledDocumentPayload: Decodable {
   let value: String
   let selection: ComposerSelectionPayload?
   let tokensJson: String
+  let paragraphDirections: [ComposerParagraphDirectionPayload]?
   let mostRecentEventCount: Int
   let isNativeEcho: Bool
   let dictationId: Int?
@@ -639,10 +657,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
   private let textView = ComposerTextView(usingTextLayoutManager: false)
+  private let composerEdit = ComposerEdit()
   private let placeholderLabel = UILabel()
   private var placeholder = ""
   private var placeholderHint = ""
   private var value = ""
+  private var paragraphDirectionValue = ""
+  private var clearParagraphStyles = false
+  private var paragraphDirections: [ComposerParagraphDirectionPayload] = []
   private var tokensJson = "[]"
   private var tokens: [ComposerTokenPayload] = []
   private var requestedSelection: ComposerSelectionPayload?
@@ -692,6 +714,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     clipsToBounds = true
     textView.clipsToBounds = true
     textView.delegate = self
+    textView.textStorage.delegate = composerEdit
     textView.textDropDelegate = self
     textView.backgroundColor = .clear
     textView.textContainerInset = .zero
@@ -905,7 +928,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     // iOS destroys this view under display: none and mounts a fresh one while JS keeps its
     // revision and draft. Continue from them, or JS drops every event the new view sends.
     nativeEventCount = document.mostRecentEventCount
-    if document.isNativeEcho && !isReset && hasControlledDocument && textView.serializedText() != document.value {
+    if document.isNativeEcho && !isReset && hasControlledDocument &&
+       !textView.serializedText().utf16.elementsEqual(document.value.utf16) {
       return
     }
     // A transcript based on this revision includes the marked text. Commit it before rebuilding
@@ -926,6 +950,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     }
     let previousSelection = sourceSelection()
     value = document.value
+    paragraphDirectionValue = document.value
+    if !paragraphDirections.isEmpty && document.paragraphDirections == nil {
+      clearParagraphStyles = true
+    }
+    paragraphDirections = document.paragraphDirections ?? []
     requestedSelection = document.selection
     applyControlledDocument(force: tokensNeedRebuild)
     applyRequestedSelection()
@@ -1109,11 +1138,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
-    restoreBaseTypingAttributes()
+    let displayedValue = self.textView.serializedText()
+    restoreBaseTypingAttributes(displayedValue: displayedValue)
     // UIKit moves the selection before textViewDidChange runs. Emitting here
     // would pair the post-edit text with a pre-edit revision counter, so let
     // the change event that follows carry both; only pure caret moves emit.
-    guard self.textView.serializedText() == value else {
+    guard displayedValue.utf16.elementsEqual(value.utf16) else {
       return
     }
     emitSelection()
@@ -1188,8 +1218,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       return
     }
     let shouldForce = force || hasDeferredForcedRebuild
-    let currentSource = textView.serializedText()
-    guard shouldForce || currentSource != value || !documentMatchesExpectedTokens() else {
+    let sourceChanged = !textView.serializedText().utf16.elementsEqual(value.utf16)
+    guard shouldForce || sourceChanged || !documentMatchesExpectedTokens() else {
+      applyParagraphDirections()
       updatePlaceholderVisibility()
       return
     }
@@ -1204,9 +1235,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let targetSelection = requestedSelection ?? previousSelection
     requestedSelection = nil
     textView.selectedRange = displayRange(for: targetSelection)
+    applyParagraphDirections()
     restoreBaseTypingAttributes()
     isApplyingControlledValue = false
-    if currentSource != value || previousSelection.start != targetSelection.start || previousSelection.end != targetSelection.end {
+    if sourceChanged || previousSelection.start != targetSelection.start || previousSelection.end != targetSelection.end {
       revealSelectionAfterLayout()
     } else {
       setNeedsLayout()
@@ -1389,17 +1421,65 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     return nil
   }
 
+  private func paragraphStyle(_ direction: NSWritingDirection) -> NSParagraphStyle {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = direction
+    if direction != .natural {
+      paragraph.alignment = direction == .rightToLeft ? .right : .left
+    }
+    paragraph.minimumLineHeight = lineHeight
+    paragraph.maximumLineHeight = lineHeight
+    return paragraph
+  }
+
   private func baseAttributes() -> [NSAttributedString.Key: Any] {
     let font = UIFont(name: fontFamily, size: fontSize)
       ?? UIFont.systemFont(ofSize: fontSize)
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.minimumLineHeight = lineHeight
-    paragraph.maximumLineHeight = lineHeight
     return [
       .font: font,
       .foregroundColor: UIColor(composerHex: theme.text) ?? .label,
-      .paragraphStyle: paragraph,
+      .paragraphStyle: paragraphStyle(.natural),
     ]
+  }
+
+  private func applyParagraphDirections() {
+    guard clearParagraphStyles || !paragraphDirections.isEmpty,
+          paragraphDirectionValue.utf16.elementsEqual(value.utf16) else {
+      return
+    }
+    let storage = textView.textStorage
+    let sourceLength = value.utf16.count
+    let selection = textView.selectedRange
+    let wasApplyingControlledValue = isApplyingControlledValue
+    isApplyingControlledValue = true
+    storage.beginEditing()
+    if clearParagraphStyles && paragraphDirections.isEmpty {
+      storage.addAttribute(
+        .paragraphStyle,
+        value: paragraphStyle(.natural),
+        range: NSRange(location: 0, length: storage.length)
+      )
+    }
+    clearParagraphStyles = false
+    for paragraph in paragraphDirections {
+      guard paragraph.start >= 0, paragraph.end > paragraph.start, paragraph.end <= sourceLength else {
+        continue
+      }
+      let range = displayRange(for: ComposerSelectionPayload(start: paragraph.start, end: paragraph.end))
+      guard range.length > 0, NSMaxRange(range) <= storage.length else { continue }
+      let style = paragraphStyle(paragraph.writingDirection)
+      var effectiveRange = NSRange()
+      let existing = storage.attribute(
+        .paragraphStyle, at: range.location, longestEffectiveRange: &effectiveRange, in: range
+      ) as? NSParagraphStyle
+      if existing != style || effectiveRange != range {
+        storage.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+    }
+    storage.endEditing()
+    if textView.selectedRange != selection { textView.selectedRange = selection }
+    restoreBaseTypingAttributes()
+    isApplyingControlledValue = wasApplyingControlledValue
   }
 
   private func applyTypography() {
@@ -1411,11 +1491,22 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     applyPlaceholder()
   }
 
-  private func restoreBaseTypingAttributes() {
+  private func restoreBaseTypingAttributes(displayedValue: String? = nil) {
     guard textView.markedTextRange == nil else {
       return
     }
-    textView.typingAttributes = baseAttributes()
+    var attributes = baseAttributes()
+    let caret = textView.sourceOffset(forDisplayOffset: textView.selectedRange.location)
+    if !paragraphDirections.isEmpty,
+       paragraphDirectionValue.utf16.elementsEqual((displayedValue ?? textView.serializedText()).utf16),
+       let paragraph = paragraphDirections.last(where: { $0.start <= caret }) {
+      attributes[.paragraphStyle] = paragraphStyle(paragraph.writingDirection)
+    } else if !paragraphDirections.isEmpty, let current = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {
+      attributes[.paragraphStyle] = paragraphStyle(current.baseWritingDirection)
+    }
+    if !NSDictionary(dictionary: textView.typingAttributes).isEqual(to: attributes) {
+      textView.typingAttributes = attributes
+    }
   }
 
   private func applyTheme() {
@@ -1429,7 +1520,23 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
-    value = textView.serializedText()
+    let draft = textView.serializedText()
+    textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, resolved in
+      let direction: NSWritingDirection
+      if paragraphDirections.isEmpty {
+        direction = resolved ?? self.textView.precedingDirection(before: lineStart)
+        guard direction == .rightToLeft || clearParagraphStyles else { return nil }
+        clearParagraphStyles = true
+      } else {
+        guard let prose = composerEdit.proseDirection(
+          resolved, in: paragraphDirections, lineStart: lineStart, textView: textView,
+          sourceOffset: self.textView.sourceOffset(forDisplayOffset:)
+        ) else { return nil }
+        direction = prose
+      }
+      return paragraphStyle(direction)
+    }
+    value = draft
     revealSelectionAfterLayout()
     let selection = sourceSelection()
     nativeEventCount += 1
@@ -1503,6 +1610,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     }
     isApplyingControlledValue = true
     textView.selectedRange = nextRange
+    restoreBaseTypingAttributes()
     isApplyingControlledValue = false
     revealSelectionAfterLayout()
   }

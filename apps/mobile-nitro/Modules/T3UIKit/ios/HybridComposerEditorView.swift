@@ -47,15 +47,15 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.currentState()
   }
 
-  func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
+  func setDocument(state: ComposerEditorState, chips: [ComposerChip], directions: String) throws {
     view.documentId = state.documentId
     view.setDocument(
-      text: state.text, chips: chips,
+      text: state.text, chips: chips, directions: directions,
       selection: (Int(state.selectionStart), Int(state.selectionEnd)))
   }
 
-  func setChips(text: String, chips: [ComposerChip]) throws {
-    view.setChips(text: text, chips: chips)
+  func setChips(text: String, chips: [ComposerChip], directions: String) throws {
+    view.setChips(text: text, chips: chips, directions: directions)
   }
 
   func setSelection(start: Double, end: Double) throws {
@@ -621,6 +621,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to TextKit 1
   // mid-edit; that swap can leave typed text laid out but never drawn.
   let textView = ComposerTextView(usingTextLayoutManager: false)
+  private let composerEdit = ComposerEdit()
   private let placeholderLabel = UILabel()
   private var placeholder = ""
   private var placeholderHint = ""
@@ -637,7 +638,17 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var needsSelectionReveal = false
   private var chipsNeedMeasuredWidth = false
   /// Chips that arrived during an IME composition; applied once it commits.
-  private var deferredChips: (text: String, chips: [ComposerChip])?
+  private var deferredChips: (text: String, chips: [ComposerChip], directions: String)?
+  private struct Paragraph: Decodable, ComposerParagraphRange {
+    let start: Int
+    let end: Int
+    let direction: String
+    let block: String?
+    var writingDirection: NSWritingDirection { direction == "rtl" ? .rightToLeft : .leftToRight }
+  }
+  private var paragraphs: [Paragraph] = []
+  private var styledText = ""
+  private var clearDirections = false
 
   var onChange: (any Callback<(ComposerEditorState), Void>)?
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
@@ -652,6 +663,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     super.init(frame: frame)
     clipsToBounds = true
     textView.delegate = self
+    textView.textStorage.delegate = composerEdit
     textView.textDropDelegate = self
     textView.backgroundColor = .clear
     textView.textContainerInset = .zero
@@ -791,7 +803,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
 
   // MARK: Document
 
-  func setDocument(text: String, chips: [ComposerChip], selection: (Int, Int)) {
+  func setDocument(text: String, chips: [ComposerChip], directions: String, selection: (Int, Int)) {
     if textView.markedTextRange != nil {
       isApplyingDocument = true
       textView.unmarkText()
@@ -799,23 +811,28 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     }
     deferredChips = nil
     value = text
+    updateDirections(directions)
     tokens = validTokens(chips, in: text)
     rebuild(selection: selection)
   }
 
-  func setChips(text: String, chips: [ComposerChip]) {
-    guard text == value else { return }
+  func setChips(text: String, chips: [ComposerChip], directions: String) {
+    guard text.utf16.elementsEqual(value.utf16) else { return }
     if textView.markedTextRange != nil {
-      deferredChips = (text, chips)
+      deferredChips = (text, chips, directions)
       return
     }
     deferredChips = nil
+    updateDirections(directions)
     let next = validTokens(chips, in: text)
     // Rebuild only when a chip on screen would look different: typing before a chip moves its
     // offsets, and a rebuild there makes iOS autocorrect behind the caret and drops UIKit's Redo.
     let rendered = renderedTokens()
     tokens = next
-    guard !next.elementsEqual(rendered, by: { $0.rendersLike($1) }) else { return }
+    if next.elementsEqual(rendered, by: { $0.rendersLike($1) }) {
+      applyDirections()
+      return
+    }
     rebuild()
   }
 
@@ -827,6 +844,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     // Assigning selectedRange resets the keyboard's autocorrect context, even when unchanged.
     isApplyingDocument = true
     textView.selectedRange = range
+    restoreTypingStyle()
     isApplyingDocument = false
     revealSelectionAfterLayout()
   }
@@ -855,7 +873,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     isApplyingDocument = true
     textView.attributedText = makeAttributedDocument()
     textView.selectedRange = displayRange(start: target.0, end: target.1)
-    textView.typingAttributes = baseAttributes()
+    applyDirections()
     isApplyingDocument = false
     if textView.isScrollEnabled { textView.contentOffset = offset }
     updatePlaceholderVisibility()
@@ -954,13 +972,77 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       }
   }
 
-  private func baseAttributes() -> [NSAttributedString.Key: Any] {
+  private func updateDirections(_ json: String) {
+    clearDirections = (clearDirections || !paragraphs.isEmpty) && json == "[]"
+    styledText = value
+    paragraphs = (try? JSONDecoder().decode([Paragraph].self, from: Data(json.utf8))) ?? []
+  }
+
+  private func applyDirections() {
+    guard textView.markedTextRange == nil, clearDirections || !paragraphs.isEmpty else {
+      restoreTypingStyle()
+      return
+    }
+    let applying = isApplyingDocument
+    isApplyingDocument = true
+    defer { isApplyingDocument = applying }
+    let storage = textView.textStorage
+    let selection = textView.selectedRange
+    storage.beginEditing()
+    if paragraphs.isEmpty {
+      clearDirections = false
+      storage.addAttribute(.paragraphStyle, value: paragraphStyle(.natural),
+        range: NSRange(location: 0, length: storage.length))
+    } else if styledText.utf16.elementsEqual(value.utf16) {
+      for paragraph in paragraphs where paragraph.end > paragraph.start {
+        let range = displayRange(start: paragraph.start, end: paragraph.end)
+        guard range.length > 0, NSMaxRange(range) <= storage.length else { continue }
+        let style = paragraphStyle(paragraph.writingDirection)
+        var effective = NSRange()
+        let existing = storage.attribute(.paragraphStyle, at: range.location,
+          longestEffectiveRange: &effective, in: range) as? NSParagraphStyle
+        if existing != style || effective != range {
+          storage.addAttribute(.paragraphStyle, value: style, range: range)
+        }
+      }
+    }
+    storage.endEditing()
+    if textView.selectedRange != selection { textView.selectedRange = selection }
+    restoreTypingStyle()
+  }
+
+  private func restoreTypingStyle() {
+    guard textView.markedTextRange == nil else { return }
+    var attributes = baseAttributes()
+    if !paragraphs.isEmpty {
+      let caret = textView.sourceOffset(forDisplayOffset: textView.selectedRange.location)
+      if styledText.utf16.elementsEqual(textView.serializedText().utf16),
+        let paragraph = paragraphs.last(where: { $0.start <= caret }) {
+        attributes[.paragraphStyle] = paragraphStyle(paragraph.writingDirection)
+      } else if let current = textView.typingAttributes[.paragraphStyle] {
+        attributes[.paragraphStyle] = current
+      }
+    }
+    if !NSDictionary(dictionary: textView.typingAttributes).isEqual(to: attributes) {
+      textView.typingAttributes = attributes
+    }
+  }
+
+  private func paragraphStyle(_ direction: NSWritingDirection) -> NSParagraphStyle {
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = direction
+    if direction != .natural {
+      paragraph.alignment = direction == .rightToLeft ? .right : .left
+    }
     paragraph.minimumLineHeight = lineHeight
     paragraph.maximumLineHeight = lineHeight
+    return paragraph
+  }
+
+  private func baseAttributes() -> [NSAttributedString.Key: Any] {
     return [
       .font: UIFont.systemFont(ofSize: fontSize), .foregroundColor: textColor,
-      .paragraphStyle: paragraph,
+      .paragraphStyle: paragraphStyle(.natural),
     ]
   }
 
@@ -968,7 +1050,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let font = UIFont.systemFont(ofSize: fontSize)
     textView.font = font
     placeholderLabel.font = font
-    if textView.markedTextRange == nil { textView.typingAttributes = baseAttributes() }
+    restoreTypingStyle()
     lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
     applyPlaceholder()
   }
@@ -1025,6 +1107,21 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textViewDidChange(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
     let state = currentState()
+    textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, resolved in
+      let direction: NSWritingDirection
+      if paragraphs.isEmpty {
+        direction = resolved ?? self.textView.precedingDirection(before: lineStart)
+        guard direction == .rightToLeft || clearDirections else { return nil }
+        clearDirections = true
+      } else {
+        guard let prose = composerEdit.proseDirection(
+          resolved, in: paragraphs, lineStart: lineStart, textView: textView,
+          sourceOffset: self.textView.sourceOffset(forDisplayOffset:)
+        ) else { return nil }
+        direction = prose
+      }
+      return paragraphStyle(direction)
+    }
     value = state.text
     // Edits move the chips after them; until JS answers, keep their offsets in step.
     tokens = renderedTokensWithOffsets()
@@ -1034,13 +1131,13 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     onChange?.callAndForget(state)
     if self.textView.markedTextRange == nil, let deferred = deferredChips {
       deferredChips = nil
-      setChips(text: deferred.text, chips: deferred.chips)
+      setChips(text: deferred.text, chips: deferred.chips, directions: deferred.directions)
     }
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
-    if self.textView.markedTextRange == nil { self.textView.typingAttributes = baseAttributes() }
+    restoreTypingStyle()
     // UIKit moves the selection before textViewDidChange runs; that change event carries it.
     guard self.textView.serializedText() == value else { return }
     onSelectionChange?.callAndForget(currentState())
@@ -1049,7 +1146,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textView(
     _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
-    if self.textView.markedTextRange == nil { self.textView.typingAttributes = baseAttributes() }
+    restoreTypingStyle()
     return true
   }
 

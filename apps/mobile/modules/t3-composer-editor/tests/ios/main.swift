@@ -29,12 +29,184 @@ func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNative
   return String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
 }
 
+do {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  let firstLine = "Review בבקשה בדוק את התיקון.\n"
+  let text = firstLine + "English stays left.\n"
+  let boundary = firstLine.utf16.count
+  let length = text.utf16.count
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": length, "end": length],
+    "paragraphDirections": [
+      ["start": 0, "end": boundary, "direction": "rtl"],
+      ["start": boundary, "end": length, "direction": "ltr"],
+      ["start": length, "end": length, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  let input = view.editor
+  let rtl = input.textStorage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as! NSParagraphStyle
+  let ltr = input.textStorage.attribute(.paragraphStyle, at: boundary, effectiveRange: nil) as! NSParagraphStyle
+  check(rtl.alignment == .right && rtl.baseWritingDirection == .rightToLeft, "The Hebrew paragraph must align and read RTL")
+  check(ltr.alignment == .left && ltr.baseWritingDirection == .leftToRight, "The English paragraph must align and read LTR")
+  check(view.text == text && input.selectedRange.location == length, "Paragraph styling changed the draft or caret")
+  let typingStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(typingStyle?.baseWritingDirection == .leftToRight, "The empty trailing paragraph must inherit English")
+}
+
+func paragraphEditor(_ text: String, caret: Int, ranges: [[String: Any]]) -> T3ComposerEditorView {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  var payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": caret, "end": caret],
+  ]
+  if !ranges.isEmpty { payload["paragraphDirections"] = ranges }
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  view.editor.frame = view.bounds
+  return view
+}
+
+do {
+  let hebrew: [String: Any] = ["start": 0, "end": 5, "direction": "rtl"]
+  let english: [String: Any] = ["start": 5, "end": 11, "direction": "ltr"]
+  for (prefix, insertion, rtl) in [
+    ("", "נ", true), ("שלום\n", "H", false), ("שלום\nHello\n", "נ", true),
+    ("שלום\n", "Hello ", false), ("שלום\n\u{2764}\u{FE0F} ", "H", false),
+  ] {
+    let length = prefix.utf16.count
+    var ranges: [[String: Any]] = []
+    if !prefix.isEmpty {
+      ranges.append(hebrew)
+      if prefix.hasSuffix("Hello\n") { ranges.append(english) }
+      let start = ranges.count == 2 ? 11 : 5
+      ranges.append(["start": start, "end": length, "direction": start == 11 ? "ltr" : "rtl"])
+    }
+    let view = paragraphEditor(prefix, caret: length, ranges: ranges)
+    let input = view.editor
+    input.insertText(insertion)
+    let style = input.textStorage.attribute(.paragraphStyle, at: length, effectiveRange: nil) as! NSParagraphStyle
+    let caret = input.caretRect(for: input.endOfDocument)
+    check(style.baseWritingDirection == (rtl ? .rightToLeft : .leftToRight), "Wrong direction before JS replied for \(view.text)")
+    check(rtl ? caret.minX > input.bounds.midX : caret.minX < input.bounds.midX, "First letter appeared on the wrong side")
+    check(view.text == prefix + insertion && input.selectedRange.location == view.text.utf16.count, "Insertion changed the draft or selection")
+  }
+
+  let inline = paragraphEditor("שלום\n`1`", caret: 6, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  inline.editor.insertText("H")
+  let style = inline.editor.textStorage.attribute(.paragraphStyle, at: 6, effectiveRange: nil) as? NSParagraphStyle
+  check(style?.baseWritingDirection == .rightToLeft, "Inline code changed the paragraph direction")
+
+  let between = paragraphEditor("שלום\n`1`  `2`", caret: 9, ranges: [hebrew, ["start": 5, "end": 13, "direction": "rtl"]])
+  between.editor.insertText("H")
+  check(between.editor.caretRect(for: between.editor.endOfDocument).minX < between.bounds.midX, "Separate spans hid prose")
+
+  let replacement = paragraphEditor("שלום\n123", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  replacement.editor.selectedRange = NSRange(location: 5, length: 3)
+  replacement.editor.insertText("Hello")
+  check(replacement.editor.caretRect(for: replacement.editor.endOfDocument).minX < replacement.bounds.midX, "Replacement waited for JS")
+
+  for paste in ["https://example.com", "Hello שלום עולם טוב", "Hi\u{2014}שלום\u{2014}עולם"] {
+    let pasted = paragraphEditor("שלום\n", caret: 5, ranges: [hebrew, ["start": 5, "end": 5, "direction": "rtl"]])
+    pasted.editor.insertText(paste)
+    let pastedStyle = pasted.editor.textStorage.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle
+    check(pastedStyle?.baseWritingDirection == .rightToLeft, "Paste overrode inherited direction")
+  }
+
+  for closed in [false, true] {
+    let text = closed ? "```\na\n```" : "```\na"
+    let end = text.utf16.count
+    var ranges: [[String: Any]] = [["start": 0, "end": 4, "direction": "ltr", "block": "body"],
+                                   ["start": 4, "end": closed ? 6 : end, "direction": "ltr", "block": "body"]]
+    if closed { ranges.append(["start": 6, "end": end, "direction": "ltr", "block": "end"]) }
+    let view = paragraphEditor(text, caret: end, ranges: ranges)
+    view.editor.insertText("\n")
+    view.editor.insertText("נ")
+    let caret = view.editor.caretRect(for: view.editor.endOfDocument)
+    check((caret.minX > view.bounds.midX) == closed, "Only a closed fence should release the next paragraph")
+  }
+
+  for marker in ["```", "~~~", "$$"] {
+    let text = "שלום\n " + marker
+    let end = text.utf16.count
+    let opening = paragraphEditor(text, caret: 6, ranges: [
+      hebrew, ["start": 5, "end": end, "direction": "ltr", "block": "body"],
+    ])
+    opening.editor.deleteBackward()
+    let openerStyle = opening.editor.textStorage.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle
+    check(openerStyle?.baseWritingDirection == .leftToRight, "Removing indentation changed a block's direction")
+  }
+
+  let afterCode = paragraphEditor("שלום\n```\na\n```\n", caret: 15, ranges: [
+    hebrew, ["start": 5, "end": 9, "direction": "ltr", "block": "body"],
+    ["start": 9, "end": 11, "direction": "ltr", "block": "body"],
+    ["start": 11, "end": 15, "direction": "ltr", "block": "end"],
+    ["start": 15, "end": 15, "direction": "rtl"],
+  ])
+  afterCode.editor.insertText("1")
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Number inherited the code fence")
+  afterCode.editor.insertText("H")
+  afterCode.editor.deleteBackward()
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Deletion inherited the code fence")
+
+  afterCode.editor.selectedRange = NSRange(location: 5, length: 11)
+  afterCode.editor.insertText("1")
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Replacing a fence kept its style")
+
+  let fast = paragraphEditor("שלום\n", caret: 5, ranges: [hebrew, ["start": 5, "end": 5, "direction": "rtl"]])
+  for part in ["Hello", "\n", "1"] { fast.editor.insertText(part) }
+  check(fast.editor.caretRect(for: fast.editor.endOfDocument).minX < fast.bounds.midX, "Digits ignored the latest English line")
+
+  let inherited = paragraphEditor("שלום\n12 ", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  inherited.editor.insertText("H")
+  inherited.editor.deleteBackward()
+  check(inherited.editor.caretRect(for: inherited.editor.endOfDocument).minX > inherited.bounds.midX, "Deletion lost inherited RTL")
+
+  let view = paragraphEditor("12 ", caret: 3, ranges: [])
+  view.editor.insertText("נ")
+  view.editor.deleteBackward()
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "The deletion kept a provisional RTL style")
+  view.editor.insertText("Hello")
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "English waited for the echo")
+  view.setControlledDocumentJson(document("12 Hello", revision: 3, isNativeEcho: true))
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "Deleted RTL letter left its style behind")
+}
+
 func replace(_ view: T3ComposerEditorView, _ target: String, with replacement: String) {
   let editor = view.editor
   let location = (editor.text as NSString).range(of: target).location
   let start = editor.position(from: editor.beginningOfDocument, offset: location)!
   let end = editor.position(from: start, offset: (target as NSString).length)!
   editor.replace(editor.textRange(from: start, to: end)!, withText: replacement)
+}
+
+do {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  let text = "א\nEnglish"
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": 0, "end": 0],
+    "paragraphDirections": [
+      ["start": 0, "end": 2, "direction": "rtl"],
+      ["start": 2, "end": text.utf16.count, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  let input = view.editor
+  input.selectedRange = NSRange(location: 2, length: 0)
+  view.textViewDidChangeSelection(input)
+  let englishStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(englishStyle?.baseWritingDirection == .leftToRight, "Moving into an unchanged English paragraph must switch direction")
+  input.selectedRange = NSRange(location: 0, length: 0)
+  view.textViewDidChangeSelection(input)
+  input.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "אבג")
+  input.selectedRange = NSRange(location: 3, length: 0)
+  view.textViewDidChangeSelection(input)
+  let hebrewStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(hebrewStyle?.baseWritingDirection == .rightToLeft, "A selection callback after a native edit must keep the current writing direction")
 }
 
 func mention(_ label: String, at start: Int, source: String = "@README.md") -> String {
@@ -47,6 +219,27 @@ func makeEditor(_ value: String, tokensJson: String = "[]") -> T3ComposerEditorV
   view.setControlledDocumentJson(document(value, revision: 0, tokensJson: tokensJson))
   check(view.text == value, "Initial controlled value was not applied")
   return view
+}
+
+do {
+  let view = makeEditor("é שלום\nEnglish.")
+  let firstLine = "e\u{0301} שלום\n"
+  let text = firstLine + "English."
+  let boundary = firstLine.utf16.count
+  let length = text.utf16.count
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 1, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": boundary, "end": boundary],
+    "paragraphDirections": [
+      ["start": 0, "end": boundary, "direction": "rtl"],
+      ["start": boundary, "end": length, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  check(view.text.utf16.elementsEqual(text.utf16), "The controlled draft must preserve its exact UTF-16 offsets")
+  let style = view.editor.textStorage.attribute(.paragraphStyle, at: boundary, effectiveRange: nil) as? NSParagraphStyle
+  check(style?.baseWritingDirection == .leftToRight, "Paragraph style must apply at the new UTF-16 boundary")
+  check(view.editor.selectedRange.location == boundary, "The caret must follow the new UTF-16 boundary")
 }
 
 // The stack's back gesture waits on drags in the composer, and only while it has focus.

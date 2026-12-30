@@ -78,9 +78,9 @@ export declare class ComposerEditorView extends View {
   measurePlaceholder(placeholder: string, hint: string, width: number): ComposerContentSize;
   readDocument(): ComposerEditorState;
   /** Replaces the draft and its chips, selecting `selectionStart`..`selectionEnd`; reports nothing. */
-  setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;
+  setDocument(state: ComposerEditorState, chips: ComposerChip[], directions: string): void;
   /** The chips for `text`; ignored once the draft has moved on from it. */
-  setChips(text: string, chips: ComposerChip[]): void;
+  setChips(text: string, chips: ComposerChip[], directions: string): void;
   setSelection(start: number, end: number): void;
   focusEditor(): void;
   blurEditor(): void;

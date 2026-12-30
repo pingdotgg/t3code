@@ -1,4 +1,8 @@
 import {
+  composerParagraphDirections,
+  needsComposerParagraphDirections,
+} from "@t3tools/client-runtime/composer-editor/paragraph-directions";
+import {
   type ComposerChip,
   type ComposerEditorState,
   ComposerEditorView as NativeComposerEditorView,
@@ -12,6 +16,12 @@ import {
 } from "nitro-ui-renderer";
 
 export type { ComposerChip, ComposerEditorState };
+
+function directionsFor(text: string, chips: ReadonlyArray<ComposerChip>) {
+  return needsComposerParagraphDirections(text)
+    ? JSON.stringify(composerParagraphDirections(text, chips))
+    : "[]";
+}
 
 interface NativeProps extends SharedViewProps {
   placeholder?: string;
@@ -178,9 +188,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
       readDocument: () => view.readDocument(),
       setDocument: (state, chips) => {
         documentId += 1;
-        view.setDocument({ ...state, documentId }, [...chips]);
+        view.setDocument({ ...state, documentId }, [...chips], directionsFor(state.text, chips));
       },
-      setChips: (text, chips) => view.setChips(text, [...chips]),
+      setChips: (text, chips) => view.setChips(text, [...chips], directionsFor(text, chips)),
       setSelection: (start, end) => view.setSelection(start, end),
       focus: () => view.focusEditor(),
       blur: () => view.blurEditor(),

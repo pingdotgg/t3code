@@ -38,7 +38,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
-import android.widget.EditText
+import com.t3tools.composer.ParagraphEditText
 import androidx.annotation.RequiresApi
 import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
@@ -104,6 +104,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     editor.gravity = Gravity.TOP or Gravity.START
     editor.includeFontPadding = false
     editor.isSingleLine = false
+    editor.installParagraphLayout()
     editor.minLines = 1
     editor.inputType =
       InputType.TYPE_CLASS_TEXT or
@@ -264,6 +265,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       tokensJson = nextTokensJson
       tokens = nextTokens
       applyTokenSpans()
+      editor.setParagraphDirections(document.optJSONArray("paragraphDirections"))
       if (requestedSelection != null) {
         applySelection(
           requestedSelection.optInt("start", previousSelectionStart),
@@ -667,7 +669,7 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
-) : EditText(context) {
+) : ParagraphEditText(context) {
   var readOnly = false
   var selectionListener: ((Int, Int) -> Unit)? = null
   var pasteImagesListener: ((List<String>) -> Unit)? = null
