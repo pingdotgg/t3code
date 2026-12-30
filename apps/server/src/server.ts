@@ -1003,8 +1003,8 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // The event loop monitor reports stalls to analytics, so it is built over it.
   Layer.provideMerge(
     Layer.merge(
-      EventLoopMonitor.layer,
       // The receiver is the one the other layers share: a layer is built once per reference.
+      EventLoopMonitor.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
       HealthTelemetry.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
     ).pipe(
       Layer.provideMerge(
