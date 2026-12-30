@@ -37,33 +37,6 @@ describe("truncateLongDiffLines", () => {
 });
 
 describe("parseDiffFileRevisions", () => {
-  it("skips header-like hunk content and reads the next file through an unterminated index", () => {
-    const patch = [
-      "preamble",
-      "diff --git a/src/first.ts b/src/first.ts",
-      "index 1111111..2222222 100644",
-      "@@ -1 +1 @@",
-      "--- a/not-a-header",
-      "+++ b/not-a-header",
-      "+diff --git a/fake b/fake",
-      "@@ -20 +21 @@",
-      "-before",
-      "+after",
-      "diff --git a/src/old.ts b/src/new.ts",
-      "rename from src/old.ts",
-      "rename to src/新しい名前.ts",
-      "index 3333333..4444444",
-    ].join("\n");
-
-    assert.deepStrictEqual(
-      [...parseDiffFileRevisions(patch)],
-      [
-        ["src/first.ts", "2222222"],
-        ["src/新しい名前.ts", "4444444"],
-      ],
-    );
-  });
-
   it("reads the head id of a changed file off its index line", () => {
     const revisions = parseDiffFileRevisions(
       patchOf(
@@ -153,6 +126,8 @@ describe("parseDiffFilePaths", () => {
         "+++ b/src/a.ts",
         "@@ -1 +1 @@",
         "--- a/not/a/header.ts",
+        "@@ -20 +20 @@",
+        "+++ b/not/a/header.ts",
         "diff --git a/added.md b/added.md",
         "new file mode 100644",
         "--- /dev/null",

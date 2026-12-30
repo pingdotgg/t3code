@@ -71,17 +71,18 @@ function withoutHunks(patch: string): string {
   let hunk = patch.indexOf("\n@@");
   if (hunk === -1) return patch;
 
-  // Make join copy even a single header so cached slices don't retain the whole patch in V8.
+  // V8 slices keep their whole source string alive. The leading "" makes join copy even a single
+  // header (with an empty separator it would return that slice as is), so cached paths are small.
   const headers = [""];
   let from = 0;
   while (hunk !== -1) {
-    headers.push(patch.slice(from, hunk + 1));
+    headers.push(patch.slice(from, hunk));
     from = nextEntry(patch, hunk);
     if (from === -1) break;
     hunk = patch.indexOf("\n@@", from);
   }
   if (from !== -1) headers.push(patch.slice(from));
-  return headers.join("");
+  return headers.join("\n");
 }
 
 function parseEntries(patch: string): ReadonlyArray<Entry> {
