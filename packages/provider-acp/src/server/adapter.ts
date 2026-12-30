@@ -466,6 +466,13 @@ export interface AcpPromptBackgroundActivity {
   readonly progressTokens: ReadonlyArray<string>;
 }
 
+type AcpTurnModelCooldown = NonNullable<
+  Extract<
+    ProviderAdapter.ProviderAdapterEvent,
+    { type: "turn.terminal"; status: "failed" }
+  >["modelCooldown"]
+>;
+
 interface AcpPromptOutcomeFailure {
   readonly failure: OrchestrationV2ProviderFailure;
   /** The prompt ended cleanly on a blank answer, which some turns may do. */
@@ -473,6 +480,7 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  readonly modelCooldown?: AcpTurnModelCooldown;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -11318,6 +11326,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
+            readonly modelCooldown?: AcpTurnModelCooldown | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11586,6 +11595,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(options?.modelCooldown === undefined
+                    ? {}
+                    : { modelCooldown: options.modelCooldown }),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {
@@ -12125,7 +12137,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed === undefined
+                  ? undefined
+                  : {
+                      threadDisposition: failed.threadDisposition,
+                      modelCooldown: failed.modelCooldown,
+                    },
               );
               return "retired" as const;
             }),
@@ -12670,6 +12687,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
                               threadDisposition: hiddenFailure.threadDisposition,
+                              modelCooldown: hiddenFailure.modelCooldown,
                             });
                           }),
                         ),
@@ -12726,7 +12744,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
+                        : {
+                            threadDisposition: hiddenFailure.threadDisposition,
+                            modelCooldown: hiddenFailure.modelCooldown,
+                          }),
                     });
                     return;
                   }

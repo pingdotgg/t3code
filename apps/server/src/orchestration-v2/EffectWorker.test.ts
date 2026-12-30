@@ -12,8 +12,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,13 +25,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +200,141 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("an Antigravity third-party limit holds Claude and GPT launches but not Gemini", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const driver = ProviderDriverKind.make("antigravity");
+    const provider = (
+      checkedAt: string,
+      weekly: { readonly usedPercent: number },
+    ): ServerProvider => ({
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: "1.6.1",
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth", email: "dev@example.com" },
+      checkedAt,
+      models: [
+        { slug: "gemini-a", name: "Gemini A", isCustom: false, capabilities: null },
+        {
+          slug: "claude-a",
+          name: "Claude A",
+          isCustom: false,
+          aliases: ["antigravity-default"],
+          capabilities: null,
+        },
+        { slug: "gpt-a", name: "GPT A", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+          { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", ...weekly },
+        ],
+      },
+    });
+    const initial = provider("1970-01-01T00:00:00.000Z", { usedPercent: 0 });
+    const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      snapshot: { getSnapshot: Effect.succeed(initial) },
+    } as unknown as ProviderInstance;
+    const layerInstances = Layer.effect(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+      Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+        ...empty,
+        listInstances: Effect.succeed([instance]),
+        getInstance: () => Effect.succeed(instance),
+      })),
+    ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+    const layerProviders = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
+        ...empty,
+        streamChanges: Stream.fromPubSub(changes),
+      })),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      const launch = (model: string) =>
+        Effect.gen(function* () {
+          const attempt = RunAttemptId.make(model);
+          const slot = { capacity: 4, release: Effect.void };
+          const { valid } = yield* launches.acquire(instanceId, threadId, attempt, slot, model);
+          assert.isTrue(yield* valid);
+          started.push(model);
+          yield* launches.finish(attempt, true);
+        }).pipe(Effect.scoped, Effect.forkScoped);
+      const fail = Effect.fn(function* (resetAt: string | null) {
+        const now = yield* DateTime.now;
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("third-party-limit"),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: "RESOURCE_EXHAUSTED",
+              message: "Quota reached.",
+              retryable: true,
+              resetAt,
+            },
+          },
+          {
+            timedRetries: new Map(),
+            model: "claude-a",
+            modelCooldown: { model: "claude-a", resetAt, windowId: "3p" },
+          },
+        );
+      });
+
+      // No reset time: a short backoff, still for the third-party pool alone.
+      yield* fail(null);
+      yield* launch("gpt-a");
+      yield* launch("gemini-a");
+      yield* TestClock.adjust(1_999);
+      assert.deepEqual(started, ["gemini-a"]);
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(started, ["gemini-a", "gpt-a"]);
+
+      started.length = 0;
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 10 }));
+      yield* fail(resetAt);
+      yield* launch("gpt-a");
+      yield* launch("antigravity-default");
+      yield* launch("gemini-a");
+      yield* TestClock.adjust("5 minutes");
+      assert.deepEqual(started, ["gemini-a"]);
+
+      // The session window has room, but the pool stays closed until the weekly one does too.
+      const publish = Effect.fn(function* (weekly: Parameters<typeof provider>[1]) {
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* PubSub.publish(changes, [provider(checkedAt, weekly)]);
+        yield* TestClock.adjust("5 minutes");
+      });
+      yield* publish({ usedPercent: 100 });
+      assert.deepEqual(started, ["gemini-a"]);
+      yield* publish({ usedPercent: 0 });
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(started, ["gemini-a", "gpt-a", "antigravity-default"]);
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(Layer.merge(layerInstances, layerProviders))),
+      ),
+    );
+  }),
 );
 
 const lockedIndexMessage =

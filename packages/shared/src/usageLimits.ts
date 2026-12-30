@@ -39,19 +39,32 @@ export function planUsageWindows(
 }
 
 const SCOPED_WINDOW_PREFIX = "seven_day_";
+export const ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID = "3p";
+const ANTIGRAVITY_POOL_WINDOW = /^(gemini|3p)(?:-|$)/;
+const ANTIGRAVITY_MODEL_FAMILY = /^(gemini|claude|gpt)-/i;
 const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
 export function claudeScopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+/** A model- or pool-scoped allowance blocks only matching models; an unknown model is not blocked. */
 export function windowLimitsModel(
   window: Pick<ServerProviderUsageWindow, "id">,
   model: string | null,
 ): boolean {
-  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
-  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
+  if (window.id.startsWith(SCOPED_WINDOW_PREFIX)) {
+    return (
+      model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length))
+    );
+  }
+  const pool = ANTIGRAVITY_POOL_WINDOW.exec(window.id)?.[1];
+  if (pool !== undefined) {
+    if (model === null) return false;
+    const family = ANTIGRAVITY_MODEL_FAMILY.exec(model)?.[1]?.toLowerCase();
+    return family !== undefined && (pool === "gemini") === (family === "gemini");
+  }
+  return true;
 }
 
 export function exhaustedUsageWindow(
