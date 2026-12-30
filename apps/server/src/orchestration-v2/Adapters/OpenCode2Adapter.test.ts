@@ -2342,6 +2342,65 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect(
+    "leaves a late run alone when another client's prompt was queued before Stop ended",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["start"]);
+        const [sending, queued, offered] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
+        const enqueued = (inboxID: string) =>
+          ev("session.inbox.enqueued", {
+            sessionID: SESSION,
+            inboxID,
+            item: { type: "user", delivery: "steer", payload: { text: "hi" } },
+          });
+        let interrupts = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            out("session.interrupt", { sessionID: SESSION }),
+            enqueued("msg_other_client"),
+            enqueued(turnNativeId(1, yield* DateTime.now)),
+            modelSel(SESSION, "after-enqueues"),
+            reply("session.interrupt", { interrupted: false }),
+            ev("session.execution.started", { sessionID: SESSION }, "start"),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) => {
+              if (path.endsWith("/interrupt") && ++interrupts === 1) return Deferred.await(queued);
+              return path.endsWith("/prompt")
+                ? Deferred.succeed(sending, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void;
+            },
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+        const starting = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* Deferred.await(sending);
+        const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
+        yield* Fiber.interrupt(starting);
+        const stop = yield* harness.session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+          })
+          .pipe(Effect.forkScoped);
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          JSON.stringify(event.providerThread).includes("after-enqueues"),
+        );
+        yield* Deferred.succeed(queued, undefined);
+        yield* Fiber.join(stop);
+        assert.equal((yield* harness.awaitEventOf("turn.terminal")).status, "interrupted");
+        gate.release("start");
+        yield* Deferred.await(offered);
+        assert.equal(interrupts, 1);
+      }),
+  );
+
   it.effect("checks server after prompt 502 and reports still-stopping on next turn", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([

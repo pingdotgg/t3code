@@ -337,8 +337,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Prompt ID of a turn Stop ended while its aborted send could still reach OpenCode. */
   stoppedSend: string | undefined;
-  /** T3's own prompt that OpenCode queued last. */
-  queuedPrompt: string | undefined;
+  /** Everything OpenCode queued, from any client, and has not yet delivered or cancelled. */
+  readonly inbox: Set<string>;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
@@ -1165,7 +1165,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       stoppedSend: undefined,
-      queuedPrompt: undefined,
+      inbox: new Set(),
       starts: 0,
       directory,
       directoryInvalidation: undefined,
@@ -3986,12 +3986,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
-      // A late command is not stopped: OpenCode names its prompt, so it looks like another client's.
+      // Only a run with nothing else queued is known to be the stopped prompt's alone. OpenCode
+      // names a command's prompt, so a late command looks like another client's.
       if (
         state.stoppedSend !== undefined &&
-        state.queuedPrompt === state.stoppedSend &&
-        state.reports.size === 0 &&
-        state.externalPrompts.size === 0
+        state.inbox.size === 1 &&
+        state.inbox.has(state.stoppedSend)
       ) {
         state.stoppedSend = undefined;
         markUnsettled(state);
@@ -4536,6 +4536,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* syncRosterAncestors(shell.state);
         return;
       }
+      if (event.type === "session.inbox.enqueued") {
+        threads.get(event.data.sessionID)?.inbox.add(event.data.inboxID);
+      } else if (
+        event.type === "session.inbox.delivered" ||
+        event.type === "session.inbox.cancelled"
+      ) {
+        threads.get(event.data.sessionID)?.inbox.delete(event.data.inboxID);
+      }
       if (event.type === "session.moved") {
         const state = threads.get(event.data.sessionID);
         if (state !== undefined) {
@@ -4708,9 +4716,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.active === undefined
       ) {
         state.subagent.queued ??= event.data.inboxID;
-      }
-      if (event.type === "session.inbox.enqueued" && isOwnPrompt(event.data.inboxID)) {
-        state.queuedPrompt = event.data.inboxID;
       }
       if (event.type === "session.inbox.enqueued" && event.data.item.type === "synthetic") {
         return yield* onReport(state, event.data.inboxID, event.data.item.payload);
@@ -5318,8 +5323,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* lock.withPermit(
               Effect.forEach(
                 threads.values(),
-                (state) =>
-                  state.active === undefined ? Effect.void : stopSteerReconciliation(state.active),
+                (state) => {
+                  state.stoppedSend = undefined;
+                  return state.active === undefined
+                    ? Effect.void
+                    : stopSteerReconciliation(state.active);
+                },
                 { discard: true },
               ),
             );
@@ -5566,7 +5575,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           if (state.active !== turn || busy.has(state.sessionId)) return;
           markUnsettled(state);
-          state.stoppedSend = turn.promptId;
+          // A lost stream may have hidden what other clients queued.
+          if (!turn.missedEvents && streamFailure === undefined) state.stoppedSend = turn.promptId;
           yield* finishTurn(state, { status: "interrupted" });
         }),
       );
