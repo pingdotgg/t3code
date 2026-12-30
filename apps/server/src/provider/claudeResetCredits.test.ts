@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
@@ -92,6 +93,28 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
         (yield* read({ seven_day: { utilization: 0, resets_at: null } }))?.rateLimits?.seven_day
           ?.utilization,
       ).toBe(0);
+    }),
+  );
+
+  it.effect("timestamps usage before a delayed OAuth response", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      yield* TestClock.setTime(NOW);
+      const client = HttpClient.make((request) =>
+        TestClock.adjust("2 seconds").pipe(
+          Effect.as(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ five_hour: { utilization: 42, resets_at: null } }),
+            ),
+          ),
+        ),
+      );
+      const usage = yield* ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+      expect(usage?.checkedAt).toBe("2026-09-22T12:00:00.000Z");
     }),
   );
 

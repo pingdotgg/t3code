@@ -224,6 +224,8 @@ export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
     const client = yield* HttpClient.HttpClient;
+    // A live update received during the request must win over this snapshot.
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const response = yield* client.execute(
       HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
         urlParams: { cedar_ember: "1", skip_spend: "1" },
@@ -234,7 +236,7 @@ export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
     );
     const now = yield* DateTime.now;
     return {
-      checkedAt: DateTime.formatIso(now),
+      checkedAt,
       rateLimits:
         typeof body.five_hour?.utilization === "number" ||
         typeof body.seven_day?.utilization === "number"
