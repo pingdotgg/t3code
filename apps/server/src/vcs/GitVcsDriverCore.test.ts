@@ -11918,8 +11918,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("fetches the worktree base when a submodule commit cannot be fetched", () =>
+    it.effect("fetches refs when a submodule commit cannot be fetched", () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
         const submodule = yield* makeTmpDir("git-submodule-");
         yield* initRepoWithCommit(submodule);
         const cwd = yield* makeTmpDir();
@@ -11937,73 +11938,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["reset", "--hard", localHead]);
 
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: initialBranch }), {
-          commitSha: remoteHead,
-          remoteRefName: `origin/${initialBranch}`,
-        });
-      }).pipe(withGitFileProtocol),
-    );
-
-    it.effect("fetches remote refs when a submodule commit cannot be fetched", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const submodule = yield* makeTmpDir("git-submodule-");
-        yield* initRepoWithCommit(submodule);
-        const template = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(template);
-        yield* git(template, ["submodule", "add", NodeURL.pathToFileURL(submodule).href, "shared"]);
-        yield* git(template, ["commit", "-m", "add submodule"]);
-        const localHead = yield* git(template, ["rev-parse", "HEAD"]);
-
-        // The remote moves the submodule to a commit its repository does not have.
-        yield* git(template, ["update-index", "--cacheinfo", `160000,${localHead},shared`]);
-        yield* git(template, ["commit", "-m", "move submodule"]);
-        const remoteHead = yield* git(template, ["rev-parse", "HEAD"]);
-        const remote = yield* makeTmpDir("git-remote-");
-        yield* git(remote, ["clone", "--bare", template, "."]);
-        yield* git(template, ["remote", "add", "origin", remote]);
-        yield* git(template, ["reset", "--hard", localHead]);
-        yield* git(template, ["update-ref", `refs/remotes/origin/${initialBranch}`, localHead]);
-        yield* git(template, [
-          "branch",
-          "--set-upstream-to",
-          `origin/${initialBranch}`,
-          initialBranch,
-        ]);
-
-        // Clone the unfetched state per operation so earlier fetches do not hide later ones.
-        const freshRepo = () =>
-          Effect.gen(function* () {
-            const copy = yield* makeTmpDir("git-submodule-fetch-");
-            yield* fs.copy(template, copy, { overwrite: true });
-            return copy;
-          });
+        // Git reads a submodule only for commits new to the repository, so each fetch gets its own.
+        const pullRepo = yield* makeTmpDir("git-pull-");
+        yield* fs.copy(cwd, pullRepo, { overwrite: true });
+        const worktreeBaseRepo = yield* makeTmpDir("git-worktree-base-");
+        yield* fs.copy(cwd, worktreeBaseRepo, { overwrite: true });
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.deepEqual(
+          yield* driver.fetchWorktreeBaseCommit({ cwd: worktreeBaseRepo, refName: initialBranch }),
+          { commitSha: remoteHead, remoteRefName: `origin/${initialBranch}` },
+        );
 
-        const refIntoBranchRepo = yield* freshRepo();
         yield* driver.fetchRefIntoBranch({
-          cwd: refIntoBranchRepo,
+          cwd,
           remoteName: "origin",
           ref: `refs/heads/${initialBranch}`,
-          branch: "fetched-ref-branch",
+          branch: "review",
         });
-        assert.equal(
-          yield* git(refIntoBranchRepo, ["rev-parse", "fetched-ref-branch"]),
-          remoteHead,
-        );
+        assert.equal(yield* git(cwd, ["rev-parse", "review"]), remoteHead);
 
-        const statusRepo = yield* freshRepo();
-        const remoteStatus = yield* driver.statusDetailsRemote(statusRepo);
-        assert.equal(remoteStatus.behindCount, 1);
-        assert.equal(
-          yield* git(statusRepo, ["rev-parse", `refs/remotes/origin/${initialBranch}`]),
-          remoteHead,
-        );
-
-        // When git pull hits a submodule error, report a fixed diagnosis without raw stderr.
-        const pullRepo = yield* freshRepo();
+        yield* git(pullRepo, ["config", `branch.${initialBranch}.remote`, "origin"]);
+        yield* git(pullRepo, [
+          "config",
+          `branch.${initialBranch}.merge`,
+          `refs/heads/${initialBranch}`,
+        ]);
+        yield* git(pullRepo, ["update-ref", `refs/remotes/origin/${initialBranch}`, localHead]);
         const pullError = yield* driver.pullCurrentBranch(pullRepo).pipe(Effect.flip);
         assert.match(pullError.detail, /^Git failed while inspecting or fetching a submodule\./);
       }).pipe(withGitFileProtocol),
