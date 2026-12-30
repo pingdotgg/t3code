@@ -653,14 +653,18 @@ const workflowApprovalDetail = (headRefOid = "abc123", isCrossRepository = true)
     headRepositoryOwner: { __typename: "User", login: isCrossRepository ? "octocat" : "acme" },
   });
 
-const heads = (numbers: ReadonlyArray<number>, isCrossRepository = true) => ({
+const heads = (
+  numbers: ReadonlyArray<number>,
+  isCrossRepository = true,
+  headRefOid = "abc123",
+) => ({
   data: {
     repository: {
       pullRequests: {
         pageInfo: { hasNextPage: false, endCursor: null },
         nodes: numbers.map((number) => ({
           number,
-          headRefOid: "abc123",
+          headRefOid,
           isCrossRepository,
           headRepositoryOwner: {
             __typename: "User",
@@ -2839,7 +2843,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
         });
 
         const headReads = variablesOf("PullRequestHeads");
-        expect(headReads).toHaveLength(3);
+        expect(headReads).toHaveLength(2);
+        expect(variablesOf("PullRequestOverview")).toHaveLength(1);
         expect(headReads[0]).toEqual({
           owner: "acme",
           name: "web",
@@ -3027,40 +3032,40 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each([true])(
-    "refuses a stale workflow approval after the head changes (fork: %s)",
-    (isCrossRepository) =>
+  it.effect.each([{ stillWaiting: [10, 11] }, { stillWaiting: [] }])(
+    "stops approving workflows when a push lands during the last run read, with $stillWaiting still waiting",
+    ({ stillWaiting }) =>
       Effect.gen(function* () {
-        let detailReads = 0;
-        workflowApprovalRoutes(
-          (document) => {
-            if (document === "PullRequestOverview") detailReads += 1;
-            return workflowApprovalDetail(
-              detailReads === 1 ? "abc123" : "def456",
-              isCrossRepository,
-            );
-          },
-          heads([7], isCrossRepository),
-          workflowRuns([10]),
+        const detail = () => workflowApprovalDetail();
+        workflowApprovalRoutes(detail, heads([7]), workflowRuns([10, 11]));
+        const beforePush = mockedExecute.getMockImplementation()!;
+        const reading = yield* Deferred.make<void>();
+        mockedExecute.mockImplementation((call) =>
+          matches(call, "actions/runs?") && restCallsTo("/approve").length === 1
+            ? Effect.gen(function* () {
+                yield* Deferred.succeed(reading, undefined);
+                yield* Effect.sleep("1 second");
+                const pushed = heads([7], true, "def456");
+                workflowApprovalRoutes(detail, pushed, workflowRuns(stillWaiting));
+                return output(encodeJson(workflowRuns(stillWaiting)));
+              })
+            : beforePush(call),
         );
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-        const error = yield* Effect.flip(
-          cli.runPullRequestAction({
-            cwd: "/w",
-            repository: "acme/web",
-            host: "github.com",
-            number: 7,
-            action: "approve-workflows",
-          }),
-        );
+        const approving = yield* cli
+          .runPullRequestAction({ ...pullRequestInput, action: "approve-workflows" })
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("1 second");
 
-        expect(error).toMatchObject({
+        expect(yield* Fiber.join(approving)).toMatchObject({
           _tag: "GitHubWorkflowApprovalHeadChangedError",
           number: 7,
         });
-        assert.strictEqual(detailReads, 2);
-        expect(restCallsTo("/approve")).toEqual([]);
+        expect(restCallsTo("/approve").map((call) => call.path)).toEqual([
+          "repos/acme/web/actions/runs/10/approve",
+        ]);
       }),
   );
 
