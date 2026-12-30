@@ -386,6 +386,9 @@ describe("ScheduledTasksSettings", () => {
     await screen.rerender(
       <ScheduledTasksSettings environmentId={environmentId} taskId={task.id} />,
     );
+    // Any task's run sends the whole list again.
+    state.tasks = [{ ...live }];
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
     await page.getByRole("button", { name: "Save task" }).click();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
     // Fields left out of the request keep their stored value.
@@ -394,6 +397,26 @@ describe("ScheduledTasksSettings", () => {
       prompt: live.prompt,
       enabled: false,
     });
+  });
+
+  it("follows a schedule type another client saved after a look at Once", async () => {
+    setupEffortTask();
+    const daily = {
+      ...state.tasks[0]!,
+      schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    } as const;
+    state.tasks = [daily];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("button", { name: "Once", exact: true }).click();
+    await page.getByRole("button", { name: "At a time", exact: true }).click();
+    const schedule = { type: "interval", everyMs: 7_200_000 } as const;
+    await act(() => {
+      state.tasks = [{ ...daily, schedule }];
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "New title");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    expect(state.upsert.mock.lastCall?.[1].input).toMatchObject({ title: "New title", schedule });
   });
 
   it("shows loading instead of disconnected while a machine's config is pending", async () => {

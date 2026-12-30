@@ -26,6 +26,7 @@ import {
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
+  applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
   legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
@@ -46,7 +47,11 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  antigravitySteerWasRead,
+  readAntigravityTurnUsage,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -129,10 +134,11 @@ export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
   readonly environment?: NodeJS.ProcessEnv;
-  readonly makeRuntime: (
-    input: AntigravityAdapterRuntimeInput,
-  ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
+  readonly makeRuntime: (input: AntigravityAdapterRuntimeInput) => Effect.Effect<
+    AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+      /** The log agy writes, when it joined a process that was started with another one. */
+      readonly profileMcpLogFile?: string | undefined;
+    },
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
@@ -201,7 +207,7 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
-      const profileMcpLogFile =
+      const newLogFile =
         profileDirectory === undefined
           ? undefined
           : options.path.join(
@@ -217,13 +223,14 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
-            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+            ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
             eagerMcpServers: ["t3-code"],
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
           Effect.catchTags({
@@ -477,13 +484,20 @@ export function makeAntigravityAcpAdapterFlavor(
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
-      return yield* applyAntigravityAcpModelSelection({
+      const appliedModel = yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
         mapError: (cause) => cause,
       });
+      yield* applyAntigravityThinkingLevel({
+        runtime,
+        modelSelection,
+        appliedModel,
+        models: yield* options.models ?? Effect.succeed([]),
+      });
+      return appliedModel;
     }),
     sessionModeForPolicy: (policy) => antigravityPermissionMode(policy.runtimeMode),
     runtimeModeForSessionMode: antigravityRuntimeModeForSessionMode,
@@ -527,6 +541,8 @@ export function makeAntigravityAcpAdapterFlavor(
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          readTurnUsage: readAntigravityTurnUsage,
+          steerWasRead: antigravitySteerWasRead,
           subagentsOutlivingPrompt: Effect.fn("AntigravityAdapter.subagentsOutlivingPrompt")(
             function* ({
               sessionId,

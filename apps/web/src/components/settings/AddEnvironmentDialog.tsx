@@ -373,14 +373,19 @@ export function AddEnvironmentDialog({
     }
   };
 
-  const handleSavedBackendHostChange = (value: string) => {
+  // A pasted pairing URL fills both fields, whichever one it lands in.
+  const fillFromPairingUrl = (value: string): boolean => {
     const parsedPairingUrl = parsePairingUrlFields(value);
-    if (parsedPairingUrl) {
-      setSavedBackendHost(parsedPairingUrl.host);
-      setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
-      return;
-    }
-    setSavedBackendHost(value);
+    if (!parsedPairingUrl) return false;
+    setSavedBackendHost(parsedPairingUrl.host);
+    setSavedBackendPairingCode(parsedPairingUrl.pairingCode);
+    return true;
+  };
+  const handleSavedBackendHostChange = (value: string) => {
+    if (!fillFromPairingUrl(value)) setSavedBackendHost(value);
+  };
+  const handleSavedBackendPairingCodeChange = (value: string) => {
+    if (!fillFromPairingUrl(value)) setSavedBackendPairingCode(value);
   };
   const renderConnectionModeCard = (input: {
     readonly mode: "remote" | "ssh";
@@ -450,7 +455,7 @@ export function AddEnvironmentDialog({
           <Input
             data-broadcast-field
             value={savedBackendPairingCode}
-            onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+            onChange={(event) => handleSavedBackendPairingCodeChange(event.target.value)}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}

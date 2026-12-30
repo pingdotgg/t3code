@@ -70,6 +70,27 @@ describe("Spec: Steering & Completion Races", () => {
     ),
   );
 
+  it.effect("awaits only launch notices from a provider that reports only their reads", () => {
+    const noticeReads = Story.make({
+      name: "launch-notice-reads",
+      providers: { codex: { driver: "codex", reportsLaunchNoticeReads: true } },
+    });
+    return noticeReads(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(Thread.steer(caller, "also this")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "also this" }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(launchNotice("completed")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch completed" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(caller)),
+      // Only the unread notice is sent again; the user's steer never waited for a receipt.
+      Story.turnStarts(caller, "launch completed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+    );
+  });
+
   it.effect("sends a launch notice the provider refused as the next turn, once", () =>
     receipts(
       Story.runningTurn(caller, "coordinate"),

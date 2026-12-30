@@ -28,7 +28,7 @@ import type { ReactNode } from "react";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ArgumentsSection } from "./ArgumentsSection.tsx";
-import { ActionRow, ChoiceRow, FieldRow, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, FieldRow, ToggleRow } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 
 const HIDDEN_VALUE = "••••••••";
@@ -138,21 +138,17 @@ export function providerConfigSections(
       const options = field.options ?? [];
       const current = readSelectValue(instance.config, field.key, options);
       return (
-        <GroupedSection key={id} title={field.label} separated {...footer}>
-          {options.map((option) => (
-            <ChoiceRow
-              key={option.value}
-              title={option.label}
-              selected={option.value === current}
-              disabled={disabled || managedReason !== undefined}
-              onPress={() => {
-                // The first option is the default, so choosing it clears the key.
-                if (option.value !== current) {
-                  applyField(field, option.value === options[0]?.value ? "" : option.value);
-                }
-              }}
-            />
-          ))}
+        <GroupedSection key={id} {...footer}>
+          <ChoiceMenuRow
+            label={field.label}
+            options={options.map((option) => ({ id: option.value, title: option.label }))}
+            selected={current}
+            disabled={disabled || managedReason !== undefined}
+            // The first option is the default, so choosing it clears the key.
+            onSelect={(value) => {
+              if (value !== current) applyField(field, value === options[0]?.value ? "" : value);
+            }}
+          />
         </GroupedSection>
       );
     }

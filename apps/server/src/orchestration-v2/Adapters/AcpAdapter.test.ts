@@ -517,6 +517,26 @@ describe("acpPerTurnPromptUsage", () => {
 });
 
 describe("acpToolCallDiffPatch", () => {
+  it("drops only the edits beyond the v1 limit", () => {
+    const diff = (path: string, oldText: string | null, newText: string) => ({
+      type: "diff" as const,
+      path,
+      oldText,
+      newText,
+    });
+    const anchor = "header\r\n";
+    const atLimit = anchor + "line\r\n".repeat(999) + "last";
+    const over = anchor + "line\r\n".repeat(1000) + "last";
+    const sibling = diff("/repo/other.ts", "a\n", "b\n");
+    assert.ok(acpToolCallDiffPatch([diff("/repo/a.ts", anchor, atLimit)])?.includes("+last"));
+    assert.ok(acpToolCallDiffPatch([diff("/repo/a.ts", atLimit, anchor)])?.includes("-last"));
+    assert.equal(
+      acpToolCallDiffPatch([diff("/repo/a.ts", anchor, over), sibling]),
+      acpToolCallDiffPatch([sibling]),
+    );
+    assert.ok(acpToolCallDiffPatch([diff("/repo/a.ts", null, over)])?.includes("+last"));
+  });
+
   it("builds per-file patches from ACP hunks and recorded old/new text", () => {
     const patch = (operation: "add" | "delete" | "modify", path: string, text: string) => ({
       type: "diff" as const,
@@ -3294,6 +3314,47 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps all the text of an agent message sent in one long chunk", () =>
+    Effect.gen(function* () {
+      const answer = `${"Line of a long answer.\n".repeat(3_000)}THE END`;
+      const items = yield* runScriptedTextTurn([u.msg(answer, "answer")]);
+      const shown = items.findLast((i) => i.type === "assistant_message")?.text;
+      assert.equal(shown?.length, answer.length);
+      assert.isTrue(shown?.endsWith("THE END"));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps long thoughts, whole messages and replayed answers uncut", () =>
+    Effect.gen(function* () {
+      const long = `${"x".repeat(70_000)}END`;
+      const items = yield* runScriptedTextTurn([
+        u.thought(long, "thought"),
+        u.msgAuth("answer", long),
+      ]);
+      for (const type of ["reasoning", "assistant_message"] as const) {
+        const item = items.findLast((i) => i.type === type);
+        assert.isTrue(item?.type === type && item.text === long, type);
+      }
+
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        runtime: {
+          sessionId: "persisted-session",
+          onStart: Effect.fn("longAnswerReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+            yield* ctrl.emitSessionUpdate(u.msg(long, "answer"), target, { isReplay: true });
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+        },
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.isTrue(loaded.messages.length === 1 && loaded.messages[0]?.text === long);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
@@ -4475,6 +4536,10 @@ describe("AcpAdapter", () => {
       assert.equal(
         acp.runtimeInputs[1]?.processEnvironment?.T3CODE_THREAD_ID,
         "thread-acp-rollback-session-target",
+      );
+      assert.equal(
+        acp.runtimeInputs[1]?.processEnvironment?.T3CODE_LISTENER_OWNER,
+        encodeURIComponent(acp.harness.session.providerSessionId),
       );
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];
       assert.equal(
