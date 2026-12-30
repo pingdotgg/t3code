@@ -45,6 +45,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import { ServerSettingsService } from "../serverSettings.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
+import { sendOnce } from "./SendOnce.ts";
 import { TANDEM_BUBBLE_RULES } from "./TandemRules.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
@@ -61,8 +62,8 @@ export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
 }
 
 export type BubbleEvent =
-  /** A run began, whoever asked for it. */
-  | { readonly kind: "started"; readonly threadId: ThreadId }
+  /** A run began; `own` when a message from here asked for it. */
+  | { readonly kind: "started"; readonly threadId: ThreadId; readonly own: boolean }
   /** It edited files that are neither scratch files nor its agent's own, which makes it lasting work. */
   | { readonly kind: "changed-code"; readonly threadId: ThreadId }
   | { readonly kind: "promoted"; readonly threadId: ThreadId }
@@ -94,11 +95,16 @@ const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
-/** A correction ends the run it replaces as interrupted while the next one waits or already works. */
+const REPLACEABLE: ReadonlySet<string> = new Set(["completed", "interrupted", "cancelled"]);
+
+/**
+ * Another run waits or already works: a correction, or a message the ended one had not read. Words
+ * that waited for a turn to start leave a cancelled run of their own once they joined it.
+ */
 export const wasReplaced = (
   event: Extract<BubbleEvent, { readonly kind: "run" }>,
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
-) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
+) => REPLACEABLE.has(event.status) && shell !== null && shell.latestRunId !== event.runId;
 
 /** Whether a file change reaches past the folders a bubble may write in, given as each of their paths. */
 export const editsOutside = (
@@ -111,10 +117,6 @@ export const editsOutside = (
       !roots.some((root) => isWithinRoot(path, path.resolve(root, file), path.resolve(root))),
   );
 
-/** What the user finished saying or typed may act outward; words still being said may not. */
-const FINISHED =
-  "[Finished request: you may send, delete, buy or change access where it asks for it.]";
-
 export class TandemBubbles extends Context.Service<
   TandemBubbles,
   {
@@ -122,7 +124,10 @@ export class TandemBubbles extends Context.Service<
     readonly warm: Effect.Effect<void>;
     readonly launch: (input: {
       readonly goal: string;
+      /** The user's own words, or a step they approved, which it may pass on as the user. */
       readonly finished: boolean;
+      /** What it may do that can't be undone. */
+      readonly approved?: string;
     }) => Effect.Effect<ThreadId, TandemBubbleError>;
     readonly send: (input: {
       readonly threadId: ThreadId;
@@ -133,11 +138,21 @@ export class TandemBubbles extends Context.Service<
       /** What the bubble works on from now, where that changed. */
       readonly goal?: string;
     }) => Effect.Effect<void, TandemBubbleError>;
-    readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /**
+     * Finds every turn the bubble has now, also those that wait; none once it is a normal thread.
+     * `cancel` ends them, and can take as long as the provider does. Not `known`: they could not be
+     * read, so it only tries to end the one at work.
+     */
+    readonly interrupt: (
+      threadId: ThreadId,
+      reason: string,
+    ) => Effect.Effect<{ readonly known: boolean; readonly cancel: Effect.Effect<void> }>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
     /** Stops the bubble's work and puts its thread away; nothing once it is a normal thread. */
     readonly end: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /** Whether the thread is a bubble, also one from before the server restarted. */
+    readonly isBubble: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** Every thread's steps and runs; the session keeps those of its own bubbles. */
     readonly events: Stream.Stream<BubbleEvent>;
   }
@@ -182,16 +197,43 @@ const make = Effect.gen(function* () {
 
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
-      const shell = yield* shellOf(threadId);
-      if (shell === null || shell.activeRunId === null) return;
-      yield* threads
-        .interruptThread({
-          projectId: shell.projectId,
-          threadId,
-          commandId: yield* uniqueId("stop"),
-          reason,
+      const read = yield* threads.getThreadShell(threadId).pipe(Effect.option);
+      const shell = Option.getOrNull(read);
+      if (shell === null || !isBubbleThread(shell)) {
+        return { known: Option.isSome(read), cancel: Effect.void };
+      }
+      const { projectId } = shell;
+      const cancelRun = Effect.fnUntraced(function* (runId?: RunId) {
+        const commandId = yield* uniqueId("stop");
+        yield* threads
+          .interruptThread({
+            projectId,
+            threadId,
+            commandId,
+            reason,
+            ...(runId === undefined ? {} : { runId }),
+          })
+          .pipe(warn("stop", threadId));
+      });
+      const found = yield* threads
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued", ...ThreadManagementService.ACTIVE_RUN_STATUSES],
         })
-        .pipe(warn("stop", threadId));
+        .pipe(Effect.option);
+      if (Option.isNone(found)) return { known: false, cancel: cancelRun() };
+      const { runs } = found.value;
+      const waits = (status: string) => status === "queued";
+      // Those that wait first, or the next would start as the turn before it ends. By their ids, so
+      // a turn the user starts once this is a normal thread is not among them.
+      const cancel = Effect.forEach(
+        [
+          ...runs.filter(({ status }) => waits(status)),
+          ...runs.filter(({ status }) => !waits(status)),
+        ],
+        ({ id }) => cancelRun(id),
+        { discard: true },
+      );
+      return { known: true, cancel };
     },
   );
 
@@ -332,18 +374,19 @@ const make = Effect.gen(function* () {
     readonly projectId: ProjectId;
     readonly text: string;
     readonly notes: ReadonlyArray<string>;
-    readonly finished: boolean;
+    readonly commandId: CommandId;
+    readonly messageId: MessageId;
     readonly mode: "auto" | "restart";
   }) {
-    const notes = [...input.notes, ...(input.finished ? [FINISHED] : [])];
     yield* threads.sendToThread({
       projectId: input.projectId,
-      ...(yield* messageIds(input.finished)),
+      commandId: input.commandId,
+      messageId: input.messageId,
       threadId: input.threadId,
       text: input.text,
-      ...(notes.length === 0
+      ...(input.notes.length === 0
         ? {}
-        : { context: { version: 1, records: [], agentNote: notes.join("\n\n") } }),
+        : { context: { version: 1, records: [], agentNote: input.notes.join("\n\n") } }),
       attachments: [],
       mode: input.mode,
       ...(input.mode === "restart" ? { keepProcess: true as const } : {}),
@@ -382,9 +425,16 @@ const make = Effect.gen(function* () {
     return editsOutside(path, item, [...roots, ...real]);
   });
 
+  // The board only has bubbles launched here, and reading any other thread is work for nothing.
+  const launched = new Set<ThreadId>();
+  const shellOfEnded = (event: BubbleEvent) =>
+    event.kind === "run" && launched.has(event.threadId)
+      ? shellOf(event.threadId)
+      : Effect.succeed(null);
+
   return TandemBubbles.of({
     warm,
-    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished }) {
+    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished, approved }) {
       const wanted = yield* setup();
       const threadId = yield* Effect.gen(function* () {
         const ready = yield* takeSpare(wanted);
@@ -392,6 +442,7 @@ const make = Effect.gen(function* () {
         yield* name(ready, goal);
         return ready;
       }).pipe(spareLock.withPermits(1));
+      launched.add(threadId);
       const { current } = wanted;
       const rules = pillRules(
         false,
@@ -403,14 +454,18 @@ const make = Effect.gen(function* () {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
       );
-      yield* say({
-        threadId,
-        projectId,
-        text: goal,
-        notes: [rules, TANDEM_BUBBLE_RULES],
-        finished,
-        mode: "auto",
-      }).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
+      const ids = yield* messageIds(finished);
+      yield* sendOnce(threads, threadId, ids.commandId, (commandId) =>
+        say({
+          threadId,
+          projectId,
+          text: goal,
+          notes: [rules, TANDEM_BUBBLE_RULES, ...(approved === undefined ? [] : [approved])],
+          commandId,
+          messageId: ids.messageId,
+          mode: "auto",
+        }),
+      ).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
       yield* Effect.forkIn(warm, scope);
       return threadId;
     }),
@@ -420,14 +475,45 @@ const make = Effect.gen(function* () {
         return yield* new TandemBubbleError({ reason: "The bubble's thread is gone." });
       }
       if (goal !== undefined && isBubbleThread(shell)) yield* name(threadId, goal);
-      const dispatch = (mode: "auto" | "restart") =>
-        say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
-      const restarts = restart && shell.activeRunId !== null;
+      const ids = yield* messageIds(finished);
+      const { messageId } = ids;
+      const { projectId, activeRunId } = shell;
+      const dispatch = (mode: "auto" | "restart") => (commandId: CommandId) =>
+        say({ threadId, projectId, text, notes: [], commandId, messageId, mode });
+      // `auto` makes words for a turn that is still starting a turn of their own after it.
+      const join = (targetRunId: RunId) => (commandId: CommandId) =>
+        threads.dispatch({
+          type: "message.dispatch",
+          commandId,
+          messageId,
+          threadId,
+          text,
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId },
+          deliveryIntent: "steer",
+          createdBy: "user",
+          creationSource: "server",
+        });
+      const auto = dispatch("auto");
       yield* (
-        restarts ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto"))) : dispatch("auto")
+        activeRunId === null
+          ? sendOnce(threads, threadId, ids.commandId, auto)
+          : restart
+            ? sendOnce(
+                threads,
+                threadId,
+                ids.commandId,
+                dispatch("restart"),
+                join(activeRunId),
+                auto,
+              )
+            : sendOnce(threads, threadId, ids.commandId, join(activeRunId), auto)
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,
+    isBubble: Effect.fn("TandemBubbles.isBubble")((threadId) =>
+      Effect.map(shellOf(threadId), (shell) => shell !== null && isBubbleThread(shell)),
+    ),
     promote: Effect.fn("TandemBubbles.promote")(function* (threadId) {
       yield* threads
         .dispatch({ type: "thread.promote", commandId: yield* uniqueId("promote"), threadId })
@@ -437,7 +523,7 @@ const make = Effect.gen(function* () {
       // It may have become a normal thread before the board heard.
       const shell = yield* shellOf(threadId);
       if (shell === null || !isBubbleThread(shell)) return;
-      yield* interrupt(threadId, reason);
+      yield* (yield* interrupt(threadId, reason)).cancel;
       yield* threads
         .dispatch({
           type: "thread.archive",
@@ -449,8 +535,13 @@ const make = Effect.gen(function* () {
     events: orchestrator.streamDomainEvents.pipe(
       Stream.flatMap((event): Stream.Stream<BubbleEvent> => {
         switch (event.type) {
-          case "run.created":
-            return Stream.succeed({ kind: "started", threadId: event.payload.threadId });
+          case "run.created": {
+            const { threadId, userMessageId } = event.payload;
+            const own = [TANDEM_MESSAGE_ID_PREFIX, TANDEM_DRAFT_MESSAGE_ID_PREFIX].some((prefix) =>
+              userMessageId.startsWith(prefix),
+            );
+            return Stream.succeed({ kind: "started", threadId, own });
+          }
           case "run.updated": {
             const { id: runId, threadId, status } = event.payload;
             return Stream.succeed({ kind: "run", threadId, runId, status });
@@ -491,13 +582,13 @@ const make = Effect.gen(function* () {
         }
       }),
       Stream.filterEffect((event) =>
-        event.kind === "run" && event.status === "interrupted"
-          ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
+        event.kind === "run" && REPLACEABLE.has(event.status)
+          ? Effect.map(shellOfEnded(event), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),
       Stream.mapEffect((event) =>
         event.kind === "run" && event.status === "failed"
-          ? Effect.map(shellOf(event.threadId), (shell) =>
+          ? Effect.map(shellOfEnded(event), (shell) =>
               shell?.lastErrorClass === "usage_limit"
                 ? { ...event, limit: { resetAt: shell.usageLimitResetAt ?? null } }
                 : event,

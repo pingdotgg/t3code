@@ -77,6 +77,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as SendOnce from "../desktopControl/SendOnce.ts";
 import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -5816,7 +5817,53 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
   );
 });
 
+/**
+ * In a message: it is taken, and then the send reports that the thread could not be read back. No
+ * provider runs here to restart, so a correction is taken like any other message.
+ */
+const REPLY_LOST = "(reply lost)";
+/** In a goal: its thread's turns can't be read. */
+const RUNS_LOST = "(turns lost)";
+/** The threads whose shell was read, in order. */
+const shellReads: Array<ThreadId> = [];
+const layerRepliesLost = Layer.effect(
+  ThreadManagementService.ThreadManagementService,
+  Effect.map(ThreadManagementService.ThreadManagementService, (threads) => ({
+    ...threads,
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.suspend(() => {
+        shellReads.push(threadId);
+        return threads.getThreadShell(threadId);
+      }),
+    getThreadRecords: ((threadId, ...rest) =>
+      threads.getThreadShell(threadId).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.flatMap((shell) =>
+          shell?.title.includes(RUNS_LOST) === true
+            ? Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId }))
+            : threads.getThreadRecords(threadId, ...rest),
+        ),
+      )) as typeof threads.getThreadRecords,
+    sendToThread: (input: ThreadManagementService.ThreadManagementSendInput) =>
+      threads
+        .sendToThread(input.text.includes(REPLY_LOST) ? { ...input, mode: "auto" } : input)
+        .pipe(
+          Effect.filterOrFail(
+            () => !input.text.includes(REPLY_LOST),
+            (cause) =>
+              new ThreadManagementService.ThreadManagementProjectionLoadError({
+                projectId: input.projectId,
+                threadId: input.threadId,
+                afterDispatch: true,
+                cause,
+              }),
+          ),
+        ),
+  })),
+);
+
 const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(layerRepliesLost),
   Layer.provide(TandemTaskLedger.layer),
   Layer.provide(layerThreadLaunchBase),
   Layer.provide(ManagedProjectFolders.layer),
@@ -5852,6 +5899,171 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       const kept = yield* threads.getThreadShell(spare);
       assert.equal(kept?.kind, "thread");
       assert.isNull(kept?.archivedAt);
+    }),
+  );
+
+  it.effect.each([false, true])(
+    "words for a bubble whose turn is still starting join that turn (a correction: %s)",
+    (restart) =>
+      Effect.gen(function* () {
+        const bubbles = yield* TandemBubbles.TandemBubbles;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* bubbles.launch({ goal: "Send the notes to Kim", finished: true });
+        yield* bubbles.send({
+          threadId,
+          text: "Approved: send it to Kim",
+          restart,
+          finished: true,
+        });
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.map(({ status, steerWhenReadyRunId }) => [status, steerWhenReadyRunId]),
+          [
+            ["starting", undefined],
+            ["queued", runs[0]?.id],
+          ],
+        );
+      }),
+  );
+
+  it.effect("stop also ends a bubble's turn that is starting, and what waits behind it", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: "Send the notes to Kim", finished: true });
+      for (const text of ["Approved: send it to Kim", "And to Sam"]) {
+        yield* bubbles.send({ threadId, text, restart: false, finished: true });
+      }
+      yield* (yield* bubbles.interrupt(threadId, "The user stopped Tandem.")).cancel;
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.filter(ThreadManagementService.isActiveRun).map(({ status }) => status),
+        [],
+      );
+      assert.deepEqual(
+        runs.slice(1).map(({ status }) => status),
+        ["cancelled", "cancelled"],
+      );
+    }),
+  );
+
+  it.effect("stop still ends the turn at work when the bubble's turns can't be read", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: `Mail Sam ${RUNS_LOST}`, finished: true });
+      const { known, cancel } = yield* bubbles.interrupt(threadId, "The user stopped Tandem.");
+      assert.isFalse(known);
+      yield* cancel;
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(runs.filter(ThreadManagementService.isActiveRun), 0);
+    }),
+  );
+
+  it.effect("a bubble is done with its last turn, not while messages still wait for theirs", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = yield* bubbles.launch({ goal: "Get the notes ready", finished: true });
+      for (const text of ["Approved: send it to Kim", "Approved: send it to Sam"]) {
+        yield* bubbles.send({ threadId, text, restart: false, finished: true });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(runs, 3);
+      // Any other thread's turn ends without its thread being read.
+      const other = ThreadId.make("thread:not-a-bubble");
+      const done = yield* bubbles.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.kind === "run" && event.status === "completed" && event.threadId === threadId,
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const seen = yield* bubbles.events.pipe(
+        Stream.filter((event) => event.kind === "run" && event.threadId === other),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const now = yield* DateTime.now;
+      const elsewhere = { ...runs[0]!, id: RunId.make("run:not-a-bubble"), threadId: other };
+      for (const run of [elsewhere, ...runs]) {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${run.id}:completed-event`),
+              type: "run.updated",
+              threadId: run.threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
+      const last = Option.getOrThrow(yield* Fiber.join(done));
+      assert.propertyVal(last, "runId", runs[2]!.id);
+      assert.isTrue(Option.isSome(yield* Fiber.join(seen)));
+      assert.notInclude(shellReads, other);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stop leaves the turns of a bubble the user made a thread", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: "Plan the garden", finished: true });
+      yield* bubbles.promote(threadId);
+      // Stop had read the board just before.
+      yield* (yield* bubbles.interrupt(threadId, "The user stopped Tandem.")).cancel;
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(runs.filter(ThreadManagementService.isActiveRun), 1);
+    }),
+  );
+
+  it.effect("words one thread took are not taken for delivered to another", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const first = yield* bubbles.launch({ goal: "Mail Kim", finished: true });
+      const second = yield* bubbles.launch({ goal: "Mail Sam", finished: true });
+      const commandId = CommandId.make("tandem-utterance:u-1:1");
+      const shell = yield* threads.getThreadShell(first);
+      assert.isNotNull(shell);
+      const sendTo = (threadId: ThreadId) =>
+        SendOnce.sendOnce(threads, threadId, commandId, (id) =>
+          threads.sendToThread({
+            projectId: shell.projectId,
+            commandId: id,
+            messageId: MessageId.make(commandId),
+            threadId,
+            text: "And the notes",
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "server",
+          }),
+        ).pipe(Effect.isSuccess);
+      assert.deepEqual(
+        [yield* sendTo(first), yield* sendTo(first), yield* sendTo(second)],
+        [true, true, false],
+      );
+    }),
+  );
+
+  it.effect("a goal or correction that was taken is not sent again when its reply is lost", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: `Mail Kim ${REPLY_LOST}`, finished: true });
+      const text = `No, mail Sam ${REPLY_LOST}`;
+      yield* bubbles.send({ threadId, text, restart: true, finished: true });
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(
+        messages.filter((message) => message.text === text),
+        1,
+      );
     }),
   );
 

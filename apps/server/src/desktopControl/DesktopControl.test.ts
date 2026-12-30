@@ -64,6 +64,10 @@ const setup = (options: {
   readonly act?: DesktopControl.HelperActOutput;
   readonly capturedAt?: number;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
+  /** What the live session does on Stop, for a test with one. */
+  readonly sessionStop?: Effect.Effect<void>;
+  /** How long ending a thread's turn takes. */
+  readonly interrupting?: Effect.Effect<void>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly exits?: Queue.Queue<void>;
   readonly lost?: Queue.Queue<void>;
@@ -275,6 +279,7 @@ const setup = (options: {
     interrupt: (threadId, reason) =>
       Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
         Effect.andThen(call("interrupt")),
+        Effect.andThen(options.interrupting ?? Effect.void),
       ),
     nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
     ping: (threadId, text) =>
@@ -360,6 +365,7 @@ const setup = (options: {
         : Layer.succeed(TandemSession.TandemSession, {
             ...idleSession,
             on: Effect.succeed(options.liveSession ?? true),
+            stop: options.sessionStop ?? Effect.void,
             told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
           }),
     ),
@@ -1963,6 +1969,29 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         yield* called(calls, "interrupt");
         yield* called(calls, "interrupt");
         expect(interrupted.map(({ threadId }) => threadId)).toEqual(["thread-new", "thread-a"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("every Stop counts as it comes, also while a turn it ends does not end", () =>
+    Effect.gen(function* () {
+      const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
+      const calls = yield* Queue.unbounded<string>();
+      const { layer } = setup({
+        stops,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        liveSession: true,
+        sessionStop: Queue.offer(calls, "session stop").pipe(Effect.asVoid),
+        interrupting: Effect.never,
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.observe({}, thread);
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
+        yield* Queue.offer(stops, "escape");
+        yield* called(calls, "session stop");
       }).pipe(Effect.provide(layer));
     }),
   );

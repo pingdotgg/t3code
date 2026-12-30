@@ -314,6 +314,7 @@ struct RealtimeVoiceEndpointer {
   private var lastDraftAt: TimeInterval?
   private var lastSentText = ""
   private var finalizingSince: TimeInterval?
+  private var again: (from: TimeInterval, until: TimeInterval)?
   private var nextId: () -> String
 
   init(nextId: @escaping () -> String = { "u-\(UUID().uuidString.prefix(8).lowercased())" }) {
@@ -324,6 +325,18 @@ struct RealtimeVoiceEndpointer {
     (finals + (volatileRaw.isEmpty ? [] : [volatileRaw]))
       .joined(separator: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// How long ago the microphone last heard a voice in this utterance, or first heard what is
+  /// being heard again.
+  func quiet(at now: TimeInterval) -> TimeInterval? {
+    if let again, now < again.until || lastLoud == nil { return now - again.from }
+    return lastLoud.map { max(0, now - $0) }
+  }
+
+  /// Until then, new words can be from audio the call left, which begins at `start`.
+  mutating func hearsAgain(from start: TimeInterval, until: TimeInterval) {
+    again = (max(start, firstVoice ?? start), until)
   }
 
   /// Names the utterance being said now, as the drafts and final that follow will.
@@ -352,7 +365,7 @@ struct RealtimeVoiceEndpointer {
     reset()
     utteranceId = id
     if !words.isEmpty { finals = [words] }
-    firstVoice = now
+    firstVoice = again?.from ?? now
     lastVoice = now
   }
 
@@ -465,7 +478,7 @@ struct RealtimeVoiceEndpointer {
     rev += 1
     let isContinuation =
       rev > 1 && Self.normalize(text).hasPrefix(Self.normalize(lastSentText))
-    let voiceEnd = lastLoud ?? (lastVoice > 0 ? lastVoice : firstVoice)
+    let voiceEnd = quiet(at: now).map { now - $0 } ?? (lastVoice > 0 ? lastVoice : firstVoice)
     let start = firstVoice
     let end = start.flatMap { s in voiceEnd.map { max(s, $0) } }
     let utterance = Utterance(
@@ -480,6 +493,7 @@ struct RealtimeVoiceEndpointer {
       voiceEnd: end)
     if final {
       reset()
+      again = nil
     } else {
       draftsSent += 1
       lastDraftAt = now

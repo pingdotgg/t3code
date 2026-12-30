@@ -67,6 +67,21 @@ it.effect("cuts off an answer when a correction arrives, and decides on the next
   }).pipe(Effect.scoped),
 );
 
+it.effect("asks nothing more about words that Stop came after", () =>
+  Effect.gen(function* () {
+    const { source, questions } = yield* openSource;
+    yield* source.changed(false);
+    const first = yield* Queue.take(questions);
+    yield* source.changed(false);
+    yield* source.stop;
+    yield* Deferred.await(first.cutOff);
+    yield* TestClock.adjust("2 seconds");
+    assert.strictEqual(yield* Queue.size(questions), 0);
+    yield* source.changed(false);
+    yield* Queue.take(questions);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("says so when an answer can't be read", () =>
   Effect.gen(function* () {
     const { source, questions } = yield* openSource;

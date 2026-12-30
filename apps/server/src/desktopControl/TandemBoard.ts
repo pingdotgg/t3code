@@ -1,20 +1,29 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   TandemAction,
+  TandemApprovalVia,
+  TandemIrreversibleAction,
   TandemBoard,
   TandemBubble,
   TandemDecision,
   TandemIntentSlip,
   TandemListeningState,
+  TandemQueueKind,
   TandemSessionLogEntry,
   TandemSessionPath,
 } from "@t3tools/contracts/tandemSession";
+
+import * as Records from "./TandemApprovalRecords.ts";
+import { correctionText } from "./TandemRules.ts";
+import type * as TandemTranscript from "./TandemTranscript.ts";
 
 /** Words for a bubble that its thread has not been sent yet. */
 interface Pending {
   readonly decisionId: string;
   readonly kind: "add" | "steer";
   readonly text: string;
+  /** It tells of an approval. */
+  readonly approved?: true;
 }
 
 /** What the session knows about a bubble that clients do not need. */
@@ -25,6 +34,7 @@ interface BubbleWork {
   readonly pending: ReadonlyArray<Pending>;
   /** Decisions whose additions its thread has already been sent. */
   readonly delivered: ReadonlyArray<string>;
+  readonly approvals: ReadonlyArray<Records.ApprovalRecord>;
   /** Promoted before its thread existed. */
   readonly promote?: boolean;
 }
@@ -33,13 +43,24 @@ export interface SessionState {
   readonly board: TandemBoard;
   readonly work: ReadonlyMap<string, BubbleWork>;
   readonly nextBubble: number;
+  readonly nextApproval: number;
+  /** The steps that were taken, whichever bubble took them. */
+  readonly done: ReadonlyArray<Records.Taken>;
   /** The request being said now, and the bubble it started. */
   readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
+  /** The last spoken yes that approved something, by the end of its words: it approves nothing else. */
+  readonly yes: { readonly words: number; readonly decisionId: string } | null;
 }
 
 /** What the session has to do in the world after the board changed. */
 export type SessionEffect =
-  | { readonly kind: "launch"; readonly bubbleId: string; readonly goal: string }
+  | {
+      readonly kind: "launch";
+      readonly bubbleId: string;
+      readonly goal: string;
+      /** What it may do that can't be undone, in words for it. */
+      readonly approved?: string;
+    }
   | {
       readonly kind: "send";
       readonly threadId: ThreadId;
@@ -48,6 +69,8 @@ export type SessionEffect =
       readonly restart: boolean;
       /** The bubble's new goal, where this replaces it. */
       readonly goal?: string;
+      /** It tells of an approval, so the bubble's next turns come sooner. */
+      readonly approved?: true;
     }
   /** Interrupts and archives the bubble's thread. */
   | { readonly kind: "end"; readonly bubbleId: string; readonly threadId: ThreadId }
@@ -65,15 +88,38 @@ export interface ApplyContext {
   readonly now: string;
   /** Earlier decisions that read words which have changed since. */
   readonly rewritten: ReadonlySet<string>;
+  /** An instruction rests on words up to here, which can still change; left out, they can't. */
+  readonly unsettled?: number;
+  /** Some of that was rewritten since, so an instruction in it was none. */
+  readonly stale?: boolean;
+  /**
+   * What an approval rests on, given the words it quotes and when its step was done. Without it the
+   * approval can only be from before Stop or for what was already done.
+   */
+  readonly ground: (
+    quote: string | undefined,
+    uses: ReadonlyArray<Records.Use>,
+  ) => TandemTranscript.Ground | undefined;
+  /** What more is known of a yes, which counts as soon as its own words settled. */
+  readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
 }
 
-const NO_WORK: BubbleWork = { stepped: false, pending: [], delivered: [] };
+const NO_APPROVALS: ReadonlyArray<Records.ApprovalRecord> = [];
+const NO_WORK: BubbleWork = {
+  stepped: false,
+  pending: [],
+  delivered: [],
+  approvals: NO_APPROVALS,
+};
 
 export const emptyState = (path: TandemSessionPath): SessionState => ({
   board: { revision: 0, path, listening: "listening", bubbles: [], queue: [], driving: null },
   work: new Map(),
   nextBubble: 1,
+  nextApproval: 1,
+  done: [],
   slip: null,
+  yes: null,
 });
 
 const bubbleOf = (state: SessionState, id: string) =>
@@ -84,6 +130,10 @@ export const bubbleOfThread = (state: SessionState, threadId: string) =>
 
 /** A promoted bubble is a normal thread the board only points at, so the session never ends it. */
 export const isOwned = (bubble: TandemBubble) => bubble.state !== "promoted";
+
+/** The bubble waits for the user's yes. */
+export const asksUser = ({ approval }: TandemBubble) =>
+  approval !== undefined && approval.approved === undefined;
 
 const withBoard = (state: SessionState, change: Partial<TandemBoard>): SessionState => ({
   ...state,
@@ -120,16 +170,31 @@ const withoutBubble = (state: SessionState, id: string): SessionState => {
   };
 };
 
+const withApprovals = (
+  state: SessionState,
+  id: string,
+  approvals: ReadonlyArray<Records.ApprovalRecord>,
+): SessionState => {
+  if (approvals === (state.work.get(id) ?? NO_WORK).approvals) return state;
+  const shown = Records.onBoard(approvals);
+  const next = withBubble(state, id, {}, { approvals });
+  return {
+    ...next,
+    board: {
+      ...next.board,
+      bubbles: next.board.bubbles.map((bubble) => {
+        if (bubble.id !== id) return bubble;
+        const { approval: _, ...rest } = bubble;
+        return shown === undefined ? rest : { ...rest, approval: shown };
+      }),
+    },
+  };
+};
+
 export const promoteOnceLaunched = (state: SessionState, bubbleId: string): SessionState =>
   bubbleOf(state, bubbleId) === undefined
     ? state
     : withBubble(state, bubbleId, {}, { promote: true });
-
-const correctionText = (text: string, findings: ReadonlyArray<string>) =>
-  [
-    `[Correction from the user, which replaces what you were doing] ${text}`,
-    ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
-  ].join("\n\n");
 
 const start = (state: SessionState, goal: string, label: string | undefined, now: string) => {
   const id = `b${state.nextBubble}`;
@@ -189,14 +254,16 @@ const end = (
 
 /** Sends to the bubble's thread now, or once it has one. */
 const deliver = (
-  state: SessionState,
+  before: SessionState,
   bubble: TandemBubble,
   message: Pending,
   replaces: ReadonlySet<string>,
   label?: string,
 ): Applied => {
-  const work = state.work.get(bubble.id) ?? NO_WORK;
   const steer = message.kind === "steer";
+  // What was approved was part of the work this replaces.
+  const state = steer ? withApprovals(before, bubble.id, NO_APPROVALS) : before;
+  const work = state.work.get(bubble.id) ?? NO_WORK;
   // An addition leaves the work what it was; a correction, or going back to finished work, does not.
   const unnamed = steer || bubble.state === "landed" ? "Working" : bubble.status;
   const active: Partial<TandemBubble> = isOwned(bubble)
@@ -204,7 +271,9 @@ const deliver = (
     : {};
   if (bubble.threadId === null) {
     const kept = work.pending.filter(
-      (earlier) => !replaces.has(earlier.decisionId) && !(steer && earlier.kind === "steer"),
+      (earlier) =>
+        !replaces.has(earlier.decisionId) &&
+        !(steer && (earlier.kind === "steer" || earlier.approved === true)),
     );
     return {
       state: withBubble(state, bubble.id, active, { pending: [...kept, message] }),
@@ -226,6 +295,7 @@ const deliver = (
             ? `[This corrects the last addition] ${message.text}`
             : message.text,
         restart: steer,
+        ...(message.approved === true ? { approved: true as const } : {}),
         ...(steer && isOwned(bubble) ? { goal: message.text } : {}),
       },
     ],
@@ -239,18 +309,34 @@ const merge = (
   decisionId: string,
   now: string,
 ): Applied => {
-  const pending = state.work.get(from.id)?.pending ?? [];
+  const { pending } = state.work.get(from.id) ?? NO_WORK;
+  // What was used was for the work it finished; the rest goes along.
+  const { approvals } =
+    (from.state === "landed" ? withoutUsed(state, from.id) : state).work.get(from.id) ?? NO_WORK;
   const text = [
     `[You now also carry the work of another bubble] ${from.goal}`,
     ...(from.findings.length === 0 ? [] : [`[It found]\n${from.findings.join("\n")}`]),
-    ...pending.map((addition) => addition.text),
+    ...pending.flatMap(({ approved, text }) => (approved === true ? [] : text)),
+    ...Records.approvedTexts(approvals),
   ].join("\n\n");
-  const shared = withBubble(state, into.id, {
+  const kept = into.state === "landed" ? withoutUsed(state, into.id) : state;
+  const { approvals: own } = kept.work.get(into.id) ?? NO_WORK;
+  const found = withBubble(kept, into.id, {
     findings: [...into.findings, ...from.findings.filter((one) => !into.findings.includes(one))],
-    ...(from.approval === undefined || into.approval !== undefined
-      ? {}
-      : { approval: { ...from.approval, bubbleId: into.id } }),
   });
+  const shared = withApprovals(
+    found,
+    into.id,
+    approvals.length === 0
+      ? own
+      : [
+          ...own,
+          ...approvals.map((record) => ({
+            ...record,
+            approval: { ...record.approval, bubbleId: into.id },
+          })),
+        ],
+  );
   const ended = end(shared, from, { kind: "merged", into: into.id }, now);
   const told = deliver(
     ended.state,
@@ -267,25 +353,176 @@ const merge = (
   };
 };
 
+const withoutUsed = (state: SessionState, bubbleId: string) => {
+  const { approvals } = state.work.get(bubbleId) ?? NO_WORK;
+  const open = approvals.filter(({ approval }) => approval.approved === undefined);
+  return open.length === approvals.length ? state : withApprovals(state, bubbleId, open);
+};
+
+/** The user said no to a step they were asked about. One they already said yes to stays. */
+export const declined = (state: SessionState, approvalId: string): SessionState => {
+  for (const [bubbleId, { approvals }] of state.work) {
+    const left = approvals.filter(
+      ({ approval, held }) =>
+        approval.id !== approvalId || approval.approved !== undefined || held !== undefined,
+    );
+    if (left.length !== approvals.length) return withApprovals(state, bubbleId, left);
+  }
+  return state;
+};
+
+const using = (
+  state: SessionState,
+  bubbleId: string,
+  use: (now: Records.Used) => Records.Used | undefined,
+): SessionState => {
+  const next = use({ records: (state.work.get(bubbleId) ?? NO_WORK).approvals, done: state.done });
+  return next ? { ...withApprovals(state, bubbleId, next.records), done: next.done } : state;
+};
+
+/** The bubble took the steps it was approved for: those of one kind, or whatever is left. */
+export const did = (
+  state: SessionState,
+  id: string,
+  at: number,
+  action?: TandemIrreversibleAction,
+) => using(state, id, (now) => Records.take(now, id, at, action));
+
+/** The last step of this kind that the bubble took failed. */
+export const undone = (state: SessionState, id: string, action: TandemIrreversibleAction) =>
+  using(state, id, (now) => Records.untake(now, id, action));
+
+const askFor = (
+  state: SessionState,
+  bubbleId: string,
+  step: Records.Step,
+  beside?: Records.Beside,
+): SessionState => ({
+  ...withApprovals(
+    state,
+    bubbleId,
+    Records.ask(
+      state.work.get(bubbleId)?.approvals ?? NO_APPROVALS,
+      bubbleId,
+      step,
+      `a${state.nextApproval}`,
+      beside,
+    ),
+  ),
+  nextApproval: state.nextApproval + 1,
+});
+
+const approve = (
+  state: SessionState,
+  bubbleId: string,
+  via: TandemApprovalVia,
+  grounds: Records.Grounds,
+  step?: Records.Step,
+) => {
+  const { records, told } = Records.approve(
+    state.work.get(bubbleId)?.approvals ?? NO_APPROVALS,
+    via,
+    grounds,
+    step,
+  );
+  return { state: withApprovals(state, bubbleId, records), told };
+};
+
+/** An approval reaches the bubble as a message, which also starts a finished one again. */
+const tellApproved = (
+  state: SessionState,
+  bubbleId: string,
+  told: string | undefined,
+  decisionId: string,
+): Applied => {
+  const bubble = bubbleOf(state, bubbleId);
+  if (bubble === undefined || told === undefined) return { state, effects: [] };
+  return deliver(state, bubble, { decisionId, kind: "add", text: told, approved: true }, new Set());
+};
+
+/** Whether it has this approval already. Once it did the step, new words approve it once more. */
+const has = (
+  state: SessionState,
+  bubbleId: string,
+  step: Records.Step,
+  ground: TandemTranscript.Ground | undefined,
+  exactly: boolean,
+) => {
+  const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
+  const last = Records.lastApproved(approvals, step.action, exactly ? step : undefined);
+  const isUnused = last && Records.isUnspent(last, Records.usesOf(state, last.approval, bubbleId));
+  if (!isUnused) return false;
+  return last.done == null || ground === undefined || ground.said <= last.done;
+};
+
+/** A clear instruction approves its own step. The same one is read in several answers. */
+const askedClearly = (
+  applied: Applied,
+  bubbleId: string,
+  step: TandemIntentSlip["clear"],
+  decisionId: string,
+  context: ApplyContext,
+): Applied => {
+  if (step === undefined) return applied;
+  const ground = context.ground(step.words, Records.usesOf(applied.state, step));
+  if (has(applied.state, bubbleId, step, ground, false)) return applied;
+  const heard = withApprovals(
+    applied.state,
+    bubbleId,
+    Records.withoutReplaced(applied.state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, step),
+  );
+  if (mayDo(heard, bubbleId, step.action) === "hearing") return applied;
+  const asked = askFor(heard, bubbleId, step);
+  if (ground === undefined) return { state: asked, effects: applied.effects };
+  const { state, told } = approve(
+    asked,
+    bubbleId,
+    "instruction",
+    { ...ground, unsettled: context.unsettled, stale: context.stale },
+    step,
+  );
+  if (told === undefined) return { state, effects: applied.effects };
+  const starts = (effect: SessionEffect) =>
+    effect.kind === "launch" && effect.bubbleId === bubbleId ? effect : undefined;
+  if (applied.effects.some(starts)) {
+    return {
+      state,
+      effects: applied.effects.map((effect) => {
+        const launch = starts(effect);
+        return launch === undefined ? effect : { ...launch, approved: told };
+      }),
+    };
+  }
+  const sent = tellApproved(state, bubbleId, told, decisionId);
+  return { state: sent.state, effects: [...applied.effects, ...sent.effects] };
+};
+
 const applyAction = (
   state: SessionState,
   action: TandemAction,
   decisionId: string,
   context: ApplyContext,
+  turn: Records.Turn,
+  /** The questions that were on the board before this answer. */
+  shown: ReadonlySet<string>,
 ): Applied => {
   const unchanged: Applied = { state, effects: [] };
   switch (action.kind) {
     case "start": {
       const goal = action.goal.trim();
-      return goal === "" ? unchanged : start(state, goal, action.status, context.now);
+      if (goal === "") return unchanged;
+      const started = start(state, goal, action.status, context.now);
+      return askedClearly(started, started.id, action.clear, decisionId, context);
     }
     case "add":
     case "steer": {
       const bubble = bubbleOf(state, action.bubbleId);
       if (bubble === undefined) return unchanged;
       const goal = action.kind === "steer" && isOwned(bubble) ? action.text : bubble.goal;
+      // What was approved was for the work it finished.
+      const kept = bubble.state === "landed" ? withoutUsed(state, bubble.id) : state;
       return deliver(
-        withBubble(state, bubble.id, { goal }),
+        withBubble(kept, bubble.id, { goal }),
         { ...bubble, goal },
         { decisionId, kind: action.kind, text: action.text },
         context.rewritten,
@@ -340,9 +577,50 @@ const applyAction = (
         state: withListening(state, action.state),
         effects: [{ kind: "listen", state: action.state }],
       };
-    // The approval bubble and its check are built with the control queue.
-    case "approve":
-    case "approved":
+    case "approve": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      if (bubble === undefined) return unchanged;
+      const { instruction } = turn;
+      const ground =
+        instruction && context.ground(instruction.words, Records.usesOf(state, action));
+      return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
+        ? unchanged
+        : { state: askFor(state, bubble.id, action, turn.beside), effects: [] };
+    }
+    case "approved": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      if (bubble === undefined) return unchanged;
+      const approvals = state.work.get(bubble.id)?.approvals ?? NO_APPROVALS;
+      if (action.via === "instruction") {
+        const step = turn.step ?? approvals.findLast(Records.isPending)?.approval;
+        const ground = step && context.ground(action.words, Records.usesOf(state, step));
+        // No words for it that are new enough, so the question stays.
+        if (ground === undefined) return unchanged;
+        const { unsettled, stale } = context;
+        const grounds = { ...ground, unsettled, stale };
+        const given = approve(state, bubble.id, action.via, grounds, step);
+        return tellApproved(given.state, bubble.id, given.told, decisionId);
+      }
+      const open = Records.asking(approvals);
+      // The next question only comes up once this one is answered.
+      if (open === undefined || !shown.has(open.approval.id)) return unchanged;
+      const ground = context.ground(action.words, Records.usesOf(state, open.approval));
+      if (ground === undefined) return unchanged;
+      const { yes } = state;
+      if (yes && ground.words <= yes.words && decisionId !== yes.decisionId) return unchanged;
+      const given = approve(state, bubble.id, action.via, {
+        ...ground,
+        ...context.yes?.(ground),
+      });
+      return tellApproved(
+        given.state === state
+          ? state
+          : { ...given.state, yes: { words: ground.words, decisionId } },
+        bubble.id,
+        given.told,
+        decisionId,
+      );
+    }
     case "ignore":
     case "keep":
       return unchanged;
@@ -364,8 +642,12 @@ const applySlip = (
     before !== null &&
     same(before.slip.action, slip.action) &&
     same(before.slip.target, slip.target)
-  )
-    return { state, effects: [] };
+  ) {
+    const unchanged: Applied = { state, effects: [] };
+    return before.bubbleId === null || bubbleOf(state, before.bubbleId) === undefined
+      ? unchanged
+      : askedClearly(unchanged, before.bubbleId, slip.clear, decisionId, context);
+  }
   const action = slip.action?.trim() ?? "";
   const target = slip.target?.trim() ?? "";
   const said = (now: string, then: string | null) => now !== "" && same(now, then);
@@ -400,17 +682,29 @@ const applySlip = (
       context.rewritten,
       slip.status,
     );
-    return { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } };
+    return askedClearly(
+      { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } },
+      current.id,
+      slip.clear,
+      decisionId,
+      context,
+    );
   }
   const cleared: Applied =
     current === undefined
       ? { state, effects: [] }
       : end(state, current, { kind: "popped", why: "Replaced as it was said." }, context.now);
   const started = start(cleared.state, goal, slip.status, context.now);
-  return {
-    state: { ...started.state, slip: { slip, bubbleId: started.id } },
-    effects: [...cleared.effects, ...started.effects],
-  };
+  return askedClearly(
+    {
+      state: { ...started.state, slip: { slip, bubbleId: started.id } },
+      effects: [...cleared.effects, ...started.effects],
+    },
+    started.id,
+    slip.clear,
+    decisionId,
+    context,
+  );
 };
 
 /** Applies one decision to the board. Pure: the caller carries out the effects, in order. */
@@ -422,9 +716,21 @@ export const applyDecision = (
   let next = state;
   const effects: Array<SessionEffect> = [];
   let started: string | undefined;
-  for (const action of decision.actions) {
+  // A yes comes last, so a change in the same breath is one more version and not another question.
+  const isYes = ({ kind }: TandemAction) => kind === "approved";
+  const actions = [
+    ...decision.actions.filter((action) => !isYes(action)),
+    ...decision.actions.filter(isYes),
+  ];
+  const shown = new Set(
+    state.board.bubbles.flatMap((bubble) =>
+      bubble.approval !== undefined && asksUser(bubble) ? [bubble.approval.id] : [],
+    ),
+  );
+  const turnOf = Records.turnsIn(decision.actions);
+  for (const action of actions) {
     const newest = `b${next.nextBubble}`;
-    const applied = applyAction(next, action, decision.id, context);
+    const applied = applyAction(next, action, decision.id, context, turnOf(action), shown);
     if (applied.state.nextBubble !== next.nextBubble) started = newest;
     next = applied.state;
     effects.push(...applied.effects);
@@ -519,15 +825,134 @@ export const promoted = (state: SessionState, bubble: TandemBubble, now: string)
   ],
 });
 
-/** Something other than the orchestrator, such as another agent, gave a finished bubble more to do. */
-export const resumed = (state: SessionState, bubble: TandemBubble): SessionState =>
+/**
+ * A run began on a finished bubble. Unless the session asked for it (`own`), it is more work from
+ * another agent or a typed message, which what was approved was not for.
+ */
+export const resumed = (state: SessionState, bubble: TandemBubble, own: boolean): SessionState =>
   bubble.state === "landed"
-    ? withBubble(state, bubble.id, { state: "preparing", status: "Working" })
+    ? withBubble(own ? state : withoutUsed(state, bubble.id), bubble.id, {
+        state: "preparing",
+        status: "Working",
+      })
     : state;
+
+const heldBy = (state: SessionState) =>
+  [...state.work].filter(([, { approvals }]) => approvals.some(({ held }) => held !== undefined));
+
+/** Whether an approval waits for the words it rests on. */
+export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
+
+/** The words from here on changed, so an approval still waiting for one of them was none. */
+export const rewritten = (state: SessionState, from: number): SessionState => {
+  const left = heldBy(state).reduce(
+    (next, [bubbleId, { approvals }]) =>
+      withApprovals(next, bubbleId, Records.rewritten(approvals, from)),
+    state,
+  );
+  return left !== state && left.yes !== null && left.yes.words > from
+    ? { ...left, yes: null }
+    : left;
+};
+
+/** The words moved on, so approvals that waited for them count now. */
+export const settle = (state: SessionState, words: Records.Hearing): Applied => {
+  let applied: Applied = { state, effects: [] };
+  for (const [bubbleId, { approvals }] of heldBy(state)) {
+    const { records, told } = Records.settle(approvals, words);
+    const next = tellApproved(
+      withApprovals(applied.state, bubbleId, records),
+      bubbleId,
+      told,
+      "settled",
+    );
+    applied = { state: next.state, effects: [...applied.effects, ...next.effects] };
+  }
+  return applied;
+};
+
+/** Nobody could read how the user went on, so what they were still asking for is theirs to confirm. */
+export const unreadable = (state: SessionState): SessionState =>
+  heldBy(state).reduce(
+    (next, [bubbleId, { approvals }]) =>
+      withApprovals(next, bubbleId, Records.unreadable(approvals)),
+    state,
+  );
+
+/** No approval, question or waiting word of any bubble is left. Those `unsure` may still work. */
+export const stopped = (
+  state: SessionState,
+  unsure: ReadonlySet<ThreadId | null>,
+): SessionState => ({
+  ...state.board.bubbles.reduce((next, { id, state: now, threadId }) => {
+    const bare = withApprovals(next, id, NO_APPROVALS);
+    return now === "landed" || now === "promoted" || unsure.has(threadId)
+      ? bare
+      : withBubble(landed(bare, id, "Stopped"), id, {}, { pending: [] });
+  }, state),
+  slip: null,
+});
+
+/** Nobody has asked the user about such a step of this bubble, or approved one. */
+export const isUnanswered = (
+  state: SessionState,
+  bubbleId: string,
+  action: TandemIrreversibleAction,
+) =>
+  bubbleOf(state, bubbleId) !== undefined &&
+  !(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
+    (one) => one.approval.action === action && Records.isPending(one),
+  ) &&
+  mayDo(state, bubbleId, action) !== "approved";
+
+/** Whether a bubble may take a step of this kind that can't be undone. */
+export const mayDo = (
+  state: SessionState,
+  bubbleId: string,
+  action: TandemIrreversibleAction,
+  stoppedAt = -Infinity,
+) =>
+  Records.standing(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, action, stoppedAt, (step) =>
+    Records.usesOf(state, step, bubbleId),
+  );
 
 /** The bubble waits for an answer from the user. */
 export const needsUser = (state: SessionState, bubble: TandemBubble): SessionState =>
   withBubble(state, bubble.id, { status: "Needs you" });
+
+/** Who holds the shared screen and who waits for it, by thread. */
+export const withScreen = (
+  state: SessionState,
+  screen: {
+    readonly driving: ThreadId | null;
+    readonly waiting: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly kind: TandemQueueKind;
+    }>;
+  },
+): SessionState => {
+  const idOf = (threadId: ThreadId | null) =>
+    threadId === null ? undefined : bubbleOfThread(state, threadId)?.id;
+  const driving = idOf(screen.driving) ?? null;
+  const queue = screen.waiting.flatMap(({ threadId, kind }) => {
+    const bubbleId = idOf(threadId);
+    return bubbleId === undefined ? [] : [{ bubbleId, kind }];
+  });
+  if (state.board.driving === driving && queue.length === 0 && state.board.queue.length === 0) {
+    return state;
+  }
+  const bubbles = state.board.bubbles.map((bubble): TandemBubble => {
+    if (!isOwned(bubble) || bubble.state === "landed") return bubble;
+    const next =
+      bubble.id === driving
+        ? "driving"
+        : queue.some(({ bubbleId }) => bubbleId === bubble.id)
+          ? "waiting"
+          : "preparing";
+    return bubble.state === next ? bubble : { ...bubble, state: next };
+  });
+  return withBoard(state, { driving, queue, bubbles });
+};
 
 export const withPath = (state: SessionState, path: TandemSessionPath): SessionState =>
   state.board.path === path ? state : withBoard(state, { path });

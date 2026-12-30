@@ -1,6 +1,10 @@
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { TandemBubble, TandemSessionPath } from "@t3tools/contracts/tandemSession";
+import type {
+  TandemApproval,
+  TandemBubble,
+  TandemSessionPath,
+} from "@t3tools/contracts/tandemSession";
 import type * as Atom from "effect/reactivity/Atom";
 import { type Msg, msg } from "gt-i18n";
 
@@ -65,6 +69,24 @@ export const isTandemBubbleWorking = ({ state }: TandemBubble): boolean =>
 /** Its status, then the last thing it found. */
 export const tandemBubbleLine = ({ status, findings }: TandemBubble): string =>
   [status, findings.at(-1)].filter(Boolean).join(" · ");
+
+/** The step a bubble may only take once the user says yes, while it still waits for that. */
+export const tandemPendingApproval = ({ approval }: TandemBubble): TandemApproval | null =>
+  approval === undefined || approval.approved !== undefined ? null : approval;
+
+/** What the step does and to whom, in the words of the card on the Mac's screen. */
+export const tandemApprovalTitle = ({ action, to }: TandemApproval): string | Msg => {
+  switch (action) {
+    case "send":
+      return msg`Send to ${{ to }}`;
+    case "delete":
+      return msg`Delete · ${{ to }}`;
+    case "buy":
+      return msg`Buy · ${{ to }}`;
+    case "change-access":
+      return msg`Change access · ${{ to }}`;
+  }
+};
 
 /** A bubble's thread only shows its transcript until it is promoted. */
 export const tandemBubbleThreadLabel = ({ state }: TandemBubble): string | Msg =>

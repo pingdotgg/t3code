@@ -3,10 +3,12 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   hasTandemBoard,
   isTandemBubbleWorking,
+  tandemApprovalTitle,
   tandemBubbleLine,
   tandemBubblePopLabel,
   tandemBubbleThreadLabel,
   tandemBubbleThreadToKeep,
+  tandemPendingApproval,
   tandemPathLabel,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -132,6 +134,7 @@ function BubbleRow({
 }) {
   const m = useMessages();
   const threadToKeep = tandemBubbleThreadToKeep(bubble);
+  const approval = tandemPendingApproval(bubble);
   return (
     <li className="flex items-start gap-2 py-2">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -141,6 +144,19 @@ function BubbleRow({
         <span dir="auto" className="line-clamp-2 text-xs break-words text-muted-foreground">
           {tandemBubbleLine(bubble)}
         </span>
+        {approval === null ? null : (
+          <div className="my-1 flex flex-col gap-0.5 rounded-md border border-primary/40 px-2 py-1.5 text-xs">
+            <span dir="auto" className="font-medium break-words">
+              {m(tandemApprovalTitle(approval))}
+            </span>
+            <span dir="auto" className="break-words whitespace-pre-wrap">
+              {approval.what}
+            </span>
+            <span className="text-muted-foreground">
+              <T>Say yes to Tandem to go ahead</T>
+            </span>
+          </div>
+        )}
         {bubble.threadId === null ? null : (
           <Link
             to="/$environmentId/$threadId"

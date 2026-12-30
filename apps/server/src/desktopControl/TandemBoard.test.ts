@@ -6,7 +6,11 @@ import * as TandemBoard from "./TandemBoard.ts";
 
 const now = "2026-12-29T12:00:00.000Z";
 const thread = (id: string) => ThreadId.make(`thread:${id}`);
-const context = (...rewritten: ReadonlyArray<string>) => ({ now, rewritten: new Set(rewritten) });
+const context = (...rewritten: ReadonlyArray<string>): TandemBoard.ApplyContext => ({
+  now,
+  rewritten: new Set(rewritten),
+  ground: () => ({ words: 1, said: 1, at: 1 }),
+});
 const decision = (
   id: string,
   actions: ReadonlyArray<TandemAction>,
@@ -236,6 +240,211 @@ describe("applyDecision", () => {
       { kind: "log", entry: { outcome: { kind: "merged", into: "b2" } } },
       { kind: "send", threadId: thread("b2"), text: expect.stringContaining("Check payments") },
     ]);
+  });
+
+  it("moves approvals with a merge, asks for them one at a time, and drops them with a pop", () => {
+    const step = (what: string) => ({ action: "send" as const, what, to: "Sam" });
+    const two = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [
+        { kind: "approve", bubbleId: "b1", ...step("Late") },
+        { kind: "start", goal: "Send the report", clear: step("The report") },
+        { kind: "start", goal: "Send the invoice" },
+      ]),
+      context(),
+    );
+    expect(two.effects).toMatchObject([
+      { kind: "launch", bubbleId: "b2", approved: expect.stringContaining("The report") },
+      { kind: "launch", bubbleId: "b3" },
+    ]);
+    const merged = TandemBoard.applyDecision(
+      two.state,
+      decision("d3", [
+        { kind: "merge", from: "b2", into: "b1" },
+        { kind: "merge", from: "b1", into: "b3" },
+      ]),
+      context(),
+    ).state;
+    expect(TandemBoard.mayDo(merged, "b3", "send")).toBe("approved");
+    expect(TandemBoard.mayDo(merged, "b3", "delete")).toBe("refused");
+    expect(merged.board.bubbles[0]?.approval).toMatchObject({ bubbleId: "b3", what: "Late" });
+    const refused = TandemBoard.declined(merged, merged.board.bubbles[0]?.approval?.id ?? "");
+    expect(refused.board.bubbles[0]?.approval).toMatchObject({ what: "The report" });
+    const popped = TandemBoard.applyDecision(
+      merged,
+      decision("d4", [{ kind: "pop", bubbleId: "b3" }]),
+      context(),
+    ).state;
+    expect(TandemBoard.mayDo(popped, "b3", "send")).toBe("refused");
+  });
+
+  it("approves a clear request that starts from the slip, once", () => {
+    const slip = { action: "Delete", target: "the old demo project" };
+    const clear = { action: "delete" as const, what: "The old demo project", to: "The Hub" };
+    const at = (state: TandemBoard.SessionState, id: string, next: TandemDecision["slip"]) =>
+      TandemBoard.applyDecision(state, decision(id, [], next), context());
+    const empty = TandemBoard.emptyState("fallback");
+    expect(at(empty, "d1", { ...slip, clear }).effects).toMatchObject([
+      { kind: "launch", bubbleId: "b1", approved: expect.stringContaining("old demo project") },
+    ]);
+    const started = at(empty, "d1", slip);
+    expect(TandemBoard.mayDo(started.state, "b1", "delete")).toBe("refused");
+    const finished = at(started.state, "d2", { ...slip, clear });
+    expect(TandemBoard.mayDo(finished.state, "b1", "delete")).toBe("approved");
+    expect(at(finished.state, "d3", { ...slip, clear })).toEqual({
+      state: finished.state,
+      effects: [],
+    });
+  });
+
+  it("approves the step an instruction names, and leaves the others asked about", () => {
+    const send = { action: "send" as const, what: "Late", to: "Sam" };
+    const remove = { action: "delete" as const, what: "Project X", to: "The Hub" };
+    const asked = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [
+        { kind: "approve", bubbleId: "b1", ...send },
+        { kind: "approve", bubbleId: "b1", ...remove },
+      ]),
+      context(),
+    ).state;
+    const { state } = TandemBoard.applyDecision(
+      asked,
+      decision("d3", [
+        { kind: "approve", bubbleId: "b1", ...send },
+        { kind: "approved", bubbleId: "b1", via: "instruction" },
+      ]),
+      context(),
+    );
+    expect(TandemBoard.mayDo(state, "b1", "send")).toBe("approved");
+    expect(TandemBoard.mayDo(state, "b1", "delete")).toBe("refused");
+    expect(state.board.bubbles[0]?.approval).toMatchObject(remove);
+  });
+
+  it("approves every step one instruction names, and a changed one as a new version", () => {
+    const step = (to: string, what = "The notes") => ({ action: "send" as const, what, to });
+    const clearly = (one: ReturnType<typeof step>): ReadonlyArray<TandemAction> => [
+      { kind: "approve", bubbleId: "b1", ...one },
+      { kind: "approved", bubbleId: "b1", via: "instruction" },
+    ];
+    const both = [...clearly(step("Brian")), ...clearly(step("Kim"))];
+    const texts = (applied: TandemBoard.Applied) =>
+      applied.effects.flatMap((effect) => (effect.kind === "send" ? effect.text : []));
+    const at = (
+      state: TandemBoard.SessionState,
+      id: string,
+      actions: ReadonlyArray<TandemAction>,
+    ) =>
+      TandemBoard.applyDecision(state, decision(id, actions), {
+        ...context(),
+        unsettled: id === "d2" ? 5 : 7,
+      }).state;
+    const settled = (state: TandemBoard.SessionState) =>
+      texts(TandemBoard.settle(state, { settled: 7 })).join("\n");
+
+    expect(
+      texts(TandemBoard.applyDecision(running(true), decision("d2", both), context())),
+    ).toEqual([expect.stringContaining("(Brian)"), expect.stringContaining("(Kim)")]);
+    // The second name comes while the first is still being heard.
+    const first = at(running(true), "d2", clearly(step("Brian")));
+    const more: TandemAction = { kind: "add", bubbleId: "b1", text: "Kim gets them too" };
+    for (const actions of [both, [more, ...clearly(step("Kim"))]]) {
+      const heard = settled(at(first, "d3", actions));
+      expect(heard).toContain("(Brian): The notes");
+      expect(heard).toContain("(Kim): The notes");
+    }
+    const changed = settled(at(first, "d3", clearly(step("Kim"))));
+    expect(changed).toContain("(Kim)");
+    expect(changed).not.toContain("(Brian)");
+    const longer = settled(at(first, "d3", [more, ...clearly(step("Brian", "The new notes"))]));
+    expect(longer).toContain("The new notes");
+    expect(longer).not.toContain(": The notes");
+  });
+
+  it("takes a yes only for the question that was on the board", () => {
+    const ask = (action: "send" | "delete"): TandemAction => ({
+      kind: "approve",
+      bubbleId: "b1",
+      action,
+      what: "The draft",
+      to: "Sam",
+    });
+    const yes: TandemAction = { kind: "approved", bubbleId: "b1", via: "spoken-yes" };
+    const waiting = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [ask("send"), ask("delete")]),
+      context(),
+    ).state;
+    const { state } = TandemBoard.applyDecision(waiting, decision("d3", [yes, yes]), context());
+    expect(TandemBoard.mayDo(state, "b1", "send")).toBe("approved");
+    expect(TandemBoard.mayDo(state, "b1", "delete")).toBe("refused");
+    expect(state.board.bubbles[0]?.approval).toMatchObject({ action: "delete" });
+  });
+
+  it("keeps an approval out of new work when a finished bubble is part of a merge", () => {
+    const clear = { action: "send" as const, what: "The report", to: "Sam" };
+    const two = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Send the report", clear },
+        { kind: "start", goal: "Check refunds" },
+        { kind: "approve", bubbleId: "b1", action: "delete", what: "The draft", to: "Docs" },
+      ]),
+      context(),
+    ).state;
+    const done = TandemBoard.landed(
+      TandemBoard.launched(two, "b1", thread("b1")).state,
+      "b1",
+      "Done",
+    );
+    const merged = (from: string, into: string) =>
+      TandemBoard.applyDecision(done, decision("d2", [{ kind: "merge", from, into }]), context());
+    for (const [from, into] of [
+      ["b1", "b2"],
+      ["b2", "b1"],
+    ] as const) {
+      const { state, effects } = merged(from, into);
+      expect(TandemBoard.mayDo(state, into, "send")).toBe("refused");
+      expect(JSON.stringify(effects)).not.toContain("[Approved by the user]");
+      expect(state.board.bubbles[0]?.approval).toMatchObject({ what: "The draft" });
+    }
+  });
+
+  it("asks nothing for a clear instruction whose words can still change", () => {
+    const heard = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Send it", clear: { action: "send", what: "It", to: "Brian" } },
+      ]),
+      { ...context(), unsettled: 4 },
+    );
+    expect(heard.state.board.bubbles[0]?.approval).toBeUndefined();
+    expect(TandemBoard.mayDo(heard.state, "b1", "send")).toBe("hearing");
+    const settle = (settled: number, state = heard.state) =>
+      TandemBoard.mayDo(TandemBoard.settle(state, { settled }).state, "b1", "send");
+    const rewritten = (from: number) => settle(4, TandemBoard.rewritten(heard.state, from));
+    expect([settle(3), settle(4), rewritten(3), rewritten(4)]).toEqual([
+      "hearing",
+      "approved",
+      "refused",
+      "approved",
+    ]);
+  });
+
+  it("knows a deletion by what is deleted, as nobody receives it", () => {
+    const step = (what: string) => ({ action: "delete" as const, what, to: "The Hub" });
+    const both = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Delete old-demo", clear: step("old-demo") },
+        { kind: "start", goal: "Delete test-app", clear: step("test-app") },
+        { kind: "start", goal: "Delete Old-Demo too", clear: step("Old-Demo") },
+      ]),
+      context(),
+    ).state;
+    const done = TandemBoard.did(both, "b1", 2, "delete");
+    expect(TandemBoard.mayDo(done, "b2", "delete")).toBe("approved");
+    expect(TandemBoard.mayDo(done, "b3", "delete")).toBe("refused");
   });
 
   it("never ends the thread of a task it only points at", () => {

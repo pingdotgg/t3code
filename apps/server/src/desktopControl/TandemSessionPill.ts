@@ -54,6 +54,7 @@ const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
   typed: false,
   rev: event.kind === "utterance" ? event.rev : undefined,
   call: event.call,
+  ...(event.quietMs === undefined ? {} : { quietMs: event.quietMs }),
 });
 
 /** The pill shows the newest of several things. */
@@ -96,7 +97,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
 
   yield* session.boards.pipe(Stream.runForEach(status), Effect.forkScoped);
   yield* session.boards.pipe(
-    Stream.map((board) => board.bubbles.some(({ approval }) => approval !== undefined)),
+    Stream.map((board) => board.bubbles.some(TandemBoardLogic.asksUser)),
     Stream.changes,
     Stream.runForEach((asking) =>
       Effect.flatMap(session.on, (on) =>
