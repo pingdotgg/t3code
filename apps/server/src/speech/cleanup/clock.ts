@@ -158,28 +158,22 @@ const sentenceWord = (word: string | undefined) =>
 /** Verbs that can take the number before them as their subject: "15 is too many", "15 won't fit". */
 const CLAUSE_VERB =
   /^(?:(?:is|was|are|were|would|should|could|does|did|has|had)(?:n['’]t)?|will|won['’]t|can|cannot|can['’]t|might|must|seem(?:s|ed)?|feels?|felt|look(?:s|ed)?|sound(?:s|ed)?|work(?:s|ed)?|fail(?:s|ed)?|breaks?|broke|makes?|made|causes?|caused|gets?|got|takes?|took|needs?|needed)$/;
-const DETERMINERS = ["the", "this", "that", "my", "your", "our", "his", "her", "their"];
 
-/**
- * Whether the range opener at `lead` sits in the subject of its clause, so a verb after the range
- * belongs to that subject: "The meeting from 18 to 20, 30 is cancelled", "From 18 to 20, 30 works".
- * After a verb of its own the range is an object and the verb starts a new clause: "Bump the
- * retries from 5 to 10, 15 is too many".
- */
-function inSubject(words: ReadonlyArray<string>, lead: number) {
-  const startsClause = (at: number) => at < 0 || /[,;:.?!]$/.test(words[at]!);
-  if (startsClause(lead - 1)) return true;
-  const determiner = norm(words[lead - 2] ?? "");
-  return (
-    startsClause(lead - 3) &&
-    !/[,;:]$/.test(words[lead - 2] ?? ",") &&
-    (DETERMINERS.includes(determiner) || /['’]s$/.test(determiner))
-  );
+/** Verbs that change a quantity from one value to another: "bump the retries from 5 to 10". */
+const CHANGE_VERB =
+  /^(?:(?:bump|raise?|increase?|decrease?|lower|reduce?|change?|dropp?|cutt?|scale?|update?|adjust|tweak|crank)(?:s|d|ed|ing)?|sets?|setting|go|goes|going|gone|went|grows?|grew|grown|growing|shr[iau]nks?|shrinking)$/;
+
+/** Whether a change verb sits between the start of the clause and the range opener at `lead`. */
+function changesQuantity(words: ReadonlyArray<string>, lead: number) {
+  for (let at = lead - 1; at >= 0 && !/[,;:.?!]$/.test(words[at]!); at -= 1)
+    if (CHANGE_VERB.test(norm(words[at]!))) return true;
+  return false;
 }
 
 /**
- * In "10 to 20, 30 to 40", 30 starts another range, and in "from 5 to 10, 15 is too many" it starts
- * another clause.
+ * In "10 to 20, 30 to 40", 30 starts another range. In "bump the retries from 5 to 10, 15 is too
+ * many" it starts another clause; without the change verb the verb after the range belongs to
+ * what the range times: "the meeting from 18 to 20, 30 is cancelled".
  */
 function splitTimeContext(words: ReadonlyArray<string>, at: number) {
   const lead = sentenceWord(words[at - 1]);
@@ -187,7 +181,7 @@ function splitTimeContext(words: ReadonlyArray<string>, at: number) {
   const ahead = clockLookahead(words, at + 3);
   const next = norm(ahead[0] ?? "");
   if (RANGE_WORDS.includes(next) && /^\d/.test(norm(ahead[1] ?? ""))) return false;
-  if (/\d$/.test(words[at + 3]!) && CLAUSE_VERB.test(next) && !inSubject(words, at - 1))
+  if (/\d$/.test(words[at + 3]!) && CLAUSE_VERB.test(next) && changesQuantity(words, at - 1))
     return false;
   return timeContext(before, lead, ahead);
 }

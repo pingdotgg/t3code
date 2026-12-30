@@ -27,23 +27,25 @@ it("does not leak a sentence-ending version lead into a split range", () => {
   expect(format("Ship the release from 18 to 20, 30.")).toBe("Ship the release from 18 to 20, 30.");
 });
 
-it("keeps a split number range whose third number starts the next clause", () => {
+it("keeps a split number range that a change verb leads and a new clause follows", () => {
   expect(format("Bump the retries from 5 to 10, 15 is too many.")).toBe(
     "Bump the retries from 5 to 10, 15 is too many.",
   );
-  expect(format("We raised the limit from 10 to 20, 30 won't fit.")).toBe(
-    "We raised the limit from 10 to 20, 30 won't fit.",
+  expect(format("The limit went from 10 to 20, 30 won't fit.")).toBe(
+    "The limit went from 10 to 20, 30 won't fit.",
   );
 });
 
-it("formats a split range in the subject of the verb that follows it", () => {
-  expect(format("The meeting from 18 to 20, 30 is cancelled.")).toBe(
-    "The meeting from 18:00 to 20:30 is cancelled.",
+it("formats a split range before a verb when no change verb leads its clause", () => {
+  expect(format("The team meeting from 18 to 20, 30 is cancelled.")).toBe(
+    "The team meeting from 18:00 to 20:30 is cancelled.",
   );
-  expect(format("Okay, my shift from 18 to 20, 30 works for me.")).toBe(
-    "Okay, my shift from 18:00 to 20:30 works for me.",
+  expect(format("Dinner from 18 to 20, 30 works for me.")).toBe(
+    "Dinner from 18:00 to 20:30 works for me.",
   );
-  expect(format("From 18 to 20, 30 works for me.")).toBe("From 18:00 to 20:30 works for me.");
+  expect(format("We bumped the retries, so the call from 18 to 20, 30 is cancelled.")).toBe(
+    "We bumped the retries, so the call from 18:00 to 20:30 is cancelled.",
+  );
 });
 
 it("does not leak meet across a sentence boundary into a dotted clock", () => {
