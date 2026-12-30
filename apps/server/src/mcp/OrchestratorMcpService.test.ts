@@ -6474,7 +6474,15 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 
-  it.effect.each(["quota", "open stalls", "no turn", "send stalls", "cancel"] as const)(
+  const delegatedStartupScenarios = [
+    "quota",
+    "open stalls",
+    "prepare stalls",
+    "no turn",
+    "send stalls",
+    "cancel",
+  ] as const;
+  it.effect.each(delegatedStartupScenarios)(
     "settles a delegated start and its parent when %s",
     (scenario) =>
       Effect.gen(function* () {
@@ -6497,10 +6505,12 @@ describe("OrchestratorMcpService thread stop", () => {
           turns: parentTurns,
         });
         const childStarting = yield* Deferred.make<void>();
+        const finishPrepare = yield* Deferred.make<void>();
         const childClosed = yield* Deferred.make<void>();
         const parentContinuation =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
         let claudeOpenAttempts = 0;
+        let childOwnershipReads = 0;
         const childTurns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
         let interrupted: string | undefined;
         const scriptedClaude = McpToolkitSupport.makeScriptedProviderAdapter({
@@ -6531,6 +6541,7 @@ describe("OrchestratorMcpService thread stop", () => {
                 });
               }
               yield* Effect.addFinalizer(() => Deferred.succeed(childClosed, undefined));
+              if (scenario === "prepare stalls") return yield* scriptedClaude.openSession(input);
               if (scenario === "send stalls") {
                 const runtime = yield* scriptedClaude.openSession(input);
                 return {
@@ -6604,6 +6615,24 @@ describe("OrchestratorMcpService thread stop", () => {
                 claudeAdapter,
               ]),
               providerRegistry: ProviderRegistryMock.layer(providers),
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getRun: (threadId, runId) =>
+                  store
+                    .getRun(threadId, runId)
+                    .pipe(
+                      Effect.tap((run) =>
+                        scenario === "prepare stalls" &&
+                        run?.status === "running" &&
+                        run.providerInstanceId === claudeInstanceId &&
+                        ++childOwnershipReads === 2
+                          ? Deferred.succeed(childStarting, undefined).pipe(
+                              Effect.andThen(Deferred.await(finishPrepare)),
+                            )
+                          : Effect.void,
+                      ),
+                    ),
+              }),
               settings: {
                 autoResumeLimitedThreads: false,
                 providerInstances: {
@@ -6697,6 +6726,7 @@ describe("OrchestratorMcpService thread stop", () => {
           if (scenario !== "quota") yield* TestClock.adjust("31 seconds");
           const wake = yield* Deferred.await(parentContinuation);
           assert.equal(wake.threadId, parentThreadId);
+          yield* Deferred.succeed(finishPrepare, undefined);
           yield* Fiber.join(started);
           assert.equal(claudeOpenAttempts, 1);
 
@@ -6708,6 +6738,7 @@ describe("OrchestratorMcpService thread stop", () => {
             if (scenario === "send stalls") {
               assert.equal(interrupted, `provider-turn:${childTurns[0]!.turn.attemptId}`);
             }
+            if (scenario === "prepare stalls") assert.isEmpty(childTurns);
             assert.equal(failedStatus.failure?.code, "provider_start_timeout");
             yield* worker.drain();
             yield* Deferred.await(childClosed);

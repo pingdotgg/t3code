@@ -78,6 +78,14 @@ export function usageProbeTime(provider: ServerProvider, field: "usage" | "works
     : probe.checkedAt;
 }
 
+export function usageWindowTime(provider: ServerProvider, window: ServerProviderUsageWindow) {
+  const updatedAt = updateTimes.get(window);
+  const probedAt = usageProbeTime(provider);
+  return updatedAt && (!probedAt || updatedAt > probedAt)
+    ? updatedAt
+    : (probedAt ?? provider.usageLimits?.checkedAt);
+}
+
 export function usageReports(provider: ServerProvider): UsageReport[] {
   const limits = provider.usageLimits;
   if (!limits) return [provider];

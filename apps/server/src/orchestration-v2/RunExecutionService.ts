@@ -2621,7 +2621,10 @@ export const layer: Layer.Layer<
         const delegatedSendTimeout = delegated
           ? yield* Deferred.make<never, DelegateLaunches.DelegatedTurnStartTimeout>()
           : undefined;
-        const firstTurnDeadline = DelegateLaunches.boundDelegatedTurnStart(Effect.never).pipe(
+        const firstTurnDeadline = Deferred.await(promptAccepted).pipe(
+          Effect.flatMap((accepted) =>
+            accepted ? DelegateLaunches.boundDelegatedTurnStart(Effect.never) : Effect.never,
+          ),
           Effect.catch((error) =>
             Effect.gen(function* () {
               if (
@@ -3027,26 +3030,34 @@ export const layer: Layer.Layer<
         // submit the turn, the consumer must outlive the startup worker.
         const prepared = yield* Effect.acquireUseRelease(
           Effect.forkDetach(consumeEvents, { startImmediately: true }),
-          (providerEventFiber) =>
-            Effect.gen(function* () {
+          (providerEventFiber) => {
+            const prepare = Effect.gen(function* () {
               yield* touchMcpCredential;
               const appContext = yield* McpAppModelContext.forProvider(
                 mcpAppModelContext,
                 input.run.threadId,
               );
-              // Ingestion can settle the run during the context read. A failed
-              // ownership read fails the start below.
+              const providerThread = yield* loadProviderThread;
               const shouldStart =
                 input.shouldStartProviderTurn === undefined
                   ? Exit.succeed(true)
                   : yield* Effect.exit(input.shouldStartProviderTurn());
               if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
-              const providerThread = yield* loadProviderThread;
               yield* Ref.update(latestProviderThread, (latest) =>
                 latest === input.providerThread ? providerThread : latest,
               );
               return { providerEventFiber, appContext, providerThread, shouldStart };
-            }),
+            });
+            if (delegatedSendTimeout === undefined) return prepare;
+            return DelegateLaunches.boundDelegatedTurnStart(prepare).pipe(
+              Effect.catchIf(isDelegatedTurnStartTimeout, (error) =>
+                Deferred.fail(delegatedSendTimeout, error).pipe(
+                  Effect.andThen(Fiber.await(providerEventFiber)),
+                  Effect.as(null),
+                ),
+              ),
+            );
+          },
           (fiber, exit) =>
             Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );

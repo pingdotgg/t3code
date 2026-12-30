@@ -31,6 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -237,6 +238,8 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       driver: ProviderDriverKind.make("codex"),
       models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
     };
+    let currentAntigravity = antigravityProvider;
+    let currentCodex = codexProvider;
 
     yield* Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
@@ -333,6 +336,44 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
       );
 
       const t1 = yield* DateTime.now;
+      const antigravityReset = DateTime.formatIso(DateTime.add(t1, { hours: 1 }));
+      currentAntigravity = {
+        ...antigravityProvider,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(t1),
+          windows: ["gemini-5h", "3p-5h"].map((id) => ({
+            id,
+            label: "Session",
+            kind: "session",
+            usedPercent: 100,
+            resetsAt: antigravityReset,
+          })),
+        },
+      };
+      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId), {
+        resetsAt: antigravityReset,
+      });
+      yield* launches.finish(RunAttemptId.make("agy-gemini-ok"), true, {
+        instanceId: antigravityId,
+        model: "gemini-4-neon",
+        startedAt: DateTime.toEpochMillis(t1) + 1,
+      });
+      assert.isUndefined(yield* launches.activeQuotaLimit(antigravityId, "gemini-4-neon"));
+      assert.deepEqual(yield* launches.activeQuotaLimit(antigravityId, "antigravity-default"), {
+        resetsAt: antigravityReset,
+      });
+
+      const weekly = {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 100,
+      } as const;
+      const exhausted = {
+        ...codexProvider,
+        usageLimits: { checkedAt: DateTime.formatIso(t1), windows: [weekly] },
+      };
+      currentCodex = exhausted;
       yield* launches.observe(
         codexId,
         {
@@ -362,7 +403,108 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
         model: "gpt-5.4",
         startedAt: turnStartedAt,
       });
-      assert.isUndefined(yield* launches.activeQuotaLimit(codexId, null, codexProvider));
+      currentCodex = {
+        ...exhausted,
+        usageLimits: { ...exhausted.usageLimits, windows: [{ ...weekly }] },
+      };
+      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
+
+      yield* TestClock.adjust("1 second");
+      currentCodex = {
+        ...exhausted,
+        usageLimits: {
+          ...exhausted.usageLimits,
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+        },
+      };
+      yield* launches.finish(RunAttemptId.make("codex-overlapping"), true, {
+        instanceId: codexId,
+        model: "gpt-5.4",
+        startedAt: turnStartedAt,
+      });
+      assert.deepEqual(yield* launches.activeQuotaLimit(codexId), { resetsAt: null });
+      yield* TestClock.adjust("5 minutes");
+      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
+
+      const queuedAt = yield* DateTime.now;
+      const shortReset = DateTime.formatIso(DateTime.add(queuedAt, { seconds: 30 }));
+      currentCodex = {
+        ...exhausted,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(queuedAt),
+          windows: [{ ...weekly, resetsAt: shortReset }],
+        },
+      };
+      const waiting = yield* Deferred.make<void>();
+      const queuedAttempt = RunAttemptId.make("codex-short-snapshot-reset");
+      const queued = yield* launches
+        .acquire(
+          codexId,
+          threadId,
+          queuedAttempt,
+          {
+            ...slot,
+            setResendWaiting: (value) =>
+              value ? Deferred.succeed(waiting, undefined).pipe(Effect.asVoid) : Effect.void,
+          },
+          "gpt-5.4",
+          undefined,
+          { waitOnQuota: true },
+        )
+        .pipe(Effect.forkScoped);
+      yield* Effect.raceFirst(
+        Deferred.await(waiting),
+        Fiber.join(queued).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => assert.fail("Delegate did not wait for the quota reset")),
+          ),
+        ),
+      );
+      yield* TestClock.adjust("29 seconds");
+      assert.isUndefined(queued.pollUnsafe());
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* Fiber.join(queued)).outcome.kind, "granted");
+      yield* launches.finish(queuedAttempt, false);
+
+      const failedAt = yield* DateTime.now;
+      const longReset = DateTime.formatIso(DateTime.add(failedAt, { hours: 1 }));
+      yield* launches.observe(
+        codexId,
+        {
+          id: TurnItemId.make("codex-refilled-limit"),
+          providerThreadId,
+          startedAt: failedAt,
+          updatedAt: failedAt,
+          status: "failed",
+          retry: undefined,
+          failure: {
+            class: "usage_limit",
+            message: "Weekly usage limit reached.",
+            retryable: true,
+            code: "usageLimitExceeded",
+            resetAt: longReset,
+          },
+        },
+        { model: "gpt-5.4" },
+      );
+      assert.deepEqual(yield* launches.activeQuotaLimit(codexId), { resetsAt: longReset });
+      yield* TestClock.adjust("1 second");
+      currentCodex = {
+        ...exhausted,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+          windows: [{ ...weekly, usedPercent: 0 }],
+        },
+      };
+      assert.isUndefined(yield* launches.activeQuotaLimit(codexId));
+      const refilled = yield* launches.acquire(
+        codexId,
+        threadId,
+        RunAttemptId.make("codex-refilled"),
+        slot,
+        "gpt-5.4",
+      );
+      assert.equal(refilled.outcome.kind, "granted");
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -370,7 +512,13 @@ it.effect("blocks only Antigravity third-party delegates until quota resets", ()
           Layer.provide(
             Layer.merge(
               ProviderInstanceRegistry.layerEmpty,
-              ProviderRegistryMock.layer([antigravityProvider, codexProvider]),
+              Layer.effect(
+                ProviderRegistry.ProviderRegistry,
+                Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+                  ...registry,
+                  getProviders: Effect.sync(() => [currentAntigravity, currentCodex]),
+                })),
+              ).pipe(Layer.provide(ProviderRegistryMock.layer())),
             ),
           ),
         ),
