@@ -373,7 +373,7 @@ const WORD_JOINER = "\u2060";
 
 // Codex and T3 read `$name` anywhere in a prompt as a skill invocation, quoted or not.
 function separateSkillSigils(quoted: string): string {
-  return quoted.replace(/\p{Sc}(?=[a-zA-Z0-9])/gu, `$&${WORD_JOINER}`);
+  return quoted.replace(/\p{Sc}/gu, `$&${WORD_JOINER}`);
 }
 
 function formatComposerContextProviderMarker(
@@ -433,10 +433,8 @@ function formatElementDetails(element: ElementContextDetails): string[] {
   if (element.componentName) lines.push(`component: ${element.componentName}`);
   const location = element.source ? formatSourceLocation(element.source) : null;
   if (location) lines.push(`source: ${location}`);
-  if (element.htmlPreview.trim())
-    lines.push("html:", indent(separateSkillSigils(element.htmlPreview.trim())));
-  if (element.styles.trim())
-    lines.push("styles:", indent(separateSkillSigils(element.styles.trim())));
+  if (element.htmlPreview.trim()) lines.push("html:", indent(element.htmlPreview.trim()));
+  if (element.styles.trim()) lines.push("styles:", indent(element.styles.trim()));
   return lines;
 }
 
@@ -455,7 +453,7 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
       const lines = record.text
         .split("\n")
         .slice(0, lineCount)
-        .map((line, index) => `${record.lineStart + index} | ${separateSkillSigils(line)}`);
+        .map((line, index) => `${record.lineStart + index} | ${line}`);
       return [`terminal: ${record.terminalLabel}`, ...lines].join("\n");
     }
     case "element":

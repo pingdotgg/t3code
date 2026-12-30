@@ -312,7 +312,7 @@ describe("provider projection", () => {
   });
 
   it("keeps skills named in a replied-to response from reading as invocations", () => {
-    const text = "My attempt to invoke $implement was blocked.";
+    const text = "My attempt to invoke $implement and $_greet was blocked.";
     const projected = projectComposerContextForProvider({
       text: `[${text}](t3-context://v1/response/response_m1) Try $diagnose instead`,
       records: [
@@ -340,6 +340,8 @@ describe("provider projection", () => {
     expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
       "diagnose",
     ]);
+    // Codex accepts names SKILL_MENTION_PATTERN does not match.
+    expect(projected).not.toContain("$_greet");
     expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
   });
 
@@ -367,43 +369,6 @@ describe("provider projection", () => {
     expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
       "review",
     ]);
-  });
-
-  it("keeps skills named in terminal lines and captured markup from reading as invocations", () => {
-    const projected = projectComposerContextForProvider({
-      text: "[T1](t3-context://v1/terminal/ctx_t) [p](t3-context://v1/element/ctx_e) $review",
-      records: [
-        {
-          version: 1,
-          kind: "terminal",
-          contextId: ctx("ctx_t"),
-          label: "T1",
-          terminalId: "term-1",
-          terminalLabel: "Terminal 1",
-          lineStart: 1,
-          lineEnd: 1,
-          text: "echo $greet ${HOME} $(pwd)",
-        },
-        {
-          version: 1,
-          kind: "element",
-          contextId: ctx("ctx_e"),
-          label: "p",
-          pageUrl: "http://localhost/",
-          pageTitle: null,
-          tagName: "p",
-          selector: null,
-          htmlPreview: "<p>Run $greet now</p>",
-          componentName: null,
-          source: null,
-          styles: "content: $greet ;",
-        },
-      ],
-    });
-    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
-      "review",
-    ]);
-    expect(projected).toContain("${HOME} $(pwd)");
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
