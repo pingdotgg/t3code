@@ -74,8 +74,9 @@ describe("createCodeViewScrollRestore", () => {
     const left = mount("line-scope", first);
     first.instance.scrollTop = 644;
     left.onScroll(644, first.instance);
-    // A closed sheet's scroller is out of the document and reads 0.
+    // A closed sheet's scroller is hidden or out of the document and reads 0.
     first.instance.scrollTop = 0;
+    first.instance.height = 0;
     left.attach(null);
 
     const again = viewer(10_160);

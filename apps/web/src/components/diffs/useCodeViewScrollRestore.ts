@@ -74,12 +74,14 @@ function rowAcross(file: ViewerFile, edge: number) {
 // layout: a closing sheet has already removed the rows from the document.
 function topLine(viewer: Viewer, scrollTop: number): TopLine | null {
   const edge = scrollTop + STICKY_HEADER_HEIGHT;
+  // A sheet that hides before it unmounts leaves the viewer without a height.
+  const bottom = scrollTop + (viewer.getHeight() || Infinity);
   let across: { id: string; instance: ViewerFile; edge: number } | null = null;
   for (const { id, instance } of viewer.getRenderedItems()) {
     const fileTop = viewer.getTopForItem(id);
     if (fileTop === undefined) return null;
     const row = instance.getNumericScrollAnchor(edge - fileTop);
-    if (row && fileTop + row.top < scrollTop + viewer.getHeight()) {
+    if (row && fileTop + row.top < bottom) {
       return toTopLine(id, row, fileTop + row.top - edge);
     }
     if (fileTop < edge) across = { id, instance, edge: edge - fileTop };
