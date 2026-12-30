@@ -1816,11 +1816,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   });
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && !showThreadList) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
+    if (event.key === "Escape") {
+      const hasQuery = threadSearchQuery.length > 0;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+        if (!showThreadList || hasQuery) event.stopPropagation();
+        return;
+      }
+      if (showThreadList && !hasQuery && !event.repeat) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat) return;
       if (isSearchingThreads) clearThreadSearch();
+      else if (hasQuery) changeThreadSearch("");
       else event.currentTarget.blur();
       return;
     }
