@@ -73,6 +73,7 @@ import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
+  parseGitRemoteHost,
 } from "@t3tools/source-control-core/shared/definition";
 import {
   normalizeThreadPullRequestKey,
@@ -1389,6 +1390,27 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // A renamed repository keeps answering to its old name, and a host can serve SSH under another
+  // hostname, so URLs that differ are settled by what the pull request's host calls `repository`.
+  const isPullRequestRepository = Effect.fn("GitManager.isPullRequestRepository")(
+    function* (cwd: string, pullRequestUrl: string, url: string, repository: string) {
+      const key = pullRequestRepositoryKey(pullRequestUrl);
+      const hostname = parseGitRemoteHost(url)?.hostname;
+      if (key === null || hostname === undefined) return false;
+      const cloneUrls = yield* (yield* changeRequestProvider(
+        cwd,
+        pullRequestUrl,
+      )).getRepositoryCloneUrls({ cwd, repository, ...pullRequestHostOptions(pullRequestUrl) });
+      return (
+        matchesPullRequestRepository(cloneUrls.url, key) &&
+        [cloneUrls.url, cloneUrls.sshUrl].some(
+          (cloneUrl) => parseGitRemoteHost(cloneUrl)?.hostname === hostname,
+        )
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const canReusePullRequestBranch = Effect.fn("GitManager.canReusePullRequestBranch")(function* (
     cwd: string,
     pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
@@ -1412,26 +1434,31 @@ export const make = Effect.gen(function* () {
     const provider = sourceControlDefinitions.recognizeRemote(url);
     if (key && provider) {
       if (matchesPullRequestRepository(url, key)) return true;
-      // A short SSH alias can be known to the PR host even when discovery cannot place it.
-      if (isSshRemoteUrl(url)) {
-        const owner = yield* changeRequestProvider(cwd, pullRequest.url);
+      const owner = yield* changeRequestProvider(cwd, pullRequest.url);
+      const repository = parseRepositoryNameWithOwnerFromRemoteUrl(url, owner);
+      if (repository !== null && (provider.kind === "unknown" || owner.kind === provider.kind)) {
+        // A short SSH alias can be known to the PR host even when discovery cannot place it.
+        const host =
+          isSshRemoteUrl(url) && owner.resolveRemoteWebHost
+            ? yield* owner
+                .resolveRemoteWebHost({
+                  cwd,
+                  context: { provider, remoteName: remote, remoteUrl: url },
+                  resolveContext: (input) =>
+                    sourceControlProviders
+                      .resolveHandle(input)
+                      .pipe(Effect.map((handle) => handle.context)),
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+        const webUrl = host === null ? url : `https://${host}/${repository}`;
         if (
-          (provider.kind === "unknown" || owner.kind === provider.kind) &&
-          owner.resolveRemoteWebHost
+          matchesPullRequestRepository(webUrl, key) ||
+          (yield* isPullRequestRepository(cwd, pullRequest.url, webUrl, repository))
         ) {
-          const host = yield* owner
-            .resolveRemoteWebHost({
-              cwd,
-              context: { provider, remoteName: remote, remoteUrl: url },
-              resolveContext: (input) =>
-                sourceControlProviders
-                  .resolveHandle(input)
-                  .pipe(Effect.map((handle) => handle.context)),
-            })
-            .pipe(Effect.orElseSucceed(() => null));
-          const path = parseRepositoryNameWithOwnerFromRemoteUrl(url, owner);
-          if (host && path) return matchesPullRequestRepository(`https://${host}/${path}`, key);
+          return true;
         }
+        if (host !== null) return false;
       }
       if (provider.kind !== "unknown") return false;
     }
@@ -1488,11 +1515,21 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: "unbounded" },
       );
-      return dedicatedPullRequestBranchName(
-        pullRequest,
-        new Set(refs.stdout.split("\n").filter(Boolean)),
-        recordedPullRequests,
-      );
+      const localBranches = new Set(refs.stdout.split("\n").filter(Boolean));
+      // The same number on the same server under another name can be this pull request, renamed.
+      const host = URL.parse(pullRequest.url)?.host;
+      for (const [branch, url] of recordedPullRequests) {
+        if (url === pullRequest.url || URL.parse(url)?.host !== host) continue;
+        if (!localBranches.has(branch) || !isPullRequestWorktreeLocalBranchName(branch)) continue;
+        const link = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+        if (
+          link?.number === pullRequest.number &&
+          (yield* isPullRequestRepository(cwd, pullRequest.url, url, link.repository))
+        ) {
+          recordedPullRequests.set(branch, pullRequest.url);
+        }
+      }
+      return dedicatedPullRequestBranchName(pullRequest, localBranches, recordedPullRequests);
     },
   );
 

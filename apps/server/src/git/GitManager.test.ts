@@ -5713,6 +5713,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
+    { localBranch: "ahead-renamed", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten-fetched", expectedHead: "pull request", isOnPullRequestHead: true },
@@ -5737,10 +5738,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["add", "existing.txt"]);
         yield* runGit(repoDir, ["commit", "-m", "Pushed PR commit"]);
         yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
-        if (localBranch === "ahead") {
-          yield* runGit(repoDir, ["config", "protocol.ssh.allow", "never"]);
+        if (localBranch.startsWith("ahead")) {
+          yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
+          yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
           yield* runGit(repoDir, ["config", "url.git@github-work:.insteadOf", "gh:"]);
-          yield* runGit(repoDir, ["remote", "add", "work", "gh:pingdotgg/codething-mvp.git"]);
+          const trackedUrl =
+            localBranch === "ahead"
+              ? "gh:pingdotgg/codething-mvp.git"
+              : "https://github.com/pingdotgg/old-name.git";
+          yield* runGit(repoDir, ["remote", "add", "work", trackedUrl]);
           yield* runGit(repoDir, ["config", "branch.feature/pr-existing.remote", "work"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
@@ -5814,6 +5820,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             },
             repositoryCloneUrls: {
               "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+              "pingdotgg/old-name": {
+                url: "https://github.com/pingdotgg/codething-mvp",
+                sshUrl: "git@github.com:pingdotgg/codething-mvp.git",
+              },
             },
           },
         });
@@ -6430,6 +6440,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               url: forkDir,
               sshUrl: forkDir,
             },
+            "pingdotgg/old-name": {
+              url: "https://github.com/pingdotgg/codething-mvp",
+              sshUrl: "git@github.com:pingdotgg/codething-mvp.git",
+            },
           },
         },
       });
@@ -6450,6 +6464,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         (yield* runGit(worktreePath, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
       ).toBe("fork-seed/feature/user’s-reused-fork");
+
+      yield* runGit(repoDir, [
+        "config",
+        `branch.${result.branch}.t3-pull-request`,
+        "https://github.com/pingdotgg/old-name/pull/83",
+      ]);
+      const afterRename = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "83",
+        mode: "worktree",
+      });
+      expect(afterRename.branch).toBe(result.branch);
     }),
   );
 
