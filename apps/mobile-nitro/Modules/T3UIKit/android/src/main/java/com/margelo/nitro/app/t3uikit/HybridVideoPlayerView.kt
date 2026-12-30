@@ -76,14 +76,20 @@ private constructor(
       val context = videoView.context
       val frame = withContext(Dispatchers.Main) {
         // Copy only the decoded picture, excluding the controls and letterboxing.
-        val surface = videoView.videoSurfaceView as SurfaceView
+        val surface = checkNotNull(videoView.videoSurfaceView as? SurfaceView)
         val size = surface.holder.surfaceFrame
+        check(surface.holder.surface.isValid && !size.isEmpty)
         val bitmap = Bitmap.createBitmap(size.width(), size.height(), Bitmap.Config.ARGB_8888)
-        val result = suspendCoroutine<Int> { continuation ->
-          PixelCopy.request(surface, bitmap, { continuation.resume(it) }, mainHandler)
+        try {
+          val result = suspendCoroutine<Int> { continuation ->
+            PixelCopy.request(surface, bitmap, { continuation.resume(it) }, mainHandler)
+          }
+          check(result == PixelCopy.SUCCESS)
+          bitmap
+        } catch (error: Exception) {
+          bitmap.recycle()
+          throw error
         }
-        check(result == PixelCopy.SUCCESS)
-        bitmap
       }
       val file = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "t3code/video-frames").apply { mkdirs() }
@@ -187,13 +193,17 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
-    if (visibility != View.VISIBLE) setPlaying(false)
+    if (visibility != View.VISIBLE) {
+      player?.pause()
+    } else if (attached && player == null) {
+      ListScrollActivity.whenIdle(::syncPlayer)
+    }
   }
 
   // A list may reattach the same row during a fling. Keep decoder setup and teardown out of it.
   private fun syncPlayer() {
     if (!attached) return release()
-    if (player != null || url.isBlank()) return
+    if (player != null || url.isBlank() || windowVisibility != View.VISIBLE) return
     val next = ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build()
     try {
       next.setMediaItem(MediaItem.fromUri(url), positionMs)
@@ -210,7 +220,7 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
     applyAudio(next)
     next.repeatMode = repeatMode
     next.addListener(this)
-    next.playWhenReady = playOnOpen && windowVisibility == View.VISIBLE
+    next.playWhenReady = playOnOpen
     next.prepare()
     player = next
     showController()
@@ -243,7 +253,7 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
   override fun onEvents(player: Player, events: Player.Events) {
     if (reportedReady || player.playbackState != Player.STATE_READY) return
     val size = player.videoSize
-    if (size.width == 0 && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
+    if ((size.width == 0 || size.height == 0) && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
     reportedReady = true
     onReady?.callAndForget(
       size.width * size.pixelWidthHeightRatio.toDouble(),
