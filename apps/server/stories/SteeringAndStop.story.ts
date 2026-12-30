@@ -233,70 +233,25 @@ describe("Spec: Steering & Completion Races", () => {
     { stopFirst: true, dropped: true },
     { stopFirst: false, dropped: true },
   ])(
-    "[#62428] sends a steer that joined a stopped prompt again only if it was dropped (%o)",
+    "[PR #69119] sends a steer that joined a stopped prompt again only if it was dropped (%o)",
     ({ stopFirst, dropped }) => {
       const t = Thread.ref("joined-steer-stop");
-      const stop = Story.when(Thread.stop(t), Thread.resumeQueue(t));
+      const stop = Story.when(Thread.stop(t));
       return story(
         Story.when(Thread.create(t), Thread.send(t, "first"), Thread.steer(t, "second")),
         Story.call(Provider.startTurn, { text: "first\n\nsecond" }),
         Story.succeed(Provider.startTurn),
         ...(stopFirst ? [stop] : []),
         Story.emit(Provider.turnRunning(t)),
-        ...(stopFirst ? [] : [Story.when(Thread.stop(t))]),
+        ...(stopFirst ? [] : [stop]),
         Story.call(Provider.interruptTurn),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(t, dropped ? { promptDropped: true } : {})),
-        Story.runs(t, ["interrupted", dropped ? "queued:held" : "cancelled"]),
-        Story.when(Thread.resumeQueue(t)),
-        ...(dropped ? Story.turnStarts(t, /second$/) : []),
-      );
-    },
-  );
-
-  it.effect(
-    "[PR #69119] settles a steer that joined a prompt around failure, rewind and sends",
-    () => {
-      const failed = Thread.ref("joined-steer-failed");
-      const rewound = Thread.ref("joined-steer-rewound");
-      const newer = Thread.ref("joined-steer-newer");
-      const joined = (t: typeof failed) => [
-        Story.when(Thread.create(t), Thread.send(t, "first"), Thread.steer(t, "second")),
-        Story.call(Provider.startTurn, { threadId: t, text: "first\n\nsecond" }),
-        Story.succeed(Provider.startTurn),
-      ];
-      const reportedAfterStop = (t: typeof failed) => [
-        Story.emit(Provider.turnRunning(t)),
-        Story.call(Provider.interruptTurn, { threadId: t }),
-        Story.succeed(Provider.interruptTurn),
-      ];
-      return story(
-        ...joined(failed),
-        Story.emit(Provider.streamFailed(failed, { cause: "provider exited" })),
-        Story.runs(failed, ["failed", "queued:held"]),
-
-        ...joined(rewound),
-        Story.when(Thread.stop(rewound)),
-        ...reportedAfterStop(rewound),
-        Story.when(Thread.rollback(rewound, 0, { restoreFiles: false })),
-        Story.call(Provider.rollbackThread, { threadId: rewound }),
-        Story.succeed(Provider.rollbackThread),
-        Story.emit(Provider.turnInterrupted(rewound, { promptDropped: true })),
-        Story.projection(rewound, ({ runs }) =>
-          assert.deepEqual(
-            runs.map((run) => run.status),
-            ["rolled_back", "rolled_back"],
-          ),
-        ),
-
-        ...joined(newer),
-        Story.when(Thread.stop(newer), Thread.resumeQueue(newer)),
-        ...reportedAfterStop(newer),
-        Story.when(Thread.send(newer, "third")),
-        Story.emit(Provider.turnInterrupted(newer, { promptDropped: true })),
-        ...Story.turnStarts(newer, /second$/),
-        Story.emit(Provider.turnCompleted(newer)),
-        ...Story.turnStarts(newer, /third$/),
+        Story.runs(t, [
+          "interrupted",
+          dropped ? "queued:held" : stopFirst ? "cancelled:held" : "cancelled",
+        ]),
+        ...(dropped ? [Story.when(Thread.resumeQueue(t)), ...Story.turnStarts(t, /second$/)] : []),
       );
     },
   );

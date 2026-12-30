@@ -3273,7 +3273,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options?: {
         readonly failedRunId?: RunId;
         readonly endedRunId?: RunId;
-        readonly queuedRunId?: RunId | undefined;
+        readonly queuedRunId?: RunId;
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
@@ -3354,12 +3354,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      // Stop ended a run whose prompt carries steers. Its turn decides whether they were
-      // delivered, so `startNextQueuedRun` waits for that and looks again.
-      const undecidedRun = projection.runs.find((run) =>
-        threadDispatch.undecidedPrompts.has(run.id),
-      );
-      if (undecidedRun !== undefined) return undecidedRun.id;
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -4310,34 +4304,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
-  const undecidedPromptWaits = yield* FiberSet.make();
   // A second pass starts the first run exempt from the provider failure hold.
-  const startNextQueuedRun = (
-    ...[threadId, options]: Parameters<typeof startNextQueuedRunOnce>
-  ): Effect.Effect<void, Effect.Error<ReturnType<typeof startNextQueuedRunOnce>>> =>
-    startNextQueuedRunOnce(threadId, options).pipe(
-      Effect.flatMap((left) => {
-        if (left === true) return Effect.asVoid(startNextQueuedRunOnce(threadId));
-        if (typeof left !== "string") return Effect.void;
-        const ended = threadDispatch.undecidedPrompts.get(left);
-        return (ended ? Deferred.await(ended) : Effect.void).pipe(
-          // A provider that never ends the turn must not hold the queue for good.
-          Effect.timeoutOption("30 seconds"),
-          Effect.andThen(
-            threadDispatch.withLock(
-              threadId,
-              Effect.suspend(() => {
-                threadDispatch.undecidedPrompts.delete(left);
-                // The selected run may have been delivered by the prompt it waited for.
-                return startNextQueuedRun(threadId, { ...options, queuedRunId: undefined });
-              }),
-            ),
-          ),
-          Effect.ignore({ log: true, message: "Failed to start the queue after a stopped prompt" }),
-          FiberSet.run(undecidedPromptWaits),
-          Effect.asVoid,
-        );
-      }),
+  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
+    startNextQueuedRunOnce(...args).pipe(
+      Effect.flatMap((runLeftUnheld) =>
+        runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
+      ),
     );
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
@@ -10350,13 +10322,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    // Steers in a stopped prompt may come back to the queue, ahead of this message.
-    const undecidedRun =
-      command.restartContinuationOfRunId === undefined
-        ? projection.runs.find((run) => threadDispatch.undecidedPrompts.has(run.id))
-        : undefined;
-    const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? undecidedRun;
+    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -21124,8 +21090,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (
-      (command.type === "message.dispatch" &&
-        (command.steerFollowUpOfRunId !== undefined || threadDispatch.undecidedPrompts.size > 0)) ||
+      (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
         (command.handoff === null || command.handoff.state === "failed"))

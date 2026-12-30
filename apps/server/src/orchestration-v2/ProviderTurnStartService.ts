@@ -21,7 +21,6 @@ import {
   parseGoalCommand,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -955,13 +954,7 @@ export const layer: Layer.Layer<
       steers: Effect.Success<ReturnType<typeof joinWaitingSteers>>["steers"],
     ) {
       const { threadId, providerInstanceId } = run;
-      const settledSteers: Array<{
-        readonly queued: OrchestrationV2Run;
-        readonly attempt: OrchestrationV2RunAttempt;
-        readonly node: OrchestrationV2ExecutionNode;
-        readonly message: OrchestrationV2ConversationMessage;
-        readonly item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
-      }> = [];
+      const settledSteers = [];
       const { runs, attempts, nodes, messages } = yield* projectionStore.getThreadRecords(
         threadId,
         ["runs", "attempts", "nodes", "messages"],
@@ -999,7 +992,7 @@ export const layer: Layer.Layer<
           nodeId: run.rootNodeId,
           updatedAt: now,
         };
-        const item: (typeof settledSteers)[number]["item"] = {
+        const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
           ...Struct.omit(delivered, ["role", "streaming", "createdAt"]),
           id: idAllocator.derive.userTurnItem({ messageId: message.id }),
           providerThreadId: run.providerThreadId,
@@ -1041,61 +1034,65 @@ export const layer: Layer.Layer<
       return settledSteers;
     });
 
-    /** Puts joined steers back in the queue when the provider ended the turn without reading them. */
     const requeueDroppedSteers = Effect.fn("ProviderTurnStartService.requeueDroppedSteers")(
       function* (
-        run: OrchestrationV2Run,
+        { id: runId, threadId, providerInstanceId }: OrchestrationV2Run,
         steers: Effect.Success<ReturnType<typeof settleJoinedSteers>>,
       ) {
-        if (steers.length === 0) return;
-        const { threadId, providerInstanceId } = run;
-        const now = yield* DateTime.now;
         const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-          runIds: steers.map(({ queued }) => queued.id),
+          runIds: [runId, ...steers.map(({ queued }) => queued.id)],
         });
-        const waitingRuns = (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-          runStatuses: ["queued"],
-        })).runs.filter((waiting) => waiting.queueHeld !== true);
-        const waitingMessages = yield* projectionStore.getMessagesById(
-          threadId,
-          waitingRuns.map((waiting) => waiting.userMessageId),
-        );
-        // A message the user sent after Stop released the queue, and these go ahead of it.
-        const queueHeld =
-          (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) &&
-          ![...waitingMessages.values()].some((waiting) => waiting.createdBy === "user");
-        const events: Array<OrchestrationV2DomainEvent> = [];
-        for (const { queued, attempt, node, message, item } of steers) {
+        const stopped = yield* projectionStore.hasRunInterruptRequest(threadId, runId);
+        const now = yield* DateTime.now;
+        const updates = steers
           // A rewind can discard them before the late report.
-          if (!runs.some(({ id, status }) => id === queued.id && status === "cancelled")) continue;
-          const waiting: typeof item = {
-            ...item,
-            runId: queued.id,
-            nodeId: queued.rootNodeId,
-            providerThreadId: queued.providerThreadId,
-            status: "pending",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-            inputIntent: "queued_turn",
-          };
-          for (const update of [
-            { type: "run.updated", payload: { ...queued, queueHeld } },
-            { type: "run-attempt.updated", payload: attempt },
-            { type: "node.updated", payload: node },
-            { type: "message.updated", payload: { ...message, updatedAt: now } },
-            { type: "turn-item.updated", payload: waiting },
-          ] as const)
-            events.push({
-              ...update,
-              id: yield* idAllocator.allocate.event({ threadId }),
-              threadId,
+          .filter(({ queued }) =>
+            runs.some(({ id, status }) => id === queued.id && status === "cancelled"),
+          )
+          .flatMap(({ queued, attempt, node, message, item }) => {
+            const waiting = {
+              ...item,
               runId: queued.id,
+              nodeId: queued.rootNodeId,
+              providerThreadId: queued.providerThreadId,
+              status: "pending" as const,
+              startedAt: null,
+              completedAt: null,
+              updatedAt: now,
+              inputIntent: "queued_turn" as const,
+            };
+            // Resume before the late report already released them.
+            const released = { ...queued, queueHeld: queued.queueHeld ?? stopped };
+            return [
+              { type: "run.updated", runId: queued.id, payload: released },
+              { type: "run-attempt.updated", runId: queued.id, payload: attempt },
+              { type: "node.updated", runId: queued.id, payload: node },
+              {
+                type: "message.updated",
+                runId: queued.id,
+                payload: { ...message, updatedAt: now },
+              },
+              { type: "turn-item.updated", runId: queued.id, payload: waiting },
+            ] as const;
+          });
+        if (updates.length === 0) return;
+        // Stop already ended the run, so repeat its end to start what Resume released.
+        const ended = runs.filter(({ id, completedAt }) => id === runId && completedAt !== null);
+        const events = yield* Effect.forEach(
+          [
+            ...updates,
+            ...ended.map((payload) => ({ type: "run.updated" as const, runId, payload })),
+          ],
+          (update) =>
+            Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+              ...update,
+              id,
+              threadId,
               providerInstanceId,
               occurredAt: now,
-            });
-        }
-        if (events.length > 0) yield* eventSink.write({ events });
+            })),
+        );
+        yield* eventSink.write({ events });
       },
     );
 
@@ -4243,16 +4240,7 @@ export const layer: Layer.Layer<
                   settledSteers = settled;
                 }),
               ),
-              onPromptDropped: Effect.suspend(() => {
-                const dropped = settledSteers;
-                return requeueDroppedSteers(run, dropped).pipe(
-                  Effect.tap(() =>
-                    Effect.sync(() => {
-                      settledSteers = [];
-                    }),
-                  ),
-                );
-              }),
+              onPromptDropped: Effect.suspend(() => requeueDroppedSteers(run, settledSteers)),
             }),
         message: {
           messageId: message.id,
