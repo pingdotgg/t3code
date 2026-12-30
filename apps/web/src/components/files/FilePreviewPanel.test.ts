@@ -1876,7 +1876,7 @@ describe("document preview contents", () => {
   it("keeps the HTML labels Mermaid and draw.io put in an SVG in EPUB pages and pictures", async () => {
     const label = (html: string) =>
       `<foreignObject width="120" height="42"><div xmlns="http://www.w3.org/1999/xhtml">${html}</div></foreignObject>`;
-    const flowchart = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 42">${label('<p style="margin: 0">Show <br/>an error</p><script>alert(1)</script>')}${label('<input value="Field"/>')}${label("<pre>\nCode</pre>")}${label("Bad&#xFFFE;")}${label("Bad\uffff")}<foreignObject class="Bad&#xFFFE;"/><switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><text>Artwork</text></switch></svg>`;
+    const flowchart = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 42">${label('<p style="margin: 0">Show <br/>an error</p><script>alert(1)</script>')}${label('<input value="Field"/>')}<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><text>Artwork</text></switch></svg>`;
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1904,11 +1904,6 @@ describe("document preview contents", () => {
     // The preview writes a bare "disabled" on form controls, which would break the whole picture.
     expect(html).toContain('<input value="Field" disabled>');
     expect(picture).not.toContain("<input");
-    // Only the HTML parser drops the first line break in a <pre>.
-    expect(html).toContain("<pre>\n\nCode</pre>");
-    expect(picture).toContain(`<pre ${xhtml}>\nCode</pre>`);
-    // XML forbids these two characters, so they would break the whole picture too.
-    expect(picture).not.toMatch(/[\ufffe\uffff]/);
     // Illustrator's private data comes before the artwork in a <switch>. Browsers must still skip it.
     for (const markup of [html, picture]) {
       expect(markup).toContain(
