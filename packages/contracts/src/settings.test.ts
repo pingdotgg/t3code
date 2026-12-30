@@ -143,24 +143,6 @@ describe("custom model settings", () => {
   });
 });
 
-describe("ClaudeSettings launchArgs", () => {
-  const encodeClaudeSettings = Schema.encodeSync(ClaudeSettings);
-
-  it.each([
-    { input: "\u00a0--chrome", expected: "--chrome" },
-    { input: "--chrome\u00a0", expected: "--chrome" },
-    { input: "\u2003--add-dir /tmp/dir\u00a0", expected: "--add-dir /tmp/dir" },
-    { input: "--add-dir /tmp/my\u00a0dir", expected: "--add-dir /tmp/my\u00a0dir" },
-    { input: "--add-dir /tmp/dir\\ ", expected: "--add-dir /tmp/dir\\ " },
-    { input: "\u00a0", expected: "" },
-    { input: "   ", expected: "" },
-  ])("normalizes $input to $expected on decode and encode", ({ input, expected }) => {
-    const decoded = decodeClaudeSettings({ launchArgs: input });
-    expect(decoded.launchArgs).toBe(expected);
-    expect(encodeClaudeSettings({ ...decoded, launchArgs: input }).launchArgs).toBe(expected);
-  });
-});
-
 describe("resolveIdleCompaction", () => {
   it("lets a Claude instance override the global default", () => {
     const settings = decodeServerSettings({

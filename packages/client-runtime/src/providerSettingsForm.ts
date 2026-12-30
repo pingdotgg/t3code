@@ -37,8 +37,6 @@ export interface ProviderSettingsFieldModel {
   readonly defaultBooleanValue?: boolean | undefined;
   /** Whether the field's schema decodes a typed string; one it rejects is never stored. */
   readonly accepts?: ((value: string) => boolean) | undefined;
-  /** Decodes a typed string through the field's schema so saved values match what the server reads. */
-  readonly normalize?: ((value: string) => string) | undefined;
 
   readonly options?: ReadonlyArray<ProviderSettingsFormOption> | undefined;
 }
@@ -86,20 +84,11 @@ function readFieldBooleanDefault(
   return Option.isSome(decoded) && typeof decoded.value === "boolean" ? decoded.value : undefined;
 }
 
-function fieldStringCodec(
+function fieldAcceptsString(
   fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
-): {
-  readonly accepts: (value: string) => boolean;
-  readonly normalize: (value: string) => string;
-} {
+): (value: string) => boolean {
   const decode = Schema.decodeUnknownOption(fieldSchema as Schema.Decoder<unknown>);
-  return {
-    accepts: (value) => Option.isSome(decode(value)),
-    normalize: (value) => {
-      const decoded = decode(value);
-      return Option.isSome(decoded) && typeof decoded.value === "string" ? decoded.value : value;
-    },
-  };
+  return (value) => Option.isSome(decode(value));
 }
 
 // Field text authored in contracts and the provider and source-control packages, which the server
@@ -271,7 +260,6 @@ export function deriveProviderSettingsFields(
 
       const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
       const annotatedDescription = readFieldAnnotationString(fieldSchema, "description");
-      const stringCodec = fieldStringCodec(fieldSchema);
       return [
         {
           key,
@@ -308,8 +296,7 @@ export function deriveProviderSettingsFields(
           ...(formAnnotation.control === "switch"
             ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
             : {}),
-          accepts: stringCodec.accepts,
-          normalize: stringCodec.normalize,
+          accepts: fieldAcceptsString(fieldSchema),
           ...(formAnnotation.control === "select" && formAnnotation.options
             ? {
                 options: formAnnotation.options.map((option) => ({
@@ -426,7 +413,7 @@ export function nextProviderConfigWithFieldValue(
   if (field.clearWhenEmpty === "omit" && trimmed.length === 0) {
     delete base[field.key];
   } else if (field.accepts?.(value) !== false) {
-    base[field.key] = field.normalize ? field.normalize(value) : value;
+    base[field.key] = value;
   }
   return Object.keys(base).length > 0 ? base : undefined;
 }

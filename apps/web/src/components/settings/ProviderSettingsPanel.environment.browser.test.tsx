@@ -484,36 +484,6 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
   });
 
-  it("trims pasted Unicode whitespace when saving Claude launch arguments", async () => {
-    await setup();
-    const claudeId = ProviderInstanceId.make("claudeAgent");
-    const driver = ProviderDriverKind.make("claudeAgent");
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: { [claudeId]: { driver } },
-    };
-    state.mutateProviderInstance.mockImplementation(({ instance }) =>
-      Promise.resolve(AsyncResult.success({ providerInstances: { [claudeId]: instance } })),
-    );
-    await using _screen = await render(panel({ openInstanceId: claudeId }));
-
-    const launchArgsInput = page.getByRole("textbox", { name: "Launch arguments" });
-    await userEvent.fill(launchArgsInput, "\u00a0--chrome\u00a0");
-    await userEvent.keyboard("{Enter}");
-
-    await vi.waitFor(() =>
-      expect(state.mutateProviderInstance).toHaveBeenCalledWith(
-        {
-          operation: "upsert",
-          instanceId: claudeId,
-          instance: { driver, config: { launchArgs: "--chrome" } },
-        },
-        {},
-      ),
-    );
-    await expect.element(launchArgsInput).toHaveValue("--chrome");
-  });
-
   it("lets a provider manager without settings access turn on automatic CLI updates", async () => {
     await setup();
     state.canWriteSettings = false;

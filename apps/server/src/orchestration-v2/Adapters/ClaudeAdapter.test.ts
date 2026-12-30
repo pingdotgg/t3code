@@ -139,8 +139,7 @@ import {
 
 const layerAdapterTest = AdapterHarness.testLayer();
 
-const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
-const DEFAULT_CLAUDE_SETTINGS = decodeClaudeSettings({});
+const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const AUTO_COMPACT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   autoCompactWindow: "300000",
 });
@@ -765,48 +764,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     });
     assert.isUndefined(bare.plugins);
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
-  });
-
-  it("trims pasted Unicode whitespace around Claude launch arguments while keeping escaped trailing spaces", () => {
-    const leading = ClaudeAdapter.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-unicode-leading",
-      resume: false,
-      cwd: "/workspace",
-      settings: decodeClaudeSettings({ launchArgs: "\u00a0--chrome" }),
-    });
-    assert.isNull(leading.extraArgs?.chrome);
-
-    const trailing = ClaudeAdapter.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-unicode-trailing",
-      resume: false,
-      cwd: "/workspace",
-      settings: decodeClaudeSettings({ launchArgs: "--chrome\u00a0" }),
-    });
-    assert.isNull(trailing.extraArgs?.chrome);
-    assert.isUndefined(trailing.extraArgs?.["chrome\u00a0"]);
-
-    const directories = ClaudeAdapter.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-unicode-dirs",
-      resume: false,
-      cwd: "/workspace",
-      settings: {
-        ...AUTO_COMPACT_CLAUDE_SETTINGS,
-        launchArgs: "\u00a0--add-dir /tmp/dir\u00a0",
-      },
-    });
-    assert.deepEqual(directories.additionalDirectories, ["/workspace", "/tmp/dir"]);
-
-    const escapedSpace = ClaudeAdapter.makeClaudeQueryOptions({
-      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-      nativeThreadId: "native-escaped-space",
-      resume: false,
-      cwd: "/workspace",
-      settings: decodeClaudeSettings({ launchArgs: "--add-dir /tmp/dir\\ " }),
-    });
-    assert.deepEqual(escapedSpace.additionalDirectories, ["/workspace", "/tmp/dir "]);
   });
 
   it("makes a resumed Claude session wait for its MCP servers before the first request", () => {

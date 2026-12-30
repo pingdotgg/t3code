@@ -1,5 +1,4 @@
 import type { Settings as ClaudeSdkSettings } from "@anthropic-ai/claude-agent-sdk";
-import { trimUnescapedCliArgEdges } from "@t3tools/contracts/baseSchemas";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -9,7 +8,7 @@ import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { type ParsedCliArgs, parseCliArgs, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { parseCliArgs, tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
@@ -978,7 +977,7 @@ export function customClaudeApiEndpointHost(baseUrl: string | undefined): string
 export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<string> {
   const directories: string[] = [];
   let collecting = false;
-  for (const token of tokenizeClaudeLaunchArgs(launchArgs)) {
+  for (const token of tokenizeCliArgs(launchArgs)) {
     if (token === "--") break;
     if (token === "--add-dir") {
       collecting = true;
@@ -995,17 +994,7 @@ export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<s
 }
 
 // The Claude CLI takes the next token as this flag's value even when it starts with `--`.
-const claudeLaunchArgParseOptions = { valueFlags: ["append-system-prompt"] };
-
-function tokenizeClaudeLaunchArgs(launchArgs?: string): ReadonlyArray<string> {
-  return tokenizeCliArgs(
-    launchArgs === undefined ? undefined : trimUnescapedCliArgEdges(launchArgs),
-  );
-}
-
-export function parseClaudeLaunchArgs(launchArgs?: string): ParsedCliArgs {
-  return parseCliArgs(tokenizeClaudeLaunchArgs(launchArgs), claudeLaunchArgParseOptions);
-}
+export const claudeLaunchArgParseOptions = { valueFlags: ["append-system-prompt"] };
 
 export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
   "ClaudeSettingsLaunchArgError",
@@ -1037,7 +1026,8 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
     readonly path: Path.Path;
   }) {
     if (input.settings === undefined) return undefined;
-    const value = parseClaudeLaunchArgs(input.settings.launchArgs).flags.settings;
+    const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
+      .settings;
     if (value === undefined) return undefined;
     const trimmed = value?.trim() ?? "";
     if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
@@ -1061,7 +1051,7 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapter.readLaunchAr
 
 // Claude's --plugin-dir is repeatable; parseCliArgs keeps only the last one.
 export function claudeLaunchArgPluginDirectories(launchArgs?: string): ReadonlyArray<string> {
-  const tokens = tokenizeClaudeLaunchArgs(launchArgs);
+  const tokens = tokenizeCliArgs(launchArgs);
   const directories: string[] = [];
   for (let index = 0; index < tokens.length && tokens[index] !== "--"; index++) {
     const token = tokens[index]!;
