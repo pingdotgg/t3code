@@ -226,7 +226,10 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS) ||
     (!JVM_MAIN_SOURCE.test(path) &&
       (CLASS_SPEC_NAME.test(name) ||
-        (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name) && !OPENAPI_SPEC_PATH.test(path)))) ||
+        (inDir(SPEC_DIRS) &&
+          !SPEC_DOC_NAME.test(name) &&
+          (!OPENAPI_SPEC_PATH.test(path) ||
+            dirs.slice(0, -1).some((dir) => SPEC_DIRS.has(dir)))))) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     PERL_TEST_PATH.test(path) ||
     GRADLE_TEST_PATH.test(path) ||
