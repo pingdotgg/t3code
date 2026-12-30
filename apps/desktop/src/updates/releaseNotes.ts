@@ -54,17 +54,32 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
-function stripMarkup(input: string, keepBold = false): string {
-  const markdown = decodeHtmlEntities(
-    input
+// The tags stripMarkup turns into lines, list items and headings. Markdown notes do not use them.
+const LINE_STRUCTURE_TAG =
+  /<(?:br\s*\/?>|(?:li|h[1-6])\b|\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>)/i;
+// A span whose text holds no backtick, so that an unclosed delimiter is never scanned twice.
+const CODE_SPAN = "(?<![`\\\\])(`+)[^`\\n]+\\1(?!`)";
+const CODE_SPAN_OR_BOLD_TAG = new RegExp(`${CODE_SPAN}|<\\/?(?:strong|b)\\b[^>]*>`, "gi");
+const CODE_SPAN_OR_TAG = new RegExp(`${CODE_SPAN}|<(?=[a-z!/])[^>]*>`, "gi");
+
+function stripHtmlTags(input: string): string {
+  // In HTML a backtick is plain text, and it can sit either side of a real tag.
+  if (LINE_STRUCTURE_TAG.test(input)) {
+    return input
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "\n- ")
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
       .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<(?=[a-z!/])[^>]*>/gi, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
-  );
+      .replace(/<(?=[a-z!/])[^>]*>/gi, "");
+  }
+  return input
+    .replace(CODE_SPAN_OR_BOLD_TAG, (match, backticks?: string) => (backticks ? match : "**"))
+    .replace(CODE_SPAN_OR_TAG, (match, backticks?: string) => (backticks ? match : ""));
+}
+
+function stripMarkup(input: string, keepBold = false): string {
+  const markdown = decodeHtmlEntities(stripHtmlTags(input).replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"));
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 

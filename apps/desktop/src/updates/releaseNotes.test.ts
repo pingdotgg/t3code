@@ -18,6 +18,32 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
     ]);
   });
 
+  it("keeps tag-like text inside Markdown code spans", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      [
+        "- fix(web): keep `<style>` blocks out of previews",
+        "- fix: type `Promise<void>` and ``Record<string, unknown>`` results",
+        "- <b>Fix</b> the `<b>` shortcut",
+      ].join("\n"),
+      "1.2.3",
+      "latest",
+    );
+    expect(result.releaseNotes[0]?.items).toEqual([
+      "Fix the `<b>` shortcut",
+      "fix: type `Promise<void>` and ``Record<string, unknown>`` results",
+      "fix(web): keep `<style>` blocks out of previews",
+    ]);
+  });
+
+  it("reads backticks around an HTML line break as text", () => {
+    const result = normalizeDesktopUpdateReleaseNotes(
+      "Press ` to open.<br>Press ` to close.",
+      "1.2.3",
+      "latest",
+    );
+    expect(result.releaseNotes[0]?.items).toEqual(["Press ` to close.", "Press ` to open."]);
+  });
+
   it("shows the newest changes and counts all real changes", () => {
     const result = normalizeDesktopUpdateReleaseNotes(
       [
