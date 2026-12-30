@@ -4459,6 +4459,10 @@ describe("AcpAdapter", () => {
         acp.runtimeInputs[1]?.processEnvironment?.T3CODE_THREAD_ID,
         "thread-acp-rollback-session-target",
       );
+      assert.equal(
+        acp.runtimeInputs[1]?.processEnvironment?.T3CODE_LISTENER_OWNER,
+        encodeURIComponent(acp.harness.session.providerSessionId),
+      );
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];
       assert.equal(
         (mcp !== undefined && "env" in mcp && Array.isArray(mcp.env) ? mcp.env : undefined)?.find(
