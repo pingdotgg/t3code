@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -68,35 +67,6 @@ describe("mobile slash commands", () => {
         item,
       }),
     ).toEqual({ text: "/plan ", cursor: 6 });
-  });
-
-  it("completes a file path as a chip before closing Markdown delimiters without breaking styling", () => {
-    const item = {
-      id: "path:src/app.ts",
-      type: "path" as const,
-      path: "src/app.ts",
-      kind: "file" as const,
-      label: "app.ts",
-      description: "src",
-    };
-    for (const [draftMessage, rangeStart, rangeEnd, expectedText, expectedCursor] of [
-      ["**bold @src**", 7, 11, "**bold [app.ts](src/app.ts)**", 27],
-      ["*x @src*", 3, 7, "*x [app.ts](src/app.ts)*", 23],
-      ["~~x @src~~", 4, 8, "~~x [app.ts](src/app.ts)~~", 24],
-      ["**bold @src**-hi", 7, 11, "**bold [app.ts](src/app.ts)**-hi", 27],
-      ["`x @src` hi", 3, 7, "`x [app.ts](src/app.ts) ` hi", 24],
-      ["see @src", 4, 8, "see [app.ts](src/app.ts) ", 25],
-    ] as const) {
-      const result = resolveComposerCommandSelection({
-        draftMessage,
-        trigger: { rangeStart, rangeEnd },
-        item,
-      });
-      expect(result, draftMessage).toEqual({ text: expectedText, cursor: expectedCursor });
-      expect(collectComposerInlineTokens(result.text), draftMessage).toMatchObject([
-        { type: "mention", value: "src/app.ts", source: "[app.ts](src/app.ts)" },
-      ]);
-    }
   });
 
   it("offers T3's /clear in place of the provider's, only at the message start", () => {

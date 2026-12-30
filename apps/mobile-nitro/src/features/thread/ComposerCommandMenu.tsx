@@ -1,4 +1,4 @@
-import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { withTrailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -496,11 +496,7 @@ function modelItems(
   }));
 }
 
-function replacementFor(
-  item: CommandItem,
-  draft: string,
-  trigger: Pick<ComposerTrigger, "rangeStart" | "rangeEnd">,
-): string {
+function replacementFor(item: CommandItem, withBoundary: (chip: string) => string): string {
   switch (item.type) {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
@@ -508,20 +504,16 @@ function replacementFor(
     case "environment":
     case "pull-request":
       return "";
-    case "path": {
-      const fileLink = serializeComposerFileLink(item.path);
-      return `${fileLink}${trailingBoundary(draft, trigger.rangeEnd, {
-        code: false,
-        start: trigger.rangeStart,
-        replacement: fileLink,
-      })}`;
-    }
+    case "path":
+      return withBoundary(serializeComposerFileLink(item.path));
     case "skill":
-      return `$${item.skill.name} `;
+      return withBoundary(`$${item.skill.name}`);
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":
-      return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+      return withBoundary(
+        formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model),
+      );
     case "model-picker":
       return "";
   }
@@ -1020,6 +1012,12 @@ function MenuPopover(props: {
           : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
+  const withBoundary = (chip: string) =>
+    withTrailingBoundary(
+      readComposerDraft(props.draftKey).text,
+      { start: trigger.rangeStart, end: trigger.rangeEnd },
+      chip,
+    );
   // Mentions put their chip in the text and the record it names in the draft's context.
   const attach = (record: ComposerContextRecord) => {
     if (!addComposerDraftRecord(props.draftKey, record)) {
@@ -1029,12 +1027,7 @@ function MenuPopover(props: {
       );
       return;
     }
-    const reference = formatComposerContextReference(record);
-    const suffix = trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd, {
-      start: trigger.rangeStart,
-      replacement: reference,
-    });
-    props.onEdit(trigger, `${reference}${suffix}`);
+    props.onEdit(trigger, withBoundary(formatComposerContextReference(record)));
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
@@ -1084,8 +1077,7 @@ function MenuPopover(props: {
       if (props.onEdit(trigger, "")) props.onAddSecret?.();
       return;
     }
-    const draft = readComposerDraft(props.draftKey).text;
-    props.onEdit(trigger, replacementFor(item, draft, trigger));
+    props.onEdit(trigger, replacementFor(item, withBoundary));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);

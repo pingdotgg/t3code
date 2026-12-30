@@ -14,7 +14,10 @@ import {
   collectComposerInlineTokens,
   composerFileLinksToPlainText,
 } from "@t3tools/shared/composerInlineTokens";
-import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "../composerModelMentions.ts";
 import {
   flanksPunctuation,
   inlineMarkdownClosingDelimiters,
@@ -131,114 +134,61 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
-function replaceInlineMarkdownChips(
-  text: string,
-  replace: (source: string, image: boolean) => string,
-): string {
-  let masked = replaceComposerContextReferences(text, (reference) =>
-    replace(reference.source, reference.image),
-  );
-  if (masked.includes("](t3-citation:")) {
-    const citations = collectAssistantCitations(masked);
-    if (citations.length > 0) {
-      let result = "";
-      let cursor = 0;
-      for (const citation of citations) {
-        result += `${masked.slice(cursor, citation.start)}${replace(citation.source, false)}`;
-        cursor = citation.end;
-      }
-      masked = `${result}${masked.slice(cursor)}`;
-    }
-  }
-  if (masked.includes("](")) {
-    const links = collectComposerInlineTokens(`${masked} `).filter(
-      (token) => token.type === "mention" && token.source.startsWith("["),
-    );
-    if (links.length > 0) {
-      let result = "";
-      let cursor = 0;
-      for (const link of links) {
-        result += `${masked.slice(cursor, link.start)}${replace(link.source, false)}`;
-        cursor = link.end;
-      }
-      masked = `${result}${masked.slice(cursor)}`;
-    }
+/** Hides formatting characters in chip sources, keeping offsets and the punctuation at both ends. */
+function maskChips(text: string): string {
+  const chips = [
+    ...collectComposerContextReferences(text),
+    ...collectAssistantCitations(text),
+    ...collectComposerInlineTokens(`${text} `).filter(({ source }) => source.startsWith("[")),
+  ];
+  let masked = text;
+  for (const { start, end } of chips) {
+    const inner = text.slice(start + 1, end - 1).replace(/[^\n]/g, "x");
+    masked = `${masked.slice(0, start)}[${inner})${masked.slice(end)}`;
   }
   return masked;
 }
 
-function maskInlineMarkdownChips(text: string): string {
-  // Replace inline chips with punctuation-flanked placeholders so formatting characters inside
-  // labels or destinations do not spoof Markdown delimiters while keeping CommonMark flanking.
-  return replaceInlineMarkdownChips(text, (_source, image) => (image ? "![x](y)" : "[x](y)"));
-}
-
-function maskInlineMarkdownChipsPreservingLength(text: string): string {
-  // Keep exact length and newlines so code-range offsets stay aligned while chip labels cannot
-  // open or close Markdown inline code spans.
-  return replaceInlineMarkdownChips(text, (source, image) => {
-    const prefixLength = image && source.startsWith("![") ? 2 : 1;
-    if (source.length <= prefixLength + 1) return source.replace(/[^\r\n]/g, "x");
-    return `${source.slice(0, prefixLength)}${source
-      .slice(prefixLength, -1)
-      .replace(/[^\r\n]/g, "x")}${source.slice(-1)}`;
-  });
-}
-
-function isInsideMarkdownCodeWithMaskedChips(markdown: string, cursor: number): boolean {
-  if (!markdown.includes("`") && !markdown.includes("~~~")) return false;
-  return isInsideMarkdownCode(maskInlineMarkdownChipsPreservingLength(markdown), cursor);
-}
-
-export function trailingBoundary(
-  prompt: string,
-  end: number,
-  options?: { code?: boolean; start?: number; replacement?: string },
-) {
-  const delimiter = prompt[end] ?? "";
-  if (!STYLED_DELIMITER.test(delimiter) || (delimiter === "`" && options?.code === false))
-    return " ";
-  const start = Math.max(0, Math.min(end, options?.start ?? end));
-  const originalLineStart = end === 0 ? 0 : prompt.lastIndexOf("\n", end - 1) + 1;
-  // Check the delimiter offset (or just past a closing backtick) so opening fence lines stay
-  // inside their code range while single-backtick inline code spans still omit the space.
-  const originalCodeCursor = delimiter === "`" ? end + 1 : end;
-  if (isInsideMarkdownCodeWithMaskedChips(prompt, originalCodeCursor)) return " ";
-  const originalLineEnd = prompt.indexOf("\n", end);
-  const maskedAfter = maskInlineMarkdownChips(
-    prompt.slice(end, originalLineEnd === -1 ? undefined : originalLineEnd),
+function closesStyledSpan(prompt: string, at: number): boolean {
+  if (at === 0) return false;
+  const masked = maskChips(prompt);
+  const lineStart = masked.lastIndexOf("\n", at - 1) + 1;
+  const lineEnd = masked.indexOf("\n", at);
+  const line = masked.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+  return (
+    inlineMarkdownClosingDelimiters(line).has(at - lineStart) &&
+    // A closing backtick ends its own code span, so only the text after it can be inside a block.
+    !isInsideMarkdownCode(masked, prompt[at] === "`" ? at + 1 : at)
   );
-  const maskedOriginalBefore = maskInlineMarkdownChips(prompt.slice(originalLineStart, end));
+}
+
+const endsTextChip = (text: string, at: number) =>
+  [...collectComposerInlineTokens(text), ...collectComposerModelMentions(text)].some(
+    ({ end }) => end === at,
+  );
+
+/** `inserted`, for replacing `range` of `prompt`, with a space after it unless that breaks a styled span. */
+export function withTrailingBoundary(
+  prompt: string,
+  range: { start: number; end: number },
+  inserted: string,
+): string {
+  const spaced = `${inserted} `;
+  if (!STYLED_DELIMITER.test(prompt[range.end] ?? "")) return spaced;
+  const before = `${prompt.slice(0, range.start)}${inserted}`;
+  const after = prompt.slice(range.end);
+  // Checking the prompt as it was keeps the globs in `*.ts and *.tsx` from pairing around a chip.
   if (
-    !inlineMarkdownClosingDelimiters(`${maskedOriginalBefore}${maskedAfter}`).has(
-      maskedOriginalBefore.length,
-    )
+    !closesStyledSpan(prompt, range.end) ||
+    !closesStyledSpan(`${before}${after}`, before.length)
   ) {
-    return " ";
+    return spaced;
   }
-  const replacement = options?.replacement ?? "[x](y)";
-  const maskedReplacement = maskInlineMarkdownChips(replacement);
-  const replacementNewline = maskedReplacement.lastIndexOf("\n");
-  const startLineStart = start === 0 ? 0 : prompt.lastIndexOf("\n", start - 1) + 1;
-  const maskedReplacedBefore =
-    replacementNewline === -1
-      ? `${maskInlineMarkdownChips(prompt.slice(startLineStart, start))}${maskedReplacement}`
-      : maskedReplacement.slice(replacementNewline + 1);
-  if (
-    !inlineMarkdownClosingDelimiters(`${maskedReplacedBefore}${maskedAfter}`).has(
-      maskedReplacedBefore.length,
-    )
-  ) {
-    return " ";
-  }
-  if (start < originalLineStart || /[`~]/.test(prompt) || /[`~]/.test(maskedReplacement)) {
-    const replacedPrompt = `${prompt.slice(0, start)}${replacement}${prompt.slice(end)}`;
-    const replacedDelimiterOffset = start + replacement.length;
-    const replacedCodeCursor =
-      delimiter === "`" ? replacedDelimiterOffset + 1 : replacedDelimiterOffset;
-    if (isInsideMarkdownCodeWithMaskedChips(replacedPrompt, replacedCodeCursor)) return " ";
-  }
-  return "";
+  // Some file, skill and model chips are only read with the space, as before a closing backtick.
+  return endsTextChip(`${before} ${after}`, before.length) &&
+    !endsTextChip(`${before}${after}`, before.length)
+    ? spaced
+    : inserted;
 }
 
 export function inlineContextReferenceReplacement(
@@ -252,7 +202,7 @@ export function inlineContextReferenceReplacement(
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${replacement}${trailingBoundary(prompt, end, { start, replacement })}`,
+    text: withTrailingBoundary(prompt, { start, end }, replacement),
   };
 }
 

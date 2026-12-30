@@ -2,7 +2,7 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   leadingBoundary,
-  trailingBoundary,
+  withTrailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
@@ -506,7 +506,10 @@ function draftWithInsertedContext(
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
   const replacement = `${/^\s/.test(content.text) ? "" : leadingBoundary(draft.text, start)}${content.text}`;
-  const insertion = `${replacement}${/\s$/.test(content.text) || /^\s/.test(after) ? "" : trailingBoundary(draft.text, end, { start, replacement })}`;
+  const insertion =
+    /\s$/.test(content.text) || /^\s/.test(after)
+      ? replacement
+      : withTrailingBoundary(draft.text, { start, end }, replacement);
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -1642,7 +1645,7 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
   const replacement = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)}`;
-  const value = `${replacement}${trailingBoundary(target.text, target.end, { start: target.start, replacement })}`;
+  const value = withTrailingBoundary(target.text, target, replacement);
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
   if (!assistantCitationDraftWithinLimit(text)) return false;
   insertComposerDraftText(draftKey, value, target);

@@ -188,7 +188,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true, closers?: S
         text.startsWith(below.delimiter, index) &&
         below.start + 2 === top.start
       ) {
-        if (flanksPunctuation(after)) closers?.add(index);
+        closers?.add(index);
         stack.length -= 2;
         stack.push({ delimiter: char, mark: "italic", start: below.start, pieces: [] });
         for (const piece of top.pieces) push(piece.start, piece.end, ["bold", ...piece.marks]);
@@ -209,7 +209,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true, closers?: S
         text.startsWith(top.delimiter, index) &&
         index + top.delimiter.length <= end
       ) {
-        if (flanksPunctuation(after)) closers?.add(index);
+        closers?.add(index);
         stack.pop();
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
@@ -272,7 +272,7 @@ export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | nu
   return result;
 }
 
-/** Start offsets of paired closing delimiters in composer `text` that still close after punctuation. */
+/** Start offsets of the delimiters that close a styled span in composer `text`. */
 export function inlineMarkdownClosingDelimiters(text: string) {
   const closers = new Set<number>();
   parseInlineMarkdownPieces(text, false, closers);

@@ -1,5 +1,5 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import { trailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { withTrailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
@@ -309,22 +309,21 @@ export function resolveComposerCommandSelection(input: {
   readonly item: ComposerCommandItem;
 }): { readonly text: string; readonly cursor: number } {
   const { draftMessage, trigger, item } = input;
+  const withBoundary = (chip: string) =>
+    withTrailingBoundary(draftMessage, { start: trigger.rangeStart, end: trigger.rangeEnd }, chip);
   let replacement = "";
   if (item.type === "path") {
-    const fileLink = serializeComposerFileLink(item.path);
-    replacement = `${fileLink}${trailingBoundary(draftMessage, trigger.rangeEnd, {
-      code: false,
-      start: trigger.rangeStart,
-      replacement: fileLink,
-    })}`;
+    replacement = withBoundary(serializeComposerFileLink(item.path));
   } else if (item.type === "skill") {
-    replacement = `$${item.skill.name} `;
+    replacement = withBoundary(`$${item.skill.name}`);
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
-    replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+    replacement = withBoundary(
+      formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model),
+    );
   }
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
@@ -841,15 +840,15 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const reference = formatComposerContextReference(record);
       const result = replaceTextRange(
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, {
-          start: active.rangeStart,
-          replacement: reference,
-        })}`,
+        withTrailingBoundary(
+          text,
+          { start: active.rangeStart, end: active.rangeEnd },
+          formatComposerContextReference(record),
+        ),
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -880,15 +879,15 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const reference = formatComposerContextReference(record);
       const result = replaceTextRange(
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, {
-          start: active.rangeStart,
-          replacement: reference,
-        })}`,
+        withTrailingBoundary(
+          text,
+          { start: active.rangeStart, end: active.rangeEnd },
+          formatComposerContextReference(record),
+        ),
       );
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
@@ -919,15 +918,15 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const reference = formatComposerContextReference(record);
       const result = replaceTextRange(
         text,
         active.rangeStart,
         active.rangeEnd,
-        `${reference}${trailingBoundary(text, active.rangeEnd, {
-          start: active.rangeStart,
-          replacement: reference,
-        })}`,
+        withTrailingBoundary(
+          text,
+          { start: active.rangeStart, end: active.rangeEnd },
+          formatComposerContextReference(record),
+        ),
       );
       onChangeDraftMessage(result.text);
       const draft = getComposerDraftSnapshot(ownerKey);

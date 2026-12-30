@@ -86,7 +86,8 @@ const MODEL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 const CURLY_TAIL = /[.;:!?]*(?:’s|[”’])$/u;
-const SENTENCE_PUNCTUATION = ".;:!?";
+// Emphasis closing around a mention (`**ask model:codex/gpt**`) is no more part of it than a period.
+const SLUG_TRAILING_CHARS = ".;:!?*~";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
 // Slugs like `foo(bar)` or `GPT-6.1-Sol[1m]` keep balanced brackets; prose wrapping them does not.
@@ -99,7 +100,7 @@ function trimModelSlug(slug: string): string {
     if (char === "(" || char === "[") open.push(char);
     else if (opening !== undefined && open.pop() !== opening) end = index;
   }
-  while (end > 0 && SENTENCE_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
+  while (end > 0 && SLUG_TRAILING_CHARS.includes(slug[end - 1]!)) end -= 1;
   return slug.slice(0, end);
 }
 
@@ -157,7 +158,7 @@ export function composerModelMentionSources(text: string): ReadonlyArray<string>
   ].sort();
 }
 
-const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
+const LINK_TAIL = "(?:’s|[.;:!?*~\\)\\]”’])";
 
 /**
  * Regex source matching the known mention `sources` where `collectComposerModelMentions` and its
