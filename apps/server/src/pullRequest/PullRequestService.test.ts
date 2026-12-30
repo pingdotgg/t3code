@@ -210,6 +210,52 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("reads an open pull request again after a turn, but not the merged ones", () =>
+  Effect.gen(function* () {
+    const reads: Array<number> = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: ({ number }) =>
+            Effect.sync(() => {
+              reads.push(number);
+              return {
+                ...hostedChangeRequest("Description"),
+                number,
+                state: number === 1 ? ("open" as const) : ("merged" as const),
+              };
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      allowStale: false,
+    };
+    // A thread with #1 open and 200 merged pull requests linked, as its rows read after a refresh.
+    const numbers = Array.from({ length: 201 }, (_, index) => index + 1);
+    const reread = Effect.forEach(numbers, (number) => service.detail({ ...ref, number }), {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(Effect.map(() => reads.splice(0)));
+
+    assert.strictEqual((yield* reread).length, numbers.length);
+    for (const projectId of ["web", "notes"] as const) {
+      yield* service.refreshAfterTurn(projectId as ProjectId);
+      assert.deepStrictEqual(yield* reread, [1]);
+    }
+    // The refresh button still reads a merged pull request again.
+    yield* service.invalidate({ reference: { ...ref, number: 2 } });
+    assert.deepStrictEqual(yield* reread, [2]);
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

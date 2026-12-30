@@ -164,6 +164,8 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
+// Threads keep hundreds of merged pull requests linked, and every row reads its detail again.
+const MERGED_DETAIL_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
 const DIFF_CACHE_PATCH_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -4225,6 +4227,23 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
+  // A turn empties detailCache for the pull requests it may have edited. Merged ones do not follow
+  // turns (see noteMerged), so their answers are held here, where a turn leaves them alone.
+  const mergedDetailCache = yield* Cache.makeWith((key: string) => Cache.get(detailCache, key), {
+    capacity: MERGED_DETAIL_CACHE_CAPACITY,
+    // Expire with the read itself: an answer detailCache already held keeps its age.
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && exit.value.state === "merged"
+        ? Duration.millis(
+            Math.max(
+              0,
+              (exit.value.observedAt ?? clock.currentTimeMillisUnsafe()) +
+                Duration.toMillis(MERGED_DETAIL_CACHE_TTL) -
+                clock.currentTimeMillisUnsafe(),
+            ),
+          )
+        : Duration.zero,
+  });
   const summaryFromDetail = (
     detail: PullRequestDetail,
     previous: PullRequestSummary | undefined,
@@ -4325,7 +4344,7 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = Cache.get(mergedDetailCache, key).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
