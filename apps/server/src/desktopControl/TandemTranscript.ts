@@ -41,6 +41,12 @@ const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "
 export const wordKey = (word: string) => bare(word) || word;
 export const split = (text: string) => text.split(/\s+/).filter((word) => word !== "");
 
+/** The first word of the utterance that word `index` is part of. */
+const utteranceOf = ({ dropped, words }: Transcript, index = Infinity) => {
+  const source = words[index - dropped]?.source;
+  return source === undefined ? index : dropped + words.findIndex((one) => one.source === source);
+};
+
 /** Takes the whole text of one utterance as it stands now; later calls rewrite it. */
 export const hear = (
   transcript: Transcript,
@@ -53,6 +59,8 @@ export const hear = (
     readonly typed?: boolean;
     /** How many of its words can no longer change, from a source that says so. */
     readonly settled?: number | undefined;
+    /** The utterance with this word stays, however old, as nobody has read it yet. */
+    readonly keep?: number | undefined;
   },
 ): Heard => {
   const first = transcript.words.findIndex((word) => word.source === input.id);
@@ -99,8 +107,14 @@ export const hear = (
   }));
   const all = [...words.slice(0, begin), ...next, ...words.slice(finish)];
   const newWords = texts.slice(kept);
+  const keep = utteranceOf(transcript, input.keep);
   // Only words older than the window go, and never part of the utterance still being said.
-  const stale = all.findIndex((word) => word.source === input.id || word.at > input.at - WINDOW_MS);
+  const stale = all.findIndex(
+    (word, index) =>
+      word.source === input.id ||
+      word.at > input.at - WINDOW_MS ||
+      transcript.dropped + index >= keep,
+  );
   const drop = Math.max(0, stale);
   return {
     transcript: {
@@ -146,17 +160,19 @@ export const endOf = (transcript: Transcript, said: string, within: number) => {
 
 /**
  * The last half minute: words that can still change are split off, and so are those another source
- * decides on. Words before `since` are left out.
+ * decides on. The utterance with word `keep` is in it however old. Words before `since` are left out.
  */
 export const recentWords = (
   transcript: Transcript,
   now: number,
-  since: number,
+  { since, keep }: { readonly since: number; readonly keep?: number | undefined },
   elsewhere: (index: number, source: string) => boolean = () => false,
 ) => {
-  const inWindow = transcript.words.filter(
-    (word, index) => word.at > now - WINDOW_MS && transcript.dropped + index >= since,
-  );
+  const kept = utteranceOf(transcript, keep);
+  const inWindow = transcript.words.filter((word, position) => {
+    const index = transcript.dropped + position;
+    return (word.at > now - WINDOW_MS || index >= kept) && index >= since;
+  });
   const first = wordCount(transcript) - inWindow.length;
   const others = inWindow.filter((word, index) => elsewhere(first + index, word.source));
   const recent = inWindow.filter((word) => !others.includes(word));

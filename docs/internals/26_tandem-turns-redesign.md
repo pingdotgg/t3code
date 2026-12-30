@@ -257,16 +257,26 @@ before the handler):
   one answer names both, or adds to the bubble's work along with it. Anything else is asked about
   after it, and a yes only reaches a question that was on the board.
 - **The same words approve a step once.** An approval remembers the words it rested on, also after
-  the bubble moved on to other work, so reading them again does nothing and asking again does.
+  the bubble moved on to other work, so reading them again does nothing and asking again does. An
+  approval that quotes no words of theirs counts as asking again only when something said since can
+  mean that step.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A yes on tentative words waits** until those words settle, and is dropped if they change. An
   instruction rests on everything the model had read, and while the user goes on it also waits for
-  the model to read on, so it is approved as it ended. Stop calls off whatever still waits.
-  Words said before Stop are done with on either path, also the last ones, which speech recognition
-  brings after it: no model reads them again, not even as context. When Tandem falls asleep or loses its model, no more words come, so what has
+  the model to read on, so it is approved as it ended. Words whose answer can't be read stay unread:
+  the next question holds them, however long ago they were said, and an instruction the user had gone
+  on about goes back to being a question at once.
+- **Stop calls off whatever still waits:** a bubble's running or starting turn, the messages queued
+  behind it, and approvals that were not used yet. Words said before Stop are done with on either
+  path, also the last ones, which speech recognition brings after it: no model reads them again, not
+  even as context. The call and the fallback's chat still remember them, so the session drops an
+  approval that quotes them. A start quotes nothing, so it is dropped when only the words before Stop
+  explain it (`TandemEvidence.ts`). The call hears of Stop as a report on a bubble; with none on the
+  board it has no message for that.
+- **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
   settled counts then and the rest never does. An instruction the user had gone on about by then
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a
   helper crash, once something else is said.
@@ -693,6 +703,7 @@ what was heard and how far it has been acted on; neither path keeps its own.
   which keeps sound until a call can hear it, drops that too.
 - Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
   to type asks for no call.
+- _Approvals_ belong to the session, so a switch keeps them. A new call may decide again on words it
   is given as context, so the same step isn't approved twice from them. A yes the call had not
   settled waits for the Mac to hear those words again; with the microphone off nothing will, so it
   goes back to being a question.

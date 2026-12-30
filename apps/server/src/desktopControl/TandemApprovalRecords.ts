@@ -121,17 +121,36 @@ const isFor =
 export const isApproved = (records: Records, step: Step) =>
   records.some((record) => !isPending(record) && isFor(step)(record));
 
-/** The words up to `rests` already approved this step. `old`: all that was read was acted on before. */
-export const isRepeat = (
+/** Whether a step of this kind may be taken, or its approval waits for its words. */
+export const standing = (
   records: Records,
-  step: Step,
-  { rests, old }: { readonly rests: number | undefined; readonly old: boolean },
-) =>
+  action: TandemIrreversibleAction,
+): "approved" | "hearing" | "refused" => {
+  const own = records.filter(({ approval }) => approval.action === action);
+  if (own.some((record) => !isPending(record))) return "approved";
+  return own.some(({ held }) => held !== undefined) ? "hearing" : "refused";
+};
+
+/** What tells whether a step was asked for again. */
+export interface Again {
+  /** The end of the words it rests on. */
+  readonly rests: number | undefined;
+  /** All that was read was acted on before. */
+  readonly old: boolean;
+  /** Whether what was said after a word can ask for it again, where its own words are not known. */
+  readonly asked?: ((since: number) => boolean | undefined) | undefined;
+}
+
+/** The words that approved this step already are all there is for it. */
+export const isRepeat = (records: Records, step: Step, { rests, old, asked }: Again) =>
   records.some(
     (record) =>
       !isPending(record) &&
       isFor(step)(record) &&
-      (old || (rests !== undefined && record.rests !== undefined && rests <= record.rests)),
+      (old ||
+        (rests !== undefined &&
+          record.rests !== undefined &&
+          (rests <= record.rests || asked?.(record.rests) === false))),
   );
 
 /** Without the instructions still being heard that this one, for the same request, took over from. */
@@ -209,10 +228,15 @@ export interface Hearing {
   readonly readTo?: number | undefined;
   /** No more words are coming, so whatever has not settled is dropped. */
   readonly over?: boolean;
+  /** Nobody is deciding on what the model has not read. */
+  readonly missed?: boolean;
 }
 
 /** The words moved on. */
-export const settle = (records: Records, { settled, readTo, over = false }: Hearing): Approved => {
+export const settle = (
+  records: Records,
+  { settled, readTo, over = false, missed = false }: Hearing,
+): Approved => {
   let next = records;
   const told: Array<string> = [];
   for (const record of records) {
@@ -224,7 +248,7 @@ export const settle = (records: Records, { settled, readTo, over = false }: Hear
       const counted = count(next, record, via, version, words);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
-    } else if (over) {
+    } else if (over || (missed && !whole)) {
       // Nobody will read the rest of an instruction, so it is the user's to confirm.
       const { held: _, ...asked } = record;
       next = next.flatMap((one) => (one !== record ? [one] : whole ? dropped(record) : [asked]));
@@ -273,17 +297,20 @@ export interface Turn {
   readonly step?: Step | undefined;
   /** For a step: where the words quoted for its instruction end. */
   readonly quoted?: number | undefined;
+  /** For a step: the instruction for it. */
+  readonly instruction?: Given | undefined;
   readonly beside?: Beside;
 }
 
 type Asked = Extract<TandemAction, { readonly kind: "approve" }>;
+type Given = Extract<TandemAction, { readonly kind: "approved" }>;
 
 /** An instruction approves the step asked for last before it that has none yet. */
 export const turnsIn = (
   actions: ReadonlyArray<TandemAction>,
   quoted: (instruction: TandemAction) => number | undefined = () => undefined,
 ) => {
-  const instructions = new Map<TandemAction, TandemAction>();
+  const instructions = new Map<TandemAction, Given>();
   const steps = new Map<TandemAction, Asked>();
   const open: Array<Asked> = [];
   for (const action of actions) {
@@ -300,6 +327,7 @@ export const turnsIn = (
     const own = actions.filter((one) => "bubbleId" in one && one.bubbleId === action.bubbleId);
     const instruction = instructions.get(action);
     return {
+      instruction,
       quoted: instruction && quoted(instruction),
       beside: {
         others: own.flatMap((one) =>

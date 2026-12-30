@@ -809,6 +809,45 @@ it.effect("stop calls off an approval the call was still hearing", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect(
+  "the call hears of Stop, and what it quotes from before approves and starts nothing",
+  () =>
+    Effect.gen(function* () {
+      const { session, launched, hears, decides, step, told, report } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+      yield* session.stop;
+      assert.include((yield* report).text, "pressed Stop");
+      yield* hears("c1", 3, "what's the weather", { utterance: 3, final: true });
+      const [approve, approved] = clearly();
+      yield* decides("c1", "d2", 3, approve!, {
+        ...approved!,
+        words: "send it to Sam",
+      } as TandemAction);
+      yield* decides("c1", "d3", 3, start("Send it to Sam"));
+      assert.deepStrictEqual(yield* told, []);
+      yield* none(launched);
+      assert.strictEqual(yield* step(), "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a typed message nobody could read still holds back what the call approves", () =>
+  Effect.gen(function* () {
+    const { session, hears, decides, fallbackSays, step, told } = yield* texting;
+    yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
+    yield* decides("c1", "d2", 2, ...clearly());
+    yield* session.hear({ id: "typed:1", text: "don't send it", final: true, typed: true });
+    // The call goes on while the typed words wait for their answer, and after it was unreadable.
+    yield* hears("c1", 3, "send it to Sam um", { utterance: 2 });
+    yield* decides("c1", "d3", 3, { kind: "keep" });
+    yield* hears("c1", 4, "send it to Sam um", { utterance: 2, final: true });
+    assert.deepStrictEqual(yield* told, []);
+    yield* Queue.offer(fallbackSays, { kind: "undecided" });
+    yield* decides("c1", "d4", 4, { kind: "keep" });
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("going to sleep on the call ends an approval that was still being heard", () =>
   Effect.gen(function* () {
     const { hears, decides, frame, step, told } = yield* texting;
@@ -891,7 +930,7 @@ it.effect("an answer nobody can read approves nothing that the user went on abou
     assert.deepStrictEqual(yield* told, []);
     assert.strictEqual(yield* step(), "refused");
     // The next answer has read it all.
-    yield* fallback({ actions: [] });
+    yield* fallback({ actions: clearly() });
     assert.deepStrictEqual(yield* told, [GIVEN]);
   }).pipe(Effect.scoped),
 );
@@ -1073,6 +1112,7 @@ it.effect("asks the fallback about a refused step after Stop, until the call hea
     yield* step();
     const told = yield* Queue.takeAll(news);
     assert.isTrue(told.some((text) => text.includes("has no approval")));
+    assert.include((yield* report).text, "pressed Stop");
     yield* hears("c1", 2, "and mail Kim", { utterance: 2 });
     yield* step();
     assert.include((yield* report).text, "has no approval");
