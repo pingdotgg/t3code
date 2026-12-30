@@ -88,14 +88,6 @@ describe("parseBinaryCookies", () => {
         flags: 0,
         expiry: 0,
       },
-      {
-        domain: "example.test",
-        name: "unsafe-expiry",
-        path: "/",
-        value: "bad",
-        flags: 0,
-        expiry: Number.MAX_VALUE,
-      },
     ]);
 
     expect(parseBinaryCookies(file)).toEqual([

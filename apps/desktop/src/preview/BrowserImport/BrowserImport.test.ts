@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Cipher from "effect/crypto/Cipher";
 import * as Digest from "effect/crypto/Digest";
 import * as Kdf from "effect/crypto/Kdf";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as BrowserSession from "../BrowserSession.ts";
@@ -83,6 +84,48 @@ const withImporter = Effect.fnUntraced(function* () {
   return { importer, home, root };
 });
 
+const withRecordingImporter = Effect.fnUntraced(function* (
+  home: string,
+  platform: NodeJS.Platform,
+) {
+  const written: Electron.CookiesSetDetails[] = [];
+  let flushed = false;
+  const session = {
+    cookies: {
+      set: (cookie: Electron.CookiesSetDetails) => {
+        written.push(cookie);
+        return Promise.resolve();
+      },
+      flushStore: () => {
+        flushed = true;
+        return Promise.resolve();
+      },
+    },
+  } as unknown as Session;
+  const importer = yield* BrowserImport.BrowserImport.pipe(
+    Effect.provide(
+      BrowserImport.layer.pipe(
+        Layer.provide(
+          Layer.succeed(BrowserSession.BrowserSession, {
+            getPartition: () => Effect.die("getPartition must not be reached"),
+            isPartition: () => false,
+            getSession: () => Effect.succeed(session),
+            clearCookies: () => Effect.die("clearCookies must not be reached"),
+            cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
+            clearCache: () => Effect.die("clearCache must not be reached"),
+          }),
+        ),
+        Layer.provide(DesktopManagedPolicy.layerTest()),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: home })),
+        Layer.provide(Layer.succeed(HostProcess.Platform, platform)),
+        Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/fixture/t3code")),
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  );
+  return { importer, written, isFlushed: () => flushed };
+});
+
 describe("BrowserImport.importCookies", () => {
   it.effect.each([
     { platform: "linux", cookiePath: "Network/Cookies", directory: "Default" },
@@ -131,9 +174,9 @@ describe("BrowserImport.importCookies", () => {
           insert.run("chromium.example", "session", "", value, "/", 0, 1, 1, 1, "");
           insert.run(
             "chromium.example",
-            "expired",
-            "stale",
-            new Uint8Array(),
+            "expired-undecryptable",
+            "",
+            Buffer.from("v11"),
             "/",
             1_000_000,
             1,
@@ -143,41 +186,7 @@ describe("BrowserImport.importCookies", () => {
           );
         });
 
-        const written: Electron.CookiesSetDetails[] = [];
-        let flushed = false;
-        const session = {
-          cookies: {
-            set: (cookie: Electron.CookiesSetDetails) => {
-              written.push(cookie);
-              return Promise.resolve();
-            },
-            flushStore: () => {
-              flushed = true;
-              return Promise.resolve();
-            },
-          },
-        } as unknown as Session;
-        const importer = yield* BrowserImport.BrowserImport.pipe(
-          Effect.provide(
-            BrowserImport.layer.pipe(
-              Layer.provide(
-                Layer.succeed(BrowserSession.BrowserSession, {
-                  getPartition: () => Effect.die("getPartition must not be reached"),
-                  isPartition: () => false,
-                  getSession: () => Effect.succeed(session),
-                  clearCookies: () => Effect.die("clearCookies must not be reached"),
-                  cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
-                  clearCache: () => Effect.die("clearCache must not be reached"),
-                }),
-              ),
-              Layer.provide(DesktopManagedPolicy.layerTest()),
-              Layer.provide(Layer.succeed(HostProcess.Environment, { HOME: home })),
-              Layer.provide(Layer.succeed(HostProcess.Platform, platform)),
-              Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/fixture/t3code")),
-              Layer.provide(NodeServices.layer),
-            ),
-          ),
-        );
+        const { importer, written, isFlushed } = yield* withRecordingImporter(home, platform);
         const source = (yield* importer.listSources).find(
           (candidate) => candidate.id === "chromium",
         );
@@ -213,12 +222,53 @@ describe("BrowserImport.importCookies", () => {
             sameSite: "lax",
           },
         ]);
-        assert.isTrue(flushed);
+        assert.isTrue(isFlushed());
       }).pipe(
         Effect.provideService(LinuxBrowserSecretPath, undefined),
         Effect.provide([NodeServices.layer, NodeCrypto.layerKdf, NodeCrypto.layerCipher]),
         Effect.scoped,
       ),
+  );
+
+  it.effect("never writes expired cookies, which would delete the live ones they match", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
+      const directory = "abc.default";
+      const profile = `${home}/.mozilla/firefox/${directory}`;
+      yield* fileSystem.makeDirectory(profile, { recursive: true });
+      yield* Effect.sync(() => {
+        using database = new NodeSqlite.DatabaseSync(`${profile}/cookies.sqlite`);
+        database.exec(`
+          pragma user_version = 15;
+          create table moz_cookies (
+            host text, name text, value text, path text, expiry integer, isSecure integer,
+            isHttpOnly integer, sameSite integer, originAttributes text not null default ''
+          );
+          insert into moz_cookies values
+            ('firefox.example', 'expired', 'stale', '/', 1700000000, 1, 1, 1, ''),
+            ('firefox.example', 'live', 'fresh', '/', 1900000000, 1, 1, 1, '');
+        `);
+      });
+      yield* TestClock.setTime(1_800_000_000_000);
+
+      const { importer, written } = yield* withRecordingImporter(home, "linux");
+      const result = yield* importer.importCookies({
+        input: {
+          sourceId: "firefox",
+          sourceProfileDirectory: directory,
+          targetProfileId: "default",
+        },
+        scope: "persist:t3code-preview-test",
+        persistent: true,
+      });
+
+      assert.deepEqual(result, { imported: 1, skipped: 0, skippedDomains: [] });
+      assert.deepEqual(
+        written.map((cookie) => cookie.name),
+        ["live"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("rejects a source profile the browser never reported", () =>
