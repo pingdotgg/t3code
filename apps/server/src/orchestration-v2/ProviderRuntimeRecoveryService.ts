@@ -817,6 +817,12 @@ export const make = Effect.gen(function* () {
         run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
       );
       const limitRecovery = projection.thread.limitRecovery;
+      // A clean shutdown already ended its unsent resume, so one still open at startup was cut by a crash.
+      const crashedResumes = (limitRecovery?.crashedResumes ?? 0) + (trigger === "startup" ? 1 : 0);
+      const resumeGivenUp =
+        limitRecovery?.autoResume === true &&
+        unsentResumeRunIds.length > 0 &&
+        crashedResumes >= MAX_RESENDS;
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
       // untagged resume from an older server stays cancelled: its copy couldn't be hidden.
       if (limitRecovery?.autoResume === true && unsentResumeRunIds.length > 0) {
@@ -827,7 +833,12 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
+            limitRecovery: {
+              ...limitRecovery,
+              autoResume: !resumeGivenUp,
+              crashedResumes,
+              requestId: commandId,
+            },
             updatedAt: now,
           },
         });
@@ -1072,8 +1083,10 @@ export const make = Effect.gen(function* () {
                 : cancelledItem(item, now),
           });
         }
-        // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
-        if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        const unsentResume = unsentResumeRunIds.includes(run.id);
+        // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain
+        // until the resumes stop.
+        if (run.status === "queued" || (unsentResume && !resumeGivenUp)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -1108,8 +1121,15 @@ export const make = Effect.gen(function* () {
                   id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
                   type: "system_notice" as const,
                   status: "completed" as const,
-                  title: trigger === "startup" ? "Server restarted" : "Server shut down",
-                  message: detail,
+                  ...(unsentResume
+                    ? {
+                        title: "Auto-resume stopped",
+                        message: `Auto-resume is off for this thread because the server crashed ${crashedResumes} times while resuming it after the usage limit. Resume it yourself or send a message to try again.`,
+                      }
+                    : {
+                        title: trigger === "startup" ? "Server restarted" : "Server shut down",
+                        message: detail,
+                      }),
                 }),
           },
         });
