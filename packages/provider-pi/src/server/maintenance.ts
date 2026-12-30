@@ -68,7 +68,8 @@ const wrappedNodeModulesTarget = (script: string) => {
 /**
  * Whether Pi's real location is a project's node_modules, which `pi update --self` refuses. Pi
  * does update global installs: npm's `lib/node_modules`, a `global` folder for pnpm, bun and Yarn,
- * and pnpm's layout folder (`5`, `v11`) under a custom global-dir.
+ * pnpm's layout folder (`5`, `v11`) under a custom global-dir, and any folder Pi itself reads as
+ * pnpm's or Yarn's, whose global root is configurable.
  */
 const isProjectInstallPath = (realPath: string) => {
   const root = /^(.*?)\/node_modules\/(?:.*\/)?@earendil-works\/pi-coding-agent\//.exec(
@@ -77,7 +78,7 @@ const isProjectInstallPath = (realPath: string) => {
   return (
     root !== undefined &&
     !root.endsWith("/lib") &&
-    !root.split("/").some((segment) => /^(?:global|pnpm|v?\d+)$/.test(segment))
+    !root.split("/").some((segment) => /^(?:global|\.?pnpm|\.?yarn|v?\d+)$/.test(segment))
   );
 };
 

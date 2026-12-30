@@ -95,6 +95,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           `#!/bin/sh\nexec node "${globalCli}"`,
           `#!/bin/sh\nexec "${linkedShim}"`,
           `#!/bin/sh\nexec node "${yield* install("pnpm-packages", "5")}"`,
+          `#!/bin/sh\nexec node "${yield* install(".yarn", "tools")}"`,
           `#!/bin/sh\nexec bun "${yield* install(".bun", "install", "global")}"`,
           `#!/bin/sh\nexec node "$PI_ROOT/${cli}"`,
         ]) {
