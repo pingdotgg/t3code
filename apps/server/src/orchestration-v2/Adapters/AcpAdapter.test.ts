@@ -1978,48 +1978,54 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["omits", "revises"] as const)(
-    "shows the latest edit when the permission request %s the diff",
-    (mode) =>
-      Effect.gen(function* () {
-        const path = "/repo/math.ts";
-        const target = mode === "revises" ? "/repo/scale.ts" : path;
-        const content = (path: string, newText: string) => [
-          { type: "diff" as const, path, oldText: "original", newText },
-        ];
-        const acp = yield* openAcpHarness({
-          runtimeMode: "approval-required",
-          runtime: {
-            onPrompt: Effect.fn("editApproval.onPrompt")(function* (_p, _o, ctrl) {
-              yield* ctrl.emitSessionUpdate(
-                u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
-              );
-              yield* ctrl.emitSessionUpdate(u.tcu("edit", { content: content(path, "proposed") }));
-              yield* ctrl.requestPermission({
-                sessionId: SESSION_ID,
-                toolCall: {
-                  toolCallId: "edit",
-                  kind: "edit",
-                  title: "Edit math.ts",
-                  ...(mode === "revises"
-                    ? { locations: [{ path: target }], content: content(target, "revised") }
-                    : {}),
-                },
-                options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
-              });
-              return END_TURN;
-            }),
-          },
-        });
-        const turn = yield* acp.thread.startTurn("edit");
-        const request = yield* turn.awaitRequest();
-        const item = acp.items().findLast((i) => i.type === "file_change");
-        assert.include(item?.diffStr, mode === "revises" ? "+revised" : "+proposed");
-        assert.equal(item?.fileName, target);
-        assert.equal(item?.status, "running");
-        yield* turn.respond({ requestId: request.id, decision: "accept" });
-        yield* turn.awaitTerminal();
-      }).pipe(Effect.provide(layerTest)),
+  it.effect.each([
+    { request: "omits the diff", shown: "proposed" },
+    { request: "only describes the edit", shown: "proposed" },
+    { request: "revises the edit", shown: "revised" },
+  ])("shows the latest edit before approval when the request $request", ({ request, shown }) =>
+    Effect.gen(function* () {
+      const path = "/repo/math.ts";
+      const target = shown === "revised" ? "/repo/scale.ts" : path;
+      const diff = (path: string, newText: string) => [
+        { type: "diff" as const, path, oldText: "original", newText },
+      ];
+      const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
+        runtime: {
+          onPrompt: Effect.fn("editApproval.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tc("edit", "Edit math.ts", "edit", "in_progress", { locations: [{ path }] }),
+              u.tcu("edit", { content: diff(path, "proposed") }),
+            );
+            yield* ctrl.requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: {
+                toolCallId: "edit",
+                kind: "edit",
+                title: "Edit math.ts",
+                ...(shown === "revised"
+                  ? { locations: [{ path: target }], content: diff(target, "revised") }
+                  : {}),
+                ...(request === "only describes the edit"
+                  ? { content: [{ type: "content", content: { type: "text", text: "Allow?" } }] }
+                  : {}),
+              },
+              options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("edit");
+      const approval = yield* turn.awaitRequest();
+      const item = acp.items().findLast((i) => i.type === "file_change");
+      assert.include(item?.diffStr, `+${shown}`);
+      assert.equal(item?.fileName, target);
+      assert.equal(item?.status, "running");
+      yield* turn.respond({ requestId: approval.id, decision: "accept" });
+      yield* turn.awaitTerminal();
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("persists a bounded subset of streamed root and child tool updates", () =>
