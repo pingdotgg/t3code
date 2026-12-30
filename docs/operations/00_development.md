@@ -49,9 +49,10 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 Never serve from `~/.t3/userdata`. The [dev runner](../../scripts/dev-runner.ts) selects the home.
 The [server](../../apps/server/src/config.ts) chooses the state directory inside it.
+An isolated `--home-dir <home>` overrides both defaults and uses `<home>/userdata`. Only the linked worktree’s own `.t3` home seeds automatically.
 
-- **Linked worktree** — `<worktree>/.t3/userdata` takes precedence over `T3CODE_HOME`. First start seeds an empty worktree from a read-only snapshot of the live database if it is at most 500 MiB. Use `--no-seed` or `T3CODE_DEV_SEED=0` to skip.
-- **Plain clone or main checkout** — the default is `~/.t3/dev`. Setting an isolated home explicitly uses `<home>/userdata` instead. Passing `~/.t3/dev` as the home would add an extra directory.
+- **Linked worktree** — the default `<worktree>/.t3/userdata` takes precedence over `T3CODE_HOME`. First start seeds an empty worktree from a read-only snapshot of the live database if it is at most 500 MiB. Use `--no-seed` or `T3CODE_DEV_SEED=0` to skip.
+- **Plain clone or main checkout** — the default is `~/.t3/dev`. Passing `~/.t3/dev` as the home would add an extra directory.
 - **Manual refresh** — follow [Protect the running app](../../AGENTS.md#protect-the-running-app). The [migration](../../apps/server/scripts/migrate-dev-db.ts) replaces the destination and needs room for the full snapshot before pruning. Its `--base-dir` and the runner's `--home-dir` must name the same isolated home.
 
 ### Measure history reads locally
