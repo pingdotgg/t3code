@@ -13,8 +13,13 @@ import {
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
+  skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
-import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -67,6 +72,10 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import {
+  codexArtifactTemplatePromptToAppend,
+  type CodexArtifactTemplate,
+} from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -142,6 +151,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
+  clearQueuedEditExitNotice,
   composerDraftKey,
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
@@ -150,6 +160,7 @@ import {
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
+  useQueuedEditExitNotice,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
@@ -207,7 +218,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -585,6 +596,7 @@ const draftLoaders = new Map<
   {
     /** The draft in the editor: the thread's, or that of a queued message being edited. */
     readonly draftKey: string;
+    readonly editable: boolean;
     readonly replace: (text: string, start?: number, end?: number) => void;
     readonly selection: RefObject<Selection | null>;
     readonly editor: RefObject<ComposerEditorHandle | null>;
@@ -638,6 +650,37 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   if (!assistantCitationDraftWithinLimit(next)) return false;
   setComposerDraftText(key, next);
   return true;
+}
+
+/** Adds a template's use prompt to the end of the draft the composer shows, and focuses it there. */
+export function appendComposerTemplate(
+  ref: ScopedThreadRef,
+  template: CodexArtifactTemplate,
+): void {
+  const loader = draftLoaders.get(draftKeyOf(ref));
+  if (loader?.editable === false) {
+    void showAlert(mNow(msg("Try again in a moment.")), "");
+    return;
+  }
+  const draftKey = loader?.draftKey ?? composerDraftKey(ref);
+  const editor = loader?.editor.current;
+  // Typed text can be in the editor before its change event reaches the draft.
+  const current = editor?.readDocument().text ?? readComposerDraft(draftKey).text;
+  const prompt = codexArtifactTemplatePromptToAppend(current, template);
+  if (prompt !== null) {
+    const next = `${current}${leadingBoundary(current, current.length)}${prompt}`;
+    if (!assistantCitationDraftWithinLimit(next)) {
+      void showAlert(
+        mNow(msg("Could not add template")),
+        mNow(msg("This template would make the message too long to send. Shorten the draft.")),
+      );
+      return;
+    }
+    if (loader) loader.replace(next);
+    else setComposerDraftText(draftKey, next);
+  }
+  editor?.focus();
+  if (prompt === null) editor?.setSelection(current.length, current.length);
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
@@ -752,6 +795,7 @@ export const Composer = memo(function Composer(props: {
     inlineWidth: 0,
   });
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
+  const editExitNotice = useQueuedEditExitNotice(props.run ? props.threadRef : null);
   // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
@@ -1272,6 +1316,7 @@ export const Composer = memo(function Composer(props: {
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
   ) => {
     setError(null);
+    clearQueuedEditExitNotice(props.threadRef);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -1398,6 +1443,22 @@ export const Composer = memo(function Composer(props: {
       setError(failure);
       restoreDraft(text, records, sending, restoreReviewComments);
     };
+    const refreshReloadedSkills = (sentText: string) => {
+      const refresh = skillReloadRefresh({
+        prompt: sentText,
+        environmentId,
+        // A loaded thread can have no shell row, and then no pick; it sends with its stored model.
+        instanceId:
+          picks.selection?.instanceId ??
+          appAtomRegistry.get(environmentThreadDetails.threadAtom(props.threadRef))?.projection
+            .thread.modelSelection.instanceId,
+        cwd,
+      });
+      if (!refresh) return;
+      void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, refresh, {
+        reportFailure: false,
+      });
+    };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
     if (props.onSend) {
@@ -1415,6 +1476,13 @@ export const Composer = memo(function Composer(props: {
       if (failure === undefined) return;
       if (failure === null) {
         release();
+        if (
+          sendingReviewCommentIds.size === 0 &&
+          appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId))?.connection
+            .phase === "connected"
+        ) {
+          refreshReloadedSkills(text);
+        }
         return true;
       }
       setHandingOff(false);
@@ -1524,6 +1592,7 @@ export const Composer = memo(function Composer(props: {
       if (freshContext) setFreshSessionPending(composerKey, false);
       // A toggle made while this send was in flight belongs to the next message.
       if (keptFullHistory) setKeepFullHistory(composerKey, false);
+      refreshReloadedSkills(reviewComments.text);
       armLiveActivityForThread(
         props.threadRef,
         reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
@@ -1613,7 +1682,8 @@ export const Composer = memo(function Composer(props: {
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
     : (props.placeholder ?? m(msg("Ask anything")));
-  const message = error ?? attachmentBlock;
+  // What blocks sending comes before the notice, which only a send clears.
+  const message = error ?? attachmentBlock ?? editExitNotice;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
@@ -1934,7 +2004,13 @@ export const Composer = memo(function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, { draftKey, replace: showDraft, selection, editor });
+        draftLoaders.set(composerKey, {
+          draftKey,
+          editable,
+          replace: showDraft,
+          selection,
+          editor,
+        });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
