@@ -95,17 +95,16 @@ const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
+const REPLACEABLE: ReadonlySet<string> = new Set(["completed", "interrupted", "cancelled"]);
+
 /**
- * A correction ends the run it replaces as interrupted while the next one waits or already works.
- * Words that waited for a turn to start leave a cancelled run of their own once they joined it.
+ * Another run waits or already works: a correction, or a message the ended one had not read. Words
+ * that waited for a turn to start leave a cancelled run of their own once they joined it.
  */
 export const wasReplaced = (
   event: Extract<BubbleEvent, { readonly kind: "run" }>,
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
-) =>
-  (event.status === "interrupted" || event.status === "cancelled") &&
-  shell !== null &&
-  shell.latestRunId !== event.runId;
+) => REPLACEABLE.has(event.status) && shell !== null && shell.latestRunId !== event.runId;
 
 /** Whether a file change reaches past the folders a bubble may write in, given as each of their paths. */
 export const editsOutside = (
@@ -516,7 +515,7 @@ const make = Effect.gen(function* () {
       // It may have become a normal thread before the board heard.
       const shell = yield* shellOf(threadId);
       if (shell === null || !isBubbleThread(shell)) return;
-      yield* interrupt(threadId, reason);
+      yield* (yield* interrupt(threadId, reason)).cancel;
       yield* threads
         .dispatch({
           type: "thread.archive",
@@ -575,7 +574,7 @@ const make = Effect.gen(function* () {
         }
       }),
       Stream.filterEffect((event) =>
-        event.kind === "run" && (event.status === "interrupted" || event.status === "cancelled")
+        event.kind === "run" && REPLACEABLE.has(event.status)
           ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),

@@ -666,7 +666,7 @@ it.effect("calls off a corrected bubble's desktop work before its next message g
   }).pipe(Effect.scoped),
 );
 
-it("keeps a corrected bubble at work while its next run waits to start", () => {
+it("keeps a bubble at work while its next run waits to start", () => {
   const [old, next] = [RunId.make("run:old"), RunId.make("run:next")];
   const ended = {
     kind: "run",
@@ -676,6 +676,8 @@ it("keeps a corrected bubble at work while its next run waits to start", () => {
   } as const;
   assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
   assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
+  const read = { ...ended, status: "completed" } as const;
+  assert.isTrue(TandemBubbles.wasReplaced(read, { latestRunId: next }));
   // Words that waited for the turn to start leave their own run once they join it.
   const joined = { ...ended, runId: next, status: "cancelled" } as const;
   assert.isTrue(TandemBubbles.wasReplaced(joined, { latestRunId: old }));

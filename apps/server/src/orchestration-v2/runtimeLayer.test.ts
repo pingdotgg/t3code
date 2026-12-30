@@ -5953,6 +5953,42 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
     }),
   );
 
+  it.effect("a bubble is done with its last turn, not while messages still wait for theirs", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = yield* bubbles.launch({ goal: "Get the notes ready", finished: true });
+      for (const text of ["Approved: send it to Kim", "Approved: send it to Sam"]) {
+        yield* bubbles.send({ threadId, text, restart: false, finished: true });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(runs, 3);
+      const done = yield* bubbles.events.pipe(
+        Stream.filter((event) => event.kind === "run" && event.status === "completed"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const now = yield* DateTime.now;
+      for (const run of runs) {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${run.id}:completed-event`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+      }
+      const last = Option.getOrThrow(yield* Fiber.join(done));
+      assert.propertyVal(last, "runId", runs[2]!.id);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stop leaves the turns of a bubble the user made a thread", () =>
     Effect.gen(function* () {
       const bubbles = yield* TandemBubbles.TandemBubbles;
