@@ -107,6 +107,13 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
   },
 );
 
+const destroyWindowsBeforeShutdown = (electronWindow: ElectronWindow.ElectronWindow["Service"]) =>
+  electronWindow.destroyAll.pipe(
+    Effect.catchCause((cause) =>
+      logLifecycleError("failed to destroy windows before shutdown", { cause }),
+    ),
+  );
+
 interface QuitState {
   phase: "running" | "waiting" | "allowed";
   waitingSinceNanos: bigint;
@@ -175,23 +182,32 @@ function handleBeforeQuit(
     );
     return;
   }
+  let stayed = false;
   void runEffect(
     Effect.gen(function* () {
       const state = yield* DesktopState.DesktopState;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const desktopWindow = yield* DesktopWindow.DesktopWindow;
       yield* startWaitingForShutdown(quit);
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
-      if (!wasQuitting) yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("before-quit received");
-      yield* requestDesktopShutdownAndWait(
-        electronWindow.destroyAll.pipe(
-          Effect.catchCause((cause) =>
-            logLifecycleError("failed to destroy windows before shutdown", { cause }),
-          ),
-        ),
-      );
+      if (!wasQuitting) {
+        // Before shutdown starts, because a stopped backend can no longer save the page's text.
+        if (!(yield* desktopWindow.closeMainForQuit)) {
+          stayed = true;
+          yield* Ref.set(state.quitting, false);
+          quit.phase = "running";
+          yield* logLifecycleInfo("quit canceled to keep unsaved changes");
+          return;
+        }
+        yield* Ref.set(state.quitClosedWindows, true);
+        // The question can stay open for longer than a stalled shutdown may take.
+        yield* startWaitingForShutdown(quit);
+      }
+      yield* requestDesktopShutdownAndWait(destroyWindowsBeforeShutdown(electronWindow));
     }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
   ).finally(() => {
+    if (stayed) return;
     quit.phase = "allowed";
     void runEffect(
       Effect.gen(function* () {
@@ -202,8 +218,10 @@ function handleBeforeQuit(
   });
 }
 
+const QUIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 function quitFromSignal(
-  signal: "SIGINT" | "SIGTERM",
+  signal: (typeof QUIT_SIGNALS)[number],
   runEffect: <A, E>(
     effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
   ) => Promise<A>,
@@ -217,12 +235,14 @@ function quitFromSignal(
     Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ signal });
       const electronApp = yield* ElectronApp.ElectronApp;
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
       const state = yield* DesktopState.DesktopState;
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
+      yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("process signal received", { signal });
-      yield* requestDesktopShutdownAndWait();
+      yield* requestDesktopShutdownAndWait(destroyWindowsBeforeShutdown(electronWindow));
       quit.phase = "allowed";
       yield* electronApp.quit;
     }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
@@ -359,12 +379,27 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     );
 
     if (environment.platform !== "win32") {
-      yield* addScopedListener(process, "SIGINT", () => {
-        quitFromSignal("SIGINT", runEffect, quit);
-      });
-      yield* addScopedListener(process, "SIGTERM", () => {
-        quitFromSignal("SIGTERM", runEffect, quit);
-      });
+      // Electron's own signal handling asks the person like any other quit, and it replaces what
+      // was installed before ready. Node reinstalls its handler only for a signal's first listener,
+      // so the dead one that `runMain` added has to go first.
+      yield* electronApp.whenReady.pipe(
+        Effect.andThen(
+          Effect.forEach(
+            QUIT_SIGNALS,
+            (signal) =>
+              Effect.sync(() => process.removeAllListeners(signal)).pipe(
+                Effect.andThen(
+                  addScopedListener(process, signal, () => {
+                    quitFromSignal(signal, runEffect, quit);
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.ignoreCause,
+        Effect.forkScoped,
+      );
     }
 
     // Unscoped: the app scope closes before Electron exits, and every exit path must run this.

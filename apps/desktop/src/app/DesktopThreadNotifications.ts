@@ -7,15 +7,16 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import type * as Electron from "electron";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronNotification from "../electron/ElectronNotification.ts";
 import { THREAD_NOTIFICATION_EVENT_CHANNEL } from "../ipc/channels.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
@@ -68,7 +69,7 @@ const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const windows = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
-  const app = yield* ElectronApp.ElectronApp;
+  const { quitting } = yield* DesktopState.DesktopState;
   const notifications = yield* ElectronNotification.ElectronNotification;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const pending = new Map<string, PendingNotification>();
@@ -76,7 +77,6 @@ const make = Effect.gen(function* () {
   let queued: DesktopThreadNotificationTarget | null = null;
   let listening: Electron.WebContents | null = null;
   let detach: (() => void) | null = null;
-  let quitting = false;
 
   const stopListening = () => {
     detach?.();
@@ -134,9 +134,6 @@ const make = Effect.gen(function* () {
         const target = readActivation(details.arguments);
         if (target) activate(target);
       });
-      yield* app.on("before-quit", () => {
-        quitting = true;
-      });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           stopListening();
@@ -146,7 +143,11 @@ const make = Effect.gen(function* () {
       );
     }),
     show: Effect.fn("DesktopThreadNotifications.show")(function* (input) {
-      if (quitting || environment.platform !== "win32" || !(yield* notifications.isSupported)) {
+      if (
+        (yield* Ref.get(quitting)) ||
+        environment.platform !== "win32" ||
+        !(yield* notifications.isSupported)
+      ) {
         return false;
       }
       const replaced =
@@ -198,11 +199,9 @@ const make = Effect.gen(function* () {
       notification.show();
       return true;
     }),
-    close: Effect.fn("DesktopThreadNotifications.close")((id: string) =>
-      Effect.sync(() => {
-        if (!quitting) close(id);
-      }),
-    ),
+    close: Effect.fn("DesktopThreadNotifications.close")(function* (id: string) {
+      if (!(yield* Ref.get(quitting))) close(id);
+    }),
     setRendererReady: Effect.fn("DesktopThreadNotifications.setRendererReady")(function* (ready) {
       if (!ready) {
         stopListening();

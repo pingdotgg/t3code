@@ -85,6 +85,7 @@ function layerDesktopWindow(
   input: {
     readonly activate?: Effect.Effect<void>;
     readonly flushMainWindowBounds?: Effect.Effect<void>;
+    readonly closeMainForQuit?: Effect.Effect<boolean>;
   } = {},
 ) {
   return Layer.succeed(DesktopWindow.DesktopWindow, {
@@ -97,6 +98,7 @@ function layerDesktopWindow(
     handleBackendReady: () => Effect.void,
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: input.flushMainWindowBounds ?? Effect.void,
+    closeMainForQuit: input.closeMainForQuit ?? Effect.succeed(true),
     prepareCaptureReveal: Effect.void,
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
@@ -232,6 +234,48 @@ describe("DesktopLifecycle", () => {
           assert.deepEqual(beforeCleanup, ["prevent", "prevent", "flush", "destroy", "request"]);
           assert.isTrue(yield* Ref.get((yield* DesktopState.DesktopState).quitClosedWindows));
           assert.deepEqual(events, [...beforeCleanup, "quit"]);
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps the app running when the person stays to keep unsaved changes", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const events: string[] = [];
+      let stay = true;
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "darwin",
+        isDevelopment: false,
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.sync(() => void events.push("destroy")))),
+        Layer.provideMerge(layerDesktopWindow({ closeMainForQuit: Effect.sync(() => !stay) })),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          const state = yield* DesktopState.DesktopState;
+          yield* lifecycle.register(Effect.succeed(false));
+          const event = { preventDefault: () => {} };
+
+          appListeners.get("before-quit")?.(event);
+          yield* Effect.yieldNow;
+          assert.deepEqual(events, []);
+          assert.isFalse(yield* Ref.get(state.quitting));
+          assert.isFalse(yield* Ref.get(state.quitClosedWindows));
+
+          stay = false;
+          appListeners.get("before-quit")?.(event);
+          yield* Effect.yieldNow;
+          assert.deepEqual(events, ["destroy"]);
+          assert.isTrue(yield* Ref.get(state.quitting));
         }),
       ).pipe(Effect.provide(layer));
     }),

@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -24,6 +25,8 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
+import { confirmLeavePage } from "../electron/confirmLeavePage.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -108,6 +111,10 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
+// Lets the save that a closing page starts finish, so only text that stays unsaved asks.
+const CLOSE_SAVE_GRACE_MS = 500;
+// Normally milliseconds. A hung page never answers, and quitting must not wait for it.
+const QUIT_CLOSE_TIMEOUT_MS = 1_000;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
 const THREAD_POPOUT_CASCADE_PX = 28;
@@ -155,6 +162,8 @@ export class DesktopWindow extends Context.Service<
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
     readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
+    /** Closes the main window for a quit; false when the person stays to keep unsaved changes. */
+    readonly closeMainForQuit: Effect.Effect<boolean>;
     readonly prepareCaptureReveal: Effect.Effect<void>;
     readonly dispatchMenuAction: (
       action: string,
@@ -564,6 +573,7 @@ export const make = Effect.gen(function* () {
   const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
   const electronMenu = yield* ElectronMenu.ElectronMenu;
   const electronShell = yield* ElectronShell.ElectronShell;
   const electronTheme = yield* ElectronTheme.ElectronTheme;
@@ -589,6 +599,8 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
+  // Set while a quit that the person can still cancel closes the main window.
+  let quitClose: { pageAnswered: boolean; readonly closed: Deferred.Deferred<boolean> } | undefined;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
   // A thread pop-out is an empty window the main renderer draws into, so it shares that page's
   // process and state. One IPC call from the app's top frame buys one window with that name.
@@ -1220,9 +1232,49 @@ export const make = Effect.gen(function* () {
       sessionEnding = true;
     });
     let trayHostCheck: "none" | "pending" | "missing" = "none";
+    let closeAttempt: "none" | "first" | "retry" = "none";
+    let closeRetryFiber: Fiber.Fiber<void, never> | undefined;
+    window.webContents.on("will-prevent-unload", (event) => {
+      // Nobody can cancel a logoff, a signal or an update install, so these must not wait.
+      if (sessionEnding || (!quitClose && runSync(Ref.get(desktopState.quitting)))) {
+        event.preventDefault();
+        return;
+      }
+      if (quitClose) quitClose.pageAnswered = true;
+      if (closeAttempt === "first") {
+        closeAttempt = "retry";
+        closeRetryFiber = runFork(
+          Effect.sleep(CLOSE_SAVE_GRACE_MS).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                closeRetryFiber = undefined;
+                if (!window.isDestroyed()) window.close();
+              }),
+            ),
+          ),
+        );
+        return;
+      }
+      if (closeRetryFiber) runFork(Fiber.interrupt(closeRetryFiber));
+      closeRetryFiber = undefined;
+      closeAttempt = "none";
+      // Hold-to-quit made the windows transparent, and a quit can reach a hidden window.
+      for (const shown of [window, ...threadPopouts.values()]) shown.setOpacity(1);
+      if (window.isMinimized()) window.restore();
+      if (!window.isVisible()) window.show();
+      if (runSync(confirmLeavePage(electronDialog, environment.platform, window))) {
+        event.preventDefault();
+        return;
+      }
+      trayHostCheck = "none";
+      if (quitClose) Deferred.doneUnsafe(quitClose.closed, Effect.succeed(false));
+    });
     window.on("close", (event) => {
       runFork(flushBoundsPersist);
-      if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) return;
+      if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) {
+        if (closeAttempt === "none") closeAttempt = "first";
+        return;
+      }
       event.preventDefault();
       if (environment.platform !== "linux") {
         window.hide();
@@ -1667,6 +1719,31 @@ export const make = Effect.gen(function* () {
     ),
     flushMainWindowBounds: Effect.suspend(() => flushMainWindowBounds).pipe(
       Effect.withSpan("desktop.window.flushMainWindowBounds"),
+    ),
+    closeMainForQuit: Effect.gen(function* () {
+      const main = yield* electronWindow.main;
+      if (Option.isNone(main)) return true;
+      const window = main.value;
+      const closed = yield* Deferred.make<boolean>();
+      const attempt = { pageAnswered: false, closed };
+      quitClose = attempt;
+      window.once("closed", () => Deferred.doneUnsafe(closed, Effect.succeed(true)));
+      window.close();
+      const inTime = yield* Deferred.await(closed).pipe(
+        Effect.timeoutOption(QUIT_CLOSE_TIMEOUT_MS),
+      );
+      if (Option.isSome(inTime)) return inTime.value;
+      // The page answered, so the person is reading the question or the last save is running.
+      if (attempt.pageAnswered) return yield* Deferred.await(closed);
+      window.destroy();
+      return true;
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          quitClose = undefined;
+        }),
+      ),
+      Effect.withSpan("desktop.window.closeMainForQuit"),
     ),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });

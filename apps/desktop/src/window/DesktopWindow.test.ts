@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -47,6 +48,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
@@ -258,6 +260,8 @@ function layerTest(input: {
   ) => Effect.Effect<void>;
   readonly setPreviewMainWindow?: (window: Electron.BrowserWindow) => Effect.Effect<void>;
   readonly destroyAll?: Effect.Effect<void>;
+  /** Answers the "Leave this page?" box: true leaves. */
+  readonly confirmLeave?: () => boolean;
   readonly onWindowCreate?: Effect.Effect<void>;
   readonly openedExternalUrls?: unknown[];
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
@@ -363,6 +367,9 @@ function layerTest(input: {
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
+        Layer.mock(ElectronDialog.ElectronDialog)({
+          showMessageBoxSync: () => Effect.sync(() => (input.confirmLeave?.() ? 0 : 1)),
+        }),
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
@@ -945,6 +952,58 @@ describe("DesktopWindow", () => {
           assert.equal(preventDefault.mock.calls.length, available ? 1 : 0);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("asks before closing only while text stays unsaved after the last save", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      let leave = false;
+      const confirmLeave = vi.fn(() => leave);
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow, confirmLeave });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const refuseUnload = () => {
+          const event = { preventDefault: vi.fn() };
+          fakeWindow.webContentsListeners.get("will-prevent-unload")?.(event);
+          return event.preventDefault.mock.calls.length > 0 ? "unloads" : "stays";
+        };
+        // The page refuses every unload, as it does while a file has unsaved text.
+        const unloads: string[] = [];
+        fakeWindow.close.mockImplementation(() => {
+          fakeWindow.windowListeners.get("close")?.({ preventDefault: vi.fn() });
+          unloads.push(refuseUnload());
+        });
+
+        fakeWindow.window.close();
+        assert.equal(confirmLeave.mock.calls.length, 0);
+        yield* TestClock.adjust("500 millis");
+        assert.equal(confirmLeave.mock.calls.length, 1);
+        assert.deepEqual(unloads, ["stays", "stays"]);
+
+        const quit = yield* Effect.forkChild(desktopWindow.closeMainForQuit, {
+          startImmediately: true,
+        });
+        yield* TestClock.adjust("500 millis");
+        assert.isFalse(yield* Fiber.join(quit));
+        assert.equal(confirmLeave.mock.calls.length, 2);
+
+        leave = true;
+        fakeWindow.window.close();
+        yield* TestClock.adjust("500 millis");
+        assert.equal(unloads.at(-1), "unloads");
+        assert.equal(confirmLeave.mock.calls.length, 3);
+
+        // A signal or an update install cannot be canceled, so it never waits for an answer.
+        yield* Ref.set(state.quitting, true);
+        assert.equal(refuseUnload(), "unloads");
+        assert.equal(confirmLeave.mock.calls.length, 3);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect(

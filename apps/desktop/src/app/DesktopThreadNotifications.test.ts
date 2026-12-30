@@ -4,11 +4,12 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronNotification from "../electron/ElectronNotification.ts";
 
 import * as DesktopThreadNotifications from "./DesktopThreadNotifications.ts";
@@ -52,7 +53,6 @@ function setup(initial: Electron.ActivationArguments | null = null) {
     mainActivations: 0,
   };
   const sent: Array<unknown> = [];
-  const app = new NodeEvents.EventEmitter();
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     id: 1,
     isDestroyed: () => false,
@@ -89,21 +89,10 @@ function setup(initial: Electron.ActivationArguments | null = null) {
           native.mainActivations++;
         }),
       } as unknown as DesktopWindow.DesktopWindow["Service"]),
-      Layer.succeed(ElectronApp.ElectronApp, {
-        on: (event: string, listener: () => void) =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              app.on(event, listener);
-            }),
-            () =>
-              Effect.sync(() => {
-                app.removeListener(event, listener);
-              }),
-          ).pipe(Effect.asVoid),
-      } as ElectronApp.ElectronApp["Service"]),
     ]),
+    Layer.provideMerge(DesktopState.layer),
   );
-  return { notifications, native, sent, app, webContents, layer };
+  return { notifications, native, sent, webContents, layer };
 }
 
 const activationFor = (notification: NativeNotification) => {
@@ -224,7 +213,7 @@ it.effect(
 it.effect(
   "replaces by thread without letting an old close erase its successor, withdraws a toast closed before it showed, and keeps restart notices",
   () => {
-    const { notifications, native, app, layer } = setup();
+    const { notifications, native, layer } = setup();
     return Effect.scoped(
       Effect.gen(function* () {
         const service = yield* DesktopThreadNotifications.DesktopThreadNotifications;
@@ -247,7 +236,7 @@ it.effect(
         assert.strictEqual(notifications[2]!.closeCount, 1);
         native.showLater = false;
         yield* service.show(input);
-        app.emit("before-quit");
+        yield* Ref.set((yield* DesktopState.DesktopState).quitting, true);
         yield* service.close(input.id);
         assert.strictEqual(notifications[3]!.closeCount, 0);
       }),
