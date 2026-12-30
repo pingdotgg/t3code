@@ -3240,6 +3240,126 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["tool", "command", "child tool"] as const)(
+    "stores the resent output of a running %s about once a second",
+    (kind) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const child = kind === "child tool";
+        const acp = yield* openAcpHarness({
+          flavor: child
+            ? { extractSubagentUpdate: makeBgSubagentExtractor(() => "spawn", "worker") }
+            : {},
+          runtime: {
+            onPrompt: Effect.fn("resentOutput.onPrompt")(function* (_p, _o, ctrl) {
+              if (child) {
+                yield* emit(ctrl, u.tc("tool-call-generic-1", "Worker", "other", "in_progress"));
+              }
+              yield* Deferred.succeed(opened, undefined);
+              yield* Deferred.await(release);
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("run");
+        yield* Deferred.await(opened);
+        const send = (rawOutput: string, status = "in_progress") =>
+          acp.controller().emitSessionUpdate(
+            u.tcu("report", {
+              title: "Report",
+              kind: kind === "command" ? "execute" : "other",
+              status,
+              rawInput: { command: "make" },
+              rawOutput,
+            }),
+            child ? "worker" : undefined,
+          );
+        const rows = () =>
+          acp.items().filter((item) => item.nativeItemRef?.nativeId?.endsWith("report"));
+        const lastHas = (text: string) => encodeJson(rows().at(-1)).includes(text);
+
+        const start = "x".repeat(8 * 1024);
+        const outputs = Array.from({ length: 120 }, (_, i) => `${start}${".".repeat(i)}`);
+        for (const [i, output] of outputs.entries()) {
+          yield* send(output);
+          // Output that keeps trickling in is never more than a second behind.
+          if (i >= 2) assert.isTrue(lastHas(outputs[i - 2]!), `update ${i}`);
+          yield* TestClock.adjust("500 millis");
+        }
+        assert.isAtLeast(rows().length, 55);
+        assert.isAtMost(rows().length, 65);
+        if (kind === "command") {
+          assert.deepEqual(
+            acp.eventsOf("command_output.delta").map(({ chunk, replace }) => [chunk, replace]),
+            outputs.slice(1).map((output) => [output, true]),
+          );
+        }
+
+        const burst = Array.from({ length: 200 }, (_, i) => `${outputs.at(-1)}${"-".repeat(i)}`);
+        const before = rows().length;
+        for (const output of burst) yield* send(output);
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(rows(), before + 1);
+        assert.isTrue(lastHas(burst.at(-1)!));
+
+        // The end of the tool stores what is held, and the timer has nothing left to store.
+        yield* send(`${burst.at(-1)}held`);
+        yield* send(`${burst.at(-1)}held then done`, "completed");
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(rows(), before + 2);
+        assert.equal(rows().at(-1)?.status, "completed");
+        assert.isTrue(lastHas("held then done"));
+
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stores held output when the turn ends or the call turns out to be an MCP tool", () =>
+    Effect.gen(function* () {
+      const start = "x".repeat(8 * 1024);
+      const opened = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("heldOutput.onPrompt")(function* (_p, _o, ctrl) {
+            const command = { title: "Run", kind: "execute", status: "in_progress" };
+            yield* emit(
+              ctrl,
+              u.tcu("lookup", { ...command, rawOutput: start }),
+              u.tcu("lookup", {
+                ...command,
+                rawInput: { server: "docs", tool: "lookup" },
+                rawOutput: `${start}.`,
+                _meta: { is_mcp_tool_call: true },
+              }),
+              u.tcu("lookup", { rawOutput: `${start}. enter ABCD-1234` }),
+              u.tcu("unfinished", { ...command, rawOutput: start }),
+              u.tcu("unfinished", { rawOutput: `${start}END` }),
+            );
+            yield* Deferred.succeed(opened, undefined);
+            yield* Deferred.await(release);
+            return END_TURN;
+          }),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("run");
+      yield* Deferred.await(opened);
+      const last = (nativeId: string) =>
+        acp.items().findLast((item) => item.nativeItemRef?.nativeId === nativeId);
+      yield* TestClock.adjust("1 second");
+      const lookup = last("lookup");
+      assert.isTrue(lookup?.type === "dynamic_tool" && lookup.toolName === "docs.lookup");
+      assert.include(encodeJson(lookup), "enter ABCD-1234");
+
+      yield* acp.controller().emitSessionUpdate(u.tcu("unfinished", { rawOutput: `${start}LAST` }));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+      assert.include(encodeJson(last("unfinished")), "LAST");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces and clears live output and saves the latest text if the turn fails", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({

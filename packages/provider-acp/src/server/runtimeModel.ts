@@ -919,17 +919,17 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
-export function toolCallVisibleOutputChanged(
+/** What a resent call changed that its row shows: nothing, only its output, or anything else. */
+export function toolCallVisibleChange(
   previous: AcpToolCallState,
   next: AcpToolCallState,
-): boolean {
-  return (
-    previous.detail !== next.detail ||
-    toolCallLocationsChanged(previous, next) ||
-    toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
+): "none" | "output" | "other" {
+  if (previous.detail !== next.detail || toolCallLocationsChanged(previous, next)) return "other";
+  return toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
     (previous.data.rawOutput !== next.data.rawOutput &&
       JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
-  );
+    ? "output"
+    : "none";
 }
 
 export interface AcpMcpToolCallIdentity {

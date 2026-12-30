@@ -10,7 +10,7 @@ import {
   parsePermissionRequest,
   parseSessionModeState,
   parseSessionUpdateEvent,
-  toolCallVisibleOutputChanged,
+  toolCallVisibleChange,
   withTrackedChangedPaths,
   withTrackedPermissionToolCall,
   withUnknownChangedPaths,
@@ -1087,7 +1087,7 @@ describe("AcpRuntimeModel", () => {
 
     const stringify = vi.spyOn(JSON, "stringify");
     try {
-      expect(toolCallVisibleOutputChanged(previous, next)).toBe(false);
+      expect(toolCallVisibleChange(previous, next)).toBe("none");
       expect(stringify.mock.calls.filter(([value]) => value === rawOutput)).toHaveLength(0);
     } finally {
       stringify.mockRestore();
