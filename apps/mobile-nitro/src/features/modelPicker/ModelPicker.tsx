@@ -810,11 +810,11 @@ function ModelPickerContent() {
   const draftEnvironmentConfig = useAtomValue(
     serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
   );
-  const draftConfig = serverConfigForCwd(draftEnvironmentConfig, draftTarget?.cwd ?? null);
+  const draftProjectConfig = serverConfigForCwd(draftEnvironmentConfig, draftTarget?.cwd ?? null);
   const draftConfig =
-    draftTarget?.textGeneration === true && draftEnvironmentConfig !== null
-      ? textGenerationConfig(draftEnvironmentConfig)
-      : draftEnvironmentConfig;
+    draftTarget?.textGeneration === true && draftProjectConfig !== null
+      ? textGenerationConfig(draftProjectConfig)
+      : draftProjectConfig;
   const offersProvider = draftTarget?.offersProvider;
   const offeredConfig =
     draftConfig && offersProvider

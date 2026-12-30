@@ -261,7 +261,7 @@ export function serverConfigForCwd<C extends ServerConfig | null | undefined>(
   config: C,
   cwd: string | null,
 ): C {
-  if (!config) return config;
+  if (!config || !config.providers) return config;
   let byCwd = configsForCwd.get(config);
   if (!byCwd) {
     byCwd = new Map();
