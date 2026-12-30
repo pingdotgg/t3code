@@ -448,8 +448,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
     /**
      * Forgejo's `labels` query parameter matches names case-sensitively on SQLite/PostgreSQL and
-     * ANDs them. Narrow server-side only on unambiguous spellings; multi-spelling labels are left
-     * to the case-insensitive row filter so every spelling matches.
+     * ANDs them. Narrow server-side only when a complete scope label inventory proves a single
+     * spelling; incomplete inventories and multi-spelling labels fall back to the case-insensitive
+     * row filter so no case variant is dropped.
      */
     const resolveFilterLabels = Effect.fn("ForgejoIssueTracker.resolveFilterLabels")(function* (
       target: Target,
@@ -463,7 +464,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       const scope = yield* (
         refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
       ).pipe(Effect.orElseSucceed(() => null));
-      if (scope === null) return { queryLabels: labels, impossible: false };
+      if (scope === null || scope.truncated) return { queryLabels: [], impossible: false };
       const byLower = new Map<string, string[]>();
       for (const name of scope.names) {
         const folded = name.toLowerCase();
@@ -478,14 +479,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         if (seen.has(folded)) continue;
         seen.add(folded);
         const matches = byLower.get(folded);
-        if (matches !== undefined && matches.length > 0) {
-          if (matches.length === 1 && (!scope.truncated || matches[0] === label)) {
-            queryLabels.push(matches[0]!);
-          }
-          continue;
-        }
-        if (!scope.truncated) return { queryLabels: [], impossible: true };
-        queryLabels.push(label);
+        if (matches === undefined) return { queryLabels: [], impossible: true };
+        if (matches.length === 1) queryLabels.push(matches[0]!);
       }
       return { queryLabels, impossible: false };
     });
@@ -672,7 +667,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         );
         const matches = rows
           .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
-          // Multi-spelling or host-ignored labels may be omitted from `labels=`, so every wanted label is checked here.
+          // Incomplete inventories or multi-spelling labels omit `labels=`, so every wanted label is checked here.
           .filter(
             (issue) =>
               !cursor.emittedKeys.has(issue.key) &&

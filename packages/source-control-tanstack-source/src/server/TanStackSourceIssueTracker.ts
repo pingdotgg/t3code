@@ -282,9 +282,7 @@ export const make = Effect.gen(function* () {
         const scopeLabels = yield* (
           refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
         ).pipe(Effect.orElseSucceed(() => null));
-        if (scopeLabels === null) {
-          query.set("label", labels[0]!);
-        } else {
+        if (scopeLabels !== null) {
           const byLower = new Map<string, string[]>();
           for (const name of scopeLabels) {
             const folded = name.toLowerCase();

@@ -516,6 +516,62 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect(
+    "omits server-side label narrowing when the label inventory is truncated past the page cap",
+    () =>
+      Effect.gen(function* () {
+        const paths: string[] = [];
+        const issues = [
+          { ...ISSUE, iid: 42, labels: ["bug"] },
+          { ...ISSUE, iid: 44, labels: ["Bug"] },
+          { ...ISSUE, iid: 45, labels: ["other"] },
+        ];
+        const api = yield* tracker((args) => {
+          const path = args[1]!;
+          paths.push(path);
+          if (path.startsWith("projects/acme%2Fweb/labels?")) {
+            const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
+            // Pages 1-10 carry `bug` while `Bug` sits beyond the 10-page label read cap.
+            const body = page === 1 ? [{ name: "bug" }] : [{ name: `label-${page}` }];
+            return `HTTP/2 200\r\nX-Next-Page: ${page + 1}\r\n\r\n${encode(body)}`;
+          }
+          const wanted = new URLSearchParams(path.split("?")[1])
+            .get("labels")
+            ?.split(",")
+            .filter((name) => name.length > 0);
+          return encode(
+            wanted === undefined
+              ? issues
+              : issues.filter((issue) => wanted.every((name) => issue.labels.includes(name))),
+          );
+        });
+        const base = {
+          cwd: "/w",
+          host: "gitlab.com",
+          scope: "acme/web",
+          state: "open",
+          involvement: "all",
+          sort: "created",
+          limit: 50,
+        } as const;
+
+        // Even when selecting the exact observed spelling `bug`, omit `labels=` so an unseen
+        // `Bug` variant on a later label page is preserved by row-level filtering.
+        const exact = yield* api.listIssues({ ...base, labels: ["bug"] });
+        expect(exact.items.map((item) => item.key)).toEqual(["42", "44"]);
+        expect(paths.at(-1)).toBe(
+          "projects/acme%2Fweb/issues?state=opened&order_by=created_at&sort=desc&with_labels_details=true&per_page=50&page=1",
+        );
+
+        paths.length = 0;
+        const unseen = yield* api.listIssues({ ...base, labels: ["Bug"] });
+        expect(unseen.items.map((item) => item.key)).toEqual(["42", "44"]);
+        expect(paths).toEqual([
+          "projects/acme%2Fweb/issues?state=opened&order_by=created_at&sort=desc&with_labels_details=true&per_page=50&page=1",
+        ]);
+      }),
+  );
+
   it.effect.each([
     { reason: "only the batch is too large", limit: 512, expected: ["8474", "8475", "8476"] },
     { reason: "one issue is too large on its own", limit: 256, expected: ["8475", "8476"] },

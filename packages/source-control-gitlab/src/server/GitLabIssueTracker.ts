@@ -545,8 +545,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
     /**
      * GitLab's `labels` query parameter matches titles case-sensitively on PostgreSQL and ANDs
-     * them. Narrow server-side only on unambiguous spellings; multi-spelling labels are left to
-     * the case-insensitive row filter so every spelling matches.
+     * them. Narrow server-side only when a complete scope label inventory proves a single
+     * spelling; incomplete inventories and multi-spelling labels fall back to the case-insensitive
+     * row filter so no case variant is dropped.
      */
     const resolveFilterLabels = Effect.fn("GitLabIssueTracker.resolveFilterLabels")(function* (
       input: { readonly cwd: string; readonly host: string; readonly scope: string },
@@ -560,7 +561,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       const scope = yield* (
         refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
       ).pipe(Effect.orElseSucceed(() => null));
-      if (scope === null) return { queryLabels: labels, impossible: false };
+      if (scope === null || scope.truncated) return { queryLabels: [], impossible: false };
       const byLower = new Map<string, string[]>();
       for (const name of scope.names) {
         const folded = name.toLowerCase();
@@ -575,14 +576,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         if (seen.has(folded)) continue;
         seen.add(folded);
         const matches = byLower.get(folded);
-        if (matches !== undefined && matches.length > 0) {
-          if (matches.length === 1 && (!scope.truncated || matches[0] === label)) {
-            queryLabels.push(matches[0]!);
-          }
-          continue;
-        }
-        if (!scope.truncated) return { queryLabels: [], impossible: true };
-        queryLabels.push(label);
+        if (matches === undefined) return { queryLabels: [], impossible: true };
+        if (matches.length === 1) queryLabels.push(matches[0]!);
       }
       return { queryLabels, impossible: false };
     });
@@ -602,7 +597,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         const text = input.query?.trim() ?? "";
         const labels = input.labels ?? [];
         const wantedLabels = labels.map((label) => label.toLowerCase());
-        let queryLabels = labels;
+        let queryLabels: ReadonlyArray<string> = [];
         if (labels.length > 0) {
           const resolved = yield* resolveFilterLabels(
             input,

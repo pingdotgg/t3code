@@ -525,6 +525,19 @@ describe("ForgejoIssueTracker", () => {
       const paths: string[] = [];
       const api = yield* tracker((input) => {
         paths.push(input.path);
+        const [route] = input.path.split("?");
+        if (route === "repos/acme/web/labels") {
+          return {
+            stdout: encode([
+              { id: 3, name: "bug", color: "d73a4a" },
+              { id: 4, name: "p1", color: "ffffff" },
+            ]),
+            stderr: "x-total-count: 2\n",
+          };
+        }
+        if (route === "orgs/acme/labels") {
+          return { stdout: "[]", stderr: "x-total-count: 0\n" };
+        }
         return {
           stdout: encode([ISSUE, { ...ISSUE, number: 43, pull_request: { merged: false } }]),
         };
@@ -571,6 +584,7 @@ describe("ForgejoIssueTracker", () => {
       expect(paths).toEqual([
         "repos/acme/web/issues?type=issues&state=open&sort=recentupdate&created_by=julius&limit=50&page=2",
         "repos/acme/web/labels?limit=50&page=1",
+        "orgs/acme/labels?limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&labels=bug%2Cp1&assigned_by=theo&limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&assigned_by=theo&limit=50&page=1",
         "repos/acme/web/issues?type=issues&state=open&sort=latest&assigned_by=theo&limit=50&page=1",
@@ -819,12 +833,21 @@ describe("ForgejoIssueTracker", () => {
           paths.length = 0;
           const orgLabeled = yield* api.listIssues({ ...base, labels: ["org-bug"] });
           if (httpStatus === 403) {
-            // Forbidden org read keeps scope labels incomplete, so org-labeled issues are still fetched.
+            // Forbidden org read keeps scope labels incomplete, so `labels=` is omitted and
+            // case-insensitive row filtering preserves both org-only labels and hidden case variants.
             expect(orgLabeled.items.map((item) => item.key)).toEqual(["50"]);
             expect(paths).toEqual([
-              "repos/alice/web/issues?type=issues&state=open&sort=recentupdate&labels=org-bug&limit=50&page=1",
+              "repos/alice/web/issues?type=issues&state=open&sort=recentupdate&limit=50&page=1",
             ]);
-            // Differing-case filter doesn't rewrite `Bug` to `bug` while org labels are unreadable.
+            // Even when the selected label exactly equals a visible repo label (`bug`), omit
+            // `labels=` so issues carrying only an unreadable org variant (`Bug`) are not dropped.
+            paths.length = 0;
+            const exactSpelling = yield* api.listIssues({ ...base, labels: ["bug"] });
+            expect(exactSpelling.items.map((item) => item.key)).toEqual(["51", "52"]);
+            expect(paths).toEqual([
+              "repos/alice/web/issues?type=issues&state=open&sort=recentupdate&limit=50&page=1",
+            ]);
+            // Differing-case filter also omits `labels=` while org labels are unreadable.
             paths.length = 0;
             const mixedCase = yield* api.listIssues({ ...base, labels: ["Bug"] });
             expect(mixedCase.items.map((item) => item.key)).toEqual(["51", "52"]);
