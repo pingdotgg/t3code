@@ -10,21 +10,16 @@ const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // Require trailing space so partial list markers cannot match during streaming.
 const LIST_ITEM_START_PATTERN = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
 const SECTION_TITLE_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*(?:[^*]|\*(?!\*))+\*\*:?$)/;
-// ATX headings interrupt paragraphs and GFM tables even when the title contains pipes.
-const ATX_HEADING_PATTERN = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // Unindented ATX headings end preceding paragraphs and lists without blank lines; bold lines do not.
 const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
-// Disjoint character classes around `-+` keep delimiter-cell matching strictly linear-time.
-const TABLE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/;
-const BLOCKQUOTE_LINE_PATTERN = /^ {0,3}>/;
-const BLOCKQUOTE_PREFIX_PATTERN = /^ {0,3}>[ \t]?/;
-const BLOCKQUOTE_CONTENT_PATTERN = /^ {0,3}>[ \t]*\S/;
-const ALERT_HEADER_PATTERN = /^ {0,3}>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i;
+// A pipe is required, so a thematic break never matches.
+const TABLE_DELIMITER_PATTERN =
+  /^ {0,3}(?![ \t])(?=.*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
+// Headings, quotes and list items end a table even when they contain a pipe.
+const TABLE_INTERRUPT_PATTERN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
 
 // Matches LIST_ITEM_START_PATTERN on the trimmed partial line without copying it.
 const PARTIAL_LIST_ITEM_START_PATTERN = /[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t][ \t\r]*[^ \t\r]/y;
-
-type TableScanState = "none" | "header" | "body" | "quote-header" | "quote-body";
 
 interface AssistantTextScan {
   readonly text: string;
@@ -38,7 +33,7 @@ interface AssistantTextScan {
   } | null;
   readonly boundary: number;
   readonly titleAwaitingContent: boolean;
-  readonly tableState: TableScanState;
+  readonly table: "none" | "header" | "body";
 }
 
 const EMPTY_SCAN: AssistantTextScan = {
@@ -47,7 +42,7 @@ const EMPTY_SCAN: AssistantTextScan = {
   openFence: null,
   boundary: -1,
   titleAwaitingContent: false,
-  tableState: "none",
+  table: "none",
 };
 
 function trimLineEnd(text: string, start: number, end: number): string {
@@ -71,34 +66,6 @@ function skipIndent(line: string, i: number, col: number): { i: number; col: num
 }
 
 const leadingIndent = (line: string) => skipIndent(line, 0, 0).col;
-
-// Matches GFM table delimiter rows in linear time (requiring a pipe so thematic breaks `---` never match).
-function isTableSeparatorLine(line: string): boolean {
-  let start = 0;
-  while (start < 3 && start < line.length && line.charCodeAt(start) === 32) start++;
-  if (start >= line.length || line.charCodeAt(start) === 32 || line.charCodeAt(start) === 9) {
-    return false;
-  }
-  let end = line.length;
-  let hasPipe = false;
-  if (line.charCodeAt(start) === 124) {
-    hasPipe = true;
-    start++;
-  }
-  if (end > start && line.charCodeAt(end - 1) === 124) {
-    hasPipe = true;
-    end--;
-  }
-  if (start >= end) return false;
-  let cellStart = start;
-  for (let i = start; i <= end; i++) {
-    if (i < end && line.charCodeAt(i) !== 124) continue;
-    if (i < end) hasPipe = true;
-    if (!TABLE_DELIMITER_CELL_PATTERN.test(line.slice(cellStart, i))) return false;
-    cellStart = i + 1;
-  }
-  return hasPipe;
-}
 
 // A fence opened after list markers ("- ```", "1. - ~~~"); `indent` is its content column.
 function matchListItemFence(line: string): { marker: string; indent: number } | null {
@@ -129,7 +96,7 @@ export function extendsPrefix(text: string, prefix: string): boolean {
 function advanceScan(previous: AssistantTextScan, text: string): AssistantTextScan {
   if (text === previous.text) return previous;
   const resumed = extendsPrefix(text, previous.text);
-  let { openFence, boundary, lineStart, titleAwaitingContent, tableState } = resumed
+  let { openFence, boundary, lineStart, titleAwaitingContent, table } = resumed
     ? previous
     : EMPTY_SCAN;
   let searchFrom = resumed ? previous.text.length : 0;
@@ -162,8 +129,8 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     }
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
     const listFenceMatch = openFence === null && !fenceMatch ? matchListItemFence(line) : null;
+    if (fenceMatch || listFenceMatch) table = "none";
     if (fenceMatch) {
-      tableState = "none";
       const prefix = fenceMatch[1]!;
       const indent = leadingIndent(prefix);
       const marker = fenceMatch[2]!;
@@ -189,53 +156,23 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
         minIndent: listFenceMatch.indent,
       };
       titleAwaitingContent = false;
-      tableState = "none";
     } else if (openFence !== null) {
-      // Complete lines inside an open fence stream cleanly without exposing partial tokens or partial closers.
       boundary = newline + 1;
     } else if (BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
-      tableState = "none";
+      table = "none";
       if (!titleAwaitingContent) {
         boundary = newline + 1;
       }
-    } else if (ATX_HEADING_PATTERN.test(line)) {
-      tableState = "none";
+    } else if (table === "body" && line.includes("|") && !TABLE_INTERRUPT_PATTERN.test(line)) {
+      boundary = newline + 1;
+    } else if (table === "header" && TABLE_DELIMITER_PATTERN.test(line)) {
+      table = "body";
+      titleAwaitingContent = false;
+    } else {
+      table = line.includes("|") && !TABLE_INTERRUPT_PATTERN.test(line) ? "header" : "none";
       if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
         boundary = lineStart;
       }
-      titleAwaitingContent = true;
-    } else if (BLOCKQUOTE_LINE_PATTERN.test(line)) {
-      const quoteLine = line.replace(BLOCKQUOTE_PREFIX_PATTERN, "");
-      if (ALERT_HEADER_PATTERN.test(line)) {
-        tableState = "none";
-        titleAwaitingContent = true;
-      } else if (tableState === "quote-body" && quoteLine.includes("|")) {
-        boundary = newline + 1;
-        titleAwaitingContent = false;
-      } else if (tableState === "quote-header" && isTableSeparatorLine(quoteLine)) {
-        tableState = "quote-body";
-        titleAwaitingContent = false;
-      } else if (quoteLine.includes("|")) {
-        tableState = "quote-header";
-        titleAwaitingContent = false;
-      } else {
-        tableState = "none";
-        if (!titleAwaitingContent || BLOCKQUOTE_CONTENT_PATTERN.test(line)) {
-          boundary = newline + 1;
-          titleAwaitingContent = false;
-        }
-      }
-    } else if (LIST_ITEM_START_PATTERN.test(line)) {
-      tableState = "none";
-      titleAwaitingContent = false;
-    } else if (tableState === "body" && line.includes("|")) {
-      boundary = newline + 1;
-      titleAwaitingContent = false;
-    } else if (tableState === "header" && isTableSeparatorLine(line)) {
-      tableState = "body";
-      titleAwaitingContent = false;
-    } else {
-      tableState = line.includes("|") ? "header" : "none";
       titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
     lineStart = newline + 1;
@@ -243,7 +180,7 @@ function advanceScan(previous: AssistantTextScan, text: string): AssistantTextSc
     if (nextLf !== -1 && nextLf < searchFrom) nextLf = text.indexOf("\n", searchFrom);
     if (nextCr !== -1 && nextCr < searchFrom) nextCr = text.indexOf("\r", searchFrom);
   }
-  return { text, lineStart, openFence, boundary, titleAwaitingContent, tableState };
+  return { text, lineStart, openFence, boundary, titleAwaitingContent, table };
 }
 
 // The partial line may still change, so its list item start is checked here, not kept in the scan.
@@ -255,11 +192,9 @@ function readyBoundary(scan: AssistantTextScan): number {
   return scan.boundary;
 }
 
-// Caps boundary deliveries per second so persistence and renders stay smooth without token churn.
-const ASSISTANT_THROTTLE_MS = 200;
-// Short enough that long single-paragraph prose, reasoning, and partial lines stay responsive
-// without stalling; long enough to coalesce fast bursts and avoid per-token writes.
-const ASSISTANT_IDLE_FLUSH_MS = 400;
+// Long enough to ride out normal gaps between chunks; short enough that text written before a
+// long tool call or background wait does not look lost.
+const ASSISTANT_IDLE_FLUSH_MS = 800;
 
 type StreamedMessage = {
   readonly id: string;
@@ -317,14 +252,14 @@ function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
 }
 
 /**
- * Paragraph mode delivers streamed text at Markdown boundaries (paragraphs, list items, headings,
- * completed fence lines, table rows, and blockquote lines) at most every `throttleMs`, flushing
- * held snapshots whole once their first pending deadline (`idleFlushMs`) comes due.
+ * Paragraph mode delivers streamed text at Markdown boundaries, including finished code lines and
+ * table rows, at most every 400ms. A snapshot held back that way is delivered whole once its
+ * message has been idle for `idleFlushMs`, so a provider that pauses mid-turn still shows
+ * everything it wrote.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
-  throttleMs = ASSISTANT_THROTTLE_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
@@ -366,13 +301,18 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        // Continuous text may never pause or reach a boundary. Keep the first pending
-        // deadline while replacing the snapshot it will deliver.
-        dueAt: previous?.held ? previous.dueAt : now + idleFlushMs,
+        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
+        // pending deadline while replacing the snapshot it will deliver.
+        dueAt:
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "reasoning" &&
+          previous?.held
+            ? previous.dueAt
+            : now + idleFlushMs,
         scan,
       },
     });
-    if (previous && now - previous.at < throttleMs) return hold();
+    if (previous && now - previous.at < 400) return hold();
     const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);

@@ -83,27 +83,41 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
-    name: "a code fence that keeps growing line by line",
+    name: "a growing code fence's partial line and partial closer",
     steps: [
       { at: 0, text: "A\n\n```ts\nx()", shows: "A\n\n" },
-      // Completed line `x()\n` streams at once while partial `y()` stays held.
       { at: 500, text: "A\n\n```ts\nx()\ny()", shows: "A\n\n```ts\nx()\n" },
-      { idle: 800, shows: [] },
-      { dueAt: 1_300 },
-      // Partial closing fence `` stays held until terminated.
       { at: 900, text: "A\n\n```ts\nx()\ny()\n``", shows: "A\n\n```ts\nx()\ny()\n" },
       { idle: 1_699, shows: [] },
       { idle: 1_700, shows: ["A\n\n```ts\nx()\ny()\n``"] },
     ],
   },
   {
-    name: "a code fence with a single growing line",
+    name: "a growing table's header and half rows",
     steps: [
-      { at: 0, text: "A\n\n```ts\nx", shows: "A\n\n" },
-      { at: 500, text: "A\n\n```ts\nx + y", shows: null },
-      { idle: 800, shows: ["A\n\n```ts\nx + y"] },
-      { at: 900, text: "A\n\n```ts\nx + y + z", shows: null },
-      { dueAt: 1_700 },
+      { at: 0, text: "| a | b |\n|---|---|\n| 1 |", shows: null },
+      {
+        at: 400,
+        text: "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 |",
+        shows: "| a | b |\n|---|---|\n| 1 | 2 |\n",
+      },
+      {
+        at: 800,
+        text: "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n> quote | **open\n",
+        shows: "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n",
+      },
+    ],
+  },
+  {
+    // Cutting here would show raw markers or a truncated link, then change them.
+    name: "a paragraph that grows without a pause",
+    steps: [
+      { at: 0, text: "See **the", shows: null },
+      { at: 500, text: "See **the idle", shows: null },
+      { idle: 800, shows: [] },
+      { at: 1_000, text: "See **the idle** [docs](https://exa", shows: null },
+      { idle: 1_799, shows: [] },
+      { idle: 1_800, shows: ["See **the idle** [docs](https://exa"] },
     ],
   },
   {
@@ -124,42 +138,6 @@ const paragraphCases: ReadonlyArray<{
         text: "Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter",
         shows: "Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n",
       },
-    ],
-  },
-  {
-    name: "a growing table delivers completed rows without half-rows",
-    steps: [
-      {
-        at: 0,
-        text: "## Summary\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 |",
-        shows: "## Summary\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
-      },
-      {
-        at: 400,
-        text: "## Summary\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 |",
-        shows: "## Summary\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n",
-      },
-      { idle: 1_200, shows: ["## Summary\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 |"] },
-    ],
-  },
-  {
-    name: "long single-paragraph prose that keeps growing without a boundary",
-    steps: [
-      { at: 0, text: "First sentence", shows: null },
-      { at: 500, text: "First sentence keeps growing", shows: null },
-      { idle: 799, shows: [] },
-      { idle: 800, shows: ["First sentence keeps growing"] },
-      { at: 900, text: "First sentence keeps growing more", shows: null },
-      { dueAt: 1_700 },
-    ],
-  },
-  {
-    name: "blockquotes and alert headers",
-    steps: [
-      { at: 0, text: "> [!NOTE]\n> ", shows: null },
-      { at: 400, text: "> [!NOTE]\n> First line.\n> Second", shows: "> [!NOTE]\n> First line.\n" },
-      { idle: 800, shows: [] },
-      { dueAt: 1_200 },
     ],
   },
   {
@@ -202,8 +180,8 @@ const paragraphCases: ReadonlyArray<{
       { at: 100, text: "A\n\nB\n\nC", shows: null },
       { at: 200, text: "A\n\nB\n\nC\n\nD", shows: null },
       { at: 300, text: "A\n\nB\n\nC\n\nD\n\nE", shows: null },
-      { idle: 799, shows: [] },
-      { idle: 800, shows: ["A\n\nB\n\nC\n\nD\n\nE"] },
+      { idle: 1_099, shows: [] },
+      { idle: 1_100, shows: ["A\n\nB\n\nC\n\nD\n\nE"] },
     ],
   },
   {
@@ -281,46 +259,6 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
-    name: "headings, alerts, and list items with pipes interrupt a GFM table",
-    steps: [
-      {
-        at: 0,
-        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\npartial",
-        shows: "| A | B |\n|---|---|\n| 1 | 2 |\n",
-      },
-      {
-        at: 400,
-        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n",
-        shows:
-          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n",
-      },
-      {
-        at: 800,
-        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n",
-        shows:
-          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n",
-      },
-      {
-        at: 1_200,
-        text: "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n| P | Q |\n|---|---|\n| 5 | 6 |\n- item | pipe\n",
-        shows:
-          "| A | B |\n|---|---|\n| 1 | 2 |\n# Next | section\nBody\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n> [!NOTE]\n> Callout\n| P | Q |\n|---|---|\n| 5 | 6 |\n",
-      },
-    ],
-  },
-  {
-    name: "blockquoted tables hold until the first body row instead of flashing raw pipes",
-    steps: [
-      { at: 0, text: "> | A | B |\n", shows: null },
-      { at: 400, text: "> | A | B |\n> |---|---|\n", shows: null },
-      {
-        at: 800,
-        text: "> | A | B |\n> |---|---|\n> | 1 | 2 |\n",
-        shows: "> | A | B |\n> |---|---|\n> | 1 | 2 |\n",
-      },
-    ],
-  },
-  {
     name: "nothing of a browser-complete marker",
     steps: [
       { at: 0, text: "::browser-", shows: null },
@@ -341,7 +279,7 @@ const paragraphCases: ReadonlyArray<{
 it.each(paragraphCases)(
   "paragraph streaming holds and idle-delivers $name",
   ({ mode, reasoning: isReasoning, steps }) => {
-    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800, 400);
+    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
     const item = isReasoning ? reasoning : snapshot;
     for (const step of steps) {
       if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
@@ -360,12 +298,3 @@ it.each(paragraphCases)(
     }
   },
 );
-
-it("paragraph streaming defaults to 200ms throttle and 400ms idle flush", () => {
-  const filter = makeAssistantStreamingFilter("paragraph");
-  assert.equal(shown(filter.filter(snapshot("m", "A\n\nB", true), 0)), "A\n\n");
-  assert.equal(shown(filter.filter(snapshot("m", "A\n\nB\n\nC", true), 199)), null);
-  assert.equal(shown(filter.filter(snapshot("m", "A\n\nB\n\nC", true), 200)), "A\n\nB\n\n");
-  assert.deepEqual(filter.takeIdleFlushes(599).map(shown), []);
-  assert.deepEqual(filter.takeIdleFlushes(600).map(shown), ["A\n\nB\n\nC"]);
-});
