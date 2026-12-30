@@ -695,6 +695,45 @@ const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+const makeSignedOutInstance = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+  const agentPath = path.join(directory, "agent.mjs");
+  yield* fileSystem.writeFileString(agentPath, signedOutAgentSource);
+  const launches = yield* Queue.unbounded<void>();
+
+  const instance = yield* AcpRegistryDriver.create({
+    instanceId: identity.instanceId,
+    displayName: identity.displayName,
+    enabled: true,
+    environment: [],
+    config: decodeSettings({ agentId: "test-agent" }),
+  }).pipe(
+    Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+      ...catalogWithInspection({
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "npx",
+      }),
+      resolve: () =>
+        Queue.offer(launches, undefined).pipe(
+          Effect.as({
+            distribution: "npx" as const,
+            spawn: { command: process.execPath, args: [agentPath] },
+          }),
+        ),
+    }),
+  );
+  yield* instance.snapshot.streamChanges.pipe(
+    Stream.filter((snapshot) => snapshot.auth.status === "unauthenticated"),
+    Stream.runHead,
+  );
+  yield* Queue.clear(launches);
+  return { instance, launches };
+});
+
 it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
   it.effect("creates without inspecting the agent, which may fetch the registry", () =>
     Effect.gen(function* () {
@@ -786,46 +825,37 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
 
   it.effect("leaves a signed-out agent stopped on health checks until a manual refresh", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
-      const agentPath = path.join(directory, "agent.mjs");
-      yield* fileSystem.writeFileString(agentPath, signedOutAgentSource);
-      const launches = yield* Queue.unbounded<void>();
-
-      const instance = yield* AcpRegistryDriver.create({
-        instanceId: identity.instanceId,
-        displayName: identity.displayName,
-        enabled: true,
-        environment: [],
-        config: decodeSettings({ agentId: "test-agent" }),
-      }).pipe(
-        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-          ...catalogWithInspection({
-            status: "ready",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution: "npx",
-          }),
-          resolve: () =>
-            Queue.offer(launches, undefined).pipe(
-              Effect.as({
-                distribution: "npx" as const,
-                spawn: { command: process.execPath, args: [agentPath] },
-              }),
-            ),
-        }),
-      );
-      yield* instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => snapshot.auth.status === "unauthenticated"),
-        Stream.runHead,
-      );
-      yield* Queue.clear(launches);
+      const { instance, launches } = yield* makeSignedOutInstance;
 
       yield* TestClock.adjust("21 minutes");
       expect(yield* Queue.size(launches)).toBe(0);
 
       yield* instance.snapshot.refresh;
+      yield* Queue.take(launches);
+    }).pipe(Effect.provide(Layer.mergeAll(TestProviderHost.layer(), TestClock.layer()))),
+  );
+
+  it.effect("checks a signed-out agent again after a session opens", () =>
+    Effect.gen(function* () {
+      const { instance, launches } = yield* makeSignedOutInstance;
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const reopened = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.auth.status === "unknown"),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* coordinator.publishLiveConfiguration(
+        identity.instanceId,
+        normalizeAcpRegistryLiveConfiguration([], undefined, {
+          currentModelId: "session-model",
+          availableModels: [{ modelId: "session-model", name: "session-model" }],
+        }),
+      );
+      yield* Fiber.join(reopened);
+      expect(yield* Queue.size(launches)).toBe(0);
+
+      yield* TestClock.adjust("5 minutes");
       yield* Queue.take(launches);
     }).pipe(Effect.provide(Layer.mergeAll(TestProviderHost.layer(), TestClock.layer()))),
   );

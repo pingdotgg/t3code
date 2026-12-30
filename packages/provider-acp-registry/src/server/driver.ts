@@ -466,6 +466,13 @@ function applyAcpRegistryUrlAuthAction(
   };
 }
 
+/** An open session outdates a signed-out probe but does not prove sign-in, so checks resume. */
+function withoutSignedOutStatus(provider: ServerProvider): ServerProvider {
+  if (provider.auth.status !== "unauthenticated") return provider;
+  const { type: _type, label: _label, ...auth } = provider.auth;
+  return { ...provider, auth: { ...auth, status: "unknown" } };
+}
+
 const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitialSnapshot")(
   function* (input: SnapshotIdentity & { readonly settings: AcpRegistrySettings }) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -1064,6 +1071,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
+      // Each check starts the agent. Sign-in, settings changes, manual refreshes and live sessions
+      // update a signed-out instance instead.
+      refreshOnInterval: (current) => current.auth.status !== "unauthenticated",
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
@@ -1194,7 +1204,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     if (live.revision !== revision && Option.isNone(live.configuration)) return;
                     yield* observeLiveRevision(revision);
                     const current = yield* getSnapshot;
-                    const updated = yield* applyLiveConfiguration(current, configuration);
+                    const updated = yield* applyLiveConfiguration(
+                      withoutSignedOutStatus(current),
+                      configuration,
+                    );
                     if (configuration.models.length > 0) {
                       const builtIn = updated.models.filter((model) => !model.isCustom);
                       if (
