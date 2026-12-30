@@ -317,6 +317,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`Gemini Live voice`,
     msg({ context: "settings search keyword" })`wait for finished sentences`,
     msg({ context: "settings search keyword" })`real-time voice`,
+    msg({ context: "settings search keyword" })`live session`,
     msg({ context: "settings search keyword" })`answers on screen`,
     msg({ context: "settings search keyword" })`tandem memory`,
     msg({ context: "settings search keyword" })`what Tandem remembers`,

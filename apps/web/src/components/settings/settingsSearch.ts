@@ -869,6 +869,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tandem pill voice speech dictation real-time realtime live streaming")],
   },
   {
+    id: "tandem-live-session",
+    title: msg("Live session (experimental)"),
+    to: "/settings/tandem",
+    scope: "environment",
+    tandemEnabledOnly: true,
+    searchTerms: [msg("tandem pill voice live session call bubbles board interrupt while talking")],
+  },
+  {
     id: "tandem-memory",
     title: msg("Tandem memory"),
     to: "/settings/tandem",
@@ -2218,6 +2226,7 @@ const SETTINGS_SUBSECTIONS = {
       "tandem-voice-speed",
       "desktop-control-careful-voice",
       "desktop-control-realtime-voice",
+      "tandem-live-session",
     ],
   },
   "tandem-answers": {

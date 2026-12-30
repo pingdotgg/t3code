@@ -505,6 +505,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsWhileTandemExtendedToolsOn,
   McpInvocationContext.ownerThreadsWhileTandemRoutinesOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
+  McpInvocationContext.tandemOrchestratorOnly,
   McpInvocationContext.threadsWhileStudioOn,
   McpInvocationContext.threadsWhileDesignCatalogOn,
 ]);

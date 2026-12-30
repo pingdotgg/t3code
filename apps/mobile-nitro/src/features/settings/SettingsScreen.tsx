@@ -566,6 +566,7 @@ function settingsSections(input: {
                   msg({ context: "settings search keyword" })`voice`,
                   msg("Wait for finished sentences"),
                   msg("Real-time voice (experimental)"),
+                  msg("Live session (experimental)"),
                   msg("Answers on screen"),
                   msg("Tandem memory"),
                   msg("What Tandem remembers"),

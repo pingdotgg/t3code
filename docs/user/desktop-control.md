@@ -83,6 +83,17 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 
 **Settings → Tandem → Real-time voice (experimental)** turns on faster, clause-streaming voice input in the pill: Tandem starts reads and reversible navigation as soon as an actionable clause settles, and waits for your finished utterance before sending, deleting, buying, or changing roles. Turning it on replaces **Wait for finished sentences**; changes apply the next time listening starts.
 
+## Live session (experimental)
+
+**Settings → Tandem → Live session (experimental)** makes the pill follow you while you talk instead of waiting for a finished request:
+
+- Work starts as soon as Tandem knows what you want done and to what. Two requests in one breath become two pieces of work.
+- Say more and it is added to what's running. Correct yourself ("no, the other window") and that piece of work restarts with what you meant. Drop something ("never mind the email") and it ends.
+- Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
+- Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
+
+It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or Gemini Flash through Antigravity, or a small GPT model through Codex. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
+
 ## Hearing replies
 
 **Settings → Tandem → Voice → Read replies aloud** makes Tandem say every reply it shows. Off, it reads one only when you ask to hear it. You can also just ask your agent: "turn voice on", "use a British voice", "speak a bit faster".

@@ -169,6 +169,21 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         >
           {voiceRow("desktopControlCarefulVoice", m(msg("Wait for finished sentences")))}
           {voiceRow("desktopControlRealtimeVoice", m(msg("Real-time voice (experimental)")))}
+          <ToggleRow
+            title={m(msg("Live session (experimental)"))}
+            description={
+              managed("tandemLiveSession")
+                ? managedText
+                : m(
+                    msg(
+                      "Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to.",
+                    ),
+                  )
+            }
+            value={settings.tandemLiveSession}
+            disabled={locked("tandemLiveSession")}
+            onChange={(value) => save({ tandemLiveSession: value })}
+          />
         </GroupedSection>
       ) : null}
       <GroupedSection

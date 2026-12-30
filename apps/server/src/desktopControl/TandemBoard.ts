@@ -1,0 +1,498 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  TandemAction,
+  TandemBoard,
+  TandemBubble,
+  TandemDecision,
+  TandemIntentSlip,
+  TandemListeningState,
+  TandemSessionLogEntry,
+  TandemSessionPath,
+} from "@t3tools/contracts/tandemSession";
+
+/** Words for a bubble that its thread has not been sent yet. */
+interface Pending {
+  readonly decisionId: string;
+  readonly kind: "add" | "steer";
+  readonly text: string;
+}
+
+/** What the session knows about a bubble that clients do not need. */
+interface BubbleWork {
+  /** It has run a step, so ending it is worth a line in the session log. */
+  readonly stepped: boolean;
+  /** Sent once its thread exists. */
+  readonly pending: ReadonlyArray<Pending>;
+  /** Decisions whose additions its thread has already been sent. */
+  readonly delivered: ReadonlyArray<string>;
+}
+
+export interface SessionState {
+  readonly board: TandemBoard;
+  readonly work: ReadonlyMap<string, BubbleWork>;
+  readonly nextBubble: number;
+  /** The request being said now, and the bubble it started. */
+  readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
+}
+
+/** What the session has to do in the world after the board changed. */
+export type SessionEffect =
+  | { readonly kind: "launch"; readonly bubbleId: string; readonly goal: string }
+  | {
+      readonly kind: "send";
+      readonly threadId: ThreadId;
+      readonly text: string;
+      /** Cancels the running turn first. */
+      readonly restart: boolean;
+    }
+  /** Interrupts and archives the bubble's thread. */
+  | { readonly kind: "end"; readonly bubbleId: string; readonly threadId: ThreadId }
+  | { readonly kind: "log"; readonly entry: TandemSessionLogEntry }
+  | { readonly kind: "reply"; readonly text: string; readonly subjectChanged: boolean }
+  | { readonly kind: "listen"; readonly state: TandemListeningState };
+
+export interface Applied {
+  readonly state: SessionState;
+  readonly effects: ReadonlyArray<SessionEffect>;
+}
+
+export interface ApplyContext {
+  readonly now: string;
+  /** Earlier decisions that read words which have changed since. */
+  readonly rewritten: ReadonlySet<string>;
+}
+
+const NO_WORK: BubbleWork = { stepped: false, pending: [], delivered: [] };
+
+export const emptyState = (path: TandemSessionPath): SessionState => ({
+  board: { revision: 0, path, listening: "listening", bubbles: [], queue: [], driving: null },
+  work: new Map(),
+  nextBubble: 1,
+  slip: null,
+});
+
+const bubbleOf = (state: SessionState, id: string) =>
+  state.board.bubbles.find((bubble) => bubble.id === id);
+
+export const bubbleOfThread = (state: SessionState, threadId: string) =>
+  state.board.bubbles.find((bubble) => bubble.threadId === threadId);
+
+/** A promoted bubble is a normal thread the board only points at, so the session never ends it. */
+export const isOwned = (bubble: TandemBubble) => bubble.state !== "promoted";
+
+const withBoard = (state: SessionState, change: Partial<TandemBoard>): SessionState => ({
+  ...state,
+  board: { ...state.board, ...change, revision: state.board.revision + 1 },
+});
+
+const withBubble = (
+  state: SessionState,
+  id: string,
+  change: Partial<TandemBubble>,
+  work: Partial<BubbleWork> = {},
+): SessionState => ({
+  ...withBoard(state, {
+    bubbles: state.board.bubbles.map((bubble) =>
+      bubble.id === id ? { ...bubble, ...change } : bubble,
+    ),
+  }),
+  work: new Map(state.work).set(id, { ...(state.work.get(id) ?? NO_WORK), ...work }),
+});
+
+const withoutBubble = (state: SessionState, id: string): SessionState => {
+  const work = new Map(state.work);
+  work.delete(id);
+  return {
+    ...withBoard(state, {
+      bubbles: state.board.bubbles.filter((bubble) => bubble.id !== id),
+      queue: state.board.queue.filter((entry) => entry.bubbleId !== id),
+      driving: state.board.driving === id ? null : state.board.driving,
+    }),
+    work,
+  };
+};
+
+const correctionText = (text: string, findings: ReadonlyArray<string>) =>
+  [
+    `[Correction from the user, which replaces what you were doing] ${text}`,
+    ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
+  ].join("\n\n");
+
+const start = (state: SessionState, goal: string, now: string) => {
+  const id = `b${state.nextBubble}`;
+  const bubble: TandemBubble = {
+    id,
+    goal,
+    status: "Starting",
+    state: "preparing",
+    threadId: null,
+    findings: [],
+    startedAt: now,
+  };
+  return {
+    id,
+    state: {
+      ...withBoard(state, { bubbles: [...state.board.bubbles, bubble] }),
+      work: new Map(state.work).set(id, NO_WORK),
+      nextBubble: state.nextBubble + 1,
+    },
+    effects: [{ kind: "launch", bubbleId: id, goal }] as ReadonlyArray<SessionEffect>,
+  };
+};
+
+const end = (
+  state: SessionState,
+  bubble: TandemBubble,
+  outcome: TandemSessionLogEntry["outcome"],
+  now: string,
+): Applied => {
+  const quiet = outcome.kind === "popped" && state.work.get(bubble.id)?.stepped !== true;
+  return {
+    state: withoutBubble(state, bubble.id),
+    effects: [
+      ...(bubble.threadId === null || !isOwned(bubble)
+        ? []
+        : [{ kind: "end" as const, bubbleId: bubble.id, threadId: bubble.threadId }]),
+      ...(quiet
+        ? []
+        : [
+            {
+              kind: "log" as const,
+              entry: {
+                at: now,
+                bubbleId: bubble.id,
+                threadId: bubble.threadId,
+                goal: bubble.goal,
+                outcome,
+              },
+            },
+          ]),
+    ],
+  };
+};
+
+/** Sends to the bubble's thread now, or once it has one. */
+const deliver = (
+  state: SessionState,
+  bubble: TandemBubble,
+  message: Pending,
+  replaces: ReadonlySet<string>,
+): Applied => {
+  const work = state.work.get(bubble.id) ?? NO_WORK;
+  const steer = message.kind === "steer";
+  const active: Partial<TandemBubble> = isOwned(bubble)
+    ? { state: "preparing", status: bubble.threadId === null ? "Starting" : "Working" }
+    : {};
+  if (bubble.threadId === null) {
+    const kept = work.pending.filter(
+      (earlier) => !replaces.has(earlier.decisionId) && !(steer && earlier.kind === "steer"),
+    );
+    return {
+      state: withBubble(state, bubble.id, active, { pending: [...kept, message] }),
+      effects: [],
+    };
+  }
+  const corrects = !steer && work.delivered.some((id) => replaces.has(id));
+  return {
+    state: withBubble(state, bubble.id, active, {
+      delivered: [...work.delivered.filter((id) => !replaces.has(id)), message.decisionId],
+    }),
+    effects: [
+      {
+        kind: "send",
+        threadId: bubble.threadId,
+        text: steer
+          ? correctionText(message.text, bubble.findings)
+          : corrects
+            ? `[This corrects the last addition] ${message.text}`
+            : message.text,
+        restart: steer,
+      },
+    ],
+  };
+};
+
+const merge = (
+  state: SessionState,
+  from: TandemBubble,
+  into: TandemBubble,
+  decisionId: string,
+  now: string,
+): Applied => {
+  const pending = state.work.get(from.id)?.pending ?? [];
+  const text = [
+    `[You now also carry the work of another bubble] ${from.goal}`,
+    ...(from.findings.length === 0 ? [] : [`[It found]\n${from.findings.join("\n")}`]),
+    ...pending.map((addition) => addition.text),
+  ].join("\n\n");
+  const shared = withBubble(state, into.id, {
+    findings: [...into.findings, ...from.findings.filter((one) => !into.findings.includes(one))],
+    ...(from.approval === undefined || into.approval !== undefined
+      ? {}
+      : { approval: { ...from.approval, bubbleId: into.id } }),
+  });
+  const ended = end(shared, from, { kind: "merged", into: into.id }, now);
+  const told = deliver(
+    ended.state,
+    bubbleOf(ended.state, into.id) ?? into,
+    { decisionId, kind: "add", text },
+    new Set(),
+  );
+  return {
+    state:
+      told.state.slip?.bubbleId === from.id
+        ? { ...told.state, slip: { ...told.state.slip, bubbleId: into.id } }
+        : told.state,
+    effects: [...ended.effects, ...told.effects],
+  };
+};
+
+const applyAction = (
+  state: SessionState,
+  action: TandemAction,
+  decisionId: string,
+  context: ApplyContext,
+): Applied => {
+  const unchanged: Applied = { state, effects: [] };
+  switch (action.kind) {
+    case "start": {
+      const goal = action.goal.trim();
+      return goal === "" ? unchanged : start(state, goal, context.now);
+    }
+    case "add":
+    case "steer": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      return bubble === undefined
+        ? unchanged
+        : deliver(
+            state,
+            bubble,
+            { decisionId, kind: action.kind, text: action.text },
+            context.rewritten,
+          );
+    }
+    case "merge": {
+      const from = bubbleOf(state, action.from);
+      const into = bubbleOf(state, action.into);
+      return from === undefined || into === undefined || from.id === into.id
+        ? unchanged
+        : merge(state, from, into, decisionId, context.now);
+    }
+    case "pop": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      return bubble === undefined
+        ? unchanged
+        : end(
+            state,
+            bubble,
+            { kind: "popped", why: action.why ?? "The user's words changed." },
+            context.now,
+          );
+    }
+    case "reply":
+      return {
+        state,
+        effects: [
+          { kind: "reply", text: action.text, subjectChanged: action.subjectChanged === true },
+        ],
+      };
+    case "listen":
+      return {
+        state:
+          state.board.listening === action.state
+            ? state
+            : withBoard(state, { listening: action.state }),
+        effects: [{ kind: "listen", state: action.state }],
+      };
+    // The approval bubble and its check are built with the control queue.
+    case "approve":
+    case "approved":
+    case "ignore":
+    case "keep":
+      return unchanged;
+  }
+};
+
+const same = (a: string | null, b: string | null) =>
+  (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+/** The slip starts, updates or ends the bubble of the request being said, with no other action. */
+const applySlip = (
+  state: SessionState,
+  slip: TandemIntentSlip,
+  decisionId: string,
+  context: ApplyContext,
+): Applied => {
+  const before = state.slip;
+  if (
+    before !== null &&
+    same(before.slip.action, slip.action) &&
+    same(before.slip.target, slip.target)
+  )
+    return { state, effects: [] };
+  const action = slip.action?.trim() ?? "";
+  const target = slip.target?.trim() ?? "";
+  const current =
+    before === null || before.bubbleId === null ? undefined : bubbleOf(state, before.bubbleId);
+  // Nothing left of the request: it was finished, and its bubble carries on.
+  if (action === "" && target === "") return { state: { ...state, slip: null }, effects: [] };
+  if (action === "" || target === "") {
+    const popped =
+      current === undefined
+        ? { state, effects: [] }
+        : end(
+            state,
+            current,
+            { kind: "popped", why: "The request changed as it was said." },
+            context.now,
+          );
+    return { ...popped, state: { ...popped.state, slip: { slip, bubbleId: null } } };
+  }
+  const goal = `${action} ${target}`;
+  if (current !== undefined && state.work.get(current.id)?.stepped === true) {
+    const renamed = withBubble(state, current.id, { goal });
+    const steered = deliver(
+      renamed,
+      { ...current, goal },
+      { decisionId, kind: "steer", text: goal },
+      context.rewritten,
+    );
+    return { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } };
+  }
+  const cleared: Applied =
+    current === undefined
+      ? { state, effects: [] }
+      : end(state, current, { kind: "popped", why: "Replaced as it was said." }, context.now);
+  const started = start(cleared.state, goal, context.now);
+  return {
+    state: { ...started.state, slip: { slip, bubbleId: started.id } },
+    effects: [...cleared.effects, ...started.effects],
+  };
+};
+
+/** Applies one decision to the board. Pure: the caller carries out the effects, in order. */
+export const applyDecision = (
+  state: SessionState,
+  decision: TandemDecision,
+  context: ApplyContext,
+): Applied => {
+  let next = state;
+  const effects: Array<SessionEffect> = [];
+  let started: string | undefined;
+  for (const action of decision.actions) {
+    const newest = `b${next.nextBubble}`;
+    const applied = applyAction(next, action, decision.id, context);
+    if (applied.state.nextBubble !== next.nextBubble) started = newest;
+    next = applied.state;
+    effects.push(...applied.effects);
+  }
+  if (decision.slip === undefined) return { state: next, effects };
+  // An action says what the words mean, so the slip only starts a bubble when it stands alone.
+  if (decision.actions.length > 0) {
+    return {
+      state:
+        started === undefined
+          ? next
+          : { ...next, slip: { slip: decision.slip, bubbleId: started } },
+      effects,
+    };
+  }
+  return applySlip(next, decision.slip, decision.id, context);
+};
+
+/** The bubble's thread exists, so what waited for it goes out. */
+export const launched = (state: SessionState, bubbleId: string, threadId: ThreadId): Applied => {
+  const bubble = bubbleOf(state, bubbleId);
+  // Popped while it started.
+  if (bubble === undefined) return { state, effects: [{ kind: "end", bubbleId, threadId }] };
+  // Stopped while it started.
+  if (bubble.state === "landed") {
+    return { state: withBubble(state, bubbleId, { threadId }, { pending: [] }), effects: [] };
+  }
+  const pending = state.work.get(bubbleId)?.pending ?? [];
+  let applied: Applied = {
+    state: withBubble(state, bubbleId, { threadId, status: "Working" }, { pending: [] }),
+    effects: [],
+  };
+  for (const message of pending) {
+    const told = deliver(applied.state, { ...bubble, threadId }, message, new Set());
+    applied = { state: told.state, effects: [...applied.effects, ...told.effects] };
+  }
+  return applied;
+};
+
+export const launchFailed = (state: SessionState, bubbleId: string): SessionState =>
+  bubbleOf(state, bubbleId) === undefined
+    ? state
+    : withBubble(state, bubbleId, { state: "landed", status: "Failed" });
+
+export const stepped = (state: SessionState, bubbleId: string): SessionState =>
+  state.work.get(bubbleId)?.stepped === true
+    ? state
+    : withBubble(state, bubbleId, {}, { stepped: true });
+
+export const reported = (state: SessionState, bubbleId: string, finding: string): SessionState => {
+  const bubble = bubbleOf(state, bubbleId);
+  return bubble === undefined
+    ? state
+    : withBubble(
+        state,
+        bubbleId,
+        {
+          findings: bubble.findings.includes(finding)
+            ? bubble.findings
+            : [...bubble.findings, finding],
+        },
+        { stepped: true },
+      );
+};
+
+export const landed = (
+  state: SessionState,
+  bubbleId: string,
+  status: "Done" | "Stopped" | "Failed",
+): SessionState => {
+  const bubble = bubbleOf(state, bubbleId);
+  return bubble === undefined || !isOwned(bubble)
+    ? state
+    : withBubble(state, bubbleId, { state: "landed", status });
+};
+
+export const withPath = (state: SessionState, path: TandemSessionPath): SessionState =>
+  state.board.path === path ? state : withBoard(state, { path });
+
+/** News about a ledger task, shown as the normal thread it is. */
+export const taskNews = (
+  state: SessionState,
+  task: { readonly id: string; readonly title: string; readonly threadId: ThreadId },
+  news: { readonly status: string; readonly finding: string },
+  now: string,
+): SessionState => {
+  const known = state.board.bubbles.find((bubble) => bubble.taskId === task.id);
+  if (known !== undefined) {
+    return withBubble(state, known.id, {
+      status: news.status,
+      findings: [...known.findings, news.finding],
+    });
+  }
+  const id = `b${state.nextBubble}`;
+  return {
+    ...withBoard(state, {
+      bubbles: [
+        ...state.board.bubbles,
+        {
+          id,
+          goal: task.title,
+          status: news.status,
+          state: "promoted",
+          threadId: task.threadId,
+          findings: [news.finding],
+          taskId: task.id,
+          startedAt: now,
+        },
+      ],
+    }),
+    work: new Map(state.work).set(id, { ...NO_WORK, stepped: true }),
+    nextBubble: state.nextBubble + 1,
+  };
+};

@@ -774,6 +774,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
   private var endpointer = VoiceEndpointer(careful: false)
   private var realtimeActive = false
+  /// Tandem's live session listens: it gets every change of the words and decides what they mean.
+  var sessionVoice = false
+  private var sentTranscript = ""
   private var realtimeEndpointer = RealtimeVoiceEndpointer()
   private var unacked: [String: (payload: [String: Any], sentAt: TimeInterval, attempts: Int)] = [:]
   private var endpointTimer: Timer?
@@ -1450,6 +1453,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     failed = false
     hush()
     let now = ProcessInfo.processInfo.systemUptime
+    let interrupt = sessionVoice ? VoiceIntent.standaloneStop(utterance.text) : utterance.interrupt
     var event: [String: Any] = [
       "event": "utterance",
       "id": utterance.id,
@@ -1457,13 +1461,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
       "final": utterance.final,
       "continuation": utterance.continuation,
       "text": utterance.text,
-      "interrupt": utterance.interrupt,
-      "generation": stopSignal.request(interrupt: utterance.interrupt),
+      "interrupt": interrupt,
+      "generation": stopSignal.request(interrupt: interrupt),
       "sentAt": now,
     ]
     if let start = utterance.voiceStart { event["voiceStart"] = start }
     if let end = utterance.voiceEnd { event["voiceEnd"] = end }
     unacked["\(utterance.id):\(utterance.rev)"] = (event, now, 1)
+    if sessionVoice {
+      // The session decides what the words mean, and shows it.
+      if utterance.final { sentTranscript = "" }
+      reply(event)
+      return
+    }
     if !utterance.continuation { clearAnswer() }
     reply(event)
     working = true
@@ -1764,10 +1774,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     if realtimeActive {
       resendUnacked(at: now)
+      if sessionVoice { sendTranscript() }
       if let action = realtimeEndpointer.tick(at: now) { performRealtime(action) }
       return
     }
     if let action = endpointer.tick(at: now) { perform(action) }
+  }
+
+  private func sendTranscript() {
+    let text = realtimeEndpointer.shown
+    guard text != sentTranscript, VoiceIntent.hasContent(text) else { return }
+    sentTranscript = text
+    reply(["event": "transcript", "id": realtimeEndpointer.currentId(), "text": text])
   }
 
   private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {

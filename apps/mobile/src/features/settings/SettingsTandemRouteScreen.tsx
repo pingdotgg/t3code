@@ -207,6 +207,7 @@ function TandemMacSettings({
           "tandemVoiceEngine",
           "desktopControlCarefulVoice",
           "desktopControlRealtimeVoice",
+          "tandemLiveSession",
         )}
       >
         <TandemVoiceRows
@@ -230,6 +231,14 @@ function TandemMacSettings({
               label={gt`Real-time voice (experimental)`}
               subtitle={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
               {...voiceRow("desktopControlRealtimeVoice")}
+            />
+            <SettingsSwitchRow
+              icon="mic"
+              label={gt`Live session (experimental)`}
+              subtitle={gt`Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to.`}
+              value={settings.tandemLiveSession}
+              disabled={locked("tandemLiveSession")}
+              onValueChange={(value) => void save({ tandemLiveSession: value })}
             />
           </>
         ) : null}

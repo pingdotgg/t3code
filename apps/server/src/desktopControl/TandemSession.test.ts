@@ -1,0 +1,115 @@
+import { assert, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import * as DecisionEngine from "../bots/DecisionEngine.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TandemBubbles from "./TandemBubbles.ts";
+import type { SourceEvent } from "./TandemDecisionSource.ts";
+import * as TandemFallbackSource from "./TandemFallbackSource.ts";
+import * as TandemSession from "./TandemSession.ts";
+import * as TandemSessionLog from "./TandemSessionLog.ts";
+
+const THREAD = ThreadId.make("thread:bubble");
+
+const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
+
+/** A session whose model, bubbles and decision engine are played by the test. */
+const makeSession = (choice?: "conflict" | "addition") =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<SourceEvent>();
+    const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
+    const session = yield* TandemSession.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+          Layer.succeed(TandemBubbles.TandemBubbles, {
+            launch: () => Effect.succeed(THREAD),
+            send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),
+            interrupt: () => Effect.void,
+            end: () => Effect.void,
+            events: Stream.never,
+          }),
+          Layer.succeed(TandemFallbackSource.TandemFallback, {
+            open: () =>
+              Effect.succeed({
+                path: "fallback",
+                warm: Effect.void,
+                changed: () => Effect.void,
+                received: Effect.void,
+                answered: Effect.void,
+                stop: Effect.void,
+                events: Stream.fromQueue(events),
+              }),
+          }),
+          Layer.succeed(DecisionEngine.DecisionEngine, {
+            decide: () =>
+              choice === undefined
+                ? Effect.fail(
+                    new DecisionEngine.DecisionEngineError({ code: "TIMEOUT", message: "Slow." }),
+                  )
+                : Effect.succeed({
+                    answers: { conflict: { type: "choice", choice } },
+                    requestMs: 1,
+                    totalMs: 1,
+                  }),
+          }),
+          Layer.succeed(TandemSessionLog.TandemSessionLog, { append: () => Effect.void }),
+        ),
+      ),
+    );
+    return { session, events, sent };
+  });
+
+const started = Effect.fnUntraced(function* (session: TandemSession.TandemSession["Service"]) {
+  yield* session.hear(said("open the production dashboard"));
+  yield* session.decide({ actions: [{ kind: "start", goal: "Open the production dashboard" }] });
+  const board = yield* session.boards.pipe(
+    Stream.filter(({ bubbles }) => bubbles[0]?.threadId === THREAD),
+    Stream.runHead,
+  );
+  assert.isTrue(Option.isSome(board));
+  return (yield* session.board).bubbles[0]!.id;
+});
+
+it.effect.each([
+  { choice: "addition" as const, restart: false },
+  { choice: "conflict" as const, restart: true },
+  { choice: undefined, restart: true },
+])(
+  "restarts a bubble unless the decision engine calls the words an addition: $choice",
+  ({ choice, restart }) =>
+    Effect.gen(function* () {
+      const { session, sent } = yield* makeSession(choice);
+      const bubbleId = yield* started(session);
+      yield* session.decide({ actions: [{ kind: "steer", bubbleId, text: "The staging one." }] });
+      assert.strictEqual((yield* Queue.take(sent)).restart, restart);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("hands a finished request to the pill's thread when the model fails", () =>
+  Effect.gen(function* () {
+    const { session, events } = yield* makeSession();
+    const output = yield* session.outputs.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* session.hear(said("summarize my unread email", true));
+    yield* Queue.offer(events, { kind: "failed", reason: "slow" });
+    assert.deepStrictEqual(
+      yield* Fiber.join(output),
+      Option.some<TandemSession.SessionOutput>({
+        kind: "last-resort",
+        text: "summarize my unread email",
+      }),
+    );
+    assert.isFalse(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
+    yield* session.opened;
+    assert.isTrue(yield* session.hear({ ...said("and the calendar"), id: "u2" }));
+  }).pipe(Effect.scoped),
+);

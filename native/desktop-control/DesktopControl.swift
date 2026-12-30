@@ -591,6 +591,7 @@ func handle(_ line: String) async {
     onMain {
       launcher.carefulVoice = careful
       launcher.realtimeVoice = realtime
+      launcher.sessionVoice = request["session"] as? Bool ?? false
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }
     answer([:])

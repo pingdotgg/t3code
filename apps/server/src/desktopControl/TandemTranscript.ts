@@ -1,0 +1,112 @@
+import type { TandemHeard } from "@t3tools/contracts/tandemSession";
+
+/** How much of the talk an ask carries. */
+const WINDOW_MS = 30_000;
+/** A word is settled once this many updates in a row left it alone. */
+const SETTLED_AFTER = 2;
+
+interface Word {
+  readonly text: string;
+  readonly at: number;
+  readonly unchanged: number;
+  /** The utterance it belongs to. */
+  readonly source: string;
+}
+
+/** The live words, in memory only. Indexes count every word since the session began. */
+export interface Transcript {
+  readonly rev: number;
+  /** How many older words were let go. */
+  readonly dropped: number;
+  readonly words: ReadonlyArray<Word>;
+}
+
+export const EMPTY_TRANSCRIPT: Transcript = { rev: 0, dropped: 0, words: [] };
+
+export interface Heard {
+  readonly transcript: Transcript;
+  /** The first word that changed or arrived, or null when nothing did. */
+  readonly changedFrom: number | null;
+  /** The new words hold one that says the last ones were wrong. */
+  readonly correction: boolean;
+}
+
+const CORRECTION = new Set(["no", "nope", "not", "wait", "actually", "instead", "sorry", "stop"]);
+const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
+const split = (text: string) => text.split(/\s+/).filter((word) => word !== "");
+
+/** Takes the whole text of one utterance as it stands now; later calls rewrite it. */
+export const hear = (
+  transcript: Transcript,
+  input: {
+    readonly id: string;
+    readonly text: string;
+    readonly final: boolean;
+    readonly at: number;
+  },
+): Heard => {
+  const { words } = transcript;
+  const first = words.findIndex((word) => word.source === input.id);
+  const begin = first === -1 ? words.length : first;
+  const after = words.slice(begin).findIndex((word) => word.source !== input.id);
+  const finish = after === -1 ? words.length : begin + after;
+  const old = words.slice(begin, finish);
+  const texts = split(input.text);
+  let kept = 0;
+  while (
+    kept < old.length &&
+    kept < texts.length &&
+    bare(old[kept]?.text ?? "") === bare(texts[kept] ?? "")
+  ) {
+    kept += 1;
+  }
+  const changed = kept < old.length || kept < texts.length;
+  if (!changed && !input.final) {
+    // An update with the same words still counts towards settling them.
+    if (old.every((word) => word.unchanged >= SETTLED_AFTER)) {
+      return { transcript, changedFrom: null, correction: false };
+    }
+  }
+  const next = texts.map((text, index): Word => ({
+    text,
+    at: index < kept ? (old[index]?.at ?? input.at) : input.at,
+    unchanged: input.final ? SETTLED_AFTER : index < kept ? (old[index]?.unchanged ?? 0) + 1 : 0,
+    source: input.id,
+  }));
+  const all = [...words.slice(0, begin), ...next, ...words.slice(finish)];
+  const newWords = texts.slice(kept);
+  // Only words older than the window go, and never part of the utterance still being said.
+  const stale = all.findIndex((word) => word.source === input.id || word.at > input.at - WINDOW_MS);
+  const drop = Math.max(0, stale);
+  return {
+    transcript: {
+      rev: changed ? transcript.rev + 1 : transcript.rev,
+      dropped: transcript.dropped + drop,
+      words: all.slice(drop),
+    },
+    changedFrom: changed ? transcript.dropped + begin + kept : null,
+    correction: newWords.some((word) => CORRECTION.has(bare(word))),
+  };
+};
+
+export const wordCount = (transcript: Transcript) => transcript.dropped + transcript.words.length;
+
+/** What a decision made on this transcript will have read. */
+export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard => {
+  const open = transcript.words.findIndex((word) => word.unchanged < SETTLED_AFTER);
+  return {
+    rev: transcript.rev,
+    settled: transcript.dropped + (open === -1 ? transcript.words.length : open),
+    tentative: open !== -1,
+    audioMs: Math.max(0, Math.round((transcript.words.at(-1)?.at ?? startedAt) - startedAt)),
+  };
+};
+
+/** The last half minute: words that can still change are split off. */
+export const recentWords = (transcript: Transcript, now: number) => {
+  const recent = transcript.words.filter((word) => word.at > now - WINDOW_MS);
+  const open = recent.findIndex((word) => word.unchanged < SETTLED_AFTER);
+  const cut = open === -1 ? recent.length : open;
+  const text = (words: ReadonlyArray<Word>) => words.map((word) => word.text).join(" ");
+  return { settled: text(recent.slice(0, cut)), tentative: text(recent.slice(cut)) };
+};

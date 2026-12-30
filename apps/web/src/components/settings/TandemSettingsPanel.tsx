@@ -168,6 +168,20 @@ function VoiceRows() {
           />
         }
       />
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-live-session")}
+        settingKeys={["tandemLiveSession"]}
+        description={gt`Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. The voice options above for listening don't apply while this is on.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["tandemLiveSession"]}
+            checked={settings.tandemLiveSession}
+            onCheckedChange={(checked) => updateSettings({ tandemLiveSession: Boolean(checked) })}
+            aria-label={gt`Live session (experimental)`}
+          />
+        }
+      />
     </>
   );
 }

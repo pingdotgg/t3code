@@ -16,6 +16,8 @@ import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+
+import { isOrchestratorThread } from "../desktopControl/TandemRules.ts";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
@@ -319,6 +321,13 @@ export const ownerThreadsWithTandemActor = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return ownerThreadsOnly() && scope?.tandemActor === true;
+};
+
+/** Only the thread that decides for Tandem's live session. Discovery only: the handler refuses too. */
+export const tandemOrchestratorOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || isOrchestratorThread(scope.thread?.threadId);
 };
 
 /** `McpSchema.EnabledWhen` for Studio tools: threads only, while Studio is on. The handler refuses too. */

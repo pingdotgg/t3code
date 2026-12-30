@@ -540,6 +540,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   tandem_manage_window: tool(["Arrange", "Arranging", "Arranged", "a window"], "desktop"),
   tandem_list_tabs: tool(["List", "Listing", "Listed", "your browser tabs"], "desktop"),
   tandem_manage_tab: tool(["Manage", "Managing", "Managed", "a browser tab"], "desktop"),
+  tandem_orchestrate: tool(["Decide", "Deciding", "Decided", "what Tandem does"], "desktop"),
   tandem_list_routines: tool(["List", "Listing", "Listed", "Tandem routines"], "desktop"),
   tandem_save_routine: tool(["Save", "Saving", "Saved", "a Tandem routine"], "desktop"),
   tandem_run_routine: tool(["Run", "Running", "Ran", "a Tandem routine"], "desktop"),

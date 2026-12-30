@@ -46,6 +46,11 @@ enum VoiceIntent {
   /// anything else waits its turn.
   static func interrupts(_ text: String, revises: Bool) -> Bool { revises || stopCount(text) > 0 }
 
+  /// Only a stop and nothing else, which the live session leaves as the one thing words do at once.
+  static func standaloneStop(_ text: String) -> Bool {
+    words(text).filter { $0 != "tandem" && $0 != "please" } == ["stop"]
+  }
+
   /// Punctuation alone, such as "…", is never a request.
   static func hasContent(_ text: String) -> Bool {
     isMeaningfulUtterance(text) && !words(text).isEmpty
@@ -321,6 +326,13 @@ struct RealtimeVoiceEndpointer {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// Names the utterance being said now, as the drafts and final that follow will.
+  mutating func currentId() -> String {
+    let id = utteranceId ?? nextId()
+    utteranceId = id
+    return id
+  }
+
   mutating func reset() {
     utteranceId = nil
     rev = 0
@@ -440,8 +452,7 @@ struct RealtimeVoiceEndpointer {
   }
 
   private mutating func emit(text: String, final: Bool, at now: TimeInterval) -> Action {
-    let id = utteranceId ?? nextId()
-    utteranceId = id
+    let id = currentId()
     rev += 1
     let isContinuation =
       rev > 1 && Self.normalize(text).hasPrefix(Self.normalize(lastSentText))

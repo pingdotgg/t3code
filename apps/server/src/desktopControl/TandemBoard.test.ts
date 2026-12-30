@@ -1,0 +1,190 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TandemAction, TandemDecision } from "@t3tools/contracts/tandemSession";
+import { describe, expect, it } from "@effect/vitest";
+
+import * as TandemBoard from "./TandemBoard.ts";
+
+const now = "2026-12-29T12:00:00.000Z";
+const thread = (id: string) => ThreadId.make(`thread:${id}`);
+const context = (...rewritten: ReadonlyArray<string>) => ({ now, rewritten: new Set(rewritten) });
+const decision = (
+  id: string,
+  actions: ReadonlyArray<TandemAction>,
+  slip?: TandemDecision["slip"],
+): TandemDecision => ({
+  id,
+  heard: { rev: 1, settled: 0, tentative: true, audioMs: 0 },
+  actions,
+  ...(slip === undefined ? {} : { slip }),
+});
+const kinds = (applied: TandemBoard.Applied) => applied.effects.map((effect) => effect.kind);
+
+/** A board with one bubble `b1` whose thread runs; `stepped` once it has done something. */
+const running = (stepped: boolean) => {
+  const started = TandemBoard.applyDecision(
+    TandemBoard.emptyState("fallback"),
+    decision("d1", [{ kind: "start", goal: "Check payments" }]),
+    context(),
+  );
+  const { state } = TandemBoard.launched(started.state, "b1", thread("b1"));
+  return stepped ? TandemBoard.stepped(state, "b1") : state;
+};
+
+describe("applyDecision", () => {
+  it("starts a bubble once the slip has an action and a target", () => {
+    const empty = TandemBoard.emptyState("fallback");
+    const half = TandemBoard.applyDecision(
+      empty,
+      decision("d1", [], { action: "Open", target: null }),
+      context(),
+    );
+    expect(half.effects).toEqual([]);
+    const both = TandemBoard.applyDecision(
+      half.state,
+      decision("d2", [], { action: "Open", target: "Stripe" }),
+      context(),
+    );
+    expect(both.effects).toEqual([{ kind: "launch", bubbleId: "b1", goal: "Open Stripe" }]);
+    const again = TandemBoard.applyDecision(
+      both.state,
+      decision("d3", [], { action: "open", target: "Stripe" }),
+      context(),
+    );
+    expect(again.effects).toEqual([]);
+  });
+
+  it("replaces a slip's bubble silently before its first step and corrects it after", () => {
+    const start = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [], { action: "Open", target: "Stripe" }),
+      context(),
+    );
+    const { state } = TandemBoard.launched(start.state, "b1", thread("b1"));
+    const changed = decision("d2", [], { action: "Open", target: "Shopify" });
+    const before = TandemBoard.applyDecision(state, changed, context());
+    expect(kinds(before)).toEqual(["end", "launch"]);
+    expect(before.state.board.bubbles.map(({ goal }) => goal)).toEqual(["Open Shopify"]);
+    const after = TandemBoard.applyDecision(TandemBoard.stepped(state, "b1"), changed, context());
+    expect(after.effects).toMatchObject([{ kind: "send", restart: true }]);
+    expect(after.state.board.bubbles).toMatchObject([{ id: "b1", goal: "Open Shopify" }]);
+  });
+
+  it("holds words for a bubble until its thread exists, without those a rewrite replaced", () => {
+    const started = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Check payments" },
+        { kind: "add", bubbleId: "b1", text: "for Dismember" },
+      ]),
+      context(),
+    );
+    const corrected = TandemBoard.applyDecision(
+      started.state,
+      decision("d2", [{ kind: "add", bubbleId: "b1", text: "for December" }]),
+      context("d1"),
+    );
+    expect(corrected.effects).toEqual([]);
+    const { effects } = TandemBoard.launched(corrected.state, "b1", thread("b1"));
+    expect(effects).toEqual([
+      { kind: "send", threadId: thread("b1"), text: "for December", restart: false },
+    ]);
+  });
+
+  it("follows a delivered addition with a correction when its words were rewritten", () => {
+    const sent = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [{ kind: "add", bubbleId: "b1", text: "for Dismember" }]),
+      context(),
+    );
+    const fixed = TandemBoard.applyDecision(
+      sent.state,
+      decision("d3", [{ kind: "add", bubbleId: "b1", text: "for December" }]),
+      context("d2"),
+    );
+    expect(fixed.effects).toMatchObject([
+      { kind: "send", restart: false, text: expect.stringContaining("corrects") },
+    ]);
+  });
+
+  it("restarts a steered bubble with the correction and its findings", () => {
+    const state = TandemBoard.reported(running(true), "b1", "42 payments failed");
+    const steered = TandemBoard.applyDecision(
+      state,
+      decision("d2", [{ kind: "steer", bubbleId: "b1", text: "Look at refunds" }]),
+      context(),
+    );
+    expect(steered.effects).toMatchObject([
+      {
+        kind: "send",
+        restart: true,
+        text: expect.stringMatching(/Look at refunds[\s\S]*42 payments failed/),
+      },
+    ]);
+  });
+
+  it("logs a popped bubble only after it ran a step", () => {
+    const pop = decision("d2", [{ kind: "pop", bubbleId: "b1", why: "Not needed" }]);
+    expect(kinds(TandemBoard.applyDecision(running(false), pop, context()))).toEqual(["end"]);
+    const popped = TandemBoard.applyDecision(running(true), pop, context());
+    expect(popped.effects).toMatchObject([
+      { kind: "end", threadId: thread("b1") },
+      { kind: "log", entry: { outcome: { kind: "popped", why: "Not needed" } } },
+    ]);
+    expect(popped.state.board.bubbles).toEqual([]);
+  });
+
+  it("ends a bubble popped while its thread was starting", () => {
+    const started = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [{ kind: "start", goal: "Check payments" }]),
+      context(),
+    );
+    const popped = TandemBoard.applyDecision(
+      started.state,
+      decision("d2", [{ kind: "pop", bubbleId: "b1" }]),
+      context(),
+    );
+    expect(popped.effects).toEqual([]);
+    expect(TandemBoard.launched(popped.state, "b1", thread("b1")).effects).toEqual([
+      { kind: "end", bubbleId: "b1", threadId: thread("b1") },
+    ]);
+  });
+
+  it("shares findings and waiting words when bubbles merge", () => {
+    const first = TandemBoard.reported(running(true), "b1", "42 payments failed");
+    const two = TandemBoard.applyDecision(
+      first,
+      decision("d2", [{ kind: "start", goal: "Check refunds" }]),
+      context(),
+    );
+    const { state } = TandemBoard.launched(two.state, "b2", thread("b2"));
+    const merged = TandemBoard.applyDecision(
+      state,
+      decision("d3", [{ kind: "merge", from: "b1", into: "b2" }]),
+      context(),
+    );
+    expect(merged.state.board.bubbles).toMatchObject([
+      { id: "b2", findings: ["42 payments failed"] },
+    ]);
+    expect(merged.effects).toMatchObject([
+      { kind: "end", threadId: thread("b1") },
+      { kind: "log", entry: { outcome: { kind: "merged", into: "b2" } } },
+      { kind: "send", threadId: thread("b2"), text: expect.stringContaining("Check payments") },
+    ]);
+  });
+
+  it("never ends the thread of a task it only points at", () => {
+    const state = TandemBoard.taskNews(
+      TandemBoard.emptyState("fallback"),
+      { id: "t-1", title: "Ship it", threadId: thread("work") },
+      { status: "Finished", finding: "The thread finished" },
+      now,
+    );
+    const popped = TandemBoard.applyDecision(
+      state,
+      decision("d1", [{ kind: "pop", bubbleId: "b1" }]),
+      context(),
+    );
+    expect(kinds(popped)).toEqual(["log"]);
+  });
+});
