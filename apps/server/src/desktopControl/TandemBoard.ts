@@ -44,6 +44,8 @@ export interface SessionState {
   readonly nextApproval: number;
   /** The request being said now, and the bubble it started. */
   readonly slip: { readonly slip: TandemIntentSlip; readonly bubbleId: string | null } | null;
+  /** The last spoken yes that approved something, by the end of its words: it approves nothing else. */
+  readonly yes: { readonly words: number; readonly decisionId: string } | null;
 }
 
 /** What the session has to do in the world after the board changed. */
@@ -84,6 +86,10 @@ export interface ApplyContext {
   readonly rewritten: ReadonlySet<string>;
   /** An instruction rests on words up to here, which can still change; left out, they can't. */
   readonly unsettled?: number;
+  /** Nothing was said since the last decision, so its words were all decided on before. */
+  readonly again?: boolean;
+  /** Some of that was rewritten since, so an instruction in it was none. */
+  readonly stale?: boolean;
   /** What each spoken yes rests on. */
   readonly yes?: (action: TandemAction) => Records.Grounds | undefined;
 }
@@ -102,6 +108,7 @@ export const emptyState = (path: TandemSessionPath): SessionState => ({
   nextBubble: 1,
   nextApproval: 1,
   slip: null,
+  yes: null,
 });
 
 const bubbleOf = (state: SessionState, id: string) =>
@@ -520,21 +527,37 @@ const applyAction = (
         state: withListening(state, action.state),
         effects: [{ kind: "listen", state: action.state }],
       };
-    case "approve":
-      return bubbleOf(state, action.bubbleId) === undefined
+    case "approve": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      if (bubble === undefined) return unchanged;
+      // The same request read again, as by a call that just took over, must not send twice.
+      const { approvals } = state.work.get(bubble.id) ?? NO_WORK;
+      const known = Records.isApproved(approvals, action);
+      return known && (context.again === true || bubble.state !== "landed")
         ? unchanged
-        : { state: askFor(state, action.bubbleId, action), effects: [] };
+        : { state: askFor(state, bubble.id, action), effects: [] };
+    }
     case "approved": {
       const bubble = bubbleOf(state, action.bubbleId);
       if (bubble === undefined) return unchanged;
-      const given = approve(
-        state,
+      if (action.via === "instruction") {
+        const given = approve(state, bubble.id, action.via, context, step);
+        return tellApproved(given.state, bubble.id, given.told, decisionId);
+      }
+      const grounds = context.yes?.(action) ?? {};
+      const { rests } = grounds;
+      const { yes } = state;
+      if (rests !== undefined && yes && rests <= yes.words && decisionId !== yes.decisionId) {
+        return unchanged;
+      }
+      const given = approve(state, bubble.id, action.via, grounds);
+      const used = given.state !== state && rests !== undefined;
+      return tellApproved(
+        used ? { ...given.state, yes: { words: rests, decisionId } } : given.state,
         bubble.id,
-        action.via,
-        action.via === "instruction" ? context : (context.yes?.(action) ?? {}),
-        step,
+        given.told,
+        decisionId,
       );
-      return tellApproved(given.state, bubble.id, given.told, decisionId);
     }
     case "ignore":
     case "keep":
@@ -767,7 +790,19 @@ const heldBy = (state: SessionState) =>
 /** Whether an approval waits for the words it rests on. */
 export const hasHeld = (state: SessionState) => heldBy(state).length > 0;
 
-/** The words moved on, so approvals that waited for them count now, or never were any. */
+/** The words from here on changed, so an approval still waiting for one of them was none. */
+export const rewritten = (state: SessionState, from: number): SessionState => {
+  const left = heldBy(state).reduce(
+    (next, [bubbleId, { approvals }]) =>
+      withApprovals(next, bubbleId, Records.rewritten(approvals, from)),
+    state,
+  );
+  return left !== state && left.yes !== null && left.yes.words > from
+    ? { ...left, yes: null }
+    : left;
+};
+
+/** The words moved on, so approvals that waited for them count now. */
 export const settle = (state: SessionState, words: Records.Hearing): Applied => {
   let applied: Applied = { state, effects: [] };
   for (const [bubbleId, { approvals }] of heldBy(state)) {
@@ -788,6 +823,17 @@ export const withdrawHeld = (state: SessionState): SessionState =>
   heldBy(state).reduce(
     (next, [bubbleId, { approvals }]) => withApprovals(next, bubbleId, Records.withdraw(approvals)),
     state,
+  );
+
+/** Nobody has asked the user about such a step of this bubble, or approved one. */
+export const isUnanswered = (
+  state: SessionState,
+  bubbleId: string,
+  action: TandemIrreversibleAction,
+) =>
+  bubbleOf(state, bubbleId) !== undefined &&
+  !(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
+    ({ approval }) => approval.action === action,
   );
 
 /** Whether a bubble may take a step of this kind that can't be undone. */

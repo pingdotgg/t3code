@@ -229,8 +229,8 @@ before the handler):
 
 - **The class is a list of tool names, not the annotations.** `destructive` doesn't mean "can't be
   undone" here: it is on for tools that change the theme and off for ones that send a message. Two
-  calls depend on what is in them: `t3_settings_update` only when it touches MCP servers or the live
-  session's own switch, and `t3_thread_send` when it goes to another thread, here or on a linked
+  calls depend on what is in them: `t3_settings_update` only when it touches MCP servers or
+  turns off what runs the check (the live session or desktop control), and `t3_thread_send` when it goes to another thread, here or on a linked
   machine.
 - **It covers a bubble's own calls of the listed tools, while the live session is on.** Not covered,
   so held back only by the bubble's rules: The Hub's tools that aren't on the list, such as merging a
@@ -253,6 +253,8 @@ before the handler):
   the model to read on, so it is approved as it ended. Stop calls off whatever still waits. When
   Tandem falls asleep or loses its model, no more words come, so what has settled counts then and the
   rest never does.
+- **Both paths follow the same rules.** The session judges an approval from the call exactly as one
+  from the fallback, by when the words were spoken, not when they arrived.
 
 **Proposals, not decided:**
 
@@ -666,6 +668,13 @@ what was heard and how far it has been acted on; neither path keeps its own.
 - _A decision that arrives after its call has ended_ is dropped, because the fallback now owns those
   words.
 - Typed words go to the fallback on either path: the call has no frame for them.
+- _Approvals_ belong to the session, so a switch keeps them. A new call may decide again on words it
+  is given as context, so the same step isn't approved twice from them. A yes the call had not
+  settled waits for the Mac to hear those words again; with the microphone off nothing will, so it
+  goes back to being a question.
+- _Refused steps and "ready" reports_ go to the call while it is live, the microphone is on and it
+  has heard something since the last stop, and to the fallback otherwise. News the call had not
+  answered when it dropped goes to the fallback.
 
 ## Bubbles (decided: a bubble kind of thread)
 

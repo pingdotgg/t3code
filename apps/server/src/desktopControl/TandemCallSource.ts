@@ -106,6 +106,11 @@ interface Hooks {
 export interface CallSource extends Pick<DecisionSource, "path" | "warm" | "stop"> {
   /** The call hearing the microphone now. */
   readonly live: Effect.Effect<string | undefined>;
+  /**
+   * A decision on news alone would count. After Stop it has to hear something new first, as nothing
+   * tells such a decision from a late one on what was said before.
+   */
+  readonly answers: Effect.Effect<boolean>;
   readonly take: (said: HelperCall) => Effect.Effect<void>;
   readonly lines: Stream.Stream<CallLine>;
   readonly tell: (frame: TandemCallClientFrame) => Effect.Effect<void>;
@@ -382,6 +387,10 @@ export const make = Effect.gen(function* () {
       path: "call",
       warm: Queue.offer(nudge, undefined).pipe(Effect.asVoid),
       live: Effect.map(Ref.get(current), (call) => (call?.live === true ? call.id : undefined)),
+      answers: Effect.map(
+        Ref.get(current),
+        (call) => call?.live === true && call.rev > call.stoppedAt,
+      ),
       lines: Stream.fromQueue(lines),
       listening: want,
       settled: greet,

@@ -356,13 +356,10 @@ describe("applyDecision", () => {
     );
     expect(heard.state.board.bubbles[0]?.approval).toBeUndefined();
     expect(TandemBoard.mayDo(heard.state, "b1", "send")).toBe("hearing");
-    const settle = (settled: number, changedFrom: number | null) =>
-      TandemBoard.mayDo(
-        TandemBoard.settle(heard.state, { settled, changedFrom }).state,
-        "b1",
-        "send",
-      );
-    expect([settle(3, null), settle(4, null), settle(4, 3), settle(4, 4)]).toEqual([
+    const settle = (settled: number, state = heard.state) =>
+      TandemBoard.mayDo(TandemBoard.settle(state, { settled }).state, "b1", "send");
+    const rewritten = (from: number) => settle(4, TandemBoard.rewritten(heard.state, from));
+    expect([settle(3), settle(4), rewritten(3), rewritten(4)]).toEqual([
       "hearing",
       "approved",
       "refused",
