@@ -207,8 +207,57 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3code://settings/constructor")).toBeNull();
     expect(parseAppLink("t3code://settings/voice/advanced/extra")).toBeNull();
     expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
+    expect(parseAppLink("t3code://settings/open-source-licenses/dm-sans/extra")).toBeNull();
+    expect(parseAppLink("t3code://settings/open-source-licenses/%E0%A4%A")).toBeNull();
     expect(parseAppLink("t3code://new/other")).toBeNull();
     expect(parseAppLink("t3code://new/project/extra")).toBeNull();
+  });
+
+  it("maps canonical app.t3.codes settings paths and open-source license detail routes", () => {
+    expect(parseAppLink("https://app.t3.codes/settings/general")).toEqual({
+      kind: "settings",
+      screen: { name: "General" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/chat")).toEqual({
+      kind: "settings",
+      screen: { name: "Chat" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/providers")).toEqual({
+      kind: "settings",
+      screen: { name: "Providers" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/threads")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "threads" },
+    });
+    expect(parseAppLink("t3code://settings/threads")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "threads" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/projects")).toEqual({
+      kind: "settings",
+      screen: { name: "Projects" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/archived")).toEqual({
+      kind: "settings",
+      screen: { name: "Archive" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/connections")).toEqual({
+      kind: "settings",
+      screen: { name: "Environments" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/storage")).toEqual({
+      kind: "settings",
+      screen: { name: "ClientStorage" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/open-source-licenses/dm-sans")).toEqual({
+      kind: "settings",
+      screen: { name: "LicenseDetail", entryKey: "dm-sans" },
+    });
+    expect(parseAppLink("t3nitro://settings/open-source-licenses/%40scope%2Fpkg")).toEqual({
+      kind: "settings",
+      screen: { name: "LicenseDetail", entryKey: "@scope/pkg" },
+    });
   });
 
   it("maps classic thread-preferences, voice/advanced, and new/project links", () => {
