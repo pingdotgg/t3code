@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, type Msg } from "gt-i18n";
+import { createContext, useContext } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -22,11 +23,16 @@ const LABELS: Record<ForgeList, string | Msg> = {
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
 };
 
-/** The forge tab's leading title, a dropdown between pull requests, issues, and workflows. */
+const ForgeListSwitcherContext = createContext<((list: ForgeList) => void) | null>(null);
+
+/** The forge tab's leading title: a switcher menu inside `ForgeListScreen`, plain text elsewhere. */
 export function useForgeListTitle(list: ForgeList) {
   const m = useMessages();
+  const onSelectList = useContext(ForgeListSwitcherContext);
+  const text = m(LABELS[list]);
+  if (onSelectList === null) return { text };
   return {
-    text: m(LABELS[list]),
+    text,
     menu: {
       items: (Object.keys(LABELS) as ForgeList[]).map((id) => ({
         id,
@@ -34,7 +40,9 @@ export function useForgeListTitle(list: ForgeList) {
         group: m(msg({ context: "menu section, pull requests or issues" })`List`),
         on: id === list,
       })),
-      onSelect: (id: string) => selectForgeList(id as ForgeList),
+      onSelect: (id: string) => {
+        if (Object.hasOwn(LABELS, id)) onSelectList(id as ForgeList);
+      },
     },
   };
 }
@@ -42,6 +50,11 @@ export function useForgeListTitle(list: ForgeList) {
 /** The forge tab root: pull requests, issues, or workflows, switched from the title menu. */
 export function ForgeListScreen() {
   const list = useAtomValue(forgeListAtom);
-  if (list === "workflows") return <WorkflowsScreen />;
-  return list === "pulls" ? <PullRequestsScreen /> : <IssuesScreen />;
+  const Screen =
+    list === "workflows" ? WorkflowsScreen : list === "pulls" ? PullRequestsScreen : IssuesScreen;
+  return (
+    <ForgeListSwitcherContext.Provider value={selectForgeList}>
+      <Screen />
+    </ForgeListSwitcherContext.Provider>
+  );
 }

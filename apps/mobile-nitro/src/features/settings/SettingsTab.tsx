@@ -11,9 +11,9 @@ import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ForgeListScreen } from "../forge/forgeList.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
@@ -590,7 +590,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"
-        component={PullRequestsScreen}
+        component={ForgeListScreen}
         getId={() => "OverflowPullRequests"}
         options={{ title: m(msg("Pull requests")) }}
       />
