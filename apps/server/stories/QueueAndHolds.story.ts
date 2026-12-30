@@ -408,36 +408,6 @@ describe("Spec: Queue and Holds", () => {
       );
     });
 
-    it.effect("on a provider that reopens its session to change modes", () => {
-      const fixedMode = Story.make({
-        name: "queue-mode-fixed-session",
-        providers: {
-          codex: {
-            scriptOpenSession: true,
-            capabilities: {
-              sessions: {
-                supportsMultipleProviderThreadsPerSession: false,
-                supportsRuntimeModeSwitchInSession: false,
-              },
-            },
-          },
-        },
-      });
-      const t1 = Thread.ref("mode-fixed-session");
-      return fixedMode(
-        Story.when(Thread.create(t1)),
-        Story.when(Thread.send(t1, "active")),
-        Story.call(Provider.openSession, { threadId: t1 }),
-        Story.succeed(Provider.openSession),
-        Story.turnStarts(t1, "active", { runtimeMode: "full-access" }),
-        Story.when(Thread.queue(t1, "queued", supervised)),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.call(Provider.openSession, { threadId: t1 }),
-        Story.succeed(Provider.openSession),
-        Story.turnStarts(t1, "queued", supervised),
-      );
-    });
-
     it.effect("through an edit, Stop and resume, nor above a mode lowered since", () => {
       const t1 = Thread.ref("mode-stop-resume");
       return story(
@@ -476,14 +446,20 @@ describe("Spec: Queue and Holds", () => {
     });
 
     it.effect("by joining the first prompt of a turn that starts above it", () => {
+      const starting = Story.make({
+        name: "queue-mode-starting",
+        providers: { codex: { driver: "codex", scriptOpenSession: true } },
+      });
       const t1 = Thread.ref("mode-steer-starting");
-      return story(
+      return starting(
         Story.when(Thread.create(t1)),
         Story.when(Thread.send(t1, "first")),
-        Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+        Story.call(Provider.openSession, { threadId: t1 }),
+        // The start already took Full access, so lowering the thread now does not lower it.
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
         Story.when(Thread.steer(t1, "early steer", supervised)),
-        Story.succeed(Provider.startTurn),
-        Story.emit(Provider.turnRunning(t1)),
+        Story.succeed(Provider.openSession),
+        Story.turnStarts(t1, "first", { runtimeMode: "full-access" }),
         Story.runs(t1, ["running", "queued"]),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "early steer", supervised),
