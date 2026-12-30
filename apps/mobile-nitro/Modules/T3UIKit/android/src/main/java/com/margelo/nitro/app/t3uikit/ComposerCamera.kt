@@ -18,7 +18,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.ComponentDialog
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -44,6 +43,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.margelo.nitro.app.t3platform.OneShotActivityResultLauncher
 import com.margelo.nitro.app.t3platform.registerOneShotActivityResult
 import java.io.File
 import kotlin.math.roundToInt
@@ -119,7 +119,7 @@ internal class ComposerCamera(
   )
   private var recording: Recording? = null
   private var bindSingleCapture: ((UseCase) -> Unit)? = null
-  private var permission: ActivityResultLauncher<String>? = null
+  private var permission: OneShotActivityResultLauncher<String>? = null
 
   fun show() {
     if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return cancel()
@@ -297,8 +297,8 @@ internal class ComposerCamera(
         }
         Phase.Pressed -> handler.postDelayed({ hold() }, 400)
         Phase.RequestingMic -> {
-          permission?.unregister()
-          var activeLauncher: ActivityResultLauncher<String>? = null
+          permission?.cancel()
+          var activeLauncher: OneShotActivityResultLauncher<String>? = null
           activeLauncher = registerOneShotActivityResult(
             activity,
             "t3_camera_mic_",
@@ -314,6 +314,8 @@ internal class ComposerCamera(
           if (phase == Phase.RequestingMic) {
             permission = activeLauncher
             activeLauncher.launch(Manifest.permission.RECORD_AUDIO)
+          } else {
+            activeLauncher.cancel()
           }
         }
         Phase.TakingPhoto -> {
@@ -334,7 +336,7 @@ internal class ComposerCamera(
         }
         Phase.Finished -> {
           activity.lifecycle.removeObserver(this)
-          permission?.unregister()
+          permission?.cancel()
           permission = null
           runCatching { recording?.close() }
           runCatching { dialog.dismiss() }

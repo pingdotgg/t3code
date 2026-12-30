@@ -42,7 +42,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -65,7 +64,9 @@ import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
+import com.margelo.nitro.app.t3platform.OneShotActivityResultLauncher
 import com.margelo.nitro.app.t3platform.launchOneShotActivityResult
+import com.margelo.nitro.app.t3platform.registerOneShotActivityResult
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -112,8 +113,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     mainHandler.post {
       styleTabBar(activity)
       AndroidHitchMonitor.attach(activity)
-      // A recreated Activity holds the camera's result under the same key until it is re-registered.
-      pendingCapture?.let { registerCapture(activity, it) }
     }
   }
 
@@ -1198,7 +1197,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               return@post
             }
             composerCamera?.cancel()
-            pendingCapture?.let { finishCapture(it, Result.success(false)) }
+            pendingCaptureCancel?.invoke()
             if (options.includeVideos && options.maxVideoBytes > 0) {
               try {
                 val camera = ComposerCamera(activity, options, cancelTitle, photo, video) { result ->
@@ -1213,17 +1212,34 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               }
               return@post
             }
-            val capture = PendingCapture { result ->
-              if (cont.isActive) cont.resumeWith(result.map { if (it) photo else null })
+            var activeLauncher: OneShotActivityResultLauncher<Uri>? = null
+            var cancelThis: (() -> Unit)? = null
+            fun settle(result: Result<File?>) {
+              if (pendingCaptureCancel === cancelThis) pendingCaptureCancel = null
+              activeLauncher?.cancel()
+              activeLauncher = null
+              if (cont.isActive) cont.resumeWith(result)
             }
-            cont.invokeOnCancellation { mainHandler.post { finishCapture(capture, Result.success(false)) } }
+            cancelThis = { settle(Result.success(null)) }
+            pendingCaptureCancel = cancelThis
+            cont.invokeOnCancellation { mainHandler.post { settle(Result.success(null)) } }
             try {
               val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", photo)
-              pendingCapture = capture
-              registerCapture(activity, capture)
-              capture.launcher?.launch(uri)
-            } catch (error: Exception) {
-              finishCapture(capture, Result.failure(error))
+              val launcher = registerOneShotActivityResult(
+                activity,
+                "t3_uikit_camera_photo_",
+                ActivityResultContracts.TakePicture(),
+              ) { saved ->
+                settle(Result.success(if (saved) photo else null))
+              }
+              activeLauncher = launcher
+              if (cont.isActive) {
+                launcher.launch(uri)
+              } else {
+                settle(Result.success(null))
+              }
+            } catch (error: Throwable) {
+              settle(Result.failure(error))
             }
           }
         }
@@ -1556,33 +1572,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
-  private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
-    var launcher: ActivityResultLauncher<Uri>? = null
-  }
-
-  private fun registerCapture(activity: FragmentActivity, capture: PendingCapture) {
-    capture.launcher = activity.activityResultRegistry.register(
-      CAPTURE_KEY,
-      ActivityResultContracts.TakePicture(),
-    ) { saved -> finishCapture(capture, Result.success(saved)) }
-  }
-
-  private fun finishCapture(capture: PendingCapture, result: Result<Boolean>) {
-    if (pendingCapture === capture) pendingCapture = null
-    capture.launcher?.unregister()
-    capture.launcher = null
-    capture.onDone(result)
-  }
-
   companion object : HybridT3UIKitSpec.Companion {
     /**
      * The theme's prominent action background and foreground, for a sheet's confirm button.
      * Shared: the theme reaches one T3UIKit instance and a sheet may open from another.
      */
     @Volatile private var confirmColors: Pair<Int, Int>? = null
-    private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     private var composerCamera: ComposerCamera? = null
-    @Volatile private var pendingCapture: PendingCapture? = null
+    @Volatile private var pendingCaptureCancel: (() -> Unit)? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val mainHandler = Handler(Looper.getMainLooper())
