@@ -188,7 +188,8 @@ const speak = Effect.fn("speak")(function* (run: number) {
           send: ({ threadId, text, restart }) =>
             note(`${restart ? "steer" : "add"} ${threadId} ${text.replaceAll("\n", " ")}`),
           isBubble: () => Effect.succeed(true),
-          interrupt: (threadId) => note(`stop ${threadId}`),
+          interrupt: (threadId) =>
+            note(`stop ${threadId}`).pipe(Effect.as({ known: true, cancel: Effect.void })),
           end: (threadId) => note(`end ${threadId} ${goals.get(threadId)}`),
           promote: (threadId) => note(`promote ${threadId}`),
           events: Stream.fromPubSub(events),
