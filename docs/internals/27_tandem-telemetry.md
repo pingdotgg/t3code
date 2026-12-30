@@ -67,7 +67,7 @@ board's own id (`b1`), unique within a boot. Times are whole milliseconds.
 | `tandem.bubble.started`    | `session`, `bubble`, `path`, `sinceSpeechMs` (last word to bubble)                                                                                                                                                                                              |
 | `tandem.bubble.ended`      | `session`, `bubble`, `outcome` (`done`, `failed`, `stopped`, `popped`, `merged`, `promoted`, `not-started`), `durationMs`, `launchMs`, `firstStepMs` (last word to first input posted), `corrections`, `asked`                                                  |
 | `tandem.approval`          | `session`, `bubble`, `action` (`send`, `delete`, `buy`, `change-access`), `outcome` (`asked`, `given`, `withdrawn`), `via` (`instruction`, `spoken-yes`), `waitMs`                                                                                              |
-| `tandem.step.checked`      | `action`, `verdict` (`approved`, `refused`, `off-board`), `undone`                                                                                                                                                                                              |
+| `tandem.step.checked`      | `action`, `verdict` (`approved`, `refused`, `off-board`), `reason` when refused (`no-quote`, `quote-not-heard`, `before-stop`, `already-used`), `undone`                                                                                                        |
 | `tandem.stop`              | `session`, `how` (`escape`, `button`, `shortcut`), `bubbles`                                                                                                                                                                                                    |
 | `tandem.request.delivered` | `outcome` (`dispatched`, `duplicate`, `superseded`, `dropped`, `failed`), `final`, `ms` (last word to thread)                                                                                                                                                   |
 | `tandem.click_finder`      | `via` (`direct`, `trusphere`), `outcome` (`found`, `failed`), `reason`, `ms`                                                                                                                                                                                    |
@@ -76,12 +76,27 @@ board's own id (`b1`), unique within a boot. Times are whole milliseconds.
 | `tandem.permission`        | `kind` (`accessibility`, `screen-recording`), `granted`. When first read and on each change                                                                                                                                                                     |
 | `tandem.speech`            | From the helpers: `session`, `kind` (`microphone-failed`, `recognizer-failed`, `reconnected`, `audio-lost`), `source` (`apple`, `parakeet`, `windows`, `call`), `code` (closed list), `ms`                                                                      |
 
+Closed lists the table leaves out. Any other value is stored as `other`:
+
+- Session, path and call reasons: `released`, `dropped`, `account-changed`, `slow`, `busy`, `offline`,
+  `signed-out`, `not-enabled`, `revoked`, `unsupported-protocol`, `no-model`, `provider-error`.
+  A provider's own error text is never a reason; it becomes `provider-error`.
+- `tandem.click_finder` reasons: `timeout`, `busy`, `offline`, `sign-in-required`, `not-configured`,
+  `unsupported`, `not-found`, `refused`.
+- `tandem.speech` codes: `permission-denied`, `no-device`, `device-busy`, `start-failed`,
+  `interrupted`, `network`, `model-missing`.
+
 Definitions that are easy to misread:
 
 - `sinceSpeechMs` starts at the last voice the microphone heard (`now - quietMs`), not when the text
   arrived, so it includes recognition delay. Typed requests have none.
 - `withdrawn` covers a no, a correction, Stop and an approval that went away. The board does not
   tell them apart, so neither do we.
+- `approved` means the quote was really heard, not that the approval was right: the cluster model
+  approved 3 of 91 test clips wrongly, each with a real quote. An undo or a Stop soon after is the
+  best sign of a wrong one.
+- The microphone going off because the screen locked is not a failure and records no
+  `tandem.speech`.
 - `popped` is the orchestrator's or the person's "never mind". It is not a failure.
 - `asks` counts questions put to a model. Per minute of speech it is `asks / (speechMs / 60000)`.
 
