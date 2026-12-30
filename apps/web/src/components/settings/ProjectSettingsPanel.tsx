@@ -7,7 +7,7 @@ import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
-import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
@@ -260,6 +260,10 @@ function ProjectDetail({
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
+  const router = useRouter();
+  const isViewingGroup = () =>
+    router.state.location.pathname === "/settings/projects" &&
+    router.state.location.search.project === group.projectKey;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
@@ -275,10 +279,12 @@ function ProjectDetail({
   const offlineMember = group.memberProjects.find((member) => member.offline);
   const offlineLabel = offlineMember?.environmentLabel ?? gt`Environment`;
   const offlineName = <bdi dir={textDirection(offlineLabel)}>{offlineLabel}</bdi>;
+  // `group` is also its preferred checkout; its members can start with another machine.
   const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
+    [group, ...group.memberProjects].find((checkout) => {
+      const environment = environmentById.get(checkout.environmentId);
+      return environment?.connection.phase === "connected" && environment.serverConfig !== null;
+    }) ?? group;
   const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
 
@@ -348,7 +354,7 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (await removeProjectMembers(members, group, allMembers)) {
+    if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
       void navigate({
         to: "/settings/projects",
         search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
@@ -604,7 +610,7 @@ function ProjectDetail({
                 }
               />
               <SettingsRow
-                title={gt`Archive`}
+                title={gt({ context: "verb, archives a project" })`Archive`}
                 description={
                   group.archived
                     ? gt`Hidden from project pickers. Threads and files are kept.`
@@ -679,7 +685,8 @@ function ProjectDetail({
       </SettingsPageContainer>
 
       <ProjectFaviconPickerDialog
-        key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
+        // Not keyed by checkout: a machine that drops or reconnects must not clear the search.
+        key={String(faviconPickerOpen)}
         cwd={filePickerProject.workspaceRoot}
         environmentId={filePickerProject.environmentId}
         onOpenChange={setFaviconPickerOpen}

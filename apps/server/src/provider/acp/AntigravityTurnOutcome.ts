@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
+import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -123,6 +123,7 @@ interface LastStep {
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
   readonly plannerFinal: boolean;
+  readonly blankReply: boolean;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -191,6 +192,7 @@ const lastStepAfter =
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
+    let blankReply = false;
     if (plannerFinal && hasFormat) {
       if (row.format !== 0 || typeof row.idx !== "number") {
         plannerFinal = false;
@@ -200,9 +202,12 @@ const lastStepAfter =
             "SELECT step_payload AS payload FROM steps WHERE idx = ? AND length(step_payload) <= ?",
           )
           .get(row.idx, MAX_PLANNER_PAYLOAD_BYTES);
-        plannerFinal =
-          full?.payload instanceof Uint8Array &&
-          antigravityPlannerStepHasToolCalls(full.payload) === false;
+        const reply =
+          full?.payload instanceof Uint8Array
+            ? antigravityPlannerStepReply(full.payload)
+            : undefined;
+        plannerFinal = reply?.hasToolCalls === false;
+        blankReply = plannerFinal && reply?.blank === true;
       }
     }
     const reachedModel =
@@ -215,6 +220,7 @@ const lastStepAfter =
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
       plannerFinal,
+      blankReply,
     };
   };
 
@@ -414,12 +420,27 @@ function turnFailure(
     : reusable(failure);
 }
 
+// agy retries an empty answer itself, but takes one of only whitespace as final.
+const BLANK_REPLY = {
+  failure: makeProviderFailure({
+    class: "provider_error",
+    message: "Antigravity ended this turn without an answer. Retry this turn.",
+    code: "EMPTY_RESPONSE",
+    retryable: true,
+  }),
+  threadDisposition: "reusable",
+  blankReply: true,
+  // A bare "continue" can start new work instead of giving the missing answer.
+  resumeWith:
+    "Your last reply was blank. Reply with your answer now, or carry on if the work is not finished.",
+} as const;
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
   readonly root: string;
@@ -430,6 +451,57 @@ interface PromptBaseline {
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
+
+/** The same file as before the prompt, or one this prompt created, still unlinked. */
+const sameSessionLog = Effect.fnUntraced(function* ({
+  root,
+  sessionId,
+  identity,
+}: Pick<PromptBaseline, "root" | "sessionId" | "identity">) {
+  const after = yield* Effect.tryPromise({
+    try: () => antigravityManagedPath(root, [...conversationSegments, `${sessionId}.db`], "file"),
+    catch: sessionLogError,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  return after !== undefined &&
+    (identity === undefined || (after.info.dev === identity.dev && after.info.ino === identity.ino))
+    ? after.path
+    : undefined;
+});
+
+/**
+ * agy logs a steer as user input only when it takes it, which can be long after the prompt was
+ * sent, and the model has read it once a later planner step is done.
+ */
+export function antigravitySteerWasRead(check: PromptOutcomeCheck, text: string) {
+  const baseline = promptBaselines.get(check);
+  if (baseline === undefined) return undefined;
+  return sameSessionLog(baseline).pipe(
+    Effect.flatMap((file) =>
+      file === undefined
+        ? Effect.succeed(false)
+        : readSteps(
+            file,
+            (database) =>
+              database
+                .prepare(
+                  `SELECT 1 FROM steps AS input JOIN steps AS reply ON reply.idx > input.idx
+                   WHERE input.idx > ? AND input.step_type = ? AND instr(input.step_payload, ?) > 0
+                     AND reply.step_type = ? AND reply.status = ? LIMIT 1`,
+                )
+                .get(
+                  baseline.startIndex,
+                  USER_INPUT_STEP_TYPE,
+                  new TextEncoder().encode(text),
+                  PLANNER_RESPONSE_STEP_TYPE,
+                  DONE_STEP_STATUS,
+                ) !== undefined,
+          ),
+    ),
+    Effect.map((read) => read === true),
+    Effect.orElseSucceed(() => false),
+    Effect.withSpan("AntigravityTurnOutcome.steerWasRead"),
+  );
+}
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -497,33 +569,27 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-    // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
-      catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
-    const sameFile =
-      after !== undefined &&
-      (before.identity === undefined ||
-        (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    const step = sameFile
-      ? yield* readSteps(
-          after.path,
-          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
-        ).pipe(
-          Effect.tapError(() =>
-            Effect.logWarning("Could not read the Antigravity session log after the prompt."),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : undefined;
+    const file = yield* sameSessionLog({ ...before, sessionId });
+    const step =
+      file !== undefined
+        ? yield* readSteps(
+            file,
+            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+          ).pipe(
+            Effect.tapError(() =>
+              Effect.logWarning("Could not read the Antigravity session log after the prompt."),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : undefined;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (failure !== undefined) return failure;
     // The reply finished but session/prompt never answered.
-    const finished = retired && failure === undefined && step?.plannerFinal === true;
-    return finished ? ("completed" as const) : failure;
+    if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
+    return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
   promptBaselines.set(check, {
     root: before.root,
