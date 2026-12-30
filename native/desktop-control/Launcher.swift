@@ -2056,7 +2056,9 @@ final class Launcher: NSObject, NSTextViewDelegate {
     case .send(let utterance):
       guard isMeaningfulUtterance(utterance.text) else { return }
       if utterance.final { recordSpeech(utterance.text) }
-      sendUtterance(utterance)
+      let said = sessionVoice ? utterance.voiceEnd : nil
+      let quiet = said.map { ProcessInfo.processInfo.systemUptime - $0 }
+      sendUtterance(utterance, heard: quiet.map { ["quietMs": Int($0 * 1000)] } ?? [:])
     }
   }
 

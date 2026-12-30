@@ -132,6 +132,8 @@ func requestStop(_ why: String) {
   guard session.active else { return }
   stopSignal.set(why)
   launcher.speak("")
+  // If the call drops now, the Mac doesn't hear what was called off again.
+  launcher.call.audio.forget()
   confirmPill.cancel()
   reply(["event": "stop", "reason": why])
   session.finish("Stopped")
