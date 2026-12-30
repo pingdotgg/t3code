@@ -17,6 +17,7 @@ import {
   VcsUnsupportedOperationError,
 } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -721,4 +722,100 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect(
+  "a turn start that waits for another thread's repository checkpoint gets its baseline",
+  () =>
+    Effect.gen(function* () {
+      const saved = new Set<string>();
+      const captureStarted = yield* Deferred.make<void>();
+      const turnStarting = yield* Deferred.make<void>();
+      const thread = { projectId: ProjectId.make("project:shared"), worktreePath: null };
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "repo", path: "/wrapper/repo", isGitRepository: true }],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            checkpointStoreTestLayer({
+              isGitRepository: (cwd) =>
+                cwd === "/wrapper"
+                  ? Deferred.succeed(turnStarting, undefined).pipe(Effect.as(false))
+                  : Effect.succeed(true),
+              resolveCleanHead: () => Effect.succeed(null),
+              hasCheckpointRef: ({ checkpointRef }) => Effect.sync(() => saved.has(checkpointRef)),
+              copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+              copyCheckpointRef: ({ fromCheckpointRef, toCheckpointRef }) =>
+                Effect.sync(() => {
+                  if (!saved.has(fromCheckpointRef)) return false;
+                  saved.add(toCheckpointRef);
+                  return true;
+                }),
+              captureCheckpoint: ({ checkpointRef }) =>
+                Effect.gen(function* () {
+                  const first = yield* Deferred.succeed(captureStarted, undefined);
+                  if (first) yield* Effect.sleep("8 seconds");
+                  saved.add(checkpointRef);
+                  return null;
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const finishing = scopeFor("finishing", "/wrapper");
+        const starting = scopeFor("starting", "/wrapper");
+        const [finishingRepository] = yield* checkpoints.repositoryScopes({
+          rootScope: finishing,
+          ...thread,
+        });
+        const [startingRepository] = yield* checkpoints.repositoryScopes({
+          rootScope: starting,
+          ...thread,
+        });
+        const finish = yield* checkpoints
+          .captureRepository({
+            scope: finishingRepository!,
+            runId: finishing.runId!,
+            nodeId: finishing.nodeId,
+            ordinalWithinScope: 1,
+            capturedAt: NOW,
+            baselineCapturedAt: NOW,
+            baselineRecorded: true,
+          })
+          .pipe(Effect.exit, Effect.forkChild);
+        yield* Deferred.await(captureStarted);
+
+        const start = yield* checkpoints
+          .captureBaseline({ scope: starting, ordinalWithinScope: 0, thread })
+          .pipe(Effect.andThen(Clock.currentTimeMillis), Effect.forkChild);
+        yield* Deferred.await(turnStarting);
+        const startedAt = yield* Clock.currentTimeMillis;
+        yield* TestClock.adjust("8 seconds");
+        const waited = (yield* Fiber.join(start)) - startedAt;
+        yield* Fiber.join(finish);
+
+        const baseline = yield* checkpoints.materializeBaselineCheckpoint({
+          scope: startingRepository!,
+          ordinalWithinScope: 0,
+          nodeId: starting.nodeId,
+          capturedAt: NOW,
+        });
+        assert.isTrue(
+          waited === 0 || baseline.status === "ready",
+          `the turn start waited ${waited} ms and its baseline is ${baseline.status}`,
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
 );
