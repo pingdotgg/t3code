@@ -636,9 +636,10 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
-    initialUrl?: string,
-  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
+  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
+    Option.Option<Electron.BrowserWindow>,
+    DesktopWindowError
+  > {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
@@ -1458,10 +1459,7 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
       },
     );
-    if (initialUrl !== undefined) {
-      currentLoadUrl = initialUrl;
-      pendingAppUrl = null;
-    } else if (pendingAppUrl !== null) {
+    if (pendingAppUrl !== null) {
       currentLoadUrl = pendingAppUrl;
       pendingAppUrl = null;
     }
@@ -1485,15 +1483,15 @@ export const make = Effect.gen(function* () {
     return Option.some(window);
   });
 
-  const createMain = Effect.fn("desktop.window.createMain")(function* (initialUrl?: string) {
-    const window = yield* createWindow(initialUrl);
+  const createMain = Effect.gen(function* () {
+    const window = yield* createWindow();
     if (Option.isSome(window)) {
       hasCreatedMain = true;
       mainClosedDuringStartup = false;
       yield* logWindowInfo("main window created");
     }
     return window;
-  });
+  }).pipe(Effect.withSpan("desktop.window.createMain"));
 
   const ensureMain = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
@@ -1501,51 +1499,42 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(existingWindow)) {
       return existingWindow;
     }
-    return yield* createMain();
+    return yield* createMain;
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
 
   const navigateMain = Effect.fn("desktop.window.navigateMain")(function* (url: string) {
-    const action = yield* mainWindowMutex.withPermits(1)(
+    const followUp = yield* mainWindowMutex.withPermits(1)(
       Effect.gen(function* () {
         if (yield* Ref.get(desktopState.quitting)) {
           pendingAppUrl = null;
-          return { _tag: "skip" as const };
+          return Effect.void;
         }
-        const existingWindow = yield* electronWindow.main;
-        if (Option.isSome(existingWindow)) {
+        const existing = yield* electronWindow.main;
+        if (Option.isSome(existing)) {
           pendingAppUrl = null;
-          return { _tag: "navigate" as const, window: existingWindow.value };
+          return Effect.gen(function* () {
+            if (existing.value.isDestroyed()) return;
+            yield* Effect.promise(() => existing.value.loadURL(url));
+            if (!existing.value.isDestroyed()) yield* revealMain(existing.value);
+          });
         }
         if (!hasCreatedMain) {
           pendingAppUrl = url;
           const splash = yield* Ref.get(splashWindowRef);
-          return Option.isSome(splash)
-            ? { _tag: "reveal-splash" as const, splash: splash.value }
-            : { _tag: "queued" as const };
+          return Option.isSome(splash) ? electronWindow.reveal(splash.value) : Effect.void;
         }
-        const created = yield* createMain(url);
-        if (Option.isNone(created)) {
-          return { _tag: "skip" as const };
-        }
-        return { _tag: "created" as const, window: created.value };
+        pendingAppUrl = url;
+        const created = yield* createMain.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pendingAppUrl = null;
+            }),
+          ),
+        );
+        return Option.isSome(created) ? revealMain(created.value) : Effect.void;
       }),
     );
-
-    if (action._tag === "reveal-splash") {
-      yield* electronWindow.reveal(action.splash);
-      return;
-    }
-    if (action._tag === "created") {
-      yield* revealMain(action.window);
-      return;
-    }
-    if (action._tag !== "navigate" || action.window.isDestroyed()) {
-      return;
-    }
-    yield* Effect.promise(() => action.window.loadURL(url));
-    if (!action.window.isDestroyed()) {
-      yield* revealMain(action.window);
-    }
+    yield* followUp;
   });
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
@@ -1680,7 +1669,7 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopWindow.of({
-    createMain: createMain().pipe(Effect.flatMap(requireWindow)),
+    createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
     navigateMain,

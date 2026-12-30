@@ -16,15 +16,9 @@ describe("startProviderAuthDelivery", () => {
     });
   });
 
-  it("drains pending desktop shell callbacks and forwards pushed deliveries", async () => {
+  it("subscribes to desktop shell callbacks and forwards delivered payloads", () => {
     let pushedListener: ((delivery: DesktopProviderAuthCallbackDelivery) => void) | undefined;
-    const pendingDelivery: DesktopProviderAuthCallbackDelivery = {
-      environmentId: EnvironmentId.make("local"),
-      instanceId: ProviderInstanceId.make("codex"),
-      flowId: "flow-pending",
-      callbackUrl: "http://127.0.0.1:51234/auth/callback?state=s&code=c1",
-    };
-    const pushedDelivery: DesktopProviderAuthCallbackDelivery = {
+    const deliveredPayload: DesktopProviderAuthCallbackDelivery = {
       environmentId: EnvironmentId.make("local"),
       instanceId: ProviderInstanceId.make("codex"),
       flowId: "flow-pushed",
@@ -36,7 +30,6 @@ describe("startProviderAuthDelivery", () => {
         pushedListener = listener;
         return () => undefined;
       }),
-      takePendingProviderAuthCallbacks: vi.fn(async () => [pendingDelivery]),
     } as unknown as DesktopBridge;
 
     Object.defineProperty(globalThis, "window", {
@@ -54,9 +47,7 @@ describe("startProviderAuthDelivery", () => {
       delivered.push(delivery);
     });
 
-    await vi.waitFor(() => expect(delivered).toEqual([pendingDelivery]));
-
-    pushedListener?.(pushedDelivery);
-    expect(delivered).toEqual([pendingDelivery, pushedDelivery]);
+    pushedListener?.(deliveredPayload);
+    expect(delivered).toEqual([deliveredPayload]);
   });
 });

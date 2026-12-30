@@ -1148,19 +1148,14 @@ export const DesktopProviderAuthCallbackContextSchema = Schema.Struct({
   environmentId: EnvironmentId,
   instanceId: ProviderInstanceId,
   flowId: Schema.NonEmptyString.check(Schema.isMaxLength(128)),
-  returnUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  returnUrl: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
 });
 export type DesktopProviderAuthCallbackContext =
   typeof DesktopProviderAuthCallbackContextSchema.Type;
-
-export const DesktopProviderAuthCallbackDeliverySchema = Schema.Struct({
-  environmentId: EnvironmentId,
-  instanceId: ProviderInstanceId,
-  flowId: Schema.NonEmptyString.check(Schema.isMaxLength(128)),
-  callbackUrl: Schema.String.check(Schema.isMaxLength(16_384)),
-});
-export type DesktopProviderAuthCallbackDelivery =
-  typeof DesktopProviderAuthCallbackDeliverySchema.Type;
+export type DesktopProviderAuthCallbackDelivery = Pick<
+  DesktopProviderAuthCallbackContext,
+  "environmentId" | "instanceId" | "flowId"
+> & { readonly callbackUrl: string };
 
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
@@ -1287,7 +1282,6 @@ export interface DesktopBridge {
   onProviderAuthCallback?: (
     listener: (delivery: DesktopProviderAuthCallbackDelivery) => void,
   ) => () => void;
-  takePendingProviderAuthCallbacks?: () => Promise<readonly DesktopProviderAuthCallbackDelivery[]>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */

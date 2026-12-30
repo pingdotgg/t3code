@@ -142,9 +142,7 @@ it.effect(
       Effect.gen(function* () {
         yield* installProviderAuth(harness.receiveCallback);
         const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const takePending = harness.handlers.get(
-          IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL,
-        )!;
+        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
 
         const receivePromise = Promise.resolve(
           receive(
@@ -165,10 +163,8 @@ it.effect(
         expect(harness.revealed).toEqual([firstWindow.window]);
         expect(harness.navigated).toEqual([]);
         expect(firstWindow.sent).toEqual([]);
-        const pending = yield* Effect.promise(() =>
-          Promise.resolve(takePending({ sender: { id: 1 } }, undefined)),
-        );
-        expect(pending).toEqual([]);
+        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 1 } }, undefined)));
+        expect(firstWindow.sent).toEqual([]);
       }),
     ).pipe(harness.provide);
   },
@@ -186,9 +182,7 @@ it.effect(
       Effect.gen(function* () {
         yield* installProviderAuth(harness.receiveCallback);
         const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const takePending = harness.handlers.get(
-          IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL,
-        )!;
+        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
 
         const receivePromise = Promise.resolve(
           receive(
@@ -214,23 +208,22 @@ it.effect(
           "t3code://app/#/settings/providers?environmentId=local&instanceId=codex",
         ]);
 
-        // Reopened main window boots startProviderAuthDelivery and drains pending callbacks.
+        // Reopened main window boots startProviderAuthDelivery and signals ready to flush pending callbacks.
         harness.setMain(reopenedWindow.window);
-        const pending = yield* Effect.promise(() =>
-          Promise.resolve(takePending({ sender: { id: 2 } }, undefined)),
-        );
-        expect(pending).toEqual([
+        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
+        expect(reopenedWindow.sent).toEqual([
           {
-            environmentId: "local",
-            instanceId: "codex",
-            flowId: "flow-closed",
-            callbackUrl: CALLBACK_URL,
+            channel: IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
+            payload: {
+              environmentId: "local",
+              instanceId: "codex",
+              flowId: "flow-closed",
+              callbackUrl: CALLBACK_URL,
+            },
           },
         ]);
-        const secondDrain = yield* Effect.promise(() =>
-          Promise.resolve(takePending({ sender: { id: 2 } }, undefined)),
-        );
-        expect(secondDrain).toEqual([]);
+        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
+        expect(reopenedWindow.sent).toHaveLength(1);
       }),
     ).pipe(harness.provide);
   },
@@ -248,9 +241,7 @@ it.effect(
       Effect.gen(function* () {
         yield* installProviderAuth(harness.receiveCallback);
         const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const takePending = harness.handlers.get(
-          IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL,
-        )!;
+        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
 
         const receivePromise = Promise.resolve(
           receive(
@@ -268,7 +259,7 @@ it.effect(
 
         originalWindow.destroy();
         harness.setMain(replacementWindow.window);
-        yield* Effect.promise(() => Promise.resolve(takePending({ sender: { id: 2 } }, undefined)));
+        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 2 } }, undefined)));
 
         harness.pendingCallback.resolve(CALLBACK_URL);
         yield* Effect.promise(() => receivePromise);
@@ -303,9 +294,7 @@ it.effect(
       Effect.gen(function* () {
         yield* installProviderAuth(harness.receiveCallback);
         const receive = harness.handlers.get(IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL)!;
-        const takePending = harness.handlers.get(
-          IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL,
-        )!;
+        const ready = harness.handlers.get(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)!;
 
         const receivePromise = Promise.resolve(
           receive(
@@ -323,7 +312,7 @@ it.effect(
           isMainFrame: true,
           isSameDocument: false,
         });
-        yield* Effect.promise(() => Promise.resolve(takePending({ sender: { id: 1 } }, undefined)));
+        yield* Effect.promise(() => Promise.resolve(ready({ sender: { id: 1 } }, undefined)));
 
         harness.pendingCallback.resolve(CALLBACK_URL);
         yield* Effect.promise(() => receivePromise);

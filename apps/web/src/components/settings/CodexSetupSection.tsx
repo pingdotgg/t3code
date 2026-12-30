@@ -205,10 +205,9 @@ function ManagedCodexSetup({
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
   const clientCallback = !handoff && prefersClientCallback(local);
   const remoteWeb = clientCallback && !window.desktopBridge;
-  const returnUrl = buildProviderAuthReturnUrl(window.location.href, {
-    environmentId,
-    instanceId,
-  });
+  const currentReturnUrl = () =>
+    buildProviderAuthReturnUrl(window.location.href, { environmentId, instanceId });
+  const returnUrl = currentReturnUrl();
   const needsManualCallback = remoteWeb;
   const callbackHelpId = useId();
   const [callbackHelpOpen, setCallbackHelpOpen] = useState(false);
@@ -389,15 +388,11 @@ function ManagedCodexSetup({
           return;
         }
         receivingCallback.current = authorizationUrl;
-        const callbackReturnUrl = buildProviderAuthReturnUrl(window.location.href, {
-          environmentId,
-          instanceId,
-        });
         const callbackUrl = await receive(authorizationUrl, {
           environmentId,
           instanceId,
           flowId,
-          ...(callbackReturnUrl ? { returnUrl: callbackReturnUrl } : {}),
+          returnUrl: currentReturnUrl(),
         });
         if (receivingCallback.current !== authorizationUrl) return;
         receivingCallback.current = null;
@@ -416,10 +411,7 @@ function ManagedCodexSetup({
     if (pendingRef.current) return;
     setTransferFailed(false);
     setRequestedMethodId(methodId);
-    const returnUrl = buildProviderAuthReturnUrl(window.location.href, {
-      environmentId,
-      instanceId,
-    });
+    const returnUrl = currentReturnUrl();
     const { clientCallback, remoteWeb, primaryAuthEnvironmentId } =
       readChatGptSignInRouting(environmentId);
     if (primaryAuthEnvironmentId) {

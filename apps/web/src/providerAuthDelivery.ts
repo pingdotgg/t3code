@@ -1,4 +1,5 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { DesktopProviderAuthCallbackDelivery } from "@t3tools/contracts/ipc";
 import { readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import * as Atom from "effect/reactivity/Atom";
 import { getMessages, msg } from "gt-react";
@@ -8,29 +9,18 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
 
-type ProviderAuthDelivery = Pick<
-  NonNullable<ReturnType<typeof readCodexAuthDelivery>>,
-  "environmentId" | "instanceId" | "flowId" | "callbackUrl"
->;
+type ProviderAuthDelivery = DesktopProviderAuthCallbackDelivery;
 
 /**
- * Strip hash-delivered codes before routing, then complete sign-in once the target environment
- * connects. On desktop, also receive shell-captured callbacks after a window close or reload.
+ * Remove the code before the router, tracing, or welcome screen sees the incoming address,
+ * then hand it to its environment once that environment connects, or report that it never
+ * will. Hosted web receives only the one-time code; the selected environment verifies and
+ * stores tokens.
  */
 export function startProviderAuthDelivery(
   deliver: (delivery: ProviderAuthDelivery) => void = deliverProviderAuthCallback,
 ): void {
-  const bridge = window.desktopBridge;
-  if (bridge?.onProviderAuthCallback) {
-    bridge.onProviderAuthCallback(deliver);
-    void bridge.takePendingProviderAuthCallbacks?.().then(
-      (deliveries) => {
-        for (const delivery of deliveries) deliver(delivery);
-      },
-      () => undefined,
-    );
-  }
-
+  window.desktopBridge?.onProviderAuthCallback?.(deliver);
   if (!window.location.hash.startsWith("#codex-auth=")) return;
   const delivery = readCodexAuthDelivery(window.location.href);
   window.history.replaceState(

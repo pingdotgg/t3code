@@ -1,27 +1,14 @@
 import { isLoopbackHost } from "./preview.ts";
 
-const ALLOWED_SETTINGS_PARAMS = new Set([
-  "machine",
-  "project",
-  "checkout",
-  "environmentId",
-  "instanceId",
-]);
-
-function isDesktopAppUrl(url: URL): boolean {
-  return (url.protocol === "t3code:" || url.protocol === "t3code-dev:") && url.host === "app";
-}
-
-function parseProviderAuthRouteUrl(value: string | undefined): URL | undefined {
+export function providerAuthReturnUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
-    const url = new URL(value);
-    if (url.username || url.password) return undefined;
-    const desktop = isDesktopAppUrl(url);
+    let url = new URL(value);
+    const desktop = ["t3code:", "t3code-dev:"].includes(url.protocol) && url.host === "app";
     const web =
-      (url.protocol === "http:" || url.protocol === "https:") &&
+      ["http:", "https:"].includes(url.protocol) &&
       (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");
-    if (!desktop && !web) return undefined;
+    if (url.username || url.password || (!desktop && !web)) return undefined;
     // Electron runs TanStack hash history (`t3code://app/#/settings/providers?...`).
     if (
       desktop &&
@@ -35,57 +22,51 @@ function parseProviderAuthRouteUrl(value: string | undefined): URL | undefined {
         route.host !== url.host ||
         route.username ||
         route.password
-      ) {
+      )
         return undefined;
-      }
-      return route;
+      url = route;
     }
-    return url;
+    if (
+      url.pathname !== "/welcome" &&
+      url.pathname !== "/settings" &&
+      !url.pathname.startsWith("/settings/")
+    )
+      return undefined;
+    for (const key of Array.from(url.searchParams.keys())) {
+      if (
+        url.pathname === "/welcome" ||
+        !["machine", "project", "checkout", "environmentId", "instanceId"].includes(key)
+      ) {
+        url.searchParams.delete(key);
+      }
+    }
+    if (url.pathname !== "/welcome" || !/^#agents:[\w-]+$/u.test(url.hash)) url.hash = "";
+    return url.toString();
   } catch {
     return undefined;
   }
-}
-
-export function providerAuthReturnUrl(value: string | undefined): string | undefined {
-  const url = parseProviderAuthRouteUrl(value);
-  if (
-    !url ||
-    (url.pathname !== "/welcome" &&
-      url.pathname !== "/settings" &&
-      !url.pathname.startsWith("/settings/"))
-  )
-    return undefined;
-  for (const key of Array.from(url.searchParams.keys())) {
-    if (url.pathname === "/welcome" || !ALLOWED_SETTINGS_PARAMS.has(key)) {
-      url.searchParams.delete(key);
-    }
-  }
-  if (url.pathname !== "/welcome" || !/^#agents:[\w-]+$/u.test(url.hash)) url.hash = "";
-  return url.toString();
 }
 
 export function buildProviderAuthReturnUrl(
   href: string,
   target: { readonly environmentId: string; readonly instanceId: string },
 ): string | undefined {
-  const url = parseProviderAuthRouteUrl(href);
-  if (!url) return undefined;
+  const base = providerAuthReturnUrl(href);
+  if (!base) return undefined;
+  const url = new URL(base);
   if (url.pathname === "/welcome") url.hash = `agents:${target.environmentId}`;
-  if (url.pathname === "/settings/providers") {
-    url.searchParams.set("instanceId", target.instanceId);
-  }
+  if (url.pathname === "/settings/providers") url.searchParams.set("instanceId", target.instanceId);
   return providerAuthReturnUrl(url.toString());
 }
 
-/** Validates a desktop provider auth return link and translates it to Electron's hash-route URL. */
 export function desktopProviderAuthReturnUrl(
   value: string | undefined,
   isDevelopment: boolean,
 ): string | undefined {
   const destination = providerAuthReturnUrl(value);
   if (!destination) return undefined;
-  const expectedProtocol = isDevelopment ? "t3code-dev:" : "t3code:";
   const url = new URL(destination);
-  if (url.protocol !== expectedProtocol || url.host !== "app") return undefined;
+  if (url.protocol !== (isDevelopment ? "t3code-dev:" : "t3code:") || url.host !== "app")
+    return undefined;
   return `${url.protocol}//${url.host}/#${url.pathname}${url.search}${url.hash}`;
 }

@@ -1,6 +1,5 @@
 import {
   DesktopProviderAuthCallbackContextSchema,
-  DesktopProviderAuthCallbackDeliverySchema,
   type DesktopProviderAuthCallbackDelivery,
 } from "@t3tools/contracts/ipc";
 import { desktopProviderAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
@@ -9,7 +8,6 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
-
 import {
   receiveCodexAuthCallback,
   cancelCodexAuthCallback,
@@ -24,226 +22,156 @@ import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as IpcChannels from "../channels.ts";
 
-const AuthorizationUrl = Schema.String.check(Schema.isMaxLength(16_384));
-
+const Request = Schema.String.check(Schema.isMaxLength(16_384));
 const ReceiveRequest = Schema.Union([
-  AuthorizationUrl,
+  Request,
   Schema.Struct({
-    authorizationUrl: AuthorizationUrl,
+    authorizationUrl: Request,
     ...DesktopProviderAuthCallbackContextSchema.fields,
   }),
 ]);
 
-function desktopCallbackDestination(
-  request: {
-    readonly environmentId: string;
-    readonly instanceId: string;
-    readonly returnUrl?: string | undefined;
-  },
-  isDevelopment: boolean,
-): string {
-  const fromReturnUrl = desktopProviderAuthReturnUrl(request.returnUrl, isDevelopment);
-  if (fromReturnUrl) return fromReturnUrl;
-  const search = new URLSearchParams({
-    environmentId: request.environmentId,
-    instanceId: request.instanceId,
-  });
-  return `${getDesktopUrl(isDevelopment)}#/settings/providers?${search.toString()}`;
-}
-
-function trackRendererLifecycle(webContents: Electron.WebContents, onGone: () => void): () => void {
-  const onNavigation = (
-    event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-  ) => {
+function watchRendererExit(webContents: Electron.WebContents, onGone: () => void): () => void {
+  const onNav = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
     if (event.isMainFrame && !event.isSameDocument) onGone();
   };
-  webContents.on("did-start-navigation", onNavigation);
+  webContents.on("did-start-navigation", onNav);
   webContents.on("render-process-gone", onGone);
-  webContents.once("destroyed", onGone);
+  webContents.on("destroyed", onGone);
   return () => {
-    webContents.removeListener("did-start-navigation", onNavigation);
+    webContents.removeListener("did-start-navigation", onNav);
     webContents.removeListener("render-process-gone", onGone);
     webContents.removeListener("destroyed", onGone);
   };
 }
 
-function makeProviderAuthMethods(
+export const installProviderAuth = Effect.fn("desktop.ipc.installProviderAuth")(function* (
   receiveCallback: typeof receiveCodexAuthCallback = receiveCodexAuthCallback,
-  cancelCallback: typeof cancelCodexAuthCallback = cancelCodexAuthCallback,
 ) {
-  const pendingDeliveries: Array<DesktopProviderAuthCallbackDelivery> = [];
+  const ipc = yield* DesktopIpc.DesktopIpc;
+  const shell = yield* ElectronShell.ElectronShell;
+  const windows = yield* ElectronWindow.ElectronWindow;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const { isDevelopment } = yield* DesktopEnvironment.DesktopEnvironment;
+  const { quitting } = yield* DesktopState.DesktopState;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<ElectronShell.ElectronShell>());
+  const pending: Array<DesktopProviderAuthCallbackDelivery> = [];
   let listening: Electron.WebContents | null = null;
   let detachListening: (() => void) | null = null;
-
   const stopListening = () => {
     detachListening?.();
     detachListening = null;
     listening = null;
   };
-
-  const flushDeliveries = Effect.fn("desktop.ipc.providerAuth.flushDeliveries")(function* () {
-    const windows = yield* ElectronWindow.ElectronWindow;
-    if (listening === null || pendingDeliveries.length === 0) return;
+  const flush = Effect.gen(function* () {
+    if (listening === null || pending.length === 0) return;
     const main = yield* windows.main;
     if (Option.isNone(main) || main.value.webContents !== listening) return;
-    if (listening.isDestroyed()) {
-      stopListening();
-      return;
-    }
-    for (const delivery of pendingDeliveries.splice(0)) {
+    if (listening.isDestroyed()) return stopListening();
+    for (const delivery of pending.splice(0)) {
       listening.send(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, delivery);
     }
   });
 
-  const receiveProviderAuthCallback = DesktopIpc.makeIpcMethod({
-    channel: IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL,
-    payload: ReceiveRequest,
-    result: Schema.String,
-    handler: Effect.fn("desktop.ipc.providerAuth.receive")(function* (rawRequest) {
-      const shell = yield* ElectronShell.ElectronShell;
-      const windows = yield* ElectronWindow.ElectronWindow;
-      const desktopWindow = yield* DesktopWindow.DesktopWindow;
-      const desktopEnvironment = yield* DesktopEnvironment.DesktopEnvironment;
-      const desktopState = yield* DesktopState.DesktopState;
-      const context = yield* Effect.context<ElectronShell.ElectronShell>();
-      const runPromise = Effect.runPromiseWith(context);
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: IpcChannels.RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL,
+      payload: ReceiveRequest,
+      result: Schema.String,
+      handler: Effect.fn("desktop.ipc.providerAuth.receive")(function* (raw) {
+        const authorizationUrl = typeof raw === "string" ? raw : raw.authorizationUrl;
+        const caller = Option.getOrNull(yield* windows.main)?.webContents ?? null;
+        let callerGone = caller === null || caller.isDestroyed();
+        const detachCaller =
+          caller && !callerGone ? watchRendererExit(caller, () => (callerGone = true)) : null;
 
-      const authorizationUrl =
-        typeof rawRequest === "string" ? rawRequest : rawRequest.authorizationUrl;
-      const callbackContext = typeof rawRequest === "string" ? undefined : rawRequest;
-
-      const callerWindow = yield* windows.main;
-      const callerWebContents = Option.isSome(callerWindow) ? callerWindow.value.webContents : null;
-      let callerGone = callerWebContents === null || callerWebContents.isDestroyed();
-      const detachCaller =
-        callerWebContents !== null && !callerGone
-          ? trackRendererLifecycle(callerWebContents, () => {
-              callerGone = true;
-            })
-          : null;
-
-      const callbackUrl = yield* Effect.tryPromise({
-        try: (signal) =>
-          receiveCallback(
-            authorizationUrl,
-            (url) => runPromise(shell.openExternal(url)),
-            undefined,
-            signal,
-          ),
-        catch: () =>
-          new CodexAuthCallbackError({
-            detail:
-              "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
-          }),
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            detachCaller?.();
-          }),
-        ),
-      );
-
-      if (yield* Ref.get(desktopState.quitting)) {
-        return callbackUrl;
-      }
-
-      const currentMain = yield* windows.main;
-      const callerStillAlive =
-        !callerGone &&
-        callerWebContents !== null &&
-        Option.isSome(currentMain) &&
-        !currentMain.value.isDestroyed() &&
-        currentMain.value.webContents === callerWebContents &&
-        !callerWebContents.isDestroyed();
-
-      if (callerStillAlive) {
-        yield* windows.reveal(currentMain.value);
-        return callbackUrl;
-      }
-
-      if (callbackContext !== undefined) {
-        pendingDeliveries.push({
-          environmentId: callbackContext.environmentId,
-          instanceId: callbackContext.instanceId,
-          flowId: callbackContext.flowId,
-          callbackUrl,
-        });
-        const destination = desktopCallbackDestination(
-          callbackContext,
-          desktopEnvironment.isDevelopment,
-        );
-        yield* desktopWindow
-          .navigateMain(destination)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not reopen main window for provider auth callback", cause),
+        const callbackUrl = yield* Effect.tryPromise({
+          try: (signal) =>
+            receiveCallback(
+              authorizationUrl,
+              (url) => runPromise(shell.openExternal(url)),
+              undefined,
+              signal,
             ),
-          );
-        yield* flushDeliveries();
+          catch: () =>
+            new CodexAuthCallbackError({
+              detail:
+                "Could not receive ChatGPT sign-in on this computer. Try again or paste the redirect URL.",
+            }),
+        }).pipe(Effect.ensuring(Effect.sync(() => detachCaller?.())));
+
+        if (yield* Ref.get(quitting)) return callbackUrl;
+        const currentMain = yield* windows.main;
+        if (
+          !callerGone &&
+          Option.isSome(currentMain) &&
+          !currentMain.value.isDestroyed() &&
+          currentMain.value.webContents === caller &&
+          !caller.isDestroyed()
+        ) {
+          yield* windows.reveal(currentMain.value);
+          return callbackUrl;
+        }
+
+        const reopen =
+          typeof raw === "string"
+            ? desktopWindow.activate
+            : Effect.gen(function* () {
+                const { environmentId, instanceId, flowId, returnUrl } = raw;
+                pending.push({ environmentId, instanceId, flowId, callbackUrl });
+                const destination =
+                  desktopProviderAuthReturnUrl(returnUrl, isDevelopment) ??
+                  `${getDesktopUrl(isDevelopment)}#/settings/providers?${new URLSearchParams({
+                    environmentId,
+                    instanceId,
+                  })}`;
+                yield* desktopWindow.navigateMain(destination);
+              });
+        yield* reopen.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not reopen main window for provider auth callback", cause),
+          ),
+        );
+        yield* flush;
         return callbackUrl;
-      }
-
-      yield* desktopWindow.activate.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not reveal main window for provider auth callback", cause),
-        ),
-      );
-      return callbackUrl;
-    }),
-  });
-
-  const cancelProviderAuthCallback = DesktopIpc.makeIpcMethod({
-    channel: IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL,
-    payload: AuthorizationUrl,
-    result: Schema.Void,
-    handler: (authorizationUrl) =>
-      Effect.try({
-        try: () => cancelCallback(authorizationUrl),
-        catch: () => new CodexAuthCallbackError({ detail: "Invalid ChatGPT sign-in request." }),
       }),
-  });
-
-  const takePendingProviderAuthCallbacks = DesktopIpc.makeIpcMethod({
-    channel: IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL,
-    payload: Schema.Void,
-    result: Schema.Array(DesktopProviderAuthCallbackDeliverySchema),
-    handler: Effect.fn("desktop.ipc.providerAuth.takePending")(function* () {
-      const windows = yield* ElectronWindow.ElectronWindow;
-      const main = yield* windows.main;
-      if (Option.isNone(main) || main.value.webContents.isDestroyed()) {
-        return [];
-      }
-      const webContents = main.value.webContents;
-      if (listening !== webContents) {
-        stopListening();
-        listening = webContents;
-        detachListening = trackRendererLifecycle(webContents, stopListening);
-      }
-      return pendingDeliveries.splice(0);
     }),
-  });
+  );
 
-  const dispose = () => {
-    stopListening();
-    pendingDeliveries.length = 0;
-  };
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL,
+      payload: Schema.Void,
+      result: Schema.Void,
+      handler: Effect.fn("desktop.ipc.providerAuth.ready")(function* () {
+        const main = yield* windows.main;
+        if (Option.isNone(main) || main.value.webContents.isDestroyed()) return;
+        const webContents = main.value.webContents;
+        if (listening !== webContents) {
+          stopListening();
+          listening = webContents;
+          detachListening = watchRendererExit(webContents, stopListening);
+        }
+        yield* flush;
+      }),
+    }),
+  );
 
-  return {
-    receiveProviderAuthCallback,
-    cancelProviderAuthCallback,
-    takePendingProviderAuthCallbacks,
-    dispose,
-  };
-}
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      stopListening();
+      pending.length = 0;
+    }),
+  );
+});
 
-export const installProviderAuth = Effect.fn("desktop.ipc.installProviderAuth")(function* (
-  receiveCallback: typeof receiveCodexAuthCallback = receiveCodexAuthCallback,
-  cancelCallback: typeof cancelCodexAuthCallback = cancelCodexAuthCallback,
-) {
-  const ipc = yield* DesktopIpc.DesktopIpc;
-  const methods = makeProviderAuthMethods(receiveCallback, cancelCallback);
-  yield* ipc.handle(methods.receiveProviderAuthCallback);
-  yield* ipc.handle(methods.cancelProviderAuthCallback);
-  yield* ipc.handle(methods.takePendingProviderAuthCallbacks);
-  yield* Effect.addFinalizer(() => Effect.sync(methods.dispose));
+export const cancelProviderAuthCallback = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL,
+  payload: Request,
+  result: Schema.Void,
+  handler: (authorizationUrl) =>
+    Effect.try({
+      try: () => cancelCodexAuthCallback(authorizationUrl),
+      catch: () => new CodexAuthCallbackError({ detail: "Invalid ChatGPT sign-in request." }),
+    }),
 });

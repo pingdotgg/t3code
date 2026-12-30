@@ -297,20 +297,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   cancelProviderAuthCallback: (url: string) =>
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   onProviderAuthCallback: (listener) => {
-    const wrappedListener = (_event: Electron.IpcRendererEvent, delivery: unknown) => {
-      if (typeof delivery !== "object" || delivery === null) return;
-      listener(delivery as Parameters<typeof listener>[0]);
+    const wrapped = (_event: Electron.IpcRendererEvent, delivery: unknown) => {
+      if (typeof delivery === "object" && delivery !== null) {
+        listener(delivery as Parameters<typeof listener>[0]);
+      }
     };
-    ipcRenderer.on(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrappedListener);
-    return () => {
-      ipcRenderer.removeListener(
-        IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
-        wrappedListener,
-      );
-    };
+    ipcRenderer.on(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrapped);
+    void ipcRenderer
+      .invoke(IpcChannels.PROVIDER_AUTH_CALLBACK_READY_CHANNEL)
+      .catch(() => undefined);
+    return () =>
+      ipcRenderer.removeListener(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, wrapped);
   },
-  takePendingProviderAuthCallbacks: () =>
-    ipcRenderer.invoke(IpcChannels.TAKE_PENDING_PROVIDER_AUTH_CALLBACKS_CHANNEL),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
