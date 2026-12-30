@@ -12,7 +12,6 @@ import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
-  isCurrentSubagentTask,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
@@ -1952,15 +1951,7 @@ function AgentMark(props: {
 }) {
   const { threadRef } = useActions();
   const { item } = props;
-  const isCurrentTask = useAtomValue(
-    environmentThreadDetails.threadOutlineAtom(threadRef),
-    (thread) => isCurrentSubagentTask(thread?.projection.subagents, item.subagentId),
-  );
-  const providerInstanceId = useCurrentSubagentInstanceId(
-    threadRef.environmentId,
-    item,
-    isCurrentTask,
-  );
+  const providerInstanceId = useCurrentSubagentInstanceId(item);
   const provider = useSubagentProvider(threadRef.environmentId, { ...item, providerInstanceId });
   return <SubagentProviderMark provider={provider} size={16} />;
 }

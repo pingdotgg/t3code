@@ -4449,6 +4449,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
+    /** The provider and model of the run there that gave the result. */
+    ranOn: Schema.optional(ModelSelection),
     remoteResultRunId: Schema.optional(RunId),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either

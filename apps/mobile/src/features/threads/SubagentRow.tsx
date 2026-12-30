@@ -8,7 +8,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  subagentChildThreadRef,
+  runningRemoteChildRef,
   withCurrentSubagentModel,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -221,13 +221,11 @@ const selectModelSelection = (shell: EnvironmentThreadShell | null) =>
 const selectInstanceId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.modelSelection.instanceId;
 
-/** The provider instance that works on a task; see isCurrentSubagentTask. */
+/** The provider instance that works on a task; see runningRemoteChildRef. */
 export function useCurrentSubagentInstanceId(
-  environmentId: EnvironmentId,
-  subagent: Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId" | "remoteChild">,
-  isCurrentTask: boolean,
+  subagent: Pick<OrchestrationV2Subagent, "providerInstanceId" | "remoteChild" | "status">,
 ): ProviderInstanceId {
-  const childRef = isCurrentTask ? subagentChildThreadRef(environmentId, subagent) : null;
+  const childRef = runningRemoteChildRef(subagent);
   return useQuietThreadShellSelector(childRef, selectInstanceId) ?? subagent.providerInstanceId;
 }
 
@@ -318,7 +316,10 @@ function RemoteSubagentMetadataSegments(
   },
 ) {
   const { environmentId, ...rest } = props;
-  const childRef = subagentChildThreadRef(environmentId, props.subagent);
+  const { remoteChild } = props.subagent;
+  const childRef = remoteChild
+    ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId)
+    : null;
   const modelSelection = useQuietThreadShellSelector(childRef, selectModelSelection);
   const subagent = withCurrentSubagentModel(
     props.subagent,

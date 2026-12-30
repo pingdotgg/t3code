@@ -37,11 +37,7 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  isCurrentSubagentTask,
-  subagentChildThreadRef,
-  withCurrentSubagentModel,
-} from "@t3tools/client-runtime/state/thread-subagents";
+import { runningRemoteChildRef } from "@t3tools/client-runtime/state/thread-subagents";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -552,20 +548,6 @@ function SubagentTimelineLink(props: {
   const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
-  const isCurrentTask = useAtomValue(
-    environmentThreadDetails.threadOutlineAtom(props.parentRef),
-    (thread) => isCurrentSubagentTask(thread?.projection.subagents, props.subagentId),
-  );
-  const childInstanceId = useQuietThreadShellSelector(
-    // A background row has no logo.
-    isCurrentTask && props.background === undefined
-      ? subagentChildThreadRef(props.parentRef.environmentId, {
-          childThreadId: threadId,
-          remoteChild: remote,
-        })
-      : null,
-    (shell) => shell?.modelSelection.instanceId,
-  );
   const trigger = useSideThreadTrigger();
   const canOpen = use(SideThreadsOpenContext);
   const open = !canOpen
@@ -576,6 +558,10 @@ function SubagentTimelineLink(props: {
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
+  const remoteInstanceId = useQuietThreadShellSelector(
+    runningRemoteChildRef({ remoteChild: remote, status: liveStatus }),
+    (shell) => shell?.modelSelection.instanceId,
+  );
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx)?.subagentRequests;
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
@@ -607,7 +593,6 @@ function SubagentTimelineLink(props: {
       }
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
-      isCurrentTask={isCurrentTask}
       status={liveStatus}
       result={agent?.result ?? props.result}
       progress={agent?.progress ?? props.progress}
@@ -681,7 +666,7 @@ function SubagentTimelineLink(props: {
     icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
-        providerInstanceId={childInstanceId ?? props.providerInstanceId}
+        providerInstanceId={remoteInstanceId ?? props.providerInstanceId}
         driver={props.driver}
         remote={remote}
         plain
@@ -774,7 +759,6 @@ function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
     modelSelection: OrchestrationV2Subagent["modelSelection"];
-    isCurrentTask: boolean;
     elapsed: ReactNode;
   },
 ) {
@@ -784,16 +768,20 @@ function SubagentTimelineTooltip(
     providersIgnoringCheckedAtAtom(props.remote?.environmentId ?? environmentId),
   );
   const parent = useThreadShell(props.parentRef)?.source;
-  const childRef = subagentChildThreadRef(environmentId, {
-    childThreadId: props.threadId,
-    remoteChild: props.remote,
-  });
+  const childRef = props.threadId
+    ? scopeThreadRef(environmentId, props.threadId)
+    : props.remote
+      ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
+      : null;
   const child = useThreadShell(childRef)?.source;
-  const { model, ...shown } = withCurrentSubagentModel(props, props.isCurrentTask ? child : null);
+  const runningRemotely =
+    runningRemoteChildRef({ remoteChild: props.remote, status: props.status }) !== null;
+  const remoteSelection = runningRemotely ? child?.modelSelection : undefined;
   const modelSelection =
-    shown.modelSelection ??
-    (props.origin === "app_owned" && !model?.trim() ? child?.modelSelection : undefined);
-  const providerInstanceId = modelSelection?.instanceId ?? shown.providerInstanceId;
+    remoteSelection ??
+    props.modelSelection ??
+    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
+  const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
@@ -803,7 +791,7 @@ function SubagentTimelineTooltip(
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
-      model={model}
+      model={remoteSelection?.model ?? props.model}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}

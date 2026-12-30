@@ -380,14 +380,18 @@ export function reconcileProjectedSubagentWithShell(
   };
 }
 
-/** The thread that runs a subagent, here or in a linked environment. Null when it has none. */
-export function subagentChildThreadRef(
-  environmentId: EnvironmentId,
-  subagent: Pick<Subagent, "childThreadId" | "remoteChild">,
+/**
+ * The linked environment's thread that works on a task now. Its server tells this one which model
+ * ran only once the task ends, so until then a model switch there shows only in that thread.
+ */
+export function runningRemoteChildRef(
+  task: Pick<Subagent, "remoteChild"> & { readonly status: OrchestrationV2TurnItemStatus },
 ): ScopedThreadRef | null {
-  const { childThreadId, remoteChild } = subagent;
-  if (childThreadId !== null) return scopeThreadRef(environmentId, childThreadId);
-  return remoteChild ? scopeThreadRef(remoteChild.environmentId, remoteChild.threadId) : null;
+  const { remoteChild, status } = task;
+  if (remoteChild === undefined || status === "pending" || !isOrchestrationV2WorkActive(status)) {
+    return null;
+  }
+  return scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
 }
 
 /**
@@ -422,35 +426,6 @@ export function withCurrentSubagentModel<
 function remoteSubagentRank(status: OrchestrationV2TurnItemStatus): number {
   if (!isOrchestrationV2WorkActive(status)) return 0;
   return status === "pending" ? 1 : 2;
-}
-
-/**
- * Whether a task is the one its child thread works on now, or worked on last. A message sent after
- * a task has its result starts another task with its own model, so only this one follows the thread.
- */
-export function isCurrentSubagentTask(
-  subagents: ReadonlyArray<Subagent> | undefined,
-  taskId: NodeId,
-): boolean {
-  const task = subagents?.find((subagent) => subagent.id === taskId);
-  if (subagents === undefined || task === undefined || task.origin !== "app_owned") return false;
-  // Until a queued task starts, the thread still has the model of the work before it.
-  const started = subagents.filter(({ status }) => status !== "pending" && status !== "idle");
-  const { childThreadId, remoteChild } = task;
-  if (childThreadId !== null) {
-    return selectLatestSubagentsByChildThread(started).get(childThreadId)?.id === taskId;
-  }
-  return (
-    remoteChild !== undefined &&
-    started.includes(task) &&
-    started.every(
-      (other) =>
-        other === task ||
-        other.remoteChild?.threadId !== remoteChild.threadId ||
-        other.remoteChild.environmentId !== remoteChild.environmentId ||
-        isPreferredRemoteSubagent(task, other),
-    )
-  );
 }
 
 /** Which of two tasks sent to the same linked-environment thread shows that thread's live state. */

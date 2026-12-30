@@ -134,6 +134,8 @@ interface BoxThread {
   readonly nestedRunId: Ref.Ref<RunId>;
   /** The model the provider there reported running the task's run. */
   readonly executedModel: Ref.Ref<string | null>;
+  /** What the task's run there was sent to, once a switch in its thread changed it. */
+  readonly ranOn: Ref.Ref<ModelSelection | null>;
   /** The run each wait asked for, in order. */
   readonly waitedFor: Ref.Ref<ReadonlyArray<RunId | undefined>>;
   /** The thread's run ends with a task of its own still running, whose result wakes it again. */
@@ -185,6 +187,7 @@ const makeBoxThread = Effect.gen(function* () {
     nestedReply: yield* Ref.make<string | null>(null),
     nestedRunId: yield* Ref.make(boxWakeRunId),
     executedModel: yield* Ref.make<string | null>(null),
+    ranOn: yield* Ref.make<ModelSelection | null>(null),
     waitedFor: yield* Ref.make<ReadonlyArray<RunId | undefined>>([]),
     nested: yield* Ref.make(false),
     nestedWaiting: yield* Deferred.make<void>(),
@@ -333,6 +336,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       const status = yield* Ref.get(thread.status);
       const runless = yield* Ref.get(thread.runless);
       const model = yield* Ref.get(thread.executedModel);
+      const ranOn = yield* Ref.get(thread.ranOn);
       const sent = yield* Ref.get(thread.sent);
       const laterEnded = yield* Deferred.isDone(thread.laterFinished);
       return {
@@ -340,7 +344,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         runs: runless
           ? []
           : [
-              runOf(status),
+              { ...runOf(status), ...(ranOn === null ? {} : { modelSelection: ranOn }) },
               ...(sent.length === 0
                 ? []
                 : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
@@ -1646,6 +1650,8 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       const long = "x".repeat(45_000);
       yield* Ref.set(thread.reply, long);
       yield* Ref.set(thread.laterReply, "Someone else asked a follow-up.");
+      const ranOn = { instanceId: ProviderInstanceId.make("switched"), model: "gpt-5.4" };
+      yield* Ref.set(thread.ranOn, ranOn);
       yield* Ref.set(thread.executedModel, "gpt-5.4-mini");
       yield* Ref.set(thread.status, "completed");
       yield* Deferred.succeed(thread.finished, undefined);
@@ -1654,6 +1660,11 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       expect(task?.result).toBe(
         `Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\n${long}`,
       );
+      expect(task).toMatchObject({
+        providerInstanceId: ranOn.instanceId,
+        model: ranOn.model,
+        modelSelection: ranOn,
+      });
       const status = yield* a.call("task_status", { taskId });
       expect(status.structuredContent).toMatchObject({
         status: "completed",
