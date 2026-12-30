@@ -10519,8 +10519,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           fs.chmodSync(nested, 0o555);
           fs.chmodSync(outer, 0o555);
           fs.chmodSync(emptySub, 0o555);
+          const { rmSync } = fs;
+          let modeBeforeRemoval: number | undefined;
+          // Electron on Windows can return successfully without removing a tree containing a junction.
+          const rm = vi.spyOn(fs, "rmSync").mockImplementation((target, options) => {
+            const parent = pathService.join(String(target), ".agents", "skills", "exa");
+            if (fs.lstatSync(pathService.join(parent, "link"), { throwIfNoEntry: false })) return;
+            const folder = fs.lstatSync(parent, { throwIfNoEntry: false });
+            if (folder) modeBeforeRemoval ??= folder.mode & 0o777;
+            return rmSync(target, options);
+          });
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
+              rm.mockRestore();
               if (fs.existsSync(outer)) fs.chmodSync(outer, 0o755);
               if (fs.existsSync(nested)) fs.chmodSync(nested, 0o755);
               if (fs.existsSync(emptySub)) fs.chmodSync(emptySub, 0o755);
@@ -10529,6 +10540,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           removeWorktreeContents(worktreePath, mark, process.pid);
 
+          assert.equal(modeBeforeRemoval, 0o555);
           assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
         }),
     );

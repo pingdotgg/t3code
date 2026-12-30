@@ -93,7 +93,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     }
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
-  const movedLinks: string[] = [];
+  const movedLinks: Array<{ link: string; parentMode: number }> = [];
   let movingBack = false;
   let leftAside = 0;
   const readOnlyDirectory = new Error("Cannot stage a read-only directory separately");
@@ -123,7 +123,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       else if (folder && !whole) moveTree(source, target, folder);
       else {
         fs.renameSync(source, target);
-        if (entry.isSymbolicLink()) movedLinks.push(target);
+        if (entry.isSymbolicLink()) movedLinks.push({ link: target, parentMode: mode });
       }
     }
     if (created) fs.chmodSync(to, mode);
@@ -133,7 +133,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // move refuses here.
   const moveWhole = (from: string, to: string) => {
     refuseMountPoints(fs, from);
-    const links: string[] = [];
+    const links: typeof movedLinks = [];
     const inspect = (directory: string, parentDev?: number) => {
       const folder = fs.lstatSync(directory);
       const dev =
@@ -152,10 +152,12 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       for (const entry of entries) {
         const source = NodePath.join(directory, entry.name);
         if (entry.isDirectory()) inspect(source, dev);
-        else if (entry.isSymbolicLink()) {
-          // Leave links in read-only folders for deleteTree, which can unlock the discarded tree.
-          if (folder.mode & 0o200) links.push(NodePath.join(to, NodePath.relative(from, source)));
-        } else refuseProtected(fs, source, dev);
+        else if (entry.isSymbolicLink())
+          links.push({
+            link: NodePath.join(to, NodePath.relative(from, source)),
+            parentMode: folder.mode,
+          });
+        else refuseProtected(fs, source, dev);
       }
     };
     inspect(from);
@@ -211,7 +213,19 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   }
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
-  for (const link of movedLinks) fs.unlinkSync(link);
+  for (const { link, parentMode } of movedLinks) {
+    if (parentMode & 0o200) {
+      fs.unlinkSync(link);
+      continue;
+    }
+    const parent = NodePath.dirname(link);
+    fs.chmodSync(parent, parentMode | 0o200);
+    try {
+      fs.unlinkSync(link);
+    } finally {
+      fs.chmodSync(parent, parentMode);
+    }
+  }
   for (const aside of asides) deleteTree(aside);
 }
 
