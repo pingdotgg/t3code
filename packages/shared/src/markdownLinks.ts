@@ -1278,9 +1278,9 @@ export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
   return ranges;
 }
 
-/** Blank code blocks, code spans and HTML block comments, keeping every offset. */
-export function blankMarkdownCode(text: string): string {
-  const source = linkScanSource(normalizeLoneCarriageReturns(text), true);
+/** Blank code blocks, code spans and, by default, HTML block comments, keeping every offset. */
+export function blankMarkdownCode(text: string, blankHtmlComments = true): string {
+  const source = linkScanSource(normalizeLoneCarriageReturns(text), blankHtmlComments);
   let blanked = "";
   let cursor = 0;
   const visitCode = (start: number, end: number) => {

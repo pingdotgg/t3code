@@ -8,6 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
+import { blankMarkdownCode } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -432,6 +433,15 @@ interface PiPromptSend {
   readonly inlineContextLength?: number;
 }
 
+/** Offsets of the currency signs outside code, or `undefined` when no code holds one. */
+function piSkillSigns(text: string): ReadonlyArray<number> | undefined {
+  const signs = Array.from(text.matchAll(/\p{Sc}/gu), (match) => match.index);
+  if (signs.length === 0) return undefined;
+  const prose = blankMarkdownCode(text, false);
+  const outsideCode = signs.filter((index) => prose[index] !== " ");
+  return outsideCode.length === signs.length ? undefined : outsideCode;
+}
+
 interface PiThreadState {
   providerThread: OrchestrationV2ProviderThread;
   activeTurn: ActivePiTurn | null;
@@ -784,12 +794,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
-        if (prompt.inlineContextLength !== undefined) {
+        const message = String(prompt.record["message"] ?? "");
+        const skillSigns = piSkillSigns(message.slice(prompt.inlineContextLength ?? 0));
+        if (prompt.inlineContextLength !== undefined || skillSigns !== undefined) {
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
             type: "prompt",
             id: `${id}-inline-context`,
-            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${String(prompt.record["message"]).length}`,
+            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength ?? 0} ${message.length}${skillSigns === undefined ? "" : ` [${skillSigns.join(",")}]`}`,
           });
         }
         yield* connection.send({ ...prompt.record, id });

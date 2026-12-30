@@ -1,7 +1,7 @@
 import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { blankMarkdownCode, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -60,10 +60,41 @@ const SKILL_TOKEN_REGEX = new RegExp(
   `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+/** Also matches `$name` in code. To act on a message's skills, use `matchSkillMentions`. */
 export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+
+function skillMatchesOutsideCode(text: string, pattern: RegExp) {
+  const mentions = Array.from(text.matchAll(pattern), (match) => ({
+    name: match[2] ?? "",
+    start: match.index + (match[1] ?? "").length,
+    end: match.index + match[0].length,
+  }));
+  if (mentions.length === 0) return mentions;
+  const prose = blankMarkdownCode(text, false);
+  return mentions.filter(({ start }) => prose[start] !== " ");
+}
+
+/** The skills a message names. `$name` in a code block or inline code is a variable, not a skill. */
+export function matchSkillMentions(text: string) {
+  return skillMatchesOutsideCode(text, SKILL_MENTION_PATTERN);
+}
+
+/** Rewrites each skill a message names, leaving its code as written. */
+export function replaceSkillMentions(
+  text: string,
+  replace: (name: string, source: string) => string,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const { name, start, end } of matchSkillMentions(text)) {
+    result += text.slice(cursor, start) + replace(name, text.slice(start, end));
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
@@ -323,18 +354,10 @@ export function collectComposerInlineTokens(
   const matches = collectMentionTokens(text);
 
   if (/\p{Sc}/u.test(text)) {
-    for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
-      const fullMatch = match[0];
-      const prefix = match[1] ?? "";
-      const value = match[2] ?? "";
-      if (!value) {
-        continue;
-      }
-      const start = (match.index ?? 0) + prefix.length;
-      const end = start + fullMatch.length - prefix.length;
+    for (const { name, start, end } of skillMatchesOutsideCode(text, SKILL_TOKEN_REGEX)) {
       matches.push({
         type: "skill",
-        value,
+        value: name,
         source: text.slice(start, end),
         start,
         end,

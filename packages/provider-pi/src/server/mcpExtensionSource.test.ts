@@ -1041,6 +1041,12 @@ describe("Pi skill references", () => {
       assert.include(result?.text, "Instructions for skill:review");
       assert.notInclude(result?.text, "Instructions for skill:deploy");
 
+      const code = "Why does `echo $deploy now` fail? $review";
+      await hook.setInlineContext(`0 ${code.length} [${code.indexOf("$review")}]`);
+      const coded = await hook({ text: code }, ctx);
+      assert.include(coded?.text, "Instructions for skill:review");
+      assert.notInclude(coded?.text, "Instructions for skill:deploy");
+
       // Another extension changed the announced prompt, so its boundary applies to no message.
       await hook.setInlineContext(`${history.length} ${text.length}`);
       const changed = await hook({ text: `${text}!` }, ctx);
