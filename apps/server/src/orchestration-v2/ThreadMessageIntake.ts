@@ -268,17 +268,20 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       attachments: command.attachments ?? [],
     }),
     (claimed, exit) => {
-      if (
-        !Exit.hasInterrupts(exit) ||
-        command.type !== "message.dispatch" ||
-        claimed.claimedPaths.length === 0
-      )
-        return Effect.void;
+      if (!Exit.hasInterrupts(exit) || claimed.claimedPaths.length === 0) return Effect.void;
+      // The stored message decides, not the receipt: a failed read must keep the files.
       return Effect.gen(function* () {
-        if (!(yield* threads.hasAcceptedReceipt(command.commandId))) return;
-        const messages = yield* threads.getMessagesById(command.threadId, [command.messageId]);
-        const stored = messages.get(command.messageId);
-        if (stored) yield* releaseUnusedClaims(claimed.claimedPaths, stored.attachments);
+        const messageId =
+          command.type === "message.dispatch"
+            ? command.messageId
+            : (yield* threads.getThreadRecords(command.threadId, ["runs"], {
+                runIds: [command.runId],
+              })).runs[0]?.userMessageId;
+        const stored =
+          messageId === undefined
+            ? undefined
+            : (yield* threads.getMessagesById(command.threadId, [messageId])).get(messageId);
+        yield* releaseUnusedClaims(claimed.claimedPaths, stored?.attachments ?? []);
       }).pipe(Effect.ignore({ log: "Warn" }));
     },
     { interruptible: true },
