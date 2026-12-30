@@ -12,7 +12,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
-  createTrailingTapCheck,
+  createDoubleAnswerGuard,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
@@ -486,10 +486,15 @@ describe("workflowOneLine", () => {
   });
 });
 
-describe("createTrailingTapCheck", () => {
-  it("drops every tap that follows another closely, and lets a tap of its own through", () => {
-    const isTrailingTap = createTrailingTapCheck();
-    expect([1_000, 1_200, 1_600, 2_100].map(isTrailingTap)).toEqual([false, true, true, false]);
+describe("createDoubleAnswerGuard", () => {
+  it("drops only taps that closely follow a sent answer", () => {
+    const guard = createDoubleAnswerGuard();
+    // A tap that only opened the reason field is not recorded, so the next one still answers.
+    expect(guard.isTrailingTap(1_000)).toBe(false);
+    expect(guard.isTrailingTap(1_350)).toBe(false);
+    guard.answered(1_350);
+    expect(guard.isTrailingTap(1_600)).toBe(true);
+    expect(guard.isTrailingTap(1_850)).toBe(false);
   });
 });
 

@@ -3,7 +3,7 @@ import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-t
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
-  createTrailingTapCheck,
+  createDoubleAnswerGuard,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -62,7 +62,7 @@ function focusOnMount(input: TextInputRef | null) {
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
 
-const isTrailingTap = createTrailingTapCheck();
+const doubleAnswer = createDoubleAnswerGuard();
 
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
@@ -82,12 +82,13 @@ function QuestionCard(props: {
   const view = readWorkflowQuestion(question);
   const [busy, setBusy] = useState<string | null>(null);
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
-    if (busy !== null || !props.canAnswer) return;
+    if (busy !== null || !props.canAnswer || doubleAnswer.isTrailingTap(Date.now())) return;
     const given = reason?.text.trim() ?? "";
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
       return;
     }
+    doubleAnswer.answered(Date.now());
     setBusy(choice);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -145,9 +146,7 @@ function QuestionCard(props: {
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
-              onPress={() => {
-                if (!isTrailingTap(Date.now())) void choose(choice);
-              }}
+              onPress={() => void choose(choice)}
             />
             {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>
