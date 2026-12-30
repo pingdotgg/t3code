@@ -1,6 +1,6 @@
 import { physicalShortcutLetter } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
-import type * as Html from "effect/ui/html/Html";
+import * as Html from "effect/ui/html/Html";
 import type * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -252,6 +252,13 @@ const profileMenu = <M>(h: Html.H<M>, menu: ProfileMenu<M>) =>
       ),
   });
 
+/** Each launcher row, which the arrow keys move focus to. */
+export const launcherRowRef = (kind: SurfaceKind) => LAUNCHER_ROWS[kind];
+const launcherRow = (kind: SurfaceKind) => Html.ref(`SurfaceLauncherRow:${kind}`, "button");
+const LAUNCHER_ROWS = Object.fromEntries(
+  SurfaceKind.literals.map((kind) => [kind, launcherRow(kind)]),
+) as Record<SurfaceKind, ReturnType<typeof launcherRow>>;
+
 /** The empty panel's "Open a surface" list. */
 export const SurfaceLauncher = <M>(
   h: Html.H<M>,
@@ -262,6 +269,8 @@ export const SurfaceLauncher = <M>(
     readonly highlight: number;
     readonly onPick: (kind: SurfaceKind) => M;
     readonly onHighlight: (index: number) => M;
+    /** The arrow keys moved to this row, which takes focus. */
+    readonly onMoveFocus: (kind: SurfaceKind) => M;
     /** The pointer left a row; the row stops being highlighted if it still is. */
     readonly onLeave: (index: number) => M;
     readonly tips: Tips<M>;
@@ -271,23 +280,26 @@ export const SurfaceLauncher = <M>(
 ) => {
   const available = options.actions.filter((action) => action.available);
   const highlight = available.length === 0 ? -1 : Math.min(options.highlight, available.length - 1);
-  // Only the innermost handler gets a key, so a focused row picks itself on Enter.
+  const { actions } = options;
+  // Only the innermost handler gets a key, so each row says which it is. apps/web: the arrows
+  // move focus, from an unavailable row too, so Enter opens the row they reached.
   const onKey =
-    (own: SurfaceKind | undefined) =>
+    (own: SurfaceAction | undefined) =>
     ({ key, meta, ctrl, alt }: { key: string; meta: boolean; ctrl: boolean; alt: boolean }) => {
       if (meta || ctrl || alt || available.length === 0) return undefined;
-      if (key === "ArrowDown" || key === "ArrowRight") {
-        return options.onHighlight((highlight + 1) % available.length);
-      }
-      if (key === "ArrowUp" || key === "ArrowLeft") {
-        return options.onHighlight(
-          highlight === -1
-            ? available.length - 1
-            : (highlight - 1 + available.length) % available.length,
-        );
+      const forward = key === "ArrowDown" || key === "ArrowRight";
+      if (forward || key === "ArrowUp" || key === "ArrowLeft") {
+        const current =
+          own !== undefined ? actions.indexOf(own) : actions.indexOf(available[highlight]!);
+        const next = forward
+          ? (actions.slice(current + 1).find((action) => action.available) ?? available[0])
+          : (actions.slice(0, Math.max(current, 0)).findLast((action) => action.available) ??
+            available.at(-1));
+        return next === undefined ? undefined : options.onMoveFocus(next.kind);
       }
       if (key === "Enter") {
-        const kind = own ?? available[highlight]?.kind;
+        if (own !== undefined && !own.available) return undefined;
+        const kind = own?.kind ?? available[highlight]?.kind;
         return kind === undefined ? undefined : options.onPick(kind);
       }
       return undefined;
@@ -316,8 +328,10 @@ export const SurfaceLauncher = <M>(
                   trigger: (tooltip) =>
                     tooltip
                       .trigger(h.button)
+                      .ref(launcherRowRef(action.kind))
                       .attr("type", "button")
                       .attr("aria-disabled", "true")
+                      .on("keydown", onKey(action), { preventDefault: true })
                       .class(
                         "flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50 outline-none",
                       )
@@ -337,6 +351,7 @@ export const SurfaceLauncher = <M>(
               .on("pointerleave", () => options.onLeave(index))
               .children(
                 h.button
+                  .ref(launcherRowRef(action.kind))
                   .attr("type", "button")
                   .attr("aria-keyshortcuts", action.shortcut)
                   .class(
@@ -346,7 +361,8 @@ export const SurfaceLauncher = <M>(
                       : "",
                   )
                   .on("click", () => options.onPick(action.kind))
-                  .on("keydown", onKey(action.kind), { preventDefault: true })
+                  .on("focus", () => options.onHighlight(index))
+                  .on("keydown", onKey(action), { preventDefault: true })
                   .children(
                     actionIcon(h, action),
                     h.span
