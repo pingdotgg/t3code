@@ -6,7 +6,6 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import type { PillEvent } from "./DesktopControl.ts";
-import { pillTitle } from "./PillAnswer.ts";
 import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -46,7 +45,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
     const bubble = newest(board);
-    yield* pill.show(bubble !== undefined, bubble === undefined ? "" : pillTitle(bubble.goal));
+    yield* pill.show(bubble !== undefined, bubble?.status ?? "");
   });
 
   yield* session.boards.pipe(Stream.runForEach(status), Effect.forkScoped);
@@ -99,7 +98,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           });
           if (!taken) return false;
           yield* pill.reached(event);
-          yield* pill.show(true, "Thinking");
+          yield* pill.show(true, newest(yield* session.board)?.status ?? "Thinking");
           return true;
         }
         case "closed":

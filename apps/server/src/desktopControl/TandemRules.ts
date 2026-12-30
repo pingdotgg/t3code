@@ -34,6 +34,8 @@ Not every word is for Tandem. Ignore talk to someone else in the room, a message
 
 While someone is part way through a request, fill the slip instead: \`action\` is what they want done and \`target\` is what to do it to, each null until you know it. A slip with both filled and no actions starts the bubble, and a changed slip updates it. Leave both null once that request is complete. When you use an action, let the action speak and send no slip.
 
+Give \`status\` with every start and every complete slip, and with an add or steer that changes what the work is: one or two words, 15 characters at most, saying what is being done, such as "Checking Stripe". The person sees it while the bubble works.
+
 The board is the truth about what already runs. Words that already became a bubble, an addition or a correction are done: do not send them again. Bubbles that left the board stay gone unless the person asks again.`;
 
 /** Rules for a bubble's own thread, after the Tandem rules every pill thread gets. */

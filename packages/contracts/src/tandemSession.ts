@@ -93,10 +93,14 @@ export const TandemSessionLogEntry = Schema.Struct({
 });
 export type TandemSessionLogEntry = typeof TandemSessionLogEntry.Type;
 
+/** The bubble's `status` while it works, for the pill, which has room for about 15 characters. */
+const TandemStatusLabel = Schema.optionalKey(Schema.String);
+
 /** A bubble starts as soon as both are filled. */
 export const TandemIntentSlip = Schema.Struct({
   action: Schema.NullOr(Schema.String),
   target: Schema.NullOr(Schema.String),
+  status: TandemStatusLabel,
 });
 export type TandemIntentSlip = typeof TandemIntentSlip.Type;
 
@@ -105,18 +109,24 @@ export type TandemIntentSlip = typeof TandemIntentSlip.Type;
  * same bubble replaces the older one.
  */
 export const TandemAction = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("start"), goal: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("start"),
+    goal: Schema.String,
+    status: TandemStatusLabel,
+  }),
   /** Reaches the bubble at its next safe step. */
   Schema.Struct({
     kind: Schema.Literal("add"),
     bubbleId: Schema.String,
     text: Schema.String,
+    status: TandemStatusLabel,
   }),
   /** Cancels what the bubble is doing and restarts it with the correction. */
   Schema.Struct({
     kind: Schema.Literal("steer"),
     bubbleId: Schema.String,
     text: Schema.String,
+    status: TandemStatusLabel,
   }),
   Schema.Struct({ kind: Schema.Literal("merge"), from: Schema.String, into: Schema.String }),
   Schema.Struct({

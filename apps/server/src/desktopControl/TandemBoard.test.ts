@@ -53,6 +53,32 @@ describe("applyDecision", () => {
     expect(again.effects).toEqual([]);
   });
 
+  it("keeps the work's short name through launch and additions, and drops it on a correction", () => {
+    const begun = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [{ kind: "start", goal: "Check payments", status: "Checking PayPal" }]),
+      context(),
+    );
+    const corrected = TandemBoard.applyDecision(
+      begun.state,
+      decision("d2", [
+        { kind: "steer", bubbleId: "b1", text: "In Stripe", status: "Checking Stripe" },
+      ]),
+      context(),
+    );
+    const statusOf = (state: TandemBoard.SessionState) => state.board.bubbles[0]?.status;
+    const { state } = TandemBoard.launched(corrected.state, "b1", thread("b1"));
+    expect(statusOf(state)).toBe("Checking Stripe");
+    const send = (kind: "add" | "steer") =>
+      TandemBoard.applyDecision(
+        state,
+        decision("d3", [{ kind, bubbleId: "b1", text: "Refunds" }]),
+        context(),
+      ).state;
+    expect(statusOf(send("add"))).toBe("Checking Stripe");
+    expect(statusOf(send("steer"))).toBe("Working");
+  });
+
   it("replaces a slip's bubble silently before its first step and corrects it after", () => {
     const start = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),

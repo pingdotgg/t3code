@@ -118,12 +118,12 @@ const correctionText = (text: string, findings: ReadonlyArray<string>) =>
     ...(findings.length === 0 ? [] : [`[Found so far]\n${findings.join("\n")}`]),
   ].join("\n\n");
 
-const start = (state: SessionState, goal: string, now: string) => {
+const start = (state: SessionState, goal: string, label: string | undefined, now: string) => {
   const id = `b${state.nextBubble}`;
   const bubble: TandemBubble = {
     id,
     goal,
-    status: "Starting",
+    status: label?.trim() || "Working",
     state: "preparing",
     threadId: null,
     findings: [],
@@ -177,11 +177,14 @@ const deliver = (
   bubble: TandemBubble,
   message: Pending,
   replaces: ReadonlySet<string>,
+  label?: string,
 ): Applied => {
   const work = state.work.get(bubble.id) ?? NO_WORK;
   const steer = message.kind === "steer";
+  // An addition leaves the work what it was; a correction, or going back to finished work, does not.
+  const unnamed = steer || bubble.state === "landed" ? "Working" : bubble.status;
   const active: Partial<TandemBubble> = isOwned(bubble)
-    ? { state: "preparing", status: bubble.threadId === null ? "Starting" : "Working" }
+    ? { state: "preparing", status: label?.trim() || unnamed }
     : {};
   if (bubble.threadId === null) {
     const kept = work.pending.filter(
@@ -257,7 +260,7 @@ const applyAction = (
   switch (action.kind) {
     case "start": {
       const goal = action.goal.trim();
-      return goal === "" ? unchanged : start(state, goal, context.now);
+      return goal === "" ? unchanged : start(state, goal, action.status, context.now);
     }
     case "add":
     case "steer": {
@@ -269,6 +272,7 @@ const applyAction = (
             bubble,
             { decisionId, kind: action.kind, text: action.text },
             context.rewritten,
+            action.status,
           );
     }
     case "merge": {
@@ -356,6 +360,7 @@ const applySlip = (
       { ...current, goal },
       { decisionId, kind: "steer", text: goal },
       context.rewritten,
+      slip.status,
     );
     return { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } };
   }
@@ -363,7 +368,7 @@ const applySlip = (
     current === undefined
       ? { state, effects: [] }
       : end(state, current, { kind: "popped", why: "Replaced as it was said." }, context.now);
-  const started = start(cleared.state, goal, context.now);
+  const started = start(cleared.state, goal, slip.status, context.now);
   return {
     state: { ...started.state, slip: { slip, bubbleId: started.id } },
     effects: [...cleared.effects, ...started.effects],
@@ -411,11 +416,11 @@ export const launched = (state: SessionState, bubbleId: string, threadId: Thread
   }
   const pending = state.work.get(bubbleId)?.pending ?? [];
   let applied: Applied = {
-    state: withBubble(state, bubbleId, { threadId, status: "Working" }, { pending: [] }),
+    state: withBubble(state, bubbleId, { threadId }, { pending: [] }),
     effects: [],
   };
   for (const message of pending) {
-    const told = deliver(applied.state, { ...bubble, threadId }, message, new Set());
+    const told = deliver(applied.state, { ...bubble, threadId }, message, new Set(), bubble.status);
     applied = { state: told.state, effects: [...applied.effects, ...told.effects] };
   }
   return applied;
