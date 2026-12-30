@@ -85,13 +85,6 @@ const parseWorkerReply = (line: string): PeerNameLookupReply | undefined => {
   return { id, code: "EAI_AGAIN", message: "Invalid peer name lookup worker reply." };
 };
 
-const writableStdin = ({ process: child }: RunningWorker) => {
-  const { stdin } = child;
-  if (child.killed || child.exitCode !== null || child.signalCode !== null || child.stdout == null)
-    return undefined;
-  return stdin?.writable && !stdin.destroyed && !stdin.writableEnded ? stdin : undefined;
-};
-
 /**
  * Resolves peer names in an isolated worker process so stalled system lookups cannot block
  * other outbound requests. Starts on first lookup, exits after an idle period, and restarts
@@ -104,7 +97,6 @@ export const makeWorkerResolver = (host: {
   readonly platform: NodeJS.Platform;
   readonly idleTimeoutMs?: number;
   readonly onWorkerExit?: (pid: number | undefined) => void;
-  readonly spawn?: typeof NodeChildProcess.spawn;
 }) => {
   const workerThreads = workerThreadsForPlatform(host.platform);
   const concurrent = workerThreads / 2;
@@ -143,6 +135,7 @@ export const makeWorkerResolver = (host: {
     idleTimer.unref();
   };
 
+  /** Sends no more lookups to `target`, which stays until it has answered those it holds. */
   const retire = (target: RunningWorker) => {
     if (worker === target) {
       worker = undefined;
@@ -152,7 +145,7 @@ export const makeWorkerResolver = (host: {
   };
 
   const start = (): RunningWorker => {
-    const started = (host.spawn ?? NodeChildProcess.spawn)(
+    const started = NodeChildProcess.spawn(
       host.executable,
       [...(host.isExecutable ? [] : [entry]), "__peer-name-lookup"],
       {
@@ -194,10 +187,11 @@ export const makeWorkerResolver = (host: {
     });
     // A write to a worker that just ended fails here; `exit` already settled its lookups.
     started.stdin?.on("error", () => {});
-    started.stdout?.on("error", () => ended(true));
+    // Node leaves the streams undefined when it could not spawn, for example out of file descriptors.
     if (started.stdout != null) {
+      started.stdout.on("error", () => ended(true));
       lines = NodeReadline.createInterface({ input: started.stdout });
-      lines.on("close", () => ended(asked.size > 0));
+      lines.on("close", () => ended(true));
       lines.on("line", (line) => {
         const reply = parseWorkerReply(line);
         const waiting = reply === undefined ? undefined : asked.get(reply.id);
@@ -205,8 +199,9 @@ export const makeWorkerResolver = (host: {
         asked.delete(reply.id);
         if ("addresses" in reply) waiting.resolve(reply.addresses);
         else waiting.reject(Object.assign(new Error(reply.message), { code: reply.code }));
-        if (asked.size === 0 && worker === running) scheduleIdleShutdown();
-        else if (asked.size === 0) ended(true);
+        if (asked.size > 0) return;
+        if (worker === running) scheduleIdleShutdown();
+        else ended(true);
       });
     }
     return running;
@@ -217,9 +212,9 @@ export const makeWorkerResolver = (host: {
       ? NodeDns.promises.lookup(name, options)
       : new Promise((resolve, reject) => {
           clearIdleTimer();
-          if (worker !== undefined && writableStdin(worker) === undefined) retire(worker);
+          if (worker !== undefined && !worker.process.stdin?.writable) retire(worker);
           const current = (worker ??= start());
-          const stdin = writableStdin(current);
+          const { stdin } = current.process;
           const request: PeerNameLookupRequest = { id: nextId++, host: name, options };
           const failWrite = () => {
             if (!current.asked.delete(request.id)) return;
@@ -227,14 +222,10 @@ export const makeWorkerResolver = (host: {
             reject(workerError("The peer name lookup worker could not accept the lookup."));
           };
           current.asked.set(request.id, { resolve, reject });
-          if (stdin === undefined) return failWrite();
-          try {
-            stdin.write(`${JSON.stringify(request)}\n`, (error) => {
-              if (error != null) failWrite();
-            });
-          } catch {
-            failWrite();
-          }
+          if (!stdin?.writable) return failWrite();
+          stdin.write(`${JSON.stringify(request)}\n`, (error) => {
+            if (error != null) failWrite();
+          });
         });
 
   const close = () => {
