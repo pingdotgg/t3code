@@ -853,6 +853,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     void,
     EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
   >;
+  /** Undoes `onPromptAccepted` when the provider's turn ends without having read the prompt. */
+  readonly onPromptDropped?: Effect.Effect<
+    void,
+    EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+  >;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
@@ -1595,6 +1600,17 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const promptAccepted = yield* Deferred.make<boolean>();
+        const turnReported = yield* Deferred.make<void>();
+        const dropsRootPrompt = (event: ProviderAdapter.ProviderAdapterEvent) =>
+          event.type === "turn.terminal"
+            ? event.promptDropped === true
+            : event.type === "provider_turn.updated" &&
+              event.providerTurn.runAttemptId === input.attempt.id &&
+              event.providerTurn.promptDropped === true;
+        const reportTurn = Effect.suspend(() => {
+          threadCommands.unreportedPrompts.delete(input.run.id);
+          return Deferred.succeed(turnReported, undefined);
+        });
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2478,6 +2494,10 @@ export const layer: Layer.Layer<
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
           }
+          if (input.onPromptDropped !== undefined && dropsRootPrompt(event)) {
+            // Before the drop is stored, so a restart in between cannot forget the steers.
+            yield* threadCommands.withLock(input.run.threadId, input.onPromptDropped);
+          }
           let storedEventCount = 0;
           const deliveredEvent = assistantStreaming.filter(event, now);
           const startedRootTurn =
@@ -2506,12 +2526,10 @@ export const layer: Layer.Layer<
               input.run.threadId,
               onPromptAccepted === undefined
                 ? storeTurn
-                : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ([, ownership]) =>
-                      Exit.isSuccess(ownership) && ownership.value ? onPromptAccepted : Effect.void,
-                    ),
-                  ),
+                : // The provider took the prompt even when Stop settled the run first.
+                  eventSink.withProviderBatch(Effect.tap(storeTurn, () => onPromptAccepted)),
             );
+            yield* reportTurn;
             storedEventCount = stored;
             if (!(yield* ownership)) {
               // Steering also supersedes an attempt. Only a recorded Stop should end its children.
@@ -2631,7 +2649,7 @@ export const layer: Layer.Layer<
             ) {
               if (event.type === "idle_flush") return false;
               // A write that may be held must not hold the shared commit with it.
-              if (yield* rootTurnReportedEnded) return false;
+              if (dropsRootPrompt(event) || (yield* rootTurnReportedEnded)) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
@@ -2976,6 +2994,7 @@ export const layer: Layer.Layer<
                 }),
             ),
             Effect.ensuring(endPreviewActivity),
+            Effect.ensuring(reportTurn),
             Effect.ensuring(eventSubscription.close),
           );
 
@@ -3095,10 +3114,19 @@ export const layer: Layer.Layer<
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>
-            Deferred.succeed(
-              promptAccepted,
-              Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
-            ),
+            Effect.suspend(() => {
+              if (
+                input.onPromptAccepted !== undefined &&
+                Exit.isSuccess(exit) &&
+                !Deferred.isDoneUnsafe(turnReported)
+              ) {
+                threadCommands.unreportedPrompts.set(input.run.id, turnReported);
+              }
+              return Deferred.succeed(
+                promptAccepted,
+                Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
+              );
+            }),
           ),
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher

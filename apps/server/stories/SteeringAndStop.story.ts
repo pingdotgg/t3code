@@ -228,6 +228,32 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect.each([
+    { stopFirst: true, dropped: false },
+    { stopFirst: true, dropped: true },
+    { stopFirst: false, dropped: true },
+  ])(
+    "[#62428] sends a steer that joined a stopped prompt again only if it was dropped (%o)",
+    ({ stopFirst, dropped }) => {
+      const t = Thread.ref("joined-steer-stop");
+      const stop = Story.when(Thread.stop(t), Thread.resumeQueue(t));
+      return story(
+        Story.when(Thread.create(t), Thread.send(t, "first"), Thread.steer(t, "second")),
+        Story.call(Provider.startTurn, { text: "first\n\nsecond" }),
+        Story.succeed(Provider.startTurn),
+        ...(stopFirst ? [stop] : []),
+        Story.emit(Provider.turnRunning(t)),
+        ...(stopFirst ? [] : [Story.when(Thread.stop(t))]),
+        Story.call(Provider.interruptTurn),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t, dropped ? { promptDropped: true } : {})),
+        Story.runs(t, ["interrupted", dropped ? "queued:held" : "cancelled"]),
+        Story.when(Thread.resumeQueue(t)),
+        ...(dropped ? Story.turnStarts(t, /second$/) : []),
+      );
+    },
+  );
+
   it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
     const t1 = Thread.ref("stop-before-steer-failure");
     return story(

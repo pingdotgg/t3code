@@ -21,6 +21,7 @@ import {
   parseGoalCommand,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -954,6 +955,13 @@ export const layer: Layer.Layer<
       steers: Effect.Success<ReturnType<typeof joinWaitingSteers>>["steers"],
     ) {
       const { threadId, providerInstanceId } = run;
+      const settledSteers: Array<{
+        readonly queued: OrchestrationV2Run;
+        readonly attempt: OrchestrationV2RunAttempt;
+        readonly node: OrchestrationV2ExecutionNode;
+        readonly message: OrchestrationV2ConversationMessage;
+        readonly item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
+      }> = [];
       const { runs, attempts, nodes, messages } = yield* projectionStore.getThreadRecords(
         threadId,
         ["runs", "attempts", "nodes", "messages"],
@@ -987,7 +995,7 @@ export const layer: Layer.Layer<
           nodeId: run.rootNodeId,
           updatedAt: now,
         };
-        const item: OrchestrationV2TurnItem = {
+        const item: (typeof settledSteers)[number]["item"] = {
           ...Struct.omit(delivered, ["role", "streaming", "createdAt"]),
           id: idAllocator.derive.userTurnItem({ messageId: message.id }),
           providerThreadId: run.providerThreadId,
@@ -1009,6 +1017,7 @@ export const layer: Layer.Layer<
           ...settled,
           queuePosition: null,
         };
+        settledSteers.push({ queued, attempt, node, message, item });
         for (const update of [
           { type: "run.updated", runId: queued.id, payload: cancelled },
           { type: "run-attempt.updated", runId: queued.id, payload: { ...attempt, ...settled } },
@@ -1025,7 +1034,51 @@ export const layer: Layer.Layer<
           });
       }
       if (events.length > 0) yield* eventSink.write({ events });
+      return settledSteers;
     });
+
+    /** Puts joined steers back in the queue when the provider ended the turn without reading them. */
+    const requeueDroppedSteers = Effect.fn("ProviderTurnStartService.requeueDroppedSteers")(
+      function* (
+        run: OrchestrationV2Run,
+        steers: Effect.Success<ReturnType<typeof settleJoinedSteers>>,
+      ) {
+        if (steers.length === 0) return;
+        const { threadId, providerInstanceId } = run;
+        const now = yield* DateTime.now;
+        const queueHeld = yield* projectionStore.hasRunInterruptRequest(threadId, run.id);
+        const events: Array<OrchestrationV2DomainEvent> = [];
+        for (const { queued, attempt, node, message, item } of steers) {
+          const waiting: typeof item = {
+            ...item,
+            runId: queued.id,
+            nodeId: queued.rootNodeId,
+            providerThreadId: queued.providerThreadId,
+            status: "pending",
+            startedAt: null,
+            completedAt: null,
+            updatedAt: now,
+            inputIntent: "queued_turn",
+          };
+          for (const update of [
+            { type: "run.updated", payload: { ...queued, queueHeld } },
+            { type: "run-attempt.updated", payload: attempt },
+            { type: "node.updated", payload: node },
+            { type: "message.updated", payload: { ...message, updatedAt: now } },
+            { type: "turn-item.updated", payload: waiting },
+          ] as const)
+            events.push({
+              ...update,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              threadId,
+              runId: queued.id,
+              providerInstanceId,
+              occurredAt: now,
+            });
+        }
+        yield* eventSink.write({ events });
+      },
+    );
 
     /**
      * Moves the provider thread onto a compaction prepared while it worked. A compaction run then
@@ -4102,6 +4155,7 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => alone),
             )
           : alone;
+      let settledSteers: Effect.Success<ReturnType<typeof settleJoinedSteers>> = [];
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -4164,7 +4218,23 @@ export const layer: Layer.Layer<
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
         ...(prompt.steers.length === 0
           ? {}
-          : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
+          : {
+              onPromptAccepted: settleJoinedSteers(run, prompt.steers).pipe(
+                Effect.map((settled) => {
+                  settledSteers = settled;
+                }),
+              ),
+              onPromptDropped: Effect.suspend(() => {
+                const dropped = settledSteers;
+                return requeueDroppedSteers(run, dropped).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      settledSteers = [];
+                    }),
+                  ),
+                );
+              }),
+            }),
         message: {
           messageId: message.id,
           text: prompt.promptText,

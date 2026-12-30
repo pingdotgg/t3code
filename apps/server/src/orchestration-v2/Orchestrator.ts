@@ -3354,6 +3354,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
+      // Stop ended a run whose prompt already carries this steer. Its turn decides whether the
+      // steer was delivered, so `startNextQueuedRun` waits for that and looks again.
+      const joinedRunId = storedQueuedRun.steerWhenReadyRunId;
+      if (joinedRunId !== undefined && threadDispatch.unreportedPrompts.has(joinedRunId)) {
+        return joinedRunId;
+      }
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -4304,12 +4310,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  const unreportedPromptWaits = yield* FiberSet.make();
+  const startAfterReportedPrompt = Effect.fn("Orchestrator.startAfterReportedPrompt")(
+    function* (threadId: ThreadId, joinedRunId: RunId, userStarted: boolean) {
+      let waitingFor: RunId | undefined = joinedRunId;
+      while (waitingFor !== undefined) {
+        const reported = threadDispatch.unreportedPrompts.get(waitingFor);
+        // A provider that never reports the turn must not hold the queue for good.
+        if (reported) yield* Deferred.await(reported).pipe(Effect.timeoutOption("30 seconds"));
+        threadDispatch.unreportedPrompts.delete(waitingFor);
+        const left: boolean | RunId | undefined | void = yield* threadDispatch.withLock(
+          threadId,
+          startNextQueuedRunOnce(threadId, { userStarted }),
+        );
+        waitingFor = typeof left === "string" ? left : undefined;
+      }
+    },
+    Effect.ignore({ log: true, message: "Failed to start a steer after its prompt was reported" }),
+  );
+
   // A second pass starts the first run exempt from the provider failure hold.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((runLeftUnheld) =>
-        runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
+      Effect.flatMap((left) => {
+        if (left === true) return Effect.asVoid(startNextQueuedRunOnce(args[0]));
+        if (typeof left !== "string") return Effect.void;
+        return startAfterReportedPrompt(args[0], left, args[1]?.userStarted === true).pipe(
+          FiberSet.run(unreportedPromptWaits),
+          Effect.asVoid,
+        );
+      }),
     );
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
