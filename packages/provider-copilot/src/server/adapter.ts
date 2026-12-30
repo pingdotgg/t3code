@@ -2899,9 +2899,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           const stillRunning = shellsConfirmed
             ? new Set<string>()
             : new Set(
-                yield* runningAfterCancel(state, shells).pipe(
-                  Effect.catchCause(() => Effect.succeed(shells)),
-                ),
+                yield* runningAfterCancel(state, shells).pipe(Effect.orElseSucceed(() => shells)),
               );
           const stopped = shells.filter((id) => !stillRunning.has(id));
           for (const shell of stopped) {
@@ -2918,9 +2916,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       /** Files are restored once this returns, so nothing may still be writing to them. */
       const confirmBackgroundWorkStopped = Effect.fnUntraced(function* (state: ThreadState) {
-        const ids = [...state.agents.keys(), ...state.shells.keys()];
-        if (state.session === null || ids.length === 0) return;
+        if (state.session === null) return;
         yield* endShells(state);
+        const ids = [...state.agents.keys(), ...state.shells.keys()];
+        if (ids.length === 0) return;
         const stillRunning = yield* runningAfterCancel(state, ids);
         if (stillRunning.length > 0) {
           return yield* protocolError(
