@@ -138,6 +138,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
+// Only direct addresses get this cap. A cached-token ticket through T3 Connect keeps the default
+// remote timeout: it can take seconds on a slow network, and timing out there discards the token.
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 // Then the host is asked as well, and the first of the two to let the device in wins. Early enough
@@ -1010,7 +1012,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     };
     let selected = yield* getDpopToken(request);
     if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+      const cachedSocket = yield* openSocket(
+        selected,
+        endpoint === undefined ? undefined : CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
+      );
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
         return cachedSocket.success;
