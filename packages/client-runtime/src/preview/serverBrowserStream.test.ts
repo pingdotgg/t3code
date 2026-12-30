@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@dume/contracts/preview";
+import {
+  PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+} from "@dume/contracts/preview";
 
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
@@ -237,6 +240,28 @@ describe("preview stream downloads", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("never sends the user to npm when the host setup reason is unreadable", () => {
+    const onHostSetup = vi.fn();
+    createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onControl: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+      onHostSetup,
+    });
+    FakeSocket.current.dispatchEvent(
+      Object.assign(new Event("close"), {
+        code: PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+        reason: "truncated",
+      }),
+    );
+    expect(onHostSetup).toHaveBeenCalledWith({
+      need: "sandbox",
+      command: "sudo dume browser setup",
+    });
   });
 
   it("offers a download at a URL carrying the stream's ticket", () => {

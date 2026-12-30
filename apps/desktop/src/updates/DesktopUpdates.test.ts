@@ -53,7 +53,7 @@ describe("DesktopUpdates", () => {
 
       const listed = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/usr/share/doc/dume\n/opt/Dum-E (Beta)/dume-desktop\n",
+        dpkgFileList: "/usr/share/doc/dume-desktop\n/opt/Dum-E (Beta)/dume-desktop\n",
       });
       assert.equal(listed.state.status, "idle");
       assert.isTrue(listed.canInstallUpdates);
@@ -64,7 +64,7 @@ describe("DesktopUpdates", () => {
 
       const repackaged = yield* linuxState({
         packageType: "deb\n",
-        dpkgFileList: "/opt/Dum-E (Nightly)/dume\n",
+        dpkgFileList: "/opt/Dum-E (Nightly)/dume-desktop\n",
       });
       assert.equal(repackaged.state.status, "disabled");
       assert.isFalse(repackaged.canInstallUpdates);

@@ -128,7 +128,7 @@ export const layer = Layer.effect(
             failure.kind === "incompatible-database" ? recordRefusal(failure.reason) : Effect.void,
           onStateDirOwned: () =>
             recordRefusal(
-              "Another Dum-E server is using this distro's Dum-E home, or an older background service is set up for it. Stop that server or pair with it, or try `dume update` in the distro. If the older launcher cannot update, run `dume service uninstall` and optionally reinstall with `dume service install` from a current CLI in the distro. Use `npx dume@latest` if `dume` is missing or outdated, and pass `--base-dir` with the service's Dum-E home to each command.",
+              "Another Dum-E server is using this distro's Dum-E home, or an older background service is set up for it. Stop that server or pair with it, or try `dume update` in the distro. If the older launcher cannot update, run `dume service uninstall` and optionally reinstall with `dume service install` from a current CLI in the distro. Reinstall the CLI if `dume` is missing or outdated, and pass `--base-dir` with the service's Dum-E home to each command.",
             ),
           onReady: () =>
             Ref.set(refusedInstanceRef, Option.none()).pipe(

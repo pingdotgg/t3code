@@ -254,11 +254,11 @@ export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
   baseDir === null
     ? m(
         msg(
-          "Another Dum-E server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `dume update`. If the older launcher cannot update, run `dume service uninstall` and optionally reinstall with `dume service install` from a current CLI. Use `npx dume@latest` if `dume` is missing or outdated, and pass `--base-dir` with the service's Dum-E home to each command. Then reopen Dum-E. You can also set a separate DUME_HOME and pair with the running server.",
+          "Another Dum-E server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `dume update`. If the older launcher cannot update, run `dume service uninstall` and optionally reinstall with `dume service install` from a current CLI. Reinstall the CLI if `dume` is missing or outdated, and pass `--base-dir` with the service's Dum-E home to each command. Then reopen Dum-E. You can also set a separate DUME_HOME and pair with the running server.",
         ),
       )
     : m(
-        msg`Another Dum-E server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`dume update\`. If the older launcher cannot update, run \`dume service uninstall\` and optionally reinstall with \`dume service install\` from a current CLI. Use \`npx dume@latest\` if \`dume\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen Dum-E. You can also set a separate DUME_HOME and pair with the running server.`,
+        msg`Another Dum-E server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`dume update\`. If the older launcher cannot update, run \`dume service uninstall\` and optionally reinstall with \`dume service install\` from a current CLI. Reinstall the CLI if \`dume\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen Dum-E. You can also set a separate DUME_HOME and pair with the running server.`,
       );
 
 /** `baseDir` is the Dum-E home itself, not its `userdata` state directory. */

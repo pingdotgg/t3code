@@ -212,5 +212,8 @@ describe("DesktopHomeOwner.homeOwnedMessage", () => {
       '`--base-dir "/home/me/.dume"`',
     );
     assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), '--base-dir "');
+    // The npm name `dume` is not ours, so no hint may tell the user to run it.
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage(null), "npx");
+    assert.notInclude(DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.dume"), "npx");
   });
 });
