@@ -1,6 +1,12 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { unofferedIssueFilters } from "@t3tools/client-runtime/issue-list";
-import { foldSearchText } from "@t3tools/shared/path";
+import {
+  hasIssueFilterLabel,
+  matchesIssueFilterQuery,
+  sameIssueFilterValue,
+  toggleIssueFilterAssignee,
+  toggleIssueFilterLabel,
+  unofferedIssueFilters,
+} from "@t3tools/client-runtime/issue-list";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -18,10 +24,6 @@ import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { LabelDot } from "./IssuePickerScreens.tsx";
 
-const matches = (needle: string, ...fields: ReadonlyArray<string | null | undefined>) =>
-  needle.length === 0 ||
-  fields.some((field) => field != null && foldSearchText(field).includes(needle));
-
 /** apps/mobile's IssueFilterSearchScreen: every listed scope's labels or people, for the list filter. */
 export function IssueFilterSearchScreen() {
   const theme = useTheme();
@@ -32,7 +34,7 @@ export function IssueFilterSearchScreen() {
   const error = known.failure === null ? null : formatQueryError(known.failure, m);
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
-  const needle = foldSearchText(query.trim());
+  const needle = query.trim();
   const labels = kind === "labels";
   const unoffered = unofferedIssueFilters(filters, known);
   const candidates = labels
@@ -40,19 +42,19 @@ export function IssueFilterSearchScreen() {
         ...unoffered.labels.map((name) => ({ name, description: null, color: null })),
         ...known.labels,
       ]
-        .filter((label) => matches(needle, label.name, label.description))
+        .filter((label) => matchesIssueFilterQuery(needle, label.name, label.description))
         .map((label) => ({
           key: label.name,
           title: label.name,
           ...(label.description ? { subtitle: withTextDirectionMark(label.description) } : {}),
           leading: <LabelDot color={labelColor(label.color)} />,
-          selected: filters.labels.includes(label.name),
+          selected: hasIssueFilterLabel(filters.labels, label.name),
         }))
     : [
         ...(unoffered.assignee ? [{ ...unoffered.assignee, avatarUrl: null }] : []),
         ...known.assignees,
       ]
-        .filter((actor) => matches(needle, actor.login, actor.name))
+        .filter((actor) => matchesIssueFilterQuery(needle, actor.login, actor.name))
         .map((actor) => ({
           key: actor.login,
           title: actor.login,
@@ -62,7 +64,7 @@ export function IssueFilterSearchScreen() {
           ) : (
             <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
           ),
-          selected: filters.assignee?.login === actor.login,
+          selected: sameIssueFilterValue(filters.assignee?.login, actor.login),
         }));
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
   return (
@@ -82,19 +84,13 @@ export function IssueFilterSearchScreen() {
         if (labels) {
           setFilters({
             ...filters,
-            labels: filters.labels.includes(key)
-              ? filters.labels.filter((name) => name !== key)
-              : [...filters.labels, key].slice(0, 20),
+            labels: toggleIssueFilterLabel(filters.labels, key),
           });
           return;
         }
-        const actor = known.assignees.find((candidate) => candidate.login === key);
         setFilters({
           ...filters,
-          assignee:
-            filters.assignee?.login === key || !actor
-              ? null
-              : { login: actor.login, name: actor.name },
+          assignee: toggleIssueFilterAssignee(filters.assignee, key, known.assignees),
         });
         navigation.goBack();
       }}

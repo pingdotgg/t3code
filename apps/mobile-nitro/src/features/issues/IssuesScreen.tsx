@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
+  distinctIssueFilterLabels,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
@@ -524,7 +525,10 @@ export function IssuesScreen() {
               : null,
           );
           setSort(view.sort);
-          setFilters({ labels: view.labels, assignee: view.assignee });
+          setFilters({
+            labels: distinctIssueFilterLabels(view.labels),
+            assignee: view.assignee,
+          });
           const viewQuery = view.query.trim();
           searchField.setText(viewQuery);
           setQuery(viewQuery);

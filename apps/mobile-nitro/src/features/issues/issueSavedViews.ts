@@ -1,3 +1,5 @@
+import { distinctIssueFilterLabels } from "@t3tools/client-runtime/issue-list";
+
 import type { IssueSavedView } from "../../state/preferences.logic.ts";
 
 export type IssueSavedViewScope = Omit<IssueSavedView, "id" | "name">;
@@ -13,8 +15,10 @@ export function issueViewMatches(view: IssueSavedViewScope, scope: IssueSavedVie
       value.state,
       value.involvement,
       value.sort,
-      [...value.labels].sort(),
-      value.assignee?.login ?? null,
+      distinctIssueFilterLabels(value.labels)
+        .map((name) => name.toLowerCase())
+        .sort(),
+      value.assignee?.login.toLowerCase() ?? null,
       project,
     ]);
   };

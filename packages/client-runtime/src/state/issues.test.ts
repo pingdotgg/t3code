@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
+  type IssueCandidates,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
@@ -15,9 +16,11 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createIssueCommentPager,
+  createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
+  type IssueCandidatesTarget,
   type IssueListTarget,
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
@@ -195,6 +198,96 @@ describe("createMergedIssueListAtoms", () => {
 
       registry.set(results.other, retrying);
       expect(registry.get(listing)).toMatchObject({ isPending: true, awaitingFirstAnswer: false });
+    } finally {
+      registry.dispose();
+    }
+  });
+});
+
+describe("createMergedIssueCandidatesAtoms", () => {
+  it("deduplicates labels and assignees across scopes regardless of casing while backfilling metadata", () => {
+    const envOne = EnvironmentId.make("env-1");
+    const envTwo = EnvironmentId.make("env-2");
+    const targetOne: IssueCandidatesTarget = {
+      environmentId: envOne,
+      input: {
+        projectId: ProjectId.make("p1"),
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "acme/app",
+      },
+    };
+    const targetTwo: IssueCandidatesTarget = {
+      environmentId: envTwo,
+      input: {
+        projectId: ProjectId.make("p2"),
+        tracker: IssueTrackerKind.make("github"),
+        host: "github.com",
+        scope: "acme/api",
+      },
+    };
+    const first = Atom.make<AsyncResult.AsyncResult<IssueCandidates, string>>(
+      AsyncResult.success({
+        labels: [
+          { name: "Bug", color: null, description: null },
+          { name: "Docs", color: "0075ca", description: "Documentation" },
+        ],
+        assignees: [
+          { id: "1", login: "Alice", name: null, avatarUrl: null },
+          { id: "2", login: "Bob", name: "Bob Jones", avatarUrl: null },
+        ],
+        truncated: false,
+      }),
+    );
+    const second = Atom.make<AsyncResult.AsyncResult<IssueCandidates, string>>(
+      AsyncResult.success({
+        labels: [
+          { name: "bug", color: "d73a4a", description: "Something is broken" },
+          { name: "DOCS", color: "ffffff", description: "Ignored duplicate description" },
+        ],
+        assignees: [
+          {
+            id: "10",
+            login: "alice",
+            name: "Alice Smith",
+            avatarUrl: "https://example.com/alice.png",
+          },
+          { id: "20", login: "bob", name: "Robert", avatarUrl: "https://example.com/bob.png" },
+        ],
+        truncated: true,
+      }),
+    );
+    const merged = createMergedIssueCandidatesAtoms((target) =>
+      target.environmentId === envOne ? first : second,
+    );
+    const registry = AtomRegistry.make();
+    try {
+      const candidates = merged.atom([targetOne, targetTwo]);
+      registry.mount(candidates);
+      expect(registry.get(candidates)).toEqual({
+        labels: [
+          { name: "Bug", color: "d73a4a", description: "Something is broken" },
+          { name: "Docs", color: "0075ca", description: "Documentation" },
+        ],
+        assignees: [
+          {
+            id: "1",
+            login: "Alice",
+            name: "Alice Smith",
+            avatarUrl: "https://example.com/alice.png",
+          },
+          {
+            id: "2",
+            login: "Bob",
+            name: "Bob Jones",
+            avatarUrl: "https://example.com/bob.png",
+          },
+        ],
+        failure: null,
+        isPending: false,
+        truncated: true,
+        assigneeSearch: [],
+      });
     } finally {
       registry.dispose();
     }

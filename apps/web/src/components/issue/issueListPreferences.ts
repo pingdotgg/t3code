@@ -1,3 +1,7 @@
+import {
+  distinctIssueFilterLabels,
+  ISSUE_FILTER_MAX_LABELS,
+} from "@t3tools/client-runtime/issue-list";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Schema from "effect/Schema";
 
@@ -35,7 +39,7 @@ const DEFAULT_ISSUE_LIST_PREFERENCES = {
 const STORAGE_KEY = "t3.issues.preferences";
 
 const TEXT_MAX = 200;
-const LABELS_MAX = 20;
+const LABELS_MAX = ISSUE_FILTER_MAX_LABELS;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
 
 export const boundIssueFilterText = (value: string) => graphemePrefix(value, TEXT_MAX);
@@ -76,9 +80,10 @@ export function issueListPreferences(search: {
   const host = search.host ? boundIssueFilterText(search.host) : "";
   const q = search.q ? boundIssueFilterText(search.q) : "";
   const label = search.label
-    ?.slice(0, LABELS_MAX)
-    .map(boundIssueFilterText)
-    .filter((entry) => entry.length > 0);
+    ? distinctIssueFilterLabels(
+        search.label.map(boundIssueFilterText).filter((entry) => entry.length > 0),
+      ).slice(0, LABELS_MAX)
+    : undefined;
   const assignee = search.assignee ? boundIssueFilterText(search.assignee) : "";
   return {
     who: search.who,

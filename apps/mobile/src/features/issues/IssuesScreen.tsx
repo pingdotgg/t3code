@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
+  distinctIssueFilterLabels,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
@@ -484,7 +485,10 @@ export function IssuesScreen(
                       : null,
                   );
                   setSort(view.sort);
-                  setFilters({ labels: view.labels, assignee: view.assignee });
+                  setFilters({
+                    labels: distinctIssueFilterLabels(view.labels),
+                    assignee: view.assignee,
+                  });
                   const viewQuery = view.query.trim();
                   workspace.dispatch(
                     viewQuery

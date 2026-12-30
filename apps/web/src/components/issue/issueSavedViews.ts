@@ -17,7 +17,8 @@ function issueViewMatches(
     const normalized = issueListPreferences(value);
     return JSON.stringify({
       ...normalized,
-      label: normalized.label?.toSorted(),
+      label: normalized.label?.map((name) => name.toLowerCase()).toSorted(),
+      assignee: normalized.assignee?.toLowerCase(),
       hideProjects: normalized.hideProjects?.map((pair) => JSON.stringify(pair)).toSorted(),
     });
   };

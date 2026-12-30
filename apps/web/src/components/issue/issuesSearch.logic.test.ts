@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import { issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
+
+describe("issuesSearchFromUrl", () => {
+  it("deduplicates label filters case-insensitively while preserving the first spelling", () => {
+    expect(issuesSearchFromUrl({ label: ["Bug", "bug", "Docs", "DOCS"] }).label).toEqual([
+      "Bug",
+      "Docs",
+    ]);
+  });
+});
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {

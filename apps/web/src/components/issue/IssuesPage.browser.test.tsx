@@ -1,7 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  createMergedIssueCandidatesAtoms,
+  type IssueCandidatesTarget,
+} from "@t3tools/client-runtime/state/issues";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
+  type IssueCandidates,
   type IssueDetail,
   type IssueListInput,
   type IssueListResult,
@@ -13,6 +18,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -39,9 +45,19 @@ const state = vi.hoisted(() => ({
         readonly input: { readonly key: string };
       }) => Atom.Atom<AsyncResult.AsyncResult<IssueDetail, Error>>)
     | null,
-  search: null as Record<string, string> | null,
+  search: null as Record<string, unknown> | null,
   listError: null as string | null,
   reload: vi.fn(),
+  candidatesHook: null as
+    | ((targets: ReadonlyArray<IssueCandidatesTarget>) => {
+        readonly labels: IssueCandidates["labels"];
+        readonly assignees: IssueCandidates["assignees"];
+        readonly error: string | null;
+        readonly isPending: boolean;
+        readonly truncated: boolean;
+        readonly assigneeSearch: ReadonlyArray<IssueCandidatesTarget>;
+      })
+    | null,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -109,20 +125,23 @@ vi.mock(import("~/state/issues"), async (original) => {
       reload: state.reload,
       retry: () => {},
     }),
-    useIssueFilterCandidates: () => ({
-      labels: [
-        { name: "bug", color: "d73a4a", description: null },
-        { name: "docs", color: "0075ca", description: null },
-      ],
-      assignees: [
-        { id: "1", login: "alice", name: null, avatarUrl: null },
-        { id: "2", login: "julius", name: null, avatarUrl: null },
-      ],
-      error: null,
-      isPending: false,
-      truncated: false,
-      assigneeSearch: [],
-    }),
+    useIssueFilterCandidates: (targets: ReadonlyArray<IssueCandidatesTarget>) =>
+      state.candidatesHook
+        ? state.candidatesHook(targets)
+        : {
+            labels: [
+              { name: "bug", color: "d73a4a", description: null },
+              { name: "docs", color: "0075ca", description: null },
+            ],
+            assignees: [
+              { id: "1", login: "alice", name: null, avatarUrl: null },
+              { id: "2", login: "julius", name: null, avatarUrl: null },
+            ],
+            error: null,
+            isPending: false,
+            truncated: false,
+            assigneeSearch: [],
+          },
   };
 });
 vi.mock(import("~/state/use-atom-command"), async (original) => {
@@ -152,6 +171,7 @@ function setup() {
   state.detailAtomFactory = null;
   state.search = null;
   state.listError = null;
+  state.candidatesHook = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -388,5 +408,106 @@ describe("IssuesPage selection", () => {
         settled,
       ]);
     }
+  });
+
+  it("merges labels and assignees case-insensitively and reconciles saved filter casing", async () => {
+    using setupState = setup();
+    const { registry } = setupState;
+    const envTwo = EnvironmentId.make("env-2");
+    const tracker = IssueTrackerKind.make("github");
+    const capabilities = {
+      create: true,
+      edit: true,
+      comment: true,
+      labels: true,
+      assignees: true,
+      reactions: true,
+      templates: false,
+      linkedPullRequests: true,
+      events: true,
+      search: true,
+    };
+    const scopePage = (scope: string, projectId: string): IssueListResult => ({
+      viewers: {},
+      trackers: [
+        {
+          tracker,
+          host: "github.com",
+          projectCount: 1,
+          configured: true,
+          capabilities,
+          detail: null,
+        },
+      ],
+      errors: [],
+      entries: [],
+      nextCursors: {},
+      scopes: [{ projectId: ProjectId.make(projectId), tracker, host: "github.com", scope }],
+    });
+    registry.set(answers, [
+      [environmentId, scopePage("acme/app", "p1")],
+      [envTwo, scopePage("acme/api", "p2")],
+    ]);
+    const firstCandidates = Atom.make<AsyncResult.AsyncResult<IssueCandidates, string>>(
+      AsyncResult.success({
+        labels: [{ name: "Bug", color: "d73a4a", description: "Something is broken" }],
+        assignees: [{ id: "1", login: "Alice", name: "Alice Smith", avatarUrl: null }],
+        truncated: false,
+      }),
+    );
+    const secondCandidates = Atom.make<AsyncResult.AsyncResult<IssueCandidates, string>>(
+      AsyncResult.success({
+        labels: [{ name: "bug", color: "ff0000", description: null }],
+        assignees: [{ id: "2", login: "alice", name: null, avatarUrl: null }],
+        truncated: false,
+      }),
+    );
+    const mergedCandidates = createMergedIssueCandidatesAtoms((target) =>
+      target.environmentId === environmentId ? firstCandidates : secondCandidates,
+    );
+    state.candidatesHook = (targets) => {
+      const view = useAtomValue(mergedCandidates.atom(targets));
+      return { ...view, error: null };
+    };
+    // Saved filters use the old lowercase spelling while the merged candidates return Title Case.
+    state.search = { who: "all", status: "open", label: ["bug"], assignee: "alice" };
+
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /Filters/ }));
+    await userEvent.hover(page.getByRole("menuitem", { name: /Labels/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Labels/ }));
+    await expect.element(page.getByRole("menuitemcheckbox", { name: "Bug" })).toBeVisible();
+
+    const labelItems = page.getByRole("menuitemcheckbox").elements();
+    expect(labelItems.map((el) => el.textContent?.trim())).toEqual(["Bug"]);
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: "Bug" }))
+      .toHaveAttribute("aria-checked", "true");
+
+    // Toggling the offered "Bug" label clears the saved "bug" filter instead of adding a duplicate.
+    await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Bug" }));
+    expect(state.navigate).toHaveBeenCalled();
+    expect(state.navigate.mock.calls.at(-1)?.[0]?.search.label).toBeUndefined();
+
+    // Close the Labels submenu and open Assignee submenu to verify only one "Alice" entry exists and is checked.
+    await userEvent.keyboard("{Escape}");
+    await userEvent.hover(page.getByRole("menuitem", { name: /Assignee/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Assignee/ }));
+    await expect.element(page.getByRole("menuitemradio", { name: /Alice/ })).toBeVisible();
+    const assigneeItems = page.getByRole("menuitemradio").elements();
+    expect(assigneeItems.map((el) => el.textContent?.trim())).toEqual([
+      "Anyone",
+      "Alice · Alice Smith",
+    ]);
+    await expect
+      .element(page.getByRole("menuitemradio", { name: /Alice/ }))
+      .toHaveAttribute("aria-checked", "true");
+    await userEvent.click(page.getByRole("menuitemradio", { name: "Anyone" }));
+    expect(state.navigate.mock.calls.at(-1)?.[0]?.search.assignee).toBeUndefined();
   });
 });

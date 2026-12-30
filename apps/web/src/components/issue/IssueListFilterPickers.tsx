@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import {
+  distinctIssueFilterLabels,
+  hasIssueFilterLabel,
+  sameIssueFilterValue,
+  toggleIssueFilterLabel,
+} from "@t3tools/client-runtime/issue-list";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -66,12 +72,13 @@ export function IssueFiltersMenu(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const labels = distinctIssueFilterLabels(props.labels);
   const count = [
     props.state !== "open",
     props.involvement !== "all",
     props.hiddenProjects.size > 0,
     props.assignee,
-    ...props.labels,
+    ...labels,
   ].filter(Boolean).length;
   // Read when the menu opens, not with every listing: one request per scope.
   const scopes = open ? props.scopes : [];
@@ -136,21 +143,21 @@ export function IssueFiltersMenu(props: {
                 <T>Labels</T>
               </span>
               <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
-                {props.labels.length === 0
+                {labels.length === 0
                   ? gt({ context: "no label filter" })`Any`
-                  : props.labels.length === 1
-                    ? props.labels[0]
+                  : labels.length === 1
+                    ? labels[0]
                     : gt`${plural(
-                        { count: props.labels.length },
+                        { count: labels.length },
                         {
-                          one: part`${{ count: props.labels.length }} label`,
-                          other: part`${{ count: props.labels.length }} labels`,
+                          one: part`${{ count: labels.length }} label`,
+                          other: part`${{ count: labels.length }} labels`,
                         },
                       )}`}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
-              <LabelChoices scopes={scopes} value={props.labels} onChange={props.onLabels} />
+              <LabelChoices scopes={scopes} value={labels} onChange={props.onLabels} />
             </MenuSubPopup>
           </MenuSub>
         </MenuPrimitive.FilterProvider>
@@ -296,14 +303,10 @@ function LabelChoices(props: {
           const dot = pullRequestLabelColor(label.color);
           return (
             <MenuCheckboxItem
-              key={label.name}
-              checked={props.value.includes(label.name)}
+              key={label.name.toLowerCase()}
+              checked={hasIssueFilterLabel(props.value, label.name)}
               onCheckedChange={(next) =>
-                props.onChange(
-                  next
-                    ? [...props.value, label.name].slice(0, 20)
-                    : props.value.filter((name) => name !== label.name),
-                )
+                props.onChange(toggleIssueFilterLabel(props.value, label.name, next))
               }
             >
               <span className="flex min-w-0 items-center gap-2">
@@ -358,6 +361,10 @@ function AssigneeChoices(props: {
   const searching =
     searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
   const error = known.error ?? (current ? searched.error : null);
+  const selectedValue =
+    visible.find((actor) => sameIssueFilterValue(actor.login, props.value))?.login ??
+    props.value ??
+    "";
   return (
     <>
       <MenuSearchInput
@@ -371,7 +378,7 @@ function AssigneeChoices(props: {
       />
       <MenuPrimitive.List>
         <MenuRadioGroup
-          value={props.value ?? ""}
+          value={selectedValue}
           onValueChange={(next) => props.onChange(next || undefined)}
         >
           <MenuRadioItem value="">
@@ -381,7 +388,7 @@ function AssigneeChoices(props: {
             </span>
           </MenuRadioItem>
           {visible.map((actor) => (
-            <MenuRadioItem key={actor.login} value={actor.login}>
+            <MenuRadioItem key={actor.login.toLowerCase()} value={actor.login}>
               <span className="min-w-0 flex-1 truncate">
                 {actor.login}
                 {actor.name ? <span className="text-muted-foreground"> · {actor.name}</span> : null}

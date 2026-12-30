@@ -1,3 +1,7 @@
+import {
+  distinctIssueFilterLabels,
+  ISSUE_FILTER_MAX_LABELS,
+} from "@t3tools/client-runtime/issue-list";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -15,8 +19,10 @@ const bounded = (value: unknown): string | undefined => {
 };
 
 const labels = (raw: unknown): ReadonlyArray<string> | undefined => {
-  const names = (Array.isArray(raw) ? raw : [raw]).flatMap((name) => bounded(name) ?? []);
-  return names.length === 0 ? undefined : names.slice(0, 20);
+  const names = distinctIssueFilterLabels(
+    (Array.isArray(raw) ? raw : [raw]).flatMap((name) => bounded(name) ?? []),
+  );
+  return names.length === 0 ? undefined : names.slice(0, ISSUE_FILTER_MAX_LABELS);
 };
 
 const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {

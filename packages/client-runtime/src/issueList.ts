@@ -391,6 +391,144 @@ export interface IssueListFilters {
   readonly assignee: { readonly login: string; readonly name: string | null } | null;
 }
 
+export interface IssueLabelChoice {
+  readonly name: string;
+  readonly description?: string | null;
+  readonly color: string | null;
+}
+
+export interface IssueAssigneeChoice {
+  readonly login: string;
+  readonly name: string | null;
+}
+
+export const ISSUE_FILTER_MAX_LABELS = 20;
+
+export function sameIssueFilterValue(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  return left != null && right != null && left.toLowerCase() === right.toLowerCase();
+}
+
+export function hasIssueFilterLabel(selected: ReadonlyArray<string>, label: string): boolean {
+  const key = label.toLowerCase();
+  return selected.some((name) => name.toLowerCase() === key);
+}
+
+/** Keeps the first spelling of each label when saved or URL filters repeat one in another case. */
+export function distinctIssueFilterLabels(labels: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const label of labels) {
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(label);
+  }
+  return unique;
+}
+
+/** Toggles a label filter case-insensitively so spelling changes reconcile instead of duplicating. */
+export function toggleIssueFilterLabel(
+  selected: ReadonlyArray<string>,
+  label: string,
+  checked?: boolean,
+): ReadonlyArray<string> {
+  const key = label.toLowerCase();
+  const shouldSelect = checked ?? !selected.some((name) => name.toLowerCase() === key);
+  const remaining = distinctIssueFilterLabels(
+    selected.filter((name) => name.toLowerCase() !== key),
+  );
+  return shouldSelect ? [...remaining, label].slice(0, ISSUE_FILTER_MAX_LABELS) : remaining;
+}
+
+/** Toggles an assignee filter case-insensitively, clearing when the current person or an unoffered pick is tapped. */
+export function toggleIssueFilterAssignee(
+  current: IssueListFilters["assignee"],
+  login: string,
+  offered: ReadonlyArray<IssueAssigneeChoice>,
+): IssueListFilters["assignee"] {
+  if (sameIssueFilterValue(current?.login, login)) return null;
+  const actor = offered.find((candidate) => sameIssueFilterValue(candidate.login, login));
+  return actor ? { login: actor.login, name: actor.name } : null;
+}
+
+export function matchesIssueFilterQuery(
+  needle: string,
+  ...fields: ReadonlyArray<string | null | undefined>
+): boolean {
+  if (needle.length === 0) return true;
+  const folded = foldSearchText(needle);
+  return fields.some((field) => field != null && foldSearchText(field).includes(folded));
+}
+
+export function issueFilterLabelChoices(
+  known: ReadonlyArray<IssueLabelChoice>,
+  selected: ReadonlyArray<string>,
+  query: string,
+): ReadonlyArray<IssueLabelChoice> {
+  const needle = query.trim().toLowerCase();
+  const dedupedKnown = new Map<string, IssueLabelChoice>();
+  for (const label of known) {
+    const key = label.name.toLowerCase();
+    const existing = dedupedKnown.get(key);
+    if (existing === undefined) {
+      dedupedKnown.set(key, label);
+    } else if (
+      (existing.color === null && label.color !== null) ||
+      (existing.description == null && label.description != null)
+    ) {
+      const description = existing.description ?? label.description;
+      dedupedKnown.set(key, {
+        ...existing,
+        color: existing.color ?? label.color,
+        ...(description === undefined ? {} : { description }),
+      });
+    }
+  }
+  // Unoffered picks lead so one the tracker's first page lacks can still be seen and cleared.
+  const combined: ReadonlyArray<IssueLabelChoice> = [
+    ...distinctIssueFilterLabels(selected)
+      .filter((name) => !dedupedKnown.has(name.toLowerCase()))
+      .map((name) => ({ name, description: null, color: null })),
+    ...dedupedKnown.values(),
+  ];
+  return combined.filter((label) => matchesIssueFilterQuery(needle, label.name, label.description));
+}
+
+/** People the tracker's own search found match whatever the query reads, such as an email. */
+export function issueFilterAssigneeChoices(
+  known: ReadonlyArray<IssueAssigneeChoice>,
+  selected: string | undefined,
+  query: string,
+  searched: ReadonlyArray<IssueAssigneeChoice> = [],
+): ReadonlyArray<IssueAssigneeChoice> {
+  const needle = query.trim().toLowerCase();
+  const found = new Set(searched.map((actor) => actor.login.toLowerCase()));
+  const deduped = new Map<string, IssueAssigneeChoice>();
+  for (const actor of [...known, ...searched]) {
+    const key = actor.login.toLowerCase();
+    const existing = deduped.get(key);
+    if (existing === undefined) {
+      deduped.set(key, actor);
+    } else if (existing.name === null && actor.name !== null) {
+      deduped.set(key, { ...existing, name: actor.name });
+    }
+  }
+  const combined: ReadonlyArray<IssueAssigneeChoice> = [
+    ...(selected !== undefined && !deduped.has(selected.toLowerCase())
+      ? [{ login: selected, name: null }]
+      : []),
+    ...deduped.values(),
+  ];
+  return combined.filter(
+    (actor) =>
+      found.has(actor.login.toLowerCase()) ||
+      matchesIssueFilterQuery(needle, actor.login, actor.name),
+  );
+}
+
 /** The picks the listed scopes no longer offer, which a picker still lists so they can be removed. */
 export function unofferedIssueFilters(
   filters: IssueListFilters,
@@ -401,8 +539,12 @@ export function unofferedIssueFilters(
 ): IssueListFilters {
   const login = filters.assignee?.login;
   return {
-    labels: filters.labels.filter((name) => !offered.labels.some((label) => label.name === name)),
-    assignee: offered.assignees.some((actor) => actor.login === login) ? null : filters.assignee,
+    labels: distinctIssueFilterLabels(filters.labels).filter(
+      (name) => !offered.labels.some((label) => sameIssueFilterValue(label.name, name)),
+    ),
+    assignee: offered.assignees.some((actor) => sameIssueFilterValue(actor.login, login))
+      ? null
+      : filters.assignee,
   };
 }
 

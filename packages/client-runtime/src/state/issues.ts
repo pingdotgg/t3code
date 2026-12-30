@@ -774,10 +774,38 @@ export function createMergedIssueCandidatesAtoms<E>(
         if (value === null) continue;
         truncated ||= value.truncated;
         if (value.assigneeSearch === true) assigneeSearch.push(target);
-        for (const label of value.labels)
-          if (!labels.has(label.name)) labels.set(label.name, label);
-        for (const actor of value.assignees)
-          if (!assignees.has(actor.login)) assignees.set(actor.login, actor);
+        for (const label of value.labels) {
+          const key = label.name.toLowerCase();
+          const existing = labels.get(key);
+          if (existing === undefined) {
+            labels.set(key, label);
+          } else if (
+            (existing.color === null && label.color !== null) ||
+            (existing.description === null && label.description !== null)
+          ) {
+            labels.set(key, {
+              ...existing,
+              color: existing.color ?? label.color,
+              description: existing.description ?? label.description,
+            });
+          }
+        }
+        for (const actor of value.assignees) {
+          const key = actor.login.toLowerCase();
+          const existing = assignees.get(key);
+          if (existing === undefined) {
+            assignees.set(key, actor);
+          } else if (
+            (existing.name === null && actor.name !== null) ||
+            (existing.avatarUrl === null && actor.avatarUrl !== null)
+          ) {
+            assignees.set(key, {
+              ...existing,
+              name: existing.name ?? actor.name,
+              avatarUrl: existing.avatarUrl ?? actor.avatarUrl,
+            });
+          }
+        }
       }
       return {
         labels: [...labels.values()].sort((a, b) => a.name.localeCompare(b.name)),
