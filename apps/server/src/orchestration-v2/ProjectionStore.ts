@@ -841,6 +841,8 @@ export interface ShellSnapshotOptions {
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
+  /** Leaves out bubbles and their subagents, as every list a client shows does. */
+  readonly omitBubbles?: boolean;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -1045,13 +1047,19 @@ export interface ProjectionStoreV2Shape {
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
-  /** Every active thread, in shell order. */
+  /** Bubbles that were never promoted, archived and deleted ones included. */
+  readonly listBubbleThreadIds: () => Effect.Effect<
+    ReadonlyArray<ThreadId>,
+    ProjectionStoreV2Error
+  >;
+  /** Every active thread but the bubbles, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
     ProjectionStoreV2Error
   >;
   /**
    * Active threads, optionally limited to one project or to candidates for a live status.
+   * Bubbles are left out unless `threadId` names one.
    * `archived` lists archived threads instead. `statuses` reads `knownStatus` and leaves out
    * threads known to have another status.
    */
@@ -2718,6 +2726,7 @@ export function threadShellFromProjection(
     ...(projection.thread.activeOrderKey == null
       ? {}
       : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
+    ...(projection.thread.kind === undefined ? {} : { kind: projection.thread.kind }),
     lineage: projection.thread.lineage,
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -3035,6 +3044,7 @@ function shellFromState(input: {
     ...(input.state.thread.activeOrderKey == null
       ? {}
       : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
+    ...(input.state.thread.kind === undefined ? {} : { kind: input.state.thread.kind }),
     lineage: input.state.thread.lineage,
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
@@ -7687,6 +7697,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    // One list for the whole read, from migration fork 024's index, which holds bubbles alone. A
+    // bubble's subagents share its root, and both thread list indexes store the root.
+    const bubbleThreadIds = sql.literal(`
+      SELECT bubble.thread_id FROM orchestration_v2_projection_threads bubble
+        INDEXED BY orchestration_v2_projection_threads_bubble_idx
+      WHERE CASE WHEN json_valid(bubble.payload_json)
+        THEN json_extract(bubble.payload_json, '$.kind') END = 'bubble'
+    `);
+    const notBubble = sql`(CASE WHEN json_valid(t.payload_json)
+      THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END IN (${bubbleThreadIds})) IS NOT 1`;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7747,6 +7768,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${refusedSourceOf("c2", "c1")}
           ${refusedSourceOf("c3", "c2")}
           WHERE t.deleted_at IS NULL
+            -- Nothing recovers a bubble by itself; its session hears that the run failed.
+            AND ${notBubble}
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
             -- The sweep runs every scheduler tick. Without this list the latest-run
@@ -13513,6 +13536,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         groupId,
+        omitBubbles = false,
         listedOnly = false,
         awarenessOnly = false,
       }: ShellSnapshotOptions & {
@@ -13720,7 +13744,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
-            }
+            }${omitBubbles || awarenessOnly ? sql` AND ${notBubble}` : sql``}
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 
@@ -14035,6 +14059,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
+              AND ${notBubble}
               AND (
                 ${indexedField("$.settledOverride")} IS NULL
                 OR (
@@ -14639,7 +14664,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.getPullRequestSnapshot",
     )(function* ({ threadId, settled, excludeSubagents = false }) {
       const visible = sql`t.deleted_at IS NULL AND ${
-        threadId === undefined ? sql`t.archived_at IS NULL` : sql`t.thread_id = ${threadId}`
+        threadId === undefined
+          ? sql`t.archived_at IS NULL AND ${notBubble}`
+          : sql`t.thread_id = ${threadId}`
       }${
         threadId === undefined && excludeSubagents
           ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
@@ -14814,6 +14841,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
       AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
+      AND ${notBubble}
     `;
 
     const getAgentAwarenessSnapshot = Effect.fn("ProjectionStore.getAgentAwarenessSnapshot")(
@@ -15026,6 +15054,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
+    const listBubbleThreadIds = Effect.fn("ProjectionStore.listBubbleThreadIds")(function* () {
+      const rows = yield* sql<{ readonly thread_id: string }>`${bubbleThreadIds}`;
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -15104,6 +15137,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_threads_active_shell_idx
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
+          AND ${notBubble}
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
       return rows.map((row): ActiveShellIndexEntry => ({
@@ -15151,6 +15185,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const filters = sql`
           AND ${indexedField("$.lineage.sideChat")} IS NOT 1
           AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
+          AND ${notBubble}
           ${
             excludeLocalSubagents
               ? sql`AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'`
@@ -15286,7 +15321,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE t.deleted_at IS NULL
           ${archived ? sql`AND t.archived_at IS NOT NULL` : sql`AND t.archived_at IS NULL`}
           ${projectId === undefined ? sql`` : sql`AND t.project_id = ${projectId}`}
-          ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
+          ${threadId === undefined ? sql`AND ${notBubble}` : sql`AND t.thread_id = ${threadId}`}
           ${liveCandidatesOnly ? sql`AND (${mayBeLiveSql})` : sql``}
           ${
             statuses === undefined
@@ -15424,6 +15459,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
           AND ${field("$.lineage.workflowStep")} IS NOT 1
+          AND ${notBubble}
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
@@ -15544,6 +15580,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasOtherProjectFolderRun: readOnReader(hasOtherProjectFolderRun),
       getPendingHandoffSnapshot: readOnReader(getPendingHandoffSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
+      listBubbleThreadIds: readOnReader(listBubbleThreadIds),
       countThreads: readOnReader(countThreads),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),

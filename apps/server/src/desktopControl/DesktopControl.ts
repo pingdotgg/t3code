@@ -888,6 +888,13 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     }),
     pings: orchestrator.streamReactorEvents("lifecycle").pipe(
       Stream.flatMap((event) => Stream.fromIterable(pingsOf(event))),
+      // The live session hears of its bubbles itself.
+      Stream.filterEffect(({ threadId }) =>
+        threads.listBubbleThreadIds().pipe(
+          Effect.map((bubbles) => !bubbles.includes(threadId)),
+          Effect.orElseSucceed(() => true),
+        ),
+      ),
       Stream.catchCause(() => Stream.empty),
     ),
     linkedPullRequests: Effect.fn("Turns.linkedPullRequests")(function* (threadIds) {

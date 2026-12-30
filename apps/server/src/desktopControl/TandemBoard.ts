@@ -25,6 +25,8 @@ interface BubbleWork {
   readonly pending: ReadonlyArray<Pending>;
   /** Decisions whose additions its thread has already been sent. */
   readonly delivered: ReadonlyArray<string>;
+  /** Promoted before its thread existed. */
+  readonly promote?: boolean;
 }
 
 export interface SessionState {
@@ -47,6 +49,7 @@ export type SessionEffect =
     }
   /** Interrupts and archives the bubble's thread. */
   | { readonly kind: "end"; readonly bubbleId: string; readonly threadId: ThreadId }
+  | { readonly kind: "promote"; readonly threadId: ThreadId }
   | { readonly kind: "log"; readonly entry: TandemSessionLogEntry }
   | { readonly kind: "reply"; readonly text: string; readonly subjectChanged: boolean }
   | { readonly kind: "listen"; readonly state: TandemListeningState };
@@ -111,6 +114,11 @@ const withoutBubble = (state: SessionState, id: string): SessionState => {
     work,
   };
 };
+
+export const promoteOnceLaunched = (state: SessionState, bubbleId: string): SessionState =>
+  bubbleOf(state, bubbleId) === undefined
+    ? state
+    : withBubble(state, bubbleId, {}, { promote: true });
 
 const correctionText = (text: string, findings: ReadonlyArray<string>) =>
   [
@@ -303,6 +311,13 @@ const applyAction = (
             context.now,
           );
     }
+    case "promote": {
+      const bubble = bubbleOf(state, action.bubbleId);
+      if (bubble === undefined || !isOwned(bubble)) return unchanged;
+      return bubble.threadId === null
+        ? { state: promoteOnceLaunched(state, bubble.id), effects: [] }
+        : { state, effects: [{ kind: "promote", threadId: bubble.threadId }] };
+    }
     case "reply":
       return {
         state,
@@ -431,10 +446,10 @@ export const launched = (state: SessionState, bubbleId: string, threadId: Thread
   if (bubble.state === "landed") {
     return { state: withBubble(state, bubbleId, { threadId }, { pending: [] }), effects: [] };
   }
-  const pending = state.work.get(bubbleId)?.pending ?? [];
+  const { pending, promote } = state.work.get(bubbleId) ?? NO_WORK;
   let applied: Applied = {
     state: withBubble(state, bubbleId, { threadId }, { pending: [] }),
-    effects: [],
+    effects: promote === true ? [{ kind: "promote", threadId }] : [],
   };
   for (const message of pending) {
     const told = deliver(applied.state, { ...bubble, threadId }, message, new Set(), bubble.status);
@@ -480,6 +495,33 @@ export const landed = (
     : withBubble(state, bubbleId, { state: "landed", status });
 };
 
+/** The bubble's thread became a normal one, by whichever way; the board keeps a link to it. */
+export const promoted = (state: SessionState, bubble: TandemBubble, now: string): Applied => ({
+  state: withBubble(state, bubble.id, { state: "promoted", status: "Now a thread" }),
+  effects: [
+    {
+      kind: "log",
+      entry: {
+        at: now,
+        bubbleId: bubble.id,
+        threadId: bubble.threadId,
+        goal: bubble.goal,
+        outcome: { kind: "promoted" },
+      },
+    },
+  ],
+});
+
+/** Something other than the orchestrator, such as another agent, gave a finished bubble more to do. */
+export const resumed = (state: SessionState, bubble: TandemBubble): SessionState =>
+  bubble.state === "landed"
+    ? withBubble(state, bubble.id, { state: "preparing", status: "Working" })
+    : state;
+
+/** The bubble waits for an answer from the user. */
+export const needsUser = (state: SessionState, bubble: TandemBubble): SessionState =>
+  withBubble(state, bubble.id, { status: "Needs you" });
+
 export const withPath = (state: SessionState, path: TandemSessionPath): SessionState =>
   state.board.path === path ? state : withBoard(state, { path });
 
@@ -490,9 +532,15 @@ export const taskNews = (
   news: { readonly status: string; readonly finding: string },
   now: string,
 ): SessionState => {
-  const known = state.board.bubbles.find((bubble) => bubble.taskId === task.id);
+  const known = state.board.bubbles.find(
+    (bubble) =>
+      bubble.taskId === task.id ||
+      // A promoted bubble linked to a task is already on the board.
+      (bubble.taskId === undefined && bubble.threadId === task.threadId),
+  );
   if (known !== undefined) {
     return withBubble(state, known.id, {
+      taskId: task.id,
       status: news.status,
       findings: [...known.findings, news.finding],
     });

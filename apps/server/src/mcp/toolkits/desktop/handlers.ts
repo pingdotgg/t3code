@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { contextEpoch } from "../../../desktopControl/ContextEpoch.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
+import * as TandemSession from "../../../desktopControl/TandemSession.ts";
 import * as TandemTaskLedger from "../../../desktopControl/TandemTaskLedger.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as DesktopSteps from "../../../desktopControl/Steps.ts";
@@ -81,6 +82,19 @@ export const layerAct = McpToolAccess.toLayer(DesktopActToolkit, {
       return yield* (yield* DesktopControl.DesktopControl).useThread(
         input.threadId ?? from.threadId,
       );
+    }),
+  ),
+  tandem_promote: McpToolAccess.actsAsCaller(({ bubbleId }) =>
+    Effect.gen(function* () {
+      const { threadId } = yield* caller;
+      const session = yield* Effect.serviceOption(TandemSession.TandemSession);
+      return yield* TandemSession.fromOption(session, ({ promote }) =>
+        bubbleId !== undefined
+          ? promote({ bubbleId })
+          : threadId === undefined
+            ? Effect.succeed(false)
+            : promote({ threadId }),
+      ).pipe(Effect.map((promoted) => ({ promoted })));
     }),
   ),
   desktop_remember: McpToolAccess.actsAsCaller((input) =>

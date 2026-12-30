@@ -83,6 +83,10 @@ export class TandemSession extends Context.Service<
     readonly noted: (line: string) => Effect.Effect<void>;
     /** Ends one bubble, as the user asked from a client. */
     readonly pop: (bubbleId: string) => Effect.Effect<void>;
+    /** Makes one bubble a normal thread; false when the board has no bubble by that id. */
+    readonly promote: (
+      bubble: { readonly bubbleId: string } | { readonly threadId: ThreadId },
+    ) => Effect.Effect<boolean, DesktopControlUnavailableError>;
     /** The threads of the bubbles at work now. */
     readonly workingThreads: Effect.Effect<ReadonlyArray<ThreadId>>;
     /** Stops what every bubble is doing; they stay on the board. */
@@ -157,6 +161,11 @@ export const make = Effect.gen(function* () {
   const carryOut = (effects: ReadonlyArray<TandemBoardLogic.SessionEffect>, finished: boolean) =>
     Effect.forEach(effects, (effect) => perform(effect, finished), { discard: true });
 
+  const warnPromote = (threadId: ThreadId) =>
+    Effect.catch((cause: TandemBubbles.TandemBubbleError) =>
+      Effect.logWarning("Tandem could not promote a bubble", { threadId, cause }),
+    );
+
   const perform = Effect.fn("TandemSession.perform")(function* (
     effect: TandemBoardLogic.SessionEffect,
     finished: boolean,
@@ -221,6 +230,9 @@ export const make = Effect.gen(function* () {
           bubbles.end(effect.threadId, "Its goal left the Tandem board."),
           scope,
         );
+        return;
+      case "promote":
+        yield* bubbles.promote(effect.threadId).pipe(warnPromote(effect.threadId));
         return;
       case "log":
         yield* tell(leftBoard(effect.entry));
@@ -354,23 +366,49 @@ export const make = Effect.gen(function* () {
         const now = yield* SubscriptionRef.get(state);
         const bubble = TandemBoardLogic.bubbleOfThread(now, event.threadId);
         if (bubble === undefined || !TandemBoardLogic.isOwned(bubble)) return;
-        if (event.kind === "stepped") {
-          if (now.work.get(bubble.id)?.stepped !== true) {
-            yield* SubscriptionRef.set(state, TandemBoardLogic.stepped(now, bubble.id));
+        const label = `${bubble.id} (${bubble.goal})`;
+        switch (event.kind) {
+          case "stepped":
+            if (now.work.get(bubble.id)?.stepped !== true) {
+              yield* SubscriptionRef.set(state, TandemBoardLogic.stepped(now, bubble.id));
+            }
+            return;
+          case "started":
+            yield* SubscriptionRef.set(state, TandemBoardLogic.resumed(now, bubble));
+            return;
+          case "changed-code":
+            yield* bubbles.promote(event.threadId).pipe(warnPromote(event.threadId));
+            return;
+          case "promoted": {
+            const applied = TandemBoardLogic.promoted(now, bubble, yield* nowIso);
+            yield* SubscriptionRef.set(state, applied.state);
+            yield* carryOut(applied.effects, false);
+            return;
           }
-          return;
+          case "needs-user":
+            yield* SubscriptionRef.set(state, TandemBoardLogic.needsUser(now, bubble));
+            yield* tell(`${label} is waiting for the user's ${event.what}`);
+            return;
+          case "run": {
+            const status =
+              event.status === "completed"
+                ? "Done"
+                : event.status === "failed"
+                  ? "Failed"
+                  : event.status === "interrupted" || event.status === "cancelled"
+                    ? "Stopped"
+                    : undefined;
+            if (status === undefined || bubble.status === status) return;
+            yield* SubscriptionRef.set(state, TandemBoardLogic.landed(now, bubble.id, status));
+            yield* tell(
+              event.limit === undefined
+                ? `${label}: ${status.toLowerCase()}`
+                : `${label} stopped: its model reached its usage limit${
+                    event.limit.resetAt === null ? "" : `, which resets at ${event.limit.resetAt}`
+                  }`,
+            );
+          }
         }
-        const status =
-          event.status === "completed"
-            ? "Done"
-            : event.status === "failed"
-              ? "Failed"
-              : event.status === "interrupted" || event.status === "cancelled"
-                ? "Stopped"
-                : undefined;
-        if (status === undefined || bubble.status === status) return;
-        yield* SubscriptionRef.set(state, TandemBoardLogic.landed(now, bubble.id, status));
-        yield* tell(`${bubble.id} (${bubble.goal}): ${status.toLowerCase()}`);
       }).pipe(lock.withPermits(1)),
     ),
     Effect.forkScoped,
@@ -388,6 +426,7 @@ export const make = Effect.gen(function* () {
     opened: Effect.gen(function* () {
       if (!(yield* on)) return;
       yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+      yield* Effect.forkIn(bubbles.warm, scope);
       yield* source.warm;
     }),
     screen: Effect.fn("TandemSession.screen")((summary) => Ref.set(screenLine, summary)),
@@ -419,6 +458,27 @@ export const make = Effect.gen(function* () {
       yield* SubscriptionRef.set(state, applied.state);
       yield* carryOut(applied.effects, true);
     }, lock.withPermits(1)),
+    promote: Effect.fn("TandemSession.promote")(function* (named) {
+      let threadId: ThreadId;
+      if ("threadId" in named) {
+        // Also one the board lost when the server restarted.
+        threadId = named.threadId;
+      } else {
+        const bubble = (yield* SubscriptionRef.get(state)).board.bubbles.find(
+          (one) => one.id === named.bubbleId,
+        );
+        if (bubble === undefined) return false;
+        if (bubble.threadId === null) {
+          yield* edit((now) => TandemBoardLogic.promoteOnceLaunched(now, bubble.id));
+          return true;
+        }
+        threadId = bubble.threadId;
+      }
+      yield* bubbles
+        .promote(threadId)
+        .pipe(Effect.mapError(({ reason }) => new DesktopControlUnavailableError({ reason })));
+      return true;
+    }),
     workingThreads: Effect.map(workingBubbles, threadsOf),
     stop: Effect.gen(function* () {
       yield* source.stop;

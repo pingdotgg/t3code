@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TandemSessionLogEntry } from "@t3tools/contracts/tandemSession";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,17 +27,22 @@ const makeSession = (choice?: "conflict" | "addition") =>
     const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
     const events = yield* Queue.unbounded<SourceEvent>();
     const reads = yield* Queue.unbounded<string>();
+    const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
+    const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
     const session = yield* TandemSession.make.pipe(
       Effect.provide(
         Layer.mergeAll(
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
           Layer.succeed(TandemBubbles.TandemBubbles, {
+            warm: Effect.void,
             launch: () => Effect.succeed(THREAD),
             send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),
             interrupt: () => Effect.void,
             end: () => Effect.void,
-            events: Stream.never,
+            promote: (threadId) =>
+              Queue.offer(threadEvents, { kind: "promoted", threadId }).pipe(Effect.asVoid),
+            events: Stream.fromQueue(threadEvents),
           }),
           Layer.succeed(TandemFallbackSource.TandemFallback, {
             open: (situation, decide) =>
@@ -68,11 +74,21 @@ const makeSession = (choice?: "conflict" | "addition") =>
                     totalMs: 1,
                   }),
           }),
-          Layer.succeed(TandemSessionLog.TandemSessionLog, { append: () => Effect.void }),
+          Layer.succeed(TandemSessionLog.TandemSessionLog, {
+            append: (entry) => Queue.offer(logged, entry).pipe(Effect.asVoid),
+          }),
         ),
       ),
     );
-    return { session, decide: yield* Deferred.await(decider), events, sent, reads };
+    return {
+      session,
+      decide: yield* Deferred.await(decider),
+      events,
+      sent,
+      reads,
+      threadEvents,
+      logged,
+    };
   });
 
 const started = Effect.fnUntraced(function* (
@@ -133,5 +149,21 @@ it.effect("asks once more when an utterance ends on words the model saw as tenta
     yield* session.hear(said("never mind", true));
     yield* session.hear(said("never mind", true));
     assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|never mind", "never mind|"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps a bubble that changed code as a normal thread the session no longer ends", () =>
+  Effect.gen(function* () {
+    const { session, decide, threadEvents, logged } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* Queue.offer(threadEvents, { kind: "changed-code", threadId: THREAD });
+    assert.deepInclude(yield* Queue.take(logged), {
+      bubbleId,
+      threadId: THREAD,
+      goal: "Open the production dashboard",
+      outcome: { kind: "promoted" },
+    });
+    assert.deepInclude((yield* session.board).bubbles[0], { state: "promoted", threadId: THREAD });
+    assert.deepStrictEqual(yield* session.workingThreads, []);
   }).pipe(Effect.scoped),
 );

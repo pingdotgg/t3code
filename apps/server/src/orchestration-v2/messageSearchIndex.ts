@@ -39,7 +39,11 @@ const excludedThreadSql = (alias: string) => `
 `;
 
 /** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
-export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+export const searchableThreadCondition = (
+  sql: SqlClient.SqlClient,
+  alias = "threads",
+  includeBubbles = false,
+) =>
   sql.literal(`(
   ${alias}.deleted_at IS NULL
   AND ${alias}.archived_at IS NULL
@@ -51,6 +55,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
       json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
       OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
+      ${includeBubbles ? "" : `OR json_extract(${alias}.payload_json, '$.kind') IS 'bubble'`}
     )
   )
 )`);

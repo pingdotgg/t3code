@@ -1,22 +1,33 @@
 /**
- * How a bubble gets its thread: an ordinary one in the scratch project, snoozed in the Tandem group,
- * as the pill launches its own. The only place that knows, so a bubble kind of thread can replace it.
+ * How a bubble gets its thread: one of kind `bubble` in the scratch project, taken from the spare the
+ * session keeps ready.
  */
-import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   TANDEM_DRAFT_MESSAGE_ID_PREFIX,
   TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/desktopControl";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
-import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import { isBubbleThread, type OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -38,12 +49,27 @@ export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
 }
 
 export type BubbleEvent =
+  /** A run began, whoever asked for it. */
+  | { readonly kind: "started"; readonly threadId: ThreadId }
+  /** It edited files, which makes it lasting work. */
+  | { readonly kind: "changed-code"; readonly threadId: ThreadId }
+  | { readonly kind: "promoted"; readonly threadId: ThreadId }
+  | {
+      readonly kind: "needs-user";
+      readonly threadId: ThreadId;
+      readonly what: "answer" | "approval";
+    }
   | { readonly kind: "stepped"; readonly threadId: ThreadId }
   | {
       readonly kind: "run";
       readonly threadId: ThreadId;
       readonly status: OrchestrationV2RunStatus;
+      /** It failed because the model's usage limit is reached. */
+      readonly limit?: { readonly resetAt: string | null };
     };
+
+/** A bubble's title is its goal; the spare has none yet. */
+const SPARE_TITLE = "Tandem bubble";
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
 const FINISHED =
@@ -52,6 +78,8 @@ const FINISHED =
 export class TandemBubbles extends Context.Service<
   TandemBubbles,
   {
+    /** Gets the spare bubble and its provider ready, so the next goal starts at once. */
+    readonly warm: Effect.Effect<void>;
     readonly launch: (input: {
       readonly goal: string;
       readonly finished: boolean;
@@ -64,6 +92,8 @@ export class TandemBubbles extends Context.Service<
       readonly finished: boolean;
     }) => Effect.Effect<void, TandemBubbleError>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
+    /** Makes the bubble's thread a normal one; nothing if it already is. */
+    readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
     /** Stops the bubble's work and puts its thread away. */
     readonly end: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Every thread's steps and runs; the session keeps those of its own bubbles. */
@@ -79,6 +109,14 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const policies = yield* RuntimePolicy.RuntimePolicyV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const scope = yield* Effect.scope;
+  const spare = yield* Ref.make<ThreadId | undefined>(undefined);
+  // One at a time, so two goals never take the same spare.
+  const spareLock = yield* Semaphore.make(1);
 
   const failed = (reason: string) => (cause: unknown) => new TandemBubbleError({ reason, cause });
   const shellOf = (threadId: ThreadId) =>
@@ -91,16 +129,11 @@ const make = Effect.gen(function* () {
     const id = `${finished ? TANDEM_MESSAGE_ID_PREFIX : TANDEM_DRAFT_MESSAGE_ID_PREFIX}${yield* random.uuidV4().pipe(Effect.orDie)}`;
     return { commandId: CommandId.make(id), messageId: MessageId.make(id) };
   });
-  const snooze = Effect.fn("TandemBubbles.snooze")(function* (threadId: ThreadId) {
-    yield* threads
-      .dispatch({
-        type: "thread.snooze",
-        commandId: CommandId.make(`tandem-bubble:snooze:${yield* random.uuidV4()}`),
-        threadId,
-        snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
-      })
-      .pipe(warn("snooze", threadId));
-  }, Effect.orDie);
+  const uniqueId = (what: string) =>
+    random.uuidV4().pipe(
+      Effect.orDie,
+      Effect.map((id) => CommandId.make(`tandem-bubble:${what}:${id}`)),
+    );
 
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
@@ -110,37 +143,183 @@ const make = Effect.gen(function* () {
         .interruptThread({
           projectId: shell.projectId,
           threadId,
-          commandId: CommandId.make(
-            `tandem-bubble:stop:${yield* random.uuidV4().pipe(Effect.orDie)}`,
-          ),
+          commandId: yield* uniqueId("stop"),
           reason,
         })
         .pipe(warn("stop", threadId));
     },
   );
 
+  /** What a bubble started now runs with. */
+  const setup = Effect.fn("TandemBubbles.setup")(function* () {
+    const current = yield* settings.getSettings.pipe(
+      Effect.mapError(failed("The Hub could not read its settings.")),
+    );
+    const latest = yield* threads.listProjectThreads({ includeSubagents: false }).pipe(
+      Effect.map((all) => all[0]?.id),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const like = latest === undefined ? null : yield* shellOf(latest);
+    const modelSelection =
+      current.desktopControlPlannerModelSelection ??
+      current.defaultModelSelection ??
+      like?.modelSelection;
+    if (modelSelection === undefined) {
+      return yield* new TandemBubbleError({
+        reason: "Start a thread in The Hub once so Tandem knows which model to use.",
+      });
+    }
+    return { current, modelSelection, runtimeMode: like?.runtimeMode ?? "full-access" };
+  });
+  type Setup = Effect.Success<ReturnType<typeof setup>>;
+
+  const create = Effect.fn("TandemBubbles.create")(function* (
+    { modelSelection, runtimeMode }: Setup,
+    title: string,
+  ) {
+    const { projectId } = yield* folders.ensureScratchProject.pipe(
+      Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
+    );
+    const launched = yield* launches
+      .launch({
+        commandId: yield* uniqueId("create"),
+        projectId,
+        title,
+        kind: "bubble",
+        modelSelection,
+        runtimeMode,
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
+    return launched.threadId;
+  });
+
+  /** A server that stopped left its spare behind, which is as good as a new one. */
+  const adoptSpare = yield* Effect.cached(
+    Effect.gen(function* () {
+      const threadIds = yield* threads.listBubbleThreadIds();
+      if (threadIds.length === 0) return;
+      const { threads: shells } = yield* threads.getShellSnapshot({
+        location: "active",
+        threadIds,
+      });
+      const unused = shells.find((shell) => isBubbleThread(shell) && shell.latestRunId === null);
+      if (unused !== undefined) yield* Ref.set(spare, unused.id);
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Tandem could not look for a spare bubble", { cause }),
+      ),
+    ),
+  );
+
+  /** The spare, if there is one and it still fits the settings. */
+  const takeSpare = Effect.fn("TandemBubbles.takeSpare")(function* (wanted: Setup) {
+    yield* adoptSpare;
+    const threadId = yield* Ref.getAndSet(spare, undefined);
+    const shell = threadId === undefined ? null : yield* shellOf(threadId);
+    if (threadId === undefined || shell === null || !isBubbleThread(shell)) return undefined;
+    if (
+      shell.latestRunId === null &&
+      shell.archivedAt === null &&
+      shell.runtimeMode === wanted.runtimeMode &&
+      modelSelectionsEqual(shell.modelSelection, wanted.modelSelection)
+    ) {
+      return threadId;
+    }
+    yield* threads
+      .dispatch({
+        type: "thread.delete",
+        commandId: yield* uniqueId("drop-spare"),
+        threadId,
+        onlyIfUnused: true,
+      })
+      .pipe(warn("remove", threadId));
+    return undefined;
+  });
+
+  /**
+   * Starts the provider's process ahead of the first message, where its threads share one. The others
+   * start theirs with the turn, so for them only the thread is ready.
+   */
+  const warmProvider = Effect.fn("TandemBubbles.warmProvider")(function* (
+    threadId: ThreadId,
+    { modelSelection }: Setup,
+  ) {
+    const adapter = yield* adapters.get(modelSelection.instanceId);
+    const { sessions: supports } = yield* adapter.getCapabilities();
+    if (!supports.supportsMultipleProviderThreadsPerSession) return;
+    const { thread } = yield* threads.getThreadRecords(threadId, []);
+    yield* sessions
+      .open({
+        threadId,
+        providerSessionId: ids.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        }),
+        modelSelection,
+        runtimePolicy: yield* policies.resolve({ thread, modelSelection, messageId: null }),
+        expectedDriver: adapter.driver,
+      })
+      .pipe(Effect.scoped);
+  });
+
+  const warm: TandemBubbles["Service"]["warm"] = Effect.gen(function* () {
+    const wanted = yield* setup();
+    const threadId = (yield* takeSpare(wanted)) ?? (yield* create(wanted, SPARE_TITLE));
+    yield* Ref.set(spare, threadId);
+    yield* warmProvider(threadId, wanted);
+  }).pipe(
+    spareLock.withPermits(1),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Tandem could not get a spare bubble ready", { cause }),
+    ),
+  );
+
+  const say = Effect.fn("TandemBubbles.say")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly text: string;
+    readonly notes: ReadonlyArray<string>;
+    readonly finished: boolean;
+    readonly mode: "auto" | "restart";
+  }) {
+    const notes = [...input.notes, ...(input.finished ? [FINISHED] : [])];
+    yield* threads.sendToThread({
+      projectId: input.projectId,
+      ...(yield* messageIds(input.finished)),
+      threadId: input.threadId,
+      text: input.text,
+      ...(notes.length === 0
+        ? {}
+        : { context: { version: 1, records: [], agentNote: notes.join("\n\n") } }),
+      attachments: [],
+      mode: input.mode,
+      createdBy: "user",
+      creationSource: "server",
+    });
+  });
+
   return TandemBubbles.of({
+    warm,
     launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished }) {
-      const { projectId } = yield* folders.ensureScratchProject.pipe(
-        Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
-      );
-      const current = yield* settings.getSettings.pipe(
-        Effect.mapError(failed("The Hub could not read its settings.")),
-      );
-      const latest = yield* threads.listProjectThreads({ includeSubagents: false }).pipe(
-        Effect.map((all) => all[0]?.id),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const like = latest === undefined ? null : yield* shellOf(latest);
-      const modelSelection =
-        current.desktopControlPlannerModelSelection ??
-        current.defaultModelSelection ??
-        like?.modelSelection;
-      if (modelSelection === undefined) {
-        return yield* new TandemBubbleError({
-          reason: "Start a thread in The Hub once so Tandem knows which model to use.",
-        });
-      }
+      const wanted = yield* setup();
+      const title = goal.slice(0, 80);
+      const threadId = yield* Effect.gen(function* () {
+        const ready = yield* takeSpare(wanted);
+        if (ready === undefined) return yield* create(wanted, title);
+        yield* threads
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: yield* uniqueId("goal"),
+            threadId: ready,
+            title,
+          })
+          .pipe(warn("name", ready));
+        return ready;
+      }).pipe(spareLock.withPermits(1));
+      const { current } = wanted;
       const rules = pillRules(
         false,
         current.tandemAnswerOnScreen,
@@ -148,87 +327,83 @@ const make = Effect.gen(function* () {
         current.tandemTaskLedgerEnabled ? { summary: yield* ledger.summaryForPrompt } : undefined,
         current.tandemRoutinesEnabled,
       );
-      const { commandId, messageId } = yield* messageIds(finished);
-      const launched = yield* launches
-        .launch({
-          commandId,
-          projectId,
-          title: goal.slice(0, 80),
-          generateTitle: true,
-          modelSelection,
-          runtimeMode: like?.runtimeMode ?? "full-access",
-          interactionMode: "default",
-          group: { id: "tandem", name: "Tandem" },
-          workspaceStrategy: { type: "root" },
-          initialMessage: {
-            messageId,
-            text: goal,
-            context: {
-              version: 1,
-              records: [],
-              agentNote: [rules, TANDEM_BUBBLE_RULES, ...(finished ? [FINISHED] : [])].join("\n\n"),
-            },
-            attachments: [],
-          },
-          createdBy: "user",
-          creationSource: "server",
-        })
-        .pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
-      yield* snooze(launched.threadId);
-      return launched.threadId;
+      const { projectId } = yield* folders.ensureScratchProject.pipe(
+        Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
+      );
+      yield* say({
+        threadId,
+        projectId,
+        text: goal,
+        notes: [rules, TANDEM_BUBBLE_RULES],
+        finished,
+        mode: "auto",
+      }).pipe(Effect.mapError(failed("The Hub could not start the bubble's thread.")));
+      yield* Effect.forkIn(warm, scope);
+      return threadId;
     }),
     send: Effect.fn("TandemBubbles.send")(function* ({ threadId, text, restart, finished }) {
       const shell = yield* shellOf(threadId);
       if (shell === null) {
         return yield* new TandemBubbleError({ reason: "The bubble's thread is gone." });
       }
-      const dispatch = Effect.fn("TandemBubbles.dispatch")(function* (mode: "auto" | "restart") {
-        yield* threads.sendToThread({
-          projectId: shell.projectId,
-          ...(yield* messageIds(finished)),
-          threadId,
-          text,
-          ...(finished ? { context: { version: 1, records: [], agentNote: FINISHED } } : {}),
-          attachments: [],
-          mode,
-          createdBy: "user",
-          creationSource: "server",
-        });
-      });
+      const dispatch = (mode: "auto" | "restart") =>
+        say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
       yield* (
         restart && shell.activeRunId !== null
           ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto")))
           : dispatch("auto")
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
-      yield* snooze(threadId);
     }),
     interrupt,
+    promote: Effect.fn("TandemBubbles.promote")(function* (threadId) {
+      yield* threads
+        .dispatch({ type: "thread.promote", commandId: yield* uniqueId("promote"), threadId })
+        .pipe(Effect.mapError(failed("The Hub could not make the bubble a normal thread.")));
+    }),
     end: Effect.fn("TandemBubbles.end")(function* (threadId, reason) {
       yield* interrupt(threadId, reason);
       yield* threads
         .dispatch({
           type: "thread.archive",
-          commandId: CommandId.make(
-            `tandem-bubble:archive:${yield* random.uuidV4().pipe(Effect.orDie)}`,
-          ),
+          commandId: yield* uniqueId("archive"),
           threadId,
         })
         .pipe(warn("archive", threadId));
     }),
     events: orchestrator.streamDomainEvents.pipe(
       Stream.flatMap((event): Stream.Stream<BubbleEvent> => {
-        if (event.type === "run.created" || event.type === "run.updated") {
-          const { threadId, status } = event.payload;
-          return Stream.succeed({ kind: "run", threadId, status });
+        switch (event.type) {
+          case "run.created":
+            return Stream.succeed({ kind: "started", threadId: event.payload.threadId });
+          case "run.updated": {
+            const { threadId, status } = event.payload;
+            return Stream.succeed({ kind: "run", threadId, status });
+          }
+          case "turn-item.updated": {
+            const { type, threadId } = event.payload;
+            if (type === "user_message" || type === "reasoning") return Stream.empty;
+            const stepped = { kind: "stepped", threadId } as const;
+            return type === "file_change"
+              ? Stream.make(stepped, { kind: "changed-code", threadId } as const)
+              : Stream.succeed(stepped);
+          }
+          case "runtime-request.updated":
+            return event.payload.status === "pending"
+              ? Stream.succeed({
+                  kind: "needs-user",
+                  threadId: event.threadId,
+                  what: event.payload.kind === "user_input" ? "answer" : "approval",
+                })
+              : Stream.empty;
+          case "thread.metadata-updated":
+          case "thread.unarchived":
+            // Only a promotion writes this kind; other threads have none.
+            return event.payload.kind === "thread"
+              ? Stream.succeed({ kind: "promoted", threadId: event.threadId })
+              : Stream.empty;
+          default:
+            return Stream.empty;
         }
-        if (
-          event.type === "turn-item.updated" &&
-          event.payload.type !== "user_message" &&
-          event.payload.type !== "reasoning"
-        ) {
-          return Stream.succeed({ kind: "stepped", threadId: event.payload.threadId });
-        }
-        return Stream.empty;
       }),
       // A restarted run ends as interrupted while the next one already works.
       Stream.filterEffect((event) =>
@@ -236,9 +411,18 @@ const make = Effect.gen(function* () {
           ? Effect.map(shellOf(event.threadId), (shell) => shell?.activeRunId == null)
           : Effect.succeed(true),
       ),
+      Stream.mapEffect((event) =>
+        event.kind === "run" && event.status === "failed"
+          ? Effect.map(shellOf(event.threadId), (shell) =>
+              shell?.lastErrorClass === "usage_limit"
+                ? { ...event, limit: { resetAt: shell.usageLimitResetAt ?? null } }
+                : event,
+            )
+          : Effect.succeed(event),
+      ),
       Stream.catchCause(() => Stream.empty),
     ),
   });
 });
 
-export const layer = Layer.effect(TandemBubbles, make);
+export const layer = Layer.effect(TandemBubbles, make).pipe(Layer.provide(IdAllocator.layer));

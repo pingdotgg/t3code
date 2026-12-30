@@ -530,6 +530,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   tandem_listening: tool(["Change", "Changing", "Changed", "Tandem's microphone"], "desktop"),
   tandem_voice: tool(["Change", "Changing", "Changed", "Tandem's voice"], "desktop"),
   tandem_use_thread: tool(["Move", "Moving", "Moved", "Tandem to a thread"], "desktop"),
+  tandem_promote: tool(["Keep", "Keeping", "Kept", "a Tandem bubble as a thread"], "desktop"),
   tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
   tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),
   tandem_update_task: tool(["Update", "Updating", "Updated", "a Tandem task"], "desktop"),

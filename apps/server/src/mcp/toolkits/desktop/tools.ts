@@ -20,6 +20,8 @@ import {
   TandemTaskListResult,
   TandemTaskUpdateInput,
   TandemTaskUpdateResult,
+  TandemPromoteInput,
+  TandemPromoteResult,
   TandemUseThreadInput,
   TandemUseThreadResult,
 } from "@t3tools/contracts/desktopControl";
@@ -152,6 +154,24 @@ const TandemUseThreadTool = Tool.make("tandem_use_thread", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const TandemPromoteTool = Tool.make("tandem_promote", {
+  description:
+    "Turn a Tandem bubble into a normal thread that the user keeps and sees in their thread list. Use it when a bubble's work became lasting: a long task, something the user will come back to, or when they ask to keep or open it. Not for a quick answer or action. Changing code, opening a worktree, linking a pull request, delegating or sharing already does this. It can't be undone; work in progress carries on.",
+  parameters: TandemPromoteInput,
+  success: TandemPromoteResult,
+  failure,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Turn a Tandem bubble into a thread")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn);
+
 const DesktopStepTool = Tool.make("desktop_step", {
   description:
     "Hand routine desktop steps to Tandem's actor, a fast vision model: for each step it finds the target on screen, clicks or types, and checks the expected result, without sending you screenshots. Use it for steps like opening an app, clicking a sidebar item or typing in a composer; describe targets in words, not pixels. It hands back with a reason when a target is missing or ambiguous, or when the screen doesn't show what you expected; then look with desktop_observe and decide. A user stop works as in desktop_act.",
@@ -176,6 +196,7 @@ export const DesktopActToolkit = Toolkit.make(
   TandemListeningTool,
   TandemVoiceTool,
   TandemUseThreadTool,
+  TandemPromoteTool,
 );
 
 const ledgerDependencies = [

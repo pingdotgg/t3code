@@ -80,6 +80,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  isBubbleThread,
   isPersistentBotChat,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
@@ -322,7 +323,8 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { canShareGroup, newGroupFor } from "./threadGroups.ts";
+import { bubbleToPromote, isBubbleExemptCommand } from "./bubbleThreads.ts";
+import { canShareGroup, newGroupFor, TANDEM_THREAD_GROUP } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -781,6 +783,7 @@ export interface OrchestratorV2Shape {
     ReadonlyArray<ThreadId>,
     OrchestratorV2Error
   >;
+  readonly listBubbleThreadIds: () => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -959,6 +962,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-watch.checks-reopen":
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
+    case "thread.promote":
     case "thread.workspace.move":
     case "thread.project.adopt-folder":
     case "thread.runtime-mode.set":
@@ -5532,6 +5536,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { launchedFrom: command.launchedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.kind === "bubble" ? { kind: "bubble" as const } : {}),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -5628,6 +5633,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    // Reading a bubble's transcript leaves no mark: bubbles have no unread state.
+    if (isBubbleThread(thread)) return;
     const visitedAt = DateTime.make(command.visitedAt);
     if (Option.isNone(visitedAt)) {
       return yield* new OrchestratorDispatchError({
@@ -5956,6 +5963,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
+          | "thread.promote"
           | "thread.workspace.move"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
@@ -5993,6 +6001,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is deleted.`,
       });
     }
+    if (command.type === "thread.promote" && !isBubbleThread(thread)) return;
+    if (isBubbleThread(thread) && isBubbleExemptCommand(command)) return;
+    // Reopening a popped or merged bubble promotes it, as nothing else would show it.
+    const promotesBubble =
+      command.type === "thread.promote" ||
+      (command.type === "thread.unarchive" && isBubbleThread(thread));
+    const promotedGroup =
+      promotesBubble && (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+        ? TANDEM_THREAD_GROUP
+        : undefined;
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -6726,8 +6744,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
+        case "thread.promote":
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return {
+            ...thread,
+            ...(promotesBubble
+              ? {
+                  kind: "thread" as const,
+                  ...(promotedGroup === undefined ? {} : { group: promotedGroup }),
+                  // Its title was its goal, which stays if no better one comes.
+                  titleRegeneration: { requestId: command.commandId, startedAt: now },
+                }
+              : {}),
+            archivedAt: null,
+            updatedAt: now,
+          };
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -7396,6 +7427,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
+        case "thread.promote":
+          return thread.archivedAt === null
+            ? ("thread.metadata-updated" as const)
+            : ("thread.unarchived" as const);
         case "thread.workspace.move":
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
@@ -7493,7 +7528,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
 
-    if (command.type === "thread.metadata.update" && command.regenerateTitle === true) {
+    if (
+      promotesBubble ||
+      (command.type === "thread.metadata.update" && command.regenerateTitle === true)
+    ) {
       yield* Ref.update(effects, (existing) => [
         ...existing,
         pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
@@ -20601,6 +20639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":
+      case "thread.promote":
       case "thread.workspace.move":
       case "thread.runtime-mode.set":
       case "thread.interaction-mode.set":
@@ -21563,6 +21602,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    const promotes = bubbleToPromote(command);
+    if (promotes !== undefined) {
+      const bubble = yield* findThread(promotes);
+      if (bubble !== null && bubble.deletedAt === null && isBubbleThread(bubble)) {
+        // Before the command, so it finds an ordinary thread. Its own id keeps both retryable.
+        yield* threadDispatch.withLock(
+          promotes,
+          dispatchWithReceiptEffect({
+            type: "thread.promote",
+            commandId: CommandId.make(`${command.commandId}:promote`),
+            threadId: promotes,
+          }),
+        );
+      }
+    }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -22858,6 +22912,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    listBubbleThreadIds: Effect.fn("OrchestratorV2.listBubbleThreadIds")(function () {
+      return projectionStore.listBubbleThreadIds().pipe(Effect.mapError(shellProjectionError));
+    }),
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),
