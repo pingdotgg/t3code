@@ -47,6 +47,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
@@ -55,6 +56,10 @@ const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
   receive: () => Effect.void,
   setRendererReady: () => Effect.void,
 });
+
+const ignoreDesktopWindow = {
+  navigateMain: () => Effect.void,
+} as unknown as DesktopWindow.DesktopWindow["Service"];
 
 const ignoreDialog = {
   showMessageBox: () => Effect.succeed({ response: 1, checkboxChecked: false }),
@@ -233,6 +238,7 @@ describe("DesktopClerk", () => {
         Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
         Effect.provide(DesktopState.layer),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+        Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
       );
     },
   );
@@ -286,6 +292,7 @@ describe("DesktopClerk", () => {
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
     );
   });
 
@@ -329,6 +336,7 @@ describe("DesktopClerk", () => {
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
       Effect.provideService(
         DesktopWebLinks.DesktopWebLinks,
         DesktopWebLinks.DesktopWebLinks.of({
@@ -465,6 +473,7 @@ describe("DesktopClerk", () => {
       Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
       Effect.provide(DesktopState.layer),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
     );
   });
 });
@@ -475,45 +484,107 @@ it.effect(
     storageMock.mockReturnValue(storageAdapter);
     createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
     const listeners = new Map<string, (...args: unknown[]) => void>();
-    const revealed = Promise.withResolvers<void>();
-    const loadURL = vi.fn(async (_url: string) => undefined);
-    const window = { loadURL };
+    const navigated: string[] = [];
+    const secondDelivered = Promise.withResolvers<void>();
     const electronApp = {
       on: (name: string, listener: (...args: unknown[]) => void) =>
         Effect.sync(() => {
           listeners.set(name, listener);
         }),
     } as unknown as ElectronApp.ElectronApp["Service"];
-    const electronWindow = {
-      currentMainOrFirst: Effect.succeedSome(window),
-      reveal: () => Effect.sync(() => revealed.resolve()),
-    } as unknown as ElectronWindow.ElectronWindow["Service"];
+    const desktopWindow = {
+      navigateMain: (url: string) =>
+        Effect.sync(() => {
+          navigated.push(url);
+          if (navigated.length === 2) secondDelivered.resolve();
+        }),
+    } as unknown as DesktopWindow.DesktopWindow["Service"];
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
       yield* clerk.configure();
       const event = { preventDefault: vi.fn() };
       listeners.get("open-url")!(event, "t3code-dev://app/auth/callback?code=clerk-code");
       listeners.get("open-url")!(event, "t3code://app/welcome");
-      assert.equal(loadURL.mock.calls.length, 0);
+      assert.equal(navigated.length, 0);
       assert.equal(event.preventDefault.mock.calls.length, 0);
       listeners.get("second-instance")!({}, [
         "t3",
         "t3code-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
-      yield* Effect.promise(() => revealed.promise);
-      assert.deepEqual(loadURL.mock.calls, [
-        ["t3code-dev://app/settings/providers?instanceId=work"],
-      ]);
       listeners.get("open-url")!(event, "t3code-dev://app/welcome#agents:machine-id");
       assert.equal(event.preventDefault.mock.calls.length, 1);
+      yield* Effect.promise(() => secondDelivered.promise);
+      assert.deepEqual(navigated, [
+        "t3code-dev://app/settings/providers?instanceId=work",
+        "t3code-dev://app/welcome#agents:machine-id",
+      ]);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
       Effect.provideService(ElectronApp.ElectronApp, electronApp),
       Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
-      Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
       Effect.provide(DesktopState.layer),
       Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      Effect.provideService(DesktopWindow.DesktopWindow, desktopWindow),
+    );
+  },
+);
+
+it.effect.each(["startup", "early-open-url", "early-second-instance"] as const)(
+  "routes cold-start provider auth return links through DesktopWindow.navigateMain (%s)",
+  (entry) => {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const navigated: string[] = [];
+    const delivered = Promise.withResolvers<string>();
+    const rawUrl = "t3code-dev://app/settings/providers?instanceId=work&code=never-forward";
+    const expectedUrl = "t3code-dev://app/settings/providers?instanceId=work";
+    const electronApp = {
+      on: (name: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(name, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    const desktopWindow = {
+      navigateMain: (url: string) =>
+        Effect.sync(() => {
+          navigated.push(url);
+          delivered.resolve(url);
+        }),
+    } as unknown as DesktopWindow.DesktopWindow["Service"];
+    return Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      const openEvent = { preventDefault: vi.fn() };
+      if (entry === "early-open-url") {
+        listeners.get("open-url")!(openEvent, rawUrl);
+        assert.equal(openEvent.preventDefault.mock.calls.length, 1);
+      }
+      if (entry === "early-second-instance") {
+        listeners.get("second-instance")!({}, ["t3", rawUrl]);
+      }
+      assert.deepEqual(navigated, []);
+
+      yield* clerk.configure();
+      assert.strictEqual(yield* Effect.promise(() => delivered.promise), expectedUrl);
+      assert.deepEqual(navigated, [expectedUrl]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
+      Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", rawUrl] : ["t3"]),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
+      Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      Effect.provideService(DesktopWindow.DesktopWindow, desktopWindow),
     );
   },
 );
@@ -603,6 +674,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         ),
         Effect.provide(DesktopState.layer),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+        Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
       );
     }),
 );
@@ -655,6 +727,7 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
         {} as ElectronWindow.ElectronWindow["Service"],
       ),
       Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopWindow.DesktopWindow, ignoreDesktopWindow),
       Effect.provideService(
         DesktopWebLinks.DesktopWebLinks,
         DesktopWebLinks.DesktopWebLinks.of({

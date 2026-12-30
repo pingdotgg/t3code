@@ -30,6 +30,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 
@@ -77,6 +78,7 @@ export class DesktopClerk extends Context.Service<
       | ElectronWindow.ElectronWindow
       | DesktopState.DesktopState
       | DesktopWebLinks.DesktopWebLinks
+      | DesktopWindow.DesktopWindow
       | Scope.Scope
     >;
   }
@@ -213,6 +215,7 @@ export const make = Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      const desktopWindow = yield* DesktopWindow.DesktopWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
       const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
@@ -317,16 +320,13 @@ export const make = Effect.gen(function* () {
         const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
-          Effect.gen(function* () {
-            const mainWindow = yield* electronWindow.currentMainOrFirst;
-            if (Option.isNone(mainWindow)) return;
-            yield* Effect.promise(() => mainWindow.value.loadURL(destination));
-            yield* electronWindow.reveal(mainWindow.value);
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not return to provider setup", cause),
+          desktopWindow
+            .navigateMain(destination)
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not return to provider setup", cause),
+              ),
             ),
-          ),
         );
         return true;
       };
@@ -337,7 +337,10 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const args = yield* HostProcess.Arguments;
-      args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
+      args.some(
+        (value) =>
+          startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
+      );
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
         void runPromise(webLinks.receive(url));

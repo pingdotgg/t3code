@@ -149,6 +149,7 @@ export class DesktopWindow extends Context.Service<
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+    readonly navigateMain: (url: string) => Effect.Effect<void, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
     readonly showConnectingSplash: Effect.Effect<void>;
@@ -577,7 +578,9 @@ export const make = Effect.gen(function* () {
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const backendReadyRef = yield* Ref.make(false);
   let backendHasStarted = false;
+  let hasCreatedMain = false;
   let mainClosedDuringStartup = false;
+  let pendingAppUrl: string | null = null;
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
@@ -633,10 +636,9 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
-  const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
-    Option.Option<Electron.BrowserWindow>,
-    DesktopWindowError
-  > {
+  const createWindow = Effect.fn("desktop.window.createWindow")(function* (
+    initialUrl?: string,
+  ): Effect.fn.Return<Option.Option<Electron.BrowserWindow>, DesktopWindowError> {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
@@ -1292,11 +1294,12 @@ export const make = Effect.gen(function* () {
       developmentLoadRetryFiber = undefined;
       runFork(Fiber.interrupt(retryFiber));
     };
+    let currentLoadUrl = applicationUrl;
     const loadApplication = () => {
       if (window.isDestroyed()) {
         return;
       }
-      void window.loadURL(applicationUrl).catch(() => undefined);
+      void window.loadURL(currentLoadUrl).catch(() => undefined);
     };
     const scheduleDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
@@ -1336,6 +1339,7 @@ export const make = Effect.gen(function* () {
       }
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
+      currentLoadUrl = applicationUrl;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
     });
     window.webContents.on(
@@ -1454,6 +1458,13 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
       },
     );
+    if (initialUrl !== undefined) {
+      currentLoadUrl = initialUrl;
+      pendingAppUrl = null;
+    } else if (pendingAppUrl !== null) {
+      currentLoadUrl = pendingAppUrl;
+      pendingAppUrl = null;
+    }
     loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });
@@ -1474,14 +1485,15 @@ export const make = Effect.gen(function* () {
     return Option.some(window);
   });
 
-  const createMain = Effect.gen(function* () {
-    const window = yield* createWindow();
+  const createMain = Effect.fn("desktop.window.createMain")(function* (initialUrl?: string) {
+    const window = yield* createWindow(initialUrl);
     if (Option.isSome(window)) {
+      hasCreatedMain = true;
       mainClosedDuringStartup = false;
       yield* logWindowInfo("main window created");
     }
     return window;
-  }).pipe(Effect.withSpan("desktop.window.createMain"));
+  });
 
   const ensureMain = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
@@ -1489,8 +1501,52 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(existingWindow)) {
       return existingWindow;
     }
-    return yield* createMain;
+    return yield* createMain();
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
+
+  const navigateMain = Effect.fn("desktop.window.navigateMain")(function* (url: string) {
+    const action = yield* mainWindowMutex.withPermits(1)(
+      Effect.gen(function* () {
+        if (yield* Ref.get(desktopState.quitting)) {
+          pendingAppUrl = null;
+          return { _tag: "skip" as const };
+        }
+        const existingWindow = yield* electronWindow.main;
+        if (Option.isSome(existingWindow)) {
+          pendingAppUrl = null;
+          return { _tag: "navigate" as const, window: existingWindow.value };
+        }
+        if (!hasCreatedMain) {
+          pendingAppUrl = url;
+          const splash = yield* Ref.get(splashWindowRef);
+          return Option.isSome(splash)
+            ? { _tag: "reveal-splash" as const, splash: splash.value }
+            : { _tag: "queued" as const };
+        }
+        const created = yield* createMain(url);
+        if (Option.isNone(created)) {
+          return { _tag: "skip" as const };
+        }
+        return { _tag: "created" as const, window: created.value };
+      }),
+    );
+
+    if (action._tag === "reveal-splash") {
+      yield* electronWindow.reveal(action.splash);
+      return;
+    }
+    if (action._tag === "created") {
+      yield* revealMain(action.window);
+      return;
+    }
+    if (action._tag !== "navigate" || action.window.isDestroyed()) {
+      return;
+    }
+    yield* Effect.promise(() => action.window.loadURL(url));
+    if (!action.window.isDestroyed()) {
+      yield* revealMain(action.window);
+    }
+  });
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>
     Option.match(window, {
@@ -1624,9 +1680,10 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopWindow.of({
-    createMain: createMain.pipe(Effect.flatMap(requireWindow)),
+    createMain: createMain().pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
+    navigateMain,
     prepareCaptureReveal: Effect.gen(function* () {
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {
