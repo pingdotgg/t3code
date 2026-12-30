@@ -33,7 +33,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
 import { Folder, Plus } from "lucide";
@@ -605,11 +605,18 @@ function AddFolderDialog(
                             .class("px-2 py-1.5 text-sm text-muted-foreground")
                             .children(m(msg("Loading folders…")))
                         : hiddenCount > 0
-                          ? h.p
-                              .class("px-2 py-1.5 text-xs text-muted-foreground")
-                              .children(
-                                m(msg`${{ hiddenCount }} more. Keep typing to narrow the list.`),
-                              )
+                          ? h.p.class("px-2 py-1.5 text-xs text-muted-foreground").children(
+                              // Plural so languages such as German can use the singular for one.
+                              m(
+                                msg`${plural(
+                                  { hiddenCount },
+                                  {
+                                    one: part`${{ hiddenCount }} more. Keep typing to narrow the list.`,
+                                    other: part`${{ hiddenCount }} more. Keep typing to narrow the list.`,
+                                  },
+                                )}`,
+                              ),
+                            )
                           : null,
                 ),
               ),
