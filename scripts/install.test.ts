@@ -501,9 +501,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);
           const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
+          const requests: string[] = [];
           server.on("request", (request, response) => {
+            const rawUrl = request.url ?? "/";
+            requests.push(rawUrl);
+            const parsed = new URL(rawUrl, "http://127.0.0.1");
+            if (parsed.searchParams.get("token") !== "secret-abc") {
+              response.writeHead(403).end("forbidden");
+              return;
+            }
             response.end(
-              request.url?.endsWith("/SHA256SUMS")
+              parsed.pathname.endsWith("/SHA256SUMS")
                 ? `${validChecksum ? digest : "0".repeat(64)}  ${archiveName}\n`
                 : archive,
             );
@@ -523,7 +531,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
                     T3CODE_VERSION: version,
                     T3CODE_HOME: home,
                     T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
-                    T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
+                    T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}/download/?token=secret-abc`,
                   },
                   stdio: ["ignore", "pipe", "pipe"],
                 },
@@ -535,6 +543,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
               child.on("close", (code) => resolve({ code, output }));
             },
           );
+          expect(requests).toEqual([
+            `/download/v${version}/SHA256SUMS?token=secret-abc`,
+            `/download/v${version}/${archiveName}?token=secret-abc`,
+          ]);
           const versions = NodePath.join(home, "runtime/versions");
           if (validChecksum) {
             expect(code, `${checksumTool}: ${output}`).toBe(0);

@@ -17,13 +17,22 @@ $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "pingdotgg/t3code"
-$baseUrl = if ($env:T3CODE_RELEASE_BASE_URL) { $env:T3CODE_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
+$baseUrl = if ($env:T3CODE_RELEASE_BASE_URL -and $env:T3CODE_RELEASE_BASE_URL.Trim()) { $env:T3CODE_RELEASE_BASE_URL.Trim() } else { "https://github.com/$repo/releases/download" }
 $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $HOME ".t3" }
 $binDir = if ($env:T3CODE_INSTALL_BIN_DIR) { $env:T3CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
 # Expands `~` and makes the path absolute: .NET calls and t3.cmd take it literally, cmdlets do not.
 $t3Home = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($t3Home)
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
+
+function Release-AssetUrl([string] $base, [string[]] $segments) {
+  $builder = New-Object System.UriBuilder $base
+  $path = $builder.Path.TrimEnd("/")
+  $joined = ($segments | ForEach-Object { [System.Uri]::EscapeDataString($_) }) -join "/"
+  $builder.Path = "$path/$joined"
+  $builder.Fragment = ""
+  return $builder.Uri.AbsoluteUri
+}
 
 function Fail([string] $message) {
   Write-Error "t3 install: $message"
@@ -196,7 +205,7 @@ if ((Test-Path -LiteralPath (Join-Path $targetDir "t3.exe") -PathType Leaf) -and
     [Console]::Error.WriteLine("  ${muted}Installing$reset T3 Code $bold$version$reset`n")
     Step "Downloading..."
     try {
-      Fetch "$baseUrl/v$version/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
+      Fetch (Release-AssetUrl $baseUrl @("v$version", "SHA256SUMS")) (Join-Path $staging "SHA256SUMS")
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
@@ -204,7 +213,7 @@ if ((Test-Path -LiteralPath (Join-Path $targetDir "t3.exe") -PathType Leaf) -and
       }
       throw
     }
-    Fetch "$baseUrl/v$version/$archive" (Join-Path $staging $archive) -progress
+    Fetch (Release-AssetUrl $baseUrl @("v$version", $archive)) (Join-Path $staging $archive) -progress
 
     Step "Verifying the download..."
 

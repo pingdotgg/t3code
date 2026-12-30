@@ -77,13 +77,17 @@ exit 7
   const requests: Array<string> = [];
   const failures: Array<number> = [];
   const server = NodeHttp.createServer((request, response) => {
-    requests.push(request.url ?? "");
+    const rawUrl = request.url ?? "";
+    requests.push(rawUrl);
+    const parsed = new URL(rawUrl, "http://127.0.0.1");
     const failure = failures.shift();
     if (failure !== undefined) {
       response.writeHead(failure).end("upstream timed out");
-    } else if (request.url === `/v${VERSION}/SHA256SUMS`) {
+    } else if (parsed.searchParams.get("token") !== "secret-abc") {
+      response.writeHead(403).end("forbidden");
+    } else if (parsed.pathname === `/download/v${VERSION}/SHA256SUMS`) {
       response.end(`${checksum}  ${archiveName}\n`);
-    } else if (request.url === `/v${VERSION}/${archiveName}`) {
+    } else if (parsed.pathname === `/download/v${VERSION}/${archiveName}`) {
       response.writeHead(200, { "Content-Length": archive.length }).end(archive);
     } else {
       response.writeHead(404).end();
@@ -101,7 +105,7 @@ exit 7
   const address = server.address();
   if (address === null || typeof address === "string") return yield* Effect.die("no TCP address");
   return {
-    baseUrl: `http://127.0.0.1:${address.port}`,
+    baseUrl: `http://127.0.0.1:${address.port}/download/?token=secret-abc`,
     requests,
     corruptChecksum: () => {
       checksum = "0".repeat(64);

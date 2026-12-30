@@ -153,7 +153,7 @@ describe("ssh tunnel scripts", () => {
         runner,
         SshTunnel.buildRemoteT3RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3?token=query-secret",
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -163,7 +163,103 @@ describe("ssh tunnel scripts", () => {
       assert.notEqual(result.status, 0);
       assert.include(result.stderr, "mirror.example/t3");
       assert.notInclude(result.stderr, "mirror-secret");
+      assert.notInclude(result.stderr, "query-secret");
     } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("downloads and verifies the remote archive from a signed mirror with a query string", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-signed-mirror-"));
+    const stem = `t3-${ARCHIVE.archiveVersion}-linux-x64`;
+    const archiveName = `${stem}.tar.gz`;
+    const requests: string[] = [];
+    let server: NodeHttp.Server | undefined;
+    try {
+      const bin = NodePath.join(root, "bin");
+      const home = NodePath.join(root, "home");
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(home);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      NodeFS.mkdirSync(NodePath.join(root, stem));
+      NodeFS.writeFileSync(
+        NodePath.join(root, stem, "t3"),
+        `#!/bin/sh\necho "t3 v${ARCHIVE.archiveVersion}"\n`,
+        { mode: 0o755 },
+      );
+      const archivePath = NodePath.join(root, archiveName);
+      NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
+      const archiveBytes = NodeFS.readFileSync(archivePath);
+      const digest = Buffer.from(await crypto.subtle.digest("SHA-256", archiveBytes)).toString(
+        "hex",
+      );
+      server = NodeHttp.createServer((request, response) => {
+        const rawUrl = request.url ?? "/";
+        requests.push(rawUrl);
+        const parsed = new URL(rawUrl, "http://127.0.0.1");
+        if (
+          parsed.searchParams.get("token") !== "secret-abc" ||
+          parsed.searchParams.get("sig") !== "1+2"
+        ) {
+          response.writeHead(403).end("forbidden");
+          return;
+        }
+        if (parsed.pathname === `/download/v${ARCHIVE.archiveVersion}/SHA256SUMS`) {
+          response.writeHead(200).end(`${digest}  ${archiveName}\n`);
+          return;
+        }
+        if (parsed.pathname === `/download/v${ARCHIVE.archiveVersion}/${archiveName}`) {
+          response.writeHead(200).end(archiveBytes);
+          return;
+        }
+        response.writeHead(404).end("not found");
+      });
+      await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const runner = NodePath.join(root, "run-t3.sh");
+      NodeFS.writeFileSync(
+        runner,
+        SshTunnel.buildRemoteT3RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: `http://127.0.0.1:${port}/download/?token=secret-abc&sig=1%2B2#frag`,
+        }),
+      );
+      const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+        (resolve, reject) => {
+          const child = NodeChildProcess.spawn("sh", [runner, "--version"], {
+            env: { HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` },
+          });
+          let stdout = "";
+          let stderr = "";
+          child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+          child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+          child.once("error", reject);
+          child.once("close", (status) => resolve({ status, stdout, stderr }));
+        },
+      );
+      assert.strictEqual(result.status, 0, result.stderr);
+      assert.strictEqual(result.stdout.trim(), `t3 v${ARCHIVE.archiveVersion}`);
+      assert.deepStrictEqual(requests, [
+        `/download/v${ARCHIVE.archiveVersion}/SHA256SUMS?token=secret-abc&sig=1%2B2`,
+        `/download/v${ARCHIVE.archiveVersion}/${archiveName}?token=secret-abc&sig=1%2B2`,
+      ]);
+      // A malformed mirror URL still generates a runner script instead of throwing a defect.
+      assert.include(
+        SshTunnel.buildRemoteT3RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: "not-a-url?token=secret-abc",
+        }),
+        `T3_RELEASE_DOWNLOAD_BASE_URL='not-a-url/v${ARCHIVE.archiveVersion}'`,
+      );
+    } finally {
+      server?.closeAllConnections();
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
   });

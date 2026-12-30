@@ -1,8 +1,34 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  cliArchiveTarCommand,
+  cliReleaseDownloadBaseUrl,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("inserts the release version into the mirror path before any query string", () => {
+    expect(cliReleaseDownloadBaseUrl("1.2.3")).toBe(
+      "https://github.com/pingdotgg/t3code/releases/download/v1.2.3",
+    );
+    expect(cliReleaseDownloadBaseUrl("1.2.3", "https://mirror.example/download?token=abc")).toBe(
+      "https://mirror.example/download/v1.2.3?token=abc",
+    );
+    expect(
+      cliReleaseDownloadBaseUrl(
+        "1.2.3-preview.1",
+        "https://mirror.example/download/?token=abc&sig=1%2B2",
+      ),
+    ).toBe("https://mirror.example/download/v1.2.3-preview.1?token=abc&sig=1%2B2");
+    expect(cliReleaseDownloadBaseUrl("1.2.3", "https://mirror.example?token=abc")).toBe(
+      "https://mirror.example/v1.2.3?token=abc",
+    );
+    expect(
+      cliReleaseDownloadBaseUrl("1.2.3", "https://user:pass@mirror.example/t3/?token=abc"),
+    ).toBe("https://user:pass@mirror.example/t3/v1.2.3?token=abc");
+  });
+
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [

@@ -65,6 +65,18 @@ if "$interactive"; then
 fi
 step "Finding your release..."
 
+# Inserts /$1 into base_url's path, keeping any query string (such as a signed mirror token).
+release_url() {
+  url_no_hash="${base_url%%#*}"
+  url_path="${url_no_hash%%[?]*}"
+  url_query=""
+  case "$url_no_hash" in
+    *"?"?*) url_query="?${url_no_hash#*[?]}" ;;
+  esac
+  while [ "${url_path%/}" != "$url_path" ]; do url_path="${url_path%/}"; done
+  printf '%s/%s%s' "$url_path" "$1" "$url_query"
+}
+
 # Sleeps 1, 2, then 4 s before retrying a 408, 429, 5xx, or network error. Not curl
 # --retry: older curl waits out any Retry-After, however long.
 backoff() {
@@ -276,7 +288,7 @@ else
   printf '  %sInstalling%s T3 Code %s%s%s\n\n' "$muted" "$reset" "$bold" "$version" "$reset" >&2
   step "Downloading..."
   fetch_status=0
-  fetch "${base_url}/v${version}/SHA256SUMS" "${staging}/SHA256SUMS" || fetch_status=$?
+  fetch "$(release_url "v${version}/SHA256SUMS")" "${staging}/SHA256SUMS" || fetch_status=$?
   if [ "$fetch_status" -eq 44 ]; then
     fail "t3 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g t3@${version}\`"
   elif [ "$fetch_status" -ne 0 ]; then
@@ -284,7 +296,7 @@ else
   fi
   expected="$(grep " \*\{0,1\}${archive}\$" "${staging}/SHA256SUMS" | cut -d' ' -f1)"
   [ -n "$expected" ] || fail "t3 ${version} has no release archive for ${platform}-${arch}"
-  download "${base_url}/v${version}/${archive}" "${staging}/${archive}" || fail "could not download ${archive}"
+  download "$(release_url "v${version}/${archive}")" "${staging}/${archive}" || fail "could not download ${archive}"
 
   step "Verifying the download..."
   actual="$(checksum "${staging}/${archive}")"
