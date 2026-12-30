@@ -8351,9 +8351,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       });
       yield* h.startTurn("Start the overnight job.");
       yield* h.finishTurn();
-      assert.isTrue(yield* h.hasPendingBackgroundWork);
-      running = false;
+      assert.isTrue(yield* h.runtime.hasDetachedShellProcess!);
+      // Stop cannot end the process, so it must not block a mode, worktree or provider change.
       assert.isFalse(yield* h.hasPendingBackgroundWork);
+      running = false;
+      assert.isFalse(yield* h.runtime.hasDetachedShellProcess!);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

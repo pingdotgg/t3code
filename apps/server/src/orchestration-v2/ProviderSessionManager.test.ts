@@ -3424,6 +3424,7 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const shellProcess = yield* Ref.make(false);
       const freshSession = ProviderSessionId.make("fresh-session");
       const probes = yield* Queue.unbounded<boolean>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
@@ -3489,8 +3490,16 @@ it.effect(
         assert.equal(yield* Queue.take(eventStreamsEnded), freshSession);
         yield* Queue.takeAll(probes);
 
-        // Once the dev server stops, the next idle check releases the session.
+        // A process left by the agent's shell holds the session without a listening server.
+        yield* Ref.set(shellProcess, true);
         yield* Ref.set(listeningThreads, new Set());
+        for (let minute = 0; minute < 3; minute += 1) {
+          assert.equal(yield* nextIdleCheck, "probed");
+        }
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Once both have ended, the next idle check releases the session.
+        yield* Ref.set(shellProcess, false);
         assert.equal(yield* nextIdleCheck, "probed");
         assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
         assert.isFalse(yield* manager.isLive(providerSessionId));
@@ -3511,6 +3520,7 @@ it.effect(
             idleTimeoutMs: 60_000,
             maxIdlePinMs: 2 * 60_000,
             backgroundTasksEndWithProcess: false,
+            runtime: { hasDetachedShellProcess: Ref.get(shellProcess) },
             eventStreamsEnded,
             portDiscoveryLayer,
           }),

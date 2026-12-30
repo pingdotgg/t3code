@@ -19697,7 +19697,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return true;
               }
             }
-            // Start-Process can finish while its worker still belongs to the CLI's kill job.
+            return false;
+          }),
+          // Start-Process can finish while its worker still belongs to the CLI's kill job.
+          hasDetachedShellProcess: Effect.gen(function* () {
             const live = yield* Ref.get(queryContext);
             return (
               live !== null &&

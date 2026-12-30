@@ -940,6 +940,11 @@ export interface ProviderAdapterSessionRuntime {
    * release waits for them: they are not work, so a thread can still settle or detach.
    */
   readonly holdsSkillHooks?: Effect.Effect<boolean>;
+  /**
+   * Whether a process the agent's shells left behind would end with the provider process. Only the
+   * idle release waits for it: Stop cannot end it, so it must not block a session change.
+   */
+  readonly hasDetachedShellProcess?: Effect.Effect<boolean>;
   /** A command can still report its exit after its wait expires. Do not pin idle sessions for it. */
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
