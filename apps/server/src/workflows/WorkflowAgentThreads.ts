@@ -8,11 +8,14 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsValues } from "@t3tools/contracts/settings";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -24,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as OrchestrationMcp from "../mcp/OrchestratorMcpService.ts";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -34,6 +38,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  type AgentModel,
   agentMessageId,
   isProjectPath,
   launchOnContinue,
@@ -143,8 +148,30 @@ const make = Effect.gen(function* () {
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Could not read settings")),
     );
-    return resolveProjectSettings(current, projectId, project.value).settings;
+    return {
+      defaults: resolveProjectSettings(current, projectId, project.value).settings,
+      workspaceRoot: project.value.workspaceRoot,
+    };
   });
+
+  /** The model a step names, with the options saved for it when the step gives none. */
+  const namedSelection = (
+    named: AgentModel,
+    models: {
+      readonly settings: ServerSettingsValues;
+      readonly providers: ReadonlyArray<ServerProvider>;
+    },
+    cwd: string,
+  ): ModelSelection => {
+    const instanceId = ProviderInstanceId.make(named.instanceId);
+    const provider = OrchestrationMcp.withWorkspaceModels(models.providers, cwd).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    const options =
+      named.options ??
+      (provider && OrchestrationMcp.savedModelOptions(models.settings, provider, named.model));
+    return { instanceId, model: named.model, ...(options === undefined ? {} : { options }) };
+  };
 
   const projectIdOf = Effect.fn("WorkflowAgentThreads.projectIdOf")(function* (project: string) {
     if (!isProjectPath(project)) return ProjectId.make(project);
@@ -204,22 +231,32 @@ const make = Effect.gen(function* () {
         });
       }
       const projectId = yield* projectIdOf(input.project);
-      const defaults = yield* projectDefaults(projectId);
+      const { defaults, workspaceRoot } = yield* projectDefaults(projectId);
+      const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
-              fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
-              settings: defaults,
+              defaultSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.defaultModelSelection,
+              ),
+              fallbackSelection: replaceHiddenModel(
+                models,
+                projectId,
+                defaults.fallbackModelSelection,
+              ),
+              ...models,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
             }).selection ?? undefined)
-          : {
-              instanceId: ProviderInstanceId.make(input.model.instanceId),
-              model: input.model.model,
-              ...(input.model.options === undefined ? {} : { options: input.model.options }),
-            };
+          : namedSelection(
+              input.model,
+              models,
+              input.launch?.workspace?.type === "existing_worktree"
+                ? input.launch.workspace.worktreePath
+                : workspaceRoot,
+            );
       if (modelSelection === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
@@ -328,12 +365,14 @@ const make = Effect.gen(function* () {
           }
           const items = records.success.turnItems;
           const error = items.findLast((item) => item.type === "error")?.failure.message;
-          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          const failure = latestRootProviderFailure(run, items);
           return {
             ending,
             detail: error ? `${run.status}: ${error}` : run.status,
             reply: "",
-            ...(limited ? { usageLimited: true } : {}),
+            ...(failure?.class === "usage_limit" ? { usageLimited: true } : {}),
+            // ACP's stop reason, which the Claude adapter reports under the same code.
+            ...(failure?.code === "refusal" ? { refused: true } : {}),
           };
         }
         const records = yield* threads
@@ -370,7 +409,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
-          reason: "Its workflow run was cancelled",
+          reason: options?.reason ?? "Its workflow run was cancelled",
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),

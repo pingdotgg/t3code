@@ -18,16 +18,17 @@ import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
+  withCiteClick,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
 import {
+  intersectSelectionRects,
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
   selectionClipRects,
-  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -61,9 +62,9 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "release"
+      "bounds" | "selection" | "anchorLeft" | "releaseX"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
@@ -122,7 +123,6 @@ export function AssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -139,7 +139,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (release: SelectionPoint | null) => {
+    const update = (releaseX: number | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -189,11 +189,24 @@ export function AssistantSelectionToolbar({
           ...captured.selector,
         },
         placement: {
-          bounds: viewportRect,
-          selection: rect,
+          // The toolbar may cover the composer to stay below text at the end of the timeline.
+          bounds: {
+            left: viewportRect.left,
+            top: viewportRect.top,
+            right: viewportRect.right,
+            bottom: view.innerHeight,
+          },
+          // Text scrolled out of a code block must not push the toolbar away from the rest.
+          selection: intersectSelectionRects(rect, [
+            viewportRect,
+            ...selectionClipRects(
+              common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement,
+              viewport,
+            ),
+          ]),
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
-          release,
+          releaseX,
         },
       });
     };
@@ -224,19 +237,8 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
-    let { sourceAnchor } = selection;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
-    if (
-      event.detail > 0 &&
-      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
-    ) {
-      const source = sourceAnchor.source.getBoundingClientRect();
-      sourceAnchor = {
-        ...sourceAnchor,
-        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
-      };
-    }
-    if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
+    if (tooLong || !onCite?.(selection.citation, withCiteClick(selection.sourceAnchor, event)))
+      return false;
     view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
