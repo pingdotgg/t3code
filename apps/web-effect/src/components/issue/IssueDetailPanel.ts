@@ -116,6 +116,8 @@ const EditTitleButton = Html.ref("IssueEditTitle", "button");
 const EditDescriptionButton = Html.ref("IssueEditDescription", "button");
 const focusEditButton = (ref: typeof EditTitleButton) =>
   HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true });
+// apps/web: Write goes back to the draft's own field, its selection and undo kept.
+const DescriptionDraft = Html.ref("IssueDescriptionDraft", "textarea");
 
 /**
  * After a title save, Edit title takes focus back unless the user moved it on: the disabled field
@@ -894,7 +896,12 @@ export const IssueDetailPanel = Html.component({
       PressedEditBody: ($) =>
         $.evolve({ editingBody: issueOf($.queries.issue)?.body ?? "", previewingBody: false }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
-      ChangedBodyMode: ($, { preview }) => $.evolve({ previewingBody: preview }),
+      ChangedBodyMode: ($, { preview }) =>
+        preview
+          ? $.evolve({ previewingBody: true })
+          : $.evolve({ previewingBody: false }).run(
+              HtmlCommand.focus(DescriptionDraft, () => Component.noop),
+            ),
       PressedSaveBody: ($) => {
         if ($.model.editingBody === null || $.model.pending !== null) return $;
         return $.evolve({ pending: "body" }).run(
@@ -1620,12 +1627,19 @@ export const IssueDetailPanel = Html.component({
                                       mediaPage: { provider: detail.tracker, url: detail.url },
                                     }),
                               )
-                          : Textarea(h, { monospace: true })
-                              .key("description-draft")
+                          : null,
+                        // The draft stays while previewing, so its selection and undo history do.
+                        h.div
+                          .key("description-draft")
+                          .attr("hidden", model.previewingBody ? "" : undefined)
+                          .children(
+                            Textarea(h, { monospace: true })
+                              .ref(DescriptionDraft)
                               .attr("rows", "10")
                               .attr("aria-label", m(msg("Description")))
                               .value(model.editingBody)
                               .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
+                          ),
                         h.div.class("flex justify-end gap-2").children(
                           Button(h, {
                             variant: "outline",

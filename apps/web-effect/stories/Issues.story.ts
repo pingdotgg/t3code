@@ -384,6 +384,7 @@ it.effect(
       yield* play.expect(Locator.text("See ![the crash](/uploads/abc/crash.png)")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Write" }));
       yield* play.expect(draft).toHaveValue("See ![the crash](/uploads/abc/crash.png)");
+      yield* play.expect(draft).toBeFocused();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
