@@ -1655,9 +1655,7 @@ const make = Effect.gen(function* () {
       return {
         run,
         held: false,
-        settled:
-          (terminal && !pending && !owesOutput(run)) ||
-          (input.untilStarted === true && run.status !== "queued"),
+        settled: terminal && !pending && !owesOutput(run),
       };
     });
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -1906,7 +1904,14 @@ const make = Effect.gen(function* () {
           return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
         }
       }
-      if (!delegated) return { ...current, resultRun: undefined };
+      if (!delegated) {
+        // A linked follower wants an early signal for live work, but a terminal
+        // run must still wait for its own children and any restart.
+        const started =
+          input.untilStarted === true &&
+          (untilDelegatedWorkSettled ? isActiveRun(current.run) : current.run.status !== "queued");
+        return { ...current, settled: current.settled || started, resultRun: undefined };
+      }
       return {
         ...current,
         settled: delegated.resultRun !== undefined,

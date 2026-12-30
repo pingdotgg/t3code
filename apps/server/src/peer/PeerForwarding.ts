@@ -37,6 +37,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
+type FollowOptions = { readonly questionCursor: string; readonly waitForStart: boolean };
 
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
@@ -74,7 +75,7 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadWaitInput,
-      questionCursor?: string,
+      follow?: FollowOptions,
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
@@ -185,7 +186,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    questionCursor?: string,
+    follow?: FollowOptions,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -215,7 +216,7 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
-      questionCursor,
+      ...follow,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
@@ -251,7 +252,7 @@ const make = Effect.gen(function* () {
     scope,
     environmentId,
     input,
-    questionCursor,
+    follow,
   ) =>
     forward<OrchestratorMcpThreadWaitResult>(
       scope,
@@ -266,7 +267,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      questionCursor,
+      follow,
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
