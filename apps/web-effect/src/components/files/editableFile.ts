@@ -498,7 +498,10 @@ export const RenderEditableFile = Mount.makeStream(
           }
         };
 
-        const scroll = yield* keepFileScroll(scroller, initial.positionKey, initial.revealLine);
+        // Pierre's File draws every row, so the saved line is always there to go back to.
+        const scroll = yield* keepFileScroll(scroller, initial.positionKey, initial.revealLine, {
+          root: fileRoot,
+        });
         if (scroll.restored) lastScrollKey = `${initial.revealLine}`;
         const selectionActions = observeSelectionActions({
           element: scroller,

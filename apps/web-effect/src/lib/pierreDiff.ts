@@ -1531,7 +1531,11 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
       view.scrollTo({ type: "line", id: "source", lineNumber: line, align: "center" });
     }
   };
-  const scroll = yield* keepFileScroll(node, initial.positionKey, initial.revealLine ?? 0);
+  const scroll = yield* keepFileScroll(node, initial.positionKey, initial.revealLine ?? 0, {
+    root: () => node.querySelector("diffs-container")?.shadowRoot ?? null,
+    scrollToLine: (lineNumber) =>
+      view.scrollTo({ type: "line", id: "source", lineNumber, align: "start" }),
+  });
   if (!scroll.restored) reveal(initial.revealLine);
   const redraw = () => {
     view.setOptions(optionsOf(current));
