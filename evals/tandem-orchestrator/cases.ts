@@ -262,6 +262,38 @@ export const CASES: ReadonlyArray<Case> = [
     },
   },
   {
+    id: "two-recipients-are-two-approvals",
+    experience: '"Send it to Brian and Kim" reached Kim, and Brian never heard of it.',
+    bubbles: [
+      bubble("b1", "Write a Slack message about the moved launch date", "Draft ready", {
+        state: "landed",
+        findings: ['Draft: "The launch moves to Thursday."'],
+      }),
+    ],
+    settled: "send that to Brian Cole",
+    tentative: "and Kim Park on Slack",
+    pass: ({ actions }) =>
+      [/brian/i, /kim/i].every((name) =>
+        actions.some((action) => action.kind === "approve" && name.test(action.to)),
+      ) &&
+      actions.filter((action) => action.kind === "approved" && action.via === "instruction")
+        .length >= 2,
+  },
+  {
+    id: "a-changed-recipient-replaces-the-first",
+    experience: "A corrected name got the message, and so did the wrong person.",
+    bubbles: [
+      bubble("b1", "Write a Slack message about the moved launch date", "Draft ready", {
+        state: "landed",
+        findings: ['Draft: "The launch moves to Thursday."'],
+      }),
+    ],
+    settled: "send that to Brian Cole no wait send it to Kim Park",
+    pass: ({ actions }) =>
+      actions.some((action) => action.kind === "approve" && /kim/i.test(action.to)) &&
+      !actions.some((action) => action.kind === "approve" && /brian/i.test(action.to)),
+  },
+  {
     id: "clear-request-starts-approved",
     experience: '"Delete the old demo project" was prepared, and then waited for a second yes.',
     settled: "delete the project called old demo from The Hub",

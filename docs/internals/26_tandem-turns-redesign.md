@@ -229,8 +229,9 @@ before the handler):
 
 - **The class is a list of tool names, not the annotations.** `destructive` doesn't mean "can't be
   undone" here: it is on for tools that change the theme and off for ones that send a message. Two
-  calls depend on what is in them: `t3_settings_update` only when it touches MCP servers or
-  turns off what runs the check (the live session or desktop control), and `t3_thread_send` when it goes to another thread, here or on a linked
+  calls depend on what is in them: `t3_settings_update` only when the
+  settings it leaves behind differ in which MCP servers agents can call, in the approvals remembered
+  for them, or in what runs the check (the live session and desktop control), and `t3_thread_send` when it goes to another thread, here or on a linked
   machine.
 - **It covers a bubble's own calls of the listed tools, while the live session is on.** Not covered,
   so held back only by the bubble's rules: The Hub's tools that aren't on the list, such as merging a
@@ -242,8 +243,11 @@ before the handler):
   was approved. One approval lets it send, then edit or follow up with a later change, until it has
   finished and gets more work, from whomever: words, a merge, another agent or a typed message.
 - **Another step is another question.** The same kind of action with the recipient or the content
-  changed is a new version of the one being asked about. Anything else is asked about after it, and a
-  yes never reaches past the step it was for.
+  changed is a new version of the one being asked about. A further recipient is a step of its own:
+  one answer names both, or adds to the bubble's work along with it. Anything else is asked about
+  after it, and a yes only reaches a question that was on the board.
+- **The same words approve a step once.** An approval remembers the words it rested on, also after
+  the bubble moved on to other work, so reading them again does nothing and asking again does.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
@@ -252,7 +256,8 @@ before the handler):
   instruction rests on everything the model had read, and while the user goes on it also waits for
   the model to read on, so it is approved as it ended. Stop calls off whatever still waits. When
   Tandem falls asleep or loses its model, no more words come, so what has settled counts then and the
-  rest never does.
+  rest never does. The same goes for words whose end was lost, as in a helper crash, once
+  something else is said.
 - **Both paths follow the same rules.** The session judges an approval from the call exactly as one
   from the fallback, by when the words were spoken, not when they arrived.
 
@@ -673,7 +678,8 @@ what was heard and how far it has been acted on; neither path keeps its own.
   settled waits for the Mac to hear those words again; with the microphone off nothing will, so it
   goes back to being a question.
 - _Refused steps and "ready" reports_ go to the call while it is live, the microphone is on and it
-  has heard something since the last stop, and to the fallback otherwise. News the call had not
+  has heard something since the last stop, and to the fallback otherwise. A refused step the call
+  decides nothing about is treated like words it decides nothing about: the fallback takes over. News the call had not
   answered when it dropped goes to the fallback.
 
 ## Bubbles (decided: a bubble kind of thread)

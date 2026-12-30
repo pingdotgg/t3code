@@ -29,6 +29,8 @@ export interface Heard {
   readonly changedFrom: number | null;
   /** The words from `changedFrom` to the end of the utterance. */
   readonly fresh: ReadonlyArray<string>;
+  /** The first of the older words that never settled, when a new utterance leaves them behind. */
+  readonly cutFrom: number | null;
   /** The new words hold one that says the last ones were wrong. */
   readonly correction: boolean;
 }
@@ -55,10 +57,12 @@ export const hear = (
 ): Heard => {
   const first = transcript.words.findIndex((word) => word.source === input.id);
   // Someone says one thing at a time, so the utterance before a new one is over, final or not.
-  const words =
-    first === -1 && input.typed !== true
-      ? transcript.words.map((word) => ({ ...word, unchanged: SETTLED_AFTER }))
-      : transcript.words;
+  const begins = first === -1 && input.typed !== true;
+  const open = begins ? transcript.words.findIndex((word) => word.unchanged < SETTLED_AFTER) : -1;
+  const cutFrom = open === -1 ? null : transcript.dropped + open;
+  const words = begins
+    ? transcript.words.map((word) => ({ ...word, unchanged: SETTLED_AFTER }))
+    : transcript.words;
   const begin = first === -1 ? words.length : first;
   const after = words.slice(begin).findIndex((word) => word.source !== input.id);
   const finish = after === -1 ? words.length : begin + after;
@@ -77,7 +81,7 @@ export const hear = (
   if (!changed && settled === undefined) {
     // An update with the same words still counts towards settling them.
     if (old.every((word) => word.unchanged >= SETTLED_AFTER)) {
-      return { transcript, changedFrom: null, fresh: [], correction: false };
+      return { transcript, changedFrom: null, cutFrom, fresh: [], correction: false };
     }
   }
   const next = texts.map((text, index): Word => ({
@@ -105,6 +109,7 @@ export const hear = (
       words: all.slice(drop),
     },
     changedFrom: changed ? transcript.dropped + begin + kept : null,
+    cutFrom,
     fresh: newWords,
     correction: newWords.some((word) => CORRECTION.has(bare(word))),
   };

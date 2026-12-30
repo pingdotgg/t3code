@@ -1,0 +1,77 @@
+/**
+ * How far each source of decisions has read the words, in the session's own count of them. A word
+ * the session holds has one number from the start of the session on, whichever source heard it.
+ */
+import type { TandemHeard, TandemIrreversibleAction } from "@t3tools/contracts/tandemSession";
+
+import type { Answer } from "./TandemDecisionSource.ts";
+
+/** What a decision rests on, in the session's own count of words. */
+export interface Basis {
+  readonly heard: TandemHeard;
+  readonly words: number;
+  readonly typed: boolean;
+  /** The first word that was rewritten since. */
+  readonly changedFrom: number | null;
+}
+
+/** What the fallback was asked about. */
+export interface Asked extends Basis {
+  /**
+   * What it was to decide on: everything heard, only typed words because the call decides on the
+   * spoken ones, or only news.
+   */
+  readonly about: "all" | "typed" | "news";
+}
+
+/** One version of the call's words. */
+export interface CallWords extends Basis {
+  readonly callId: string;
+  readonly rev: number;
+  /** Where in the call's audio its last word ends, and when that was in the session. */
+  readonly audioMs: number;
+  readonly endedAt: number;
+  /** Tandem slept after it, and the helper keeps what is said then to itself. */
+  readonly slept: boolean;
+}
+
+export interface MadeDecision {
+  readonly id: string;
+  /** How many words it had read. */
+  readonly words: number;
+  readonly rewritten: boolean;
+  /** It decided on all of them, where the fallback leaves the call's to the call. */
+  readonly onAll: boolean;
+}
+
+/** News the call was told and may still have to decide on. */
+export interface Handed {
+  readonly line: string;
+  readonly bubbleId: string;
+  /** Somebody has to decide on it, as on a step that was refused. */
+  readonly asks: boolean;
+  readonly refused?: TandemIrreversibleAction | undefined;
+}
+
+export const leastOf = (a: number | null, b: number) => (a === null ? b : Math.min(a, b));
+export const reached = (words: number, from: number | null) => from !== null && from < words;
+
+type FromCall = NonNullable<Answer["from"]>;
+
+/** The version of the call's words a decision read, or the newest before it. */
+export const readBy = (versions: ReadonlyArray<CallWords>, { callId, heard }: FromCall) => {
+  const read = versions.findLast((one) => one.callId === callId && one.rev <= heard.rev);
+  if (read === undefined) return undefined;
+  const audioMs = Math.max(0, read.endedAt + heard.audioMs - read.audioMs);
+  return { ...read, heard: { ...read.heard, tentative: heard.tentative, audioMs } };
+};
+
+/** The newest version is the last one before Tandem slept. */
+export const dozeOff = (versions: ReadonlyArray<CallWords>) =>
+  versions.map((one, index) => (index === versions.length - 1 ? { ...one, slept: true } : one));
+
+/** An approval can't rest on the words from here on, as they changed or their end was lost. */
+export const without = <A extends Basis>(one: A, from: number): A => ({
+  ...one,
+  changedFrom: leastOf(one.changedFrom, from),
+});

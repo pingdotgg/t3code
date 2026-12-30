@@ -614,3 +614,90 @@ it("keeps a corrected bubble at work while its next run waits to start", () => {
   assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
   assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
 });
+
+const finishes = Effect.fnUntraced(function* (
+  { board, boards }: TandemSession.TandemSession["Service"],
+  threadEvents: Queue.Enqueue<TandemBubbles.BubbleEvent>,
+) {
+  yield* Queue.offer(threadEvents, {
+    kind: "run",
+    threadId: THREAD,
+    runId: RunId.make("run:1"),
+    status: "completed",
+  });
+  yield* boards.pipe(
+    Stream.filter(({ bubbles }) => bubbles[0]?.state === "landed"),
+    Stream.runHead,
+  );
+  return yield* board;
+});
+
+it.effect("sends it again when asked again, though the first answer on those words was keep", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, threadEvents } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* session.hear({ ...said("send it to Sam", true), id: "u2" });
+    yield* decide(clearly(bubbleId));
+    yield* Queue.take(sent);
+    yield* finishes(session, threadEvents);
+
+    // The same words read once more ask for nothing new.
+    yield* decide(clearly(bubbleId));
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    yield* session.hear({ ...said("send it to Sam again"), id: "u3" });
+    yield* decide({ actions: [{ kind: "keep" }] });
+    yield* session.hear({ ...said("send it to Sam again", true), id: "u3" });
+    yield* decide(clearly(bubbleId));
+    assert.include((yield* Queue.take(sent)).text, "send (Sam): Running late");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("knows a step it already approved by the words quoted for it, after more work too", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, threadEvents, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    const quoting = decide({
+      actions: [
+        { kind: "approve", bubbleId, ...SEND_SAM },
+        { kind: "approved", bubbleId, via: "instruction", words: "send it to Sam" },
+      ],
+    });
+    yield* session.hear({ ...said("send it to Sam", true), id: "u2" });
+    yield* quoting;
+    yield* Queue.take(sent);
+    yield* finishes(session, threadEvents);
+    yield* Queue.offer(threadEvents, { kind: "started", threadId: THREAD, own: false });
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles[0]?.approval === undefined),
+      Stream.runHead,
+    );
+    yield* session.hear({ ...said("what's the weather", true), id: "u3" });
+    yield* quoting;
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    // Unless its new work, as from a typed message, wants the step again.
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    yield* quoting;
+    assert.include((yield* Queue.take(sent)).text, "send (Sam)");
+    yield* finishes(session, threadEvents);
+    yield* session.hear({ ...said("send it to Sam once more", true), id: "u4" });
+    yield* quoting;
+    assert.include((yield* Queue.take(sent)).text, "send (Sam)");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["instruction", "spoken-yes"] as const)(
+  "words that never got their end approve nothing once something else is said: %s",
+  (via) =>
+    Effect.gen(function* () {
+      const { session, decide, sent, approvals } = yield* makeSession();
+      const bubbleId = yield* started(session, decide);
+      yield* decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM }] });
+      yield* session.hear({ ...said("yes send it"), id: "u2" });
+      yield* decide({ actions: [{ kind: "approved", bubbleId, via }] });
+      // The helper crashed, so nobody knows how that ended.
+      yield* TestClock.adjust("2 hours");
+      yield* session.hear({ ...said("what's the weather", true), id: "u3" });
+      assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+      assert.strictEqual(yield* mayStep(approvals), "refused");
+    }).pipe(Effect.scoped),
+);

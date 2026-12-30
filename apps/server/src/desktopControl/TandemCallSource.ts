@@ -111,6 +111,10 @@ export interface CallSource extends Pick<DecisionSource, "path" | "warm" | "stop
    * tells such a decision from a late one on what was said before.
    */
   readonly answers: Effect.Effect<boolean>;
+  /** Whether this decision still counts: its call is live, and Stop came before what it read. */
+  readonly counts: (from: NonNullable<Answer["from"]>) => Effect.Effect<boolean>;
+  /** The call has to decide on what it was just told, or the fallback will. */
+  readonly awaits: Effect.Effect<void>;
   readonly take: (said: HelperCall) => Effect.Effect<void>;
   readonly lines: Stream.Stream<CallLine>;
   readonly tell: (frame: TandemCallClientFrame) => Effect.Effect<void>;
@@ -199,11 +203,7 @@ export const make = Effect.gen(function* () {
   const open: TandemCall["Service"]["open"] = Effect.fn("TandemCall.open")(function* (hooks) {
     const scope = yield* Effect.scope;
     const lines = yield* Queue.unbounded<CallLine>();
-    const answers = yield* Queue.unbounded<{
-      readonly callId: string;
-      readonly rev: number;
-      readonly answer: Answer;
-    }>();
+    const answers = yield* Queue.unbounded<Answer>();
     const current = yield* Ref.make<Call | undefined>(undefined);
     const nudge = yield* Queue.sliding<void>(1);
     /** Whether the microphone is on. `at` starts the wait for an idle connection over. */
@@ -350,20 +350,12 @@ export const make = Effect.gen(function* () {
             ? undefined
             : { ...before.waiting, since: now },
       }));
-      yield* Queue.offer(answers, {
-        callId: call.id,
-        rev: heard.rev,
-        answer: { actions, slip, from: { callId: call.id, id, heard } },
-      });
+      yield* Queue.offer(answers, { actions, slip, from: { callId: call.id, id, heard } });
     });
 
     // Judging a correction takes a moment, and the pill's other events must not wait for it.
     yield* Queue.take(answers).pipe(
-      Effect.flatMap(({ callId, rev, answer }) =>
-        Effect.flatMap(Ref.get(current), (call) =>
-          call?.id === callId && rev > call.stoppedAt ? hooks.decide(answer) : Effect.void,
-        ),
-      ),
+      Effect.flatMap(hooks.decide),
       Effect.forever,
       Effect.forkScoped,
     );
@@ -391,6 +383,19 @@ export const make = Effect.gen(function* () {
         Ref.get(current),
         (call) => call?.live === true && call.rev > call.stoppedAt,
       ),
+      counts: ({ callId, heard }) =>
+        Effect.map(
+          Ref.get(current),
+          (call) => call?.live === true && call.id === callId && heard.rev > call.stoppedAt,
+        ),
+      awaits: Effect.gen(function* () {
+        const since = yield* Clock.currentTimeMillis;
+        yield* Ref.update(current, (call) =>
+          call === undefined
+            ? call
+            : { ...call, waiting: call.waiting ?? { rev: call.rev, since } },
+        );
+      }),
       lines: Stream.fromQueue(lines),
       listening: want,
       settled: greet,
