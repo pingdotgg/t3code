@@ -175,6 +175,7 @@ import {
   isCompactionCommandMessage,
   parseGoalCommand,
   OrchestrationV2ProviderGoal,
+  isBubbleThread,
   isDelegatedAppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -289,6 +290,7 @@ import {
   claudeLocalSettingsDirectory,
   claudeSignedOutMessage,
   makeClaudeEnvironment,
+  CLAUDE_ENTRYPOINT,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
@@ -3028,7 +3030,9 @@ function claudeLiveSelectionFlagSettings(
 // connect, and Claude Code tells the agent they disconnected. Explicit instance values still win.
 export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
-  appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
+  appThread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom"> & {
+    readonly kind?: OrchestrationV2AppThread["kind"] | undefined;
+  },
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
   resume = false,
 ): NodeJS.ProcessEnv {
@@ -3044,7 +3048,11 @@ export function claudeQueryEnvironment(
   const withoutArtifacts =
     isDelegatedAppThread(appThread) &&
     !Object.keys(environment).some((name) => name.toUpperCase() === "CLAUDE_CODE_ARTIFACT");
-  if (promptCacheTtl === undefined && !blockingMcpConnect && !withoutArtifacts) {
+  // Hooks that wait for the person, such as Sentinel's, skip names that start with `sdk`. Nobody
+  // sits at a bubble, and Claude Code sometimes starts only once such a hook has ended.
+  const unattended =
+    isBubbleThread(appThread) && environment.CLAUDE_CODE_ENTRYPOINT === CLAUDE_ENTRYPOINT;
+  if (promptCacheTtl === undefined && !blockingMcpConnect && !withoutArtifacts && !unattended) {
     return environment;
   }
   return {
@@ -3052,6 +3060,14 @@ export function claudeQueryEnvironment(
     ...(promptCacheTtl === undefined ? {} : { CLAUDE_CODE_PROMPT_CACHE_TTL: promptCacheTtl }),
     ...(blockingMcpConnect ? { MCP_CONNECTION_NONBLOCKING: "0" } : {}),
     ...(withoutArtifacts ? { CLAUDE_CODE_ARTIFACT: "0" } : {}),
+    ...(unattended
+      ? {
+          CLAUDE_CODE_ENTRYPOINT: `sdk-${CLAUDE_ENTRYPOINT}`,
+          // Claude Code leaves these out for such names.
+          CLAUDE_CODE_QUESTION_PREVIEW_FORMAT:
+            environment.CLAUDE_CODE_QUESTION_PREVIEW_FORMAT ?? "markdown",
+        }
+      : {}),
   };
 }
 

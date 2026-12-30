@@ -783,6 +783,28 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("tells hooks that nobody sits at a Tandem bubble, unless the user named the entrypoint", () => {
+    const lineage = {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("t"),
+    };
+    const started = (entrypoint: string, kind?: "thread" | "bubble") =>
+      ClaudeAdapter.claudeQueryEnvironment(
+        { CLAUDE_CODE_ENTRYPOINT: entrypoint },
+        { lineage, kind },
+        undefined,
+      );
+    assert.deepEqual(started("t3-code", "bubble"), {
+      CLAUDE_CODE_ENTRYPOINT: "sdk-t3-code",
+      CLAUDE_CODE_QUESTION_PREVIEW_FORMAT: "markdown",
+    });
+    for (const kind of [undefined, "thread"] as const) {
+      assert.deepEqual(started("t3-code", kind), { CLAUDE_CODE_ENTRYPOINT: "t3-code" });
+    }
+    assert.deepEqual(started("mine", "bubble"), { CLAUDE_CODE_ENTRYPOINT: "mine" });
+  });
+
   it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
     const rootThreadId = ThreadId.make("parent");
     const main = {
