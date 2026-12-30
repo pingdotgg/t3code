@@ -243,7 +243,7 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
 });
 
-it("resolves a conversation once on a double-click, and not while its comment is being edited", async () => {
+it("resolves a conversation once on a double-click or a held Enter, and not while its comment is being edited", async () => {
   const comment = { id: "reply", author: detail.author, createdAt: detail.createdAt, url: null };
   const value: PullRequestDetailView = {
     ...detail,
@@ -287,6 +287,8 @@ it("resolves a conversation once on a double-click, and not while its comment is
     await screen.getByRole("button", { name: "Cancel", exact: true }).click();
     await resolve.dblClick();
     expect(state.update).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{Enter>3/}");
+    expect(state.update).toHaveBeenCalledTimes(2);
   }
 });
 

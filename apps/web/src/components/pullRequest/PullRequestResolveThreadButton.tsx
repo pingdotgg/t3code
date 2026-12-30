@@ -72,6 +72,9 @@ export function PullRequestResolveThreadButton({
       variant="ghost"
       className="shrink-0"
       disabled={disabled}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}
       onClick={(event) => {
         if (!isTrailingDoubleClick(event.detail)) void toggle();
       }}
