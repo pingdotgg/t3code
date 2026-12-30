@@ -6232,6 +6232,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("counts every line of a fully rewritten UTF-16 file in the review diff", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "Localizable.strings";
+        const write = (entry: string) => {
+          const lines = Array.from(
+            { length: 800 },
+            (_, index) => `"key.${index}" = "Some text for entry ${entry}${index}";\n`,
+          );
+          return fs.writeFile(
+            NodePath.join(cwd, file),
+            Buffer.from("\ufeff" + lines.join(""), "utf16le"),
+          );
+        };
+        yield* write("a");
+        yield* git(cwd, ["add", file]);
+        yield* git(cwd, ["commit", "-m", "add UTF-16 strings"]);
+        yield* write("b");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+        const source = preview.sources[0]!;
+        assert.deepInclude(source.files![0]!, { additions: 800, deletions: 800 });
+        assert.include(source.diff, '+"key.799" = "Some text for entry b799";');
+      }),
+    );
+
     it.effect("shows GBK-encoded files as readable text in the review diff and expansion", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
