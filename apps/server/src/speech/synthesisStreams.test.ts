@@ -7,6 +7,7 @@ import {
   type SpeechSynthesisRequest,
 } from "@t3tools/contracts/readAloud";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -31,6 +32,7 @@ const request: SpeechSynthesisRequest = {
 const withSource = (
   source: Stream.Stream<CloudSpeech.SpeechSynthesisPart, SpeechSynthesisError>,
   aligner?: SpeechAligner.SpeechAligner["Service"],
+  wordTiming: LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]["wordTiming"] = Effect.undefined,
 ) => {
   const localLayer = Layer.succeed(
     LocalSpeechSynthesis.LocalSpeechSynthesis,
@@ -42,7 +44,7 @@ const withSource = (
       link: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
       remove: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
       stream: () => Stream.empty,
-      wordTiming: Effect.undefined,
+      wordTiming,
       align: () => Effect.succeed([]),
     }),
   );
@@ -299,6 +301,56 @@ it.effect("reports the loudness of PCM audio on the MP3's clock, shifted with a 
     const shifted = yield* reading(5);
     expect(shifted.map((level) => level.seconds)).toEqual(
       levels.map((level) => Math.round((level.seconds - cut) * 1000) / 1000),
+    );
+  }),
+);
+
+it.effect.each([
+  ["once its first words are timed", true, "1 second", 1_000],
+  ["after a bounded wait when timing is slow", true, "1 minute", 5_000],
+  ["at once when the provider sends no PCM", false, "1 minute", 0],
+] as const)("starts audio timed from its PCM %s", ([, hasPcm, alignment, startsAt]) =>
+  Effect.gen(function* () {
+    const produced = yield* Deferred.make<void>();
+    const aligning = yield* Deferred.make<void>();
+    const frame = Uint8Array.from({ length: 208 }, (_, index) =>
+      index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x50 : 0,
+    );
+    const pcm = {
+      pcm: new Int16Array(4),
+      rate: 24_000,
+      startSeconds: 0,
+      span: { start: 0, end: request.text.length },
+    };
+    const source = Stream.fromIterable<CloudSpeech.SpeechSynthesisPart>(
+      hasPcm ? [pcm, frame] : [frame],
+    ).pipe(Stream.ensuring(Deferred.succeed(produced, undefined)));
+    const session = () =>
+      Effect.succeed({
+        push: () =>
+          Deferred.succeed(aligning, undefined).pipe(
+            Effect.andThen(Effect.sleep(alignment)),
+            Effect.as([{ start: 0, end: 4, startSeconds: 0, endSeconds: 1 }]),
+          ),
+        finish: Effect.succeed([]),
+      });
+    yield* Effect.gen(function* () {
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      const played = yield* Effect.gen(function* () {
+        const token = yield* streams.start("openrouter", request);
+        const started = yield* Clock.currentTimeMillis;
+        expect(yield* audio(yield* streams.read(token))).toEqual([...frame]);
+        return { started, ended: yield* Clock.currentTimeMillis };
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(produced);
+      if (hasPcm) yield* Deferred.await(aligning);
+      yield* TestClock.adjust("1 minute");
+      // Players that download the audio whole wait for its end, so it never waits for all timings.
+      expect(yield* Fiber.join(played)).toEqual({ started: startsAt, ended: startsAt });
+    }).pipe(
+      Effect.provide(
+        withSource(source, { session }, Effect.succeed({ state: "installed", size: 1 })),
+      ),
     );
   }),
 );
