@@ -3468,6 +3468,8 @@
   "9bd3a944bac22f40": "Fuchsia",
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosenröd",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Ändringsbegäranden i stacken", "mr": "Merge requests i stacken", "other": "Pull requests i stacken" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Ändringsbegäranden", "mr": "Merge requests", "other": "Pull requests" }], ": ", ["count"]],
   "5887433c45d03e78": "Tråden kopierades",
   "f8dd92a3549f906f": "Det gick inte att kopiera tråden",
   "86dc00963b0c0848": "PR-länken kopierades",

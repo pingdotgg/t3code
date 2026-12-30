@@ -3755,6 +3755,8 @@
   "9bd3a944bac22f40": "Fuksja",
   "4650289399883fd1": "Różowy",
   "24ad1d8afab5ea75": "Różany",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Zgłoszenia zmian w stosie", "mr": "Merge requesty w stosie", "other": "Pull requesty w stosie" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Zgłoszenia zmian", "mr": "Merge requesty", "other": "Pull requesty" }], ": ", ["count"]],
   "5887433c45d03e78": "Skopiowano wątek",
   "f8dd92a3549f906f": "Nie udało się skopiować wątku",
   "86dc00963b0c0848": "Skopiowano link PR",

@@ -3468,6 +3468,8 @@
   "9bd3a944bac22f40": "Fúcsia",
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosé",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Solicitações de alteração na pilha", "mr": "Merge requests na pilha", "other": "Pull requests na pilha" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Solicitações de alteração", "mr": "Merge requests", "other": "Pull requests" }], ": ", ["count"]],
   "5887433c45d03e78": "Thread copiada",
   "f8dd92a3549f906f": "Falha ao copiar a thread",
   "86dc00963b0c0848": "Link do PR copiado",

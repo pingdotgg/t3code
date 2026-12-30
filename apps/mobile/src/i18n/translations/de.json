@@ -3496,6 +3496,8 @@
   "9bd3a944bac22f40": "Fuchsia",
   "4650289399883fd1": "Rosa",
   "24ad1d8afab5ea75": "Rosé",
+  "10fc810bc2db5c6f": [["term", "select", { "cr": "Änderungsanfragen im Stack", "mr": "Merge Requests im Stack", "other": "Pull Requests im Stack" }], ": ", ["count"]],
+  "14068ea29f98b30d": [["term", "select", { "cr": "Änderungsanfragen", "mr": "Merge Requests", "other": "Pull Requests" }], ": ", ["count"]],
   "5887433c45d03e78": "Thread kopiert",
   "f8dd92a3549f906f": "Thread konnte nicht kopiert werden",
   "86dc00963b0c0848": "PR-Link kopiert",
