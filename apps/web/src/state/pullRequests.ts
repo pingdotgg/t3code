@@ -220,6 +220,9 @@ export interface ObservedPullRequestChecks extends PullRequestChecksRevision {
   readonly rows?: ReadonlyArray<PullRequestCheck> | undefined;
 }
 
+type ChecksReadTime = Pick<ObservedPullRequestChecks, "readAt" | "observedAt">;
+type ObservedChecksRevision = PullRequestChecksRevision & ChecksReadTime;
+
 /**
  * Checks are reread far more often than the rest of a pull request, so they keep their own
  * freshness: a checks read must not carry old metadata forward, and a list read must not take
@@ -230,8 +233,10 @@ export interface PullRequestObservations {
   readonly checks: ObservedPullRequestChecks | null;
   /** The newest read with rows. A list can be newer than it and still know less. */
   readonly checkRows?: ObservedPullRequestChecks | null;
-  /** The revision reported by a detail read that could not observe checks. */
-  readonly unavailableChecksRevision?: PullRequestChecksRevision | undefined;
+  /** The expected revision after a detail read could not observe checks. */
+  readonly checksRevision?: ObservedChecksRevision | undefined;
+  /** A later metadata read's status without rows tied to a specific revision. */
+  readonly checksRollup?: ObservedPullRequestChecks | undefined;
 }
 
 const noObservations: PullRequestObservations = { metadata: null, checks: null };
@@ -282,8 +287,8 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
 }
 
 function isNewerChecksRead(
-  previous: ObservedPullRequestChecks | null | undefined,
-  incoming: ObservedPullRequestChecks,
+  previous: ChecksReadTime | null | undefined,
+  incoming: ChecksReadTime,
 ): boolean {
   return (
     previous == null ||
@@ -295,23 +300,44 @@ function isNewerChecksRead(
 
 function checksMatchRevision(
   checks: ObservedPullRequestChecks | null | undefined,
-  revision: PullRequestChecksRevision | undefined,
+  revision: ObservedChecksRevision | undefined,
 ): boolean {
-  return (
-    revision === undefined ||
-    (revision.headSha !== undefined &&
-      checks?.headSha === revision.headSha &&
-      checks.baseBranch === revision.baseBranch)
-  );
+  if (revision === undefined) return true;
+  if (checks?.headSha === undefined || checks.baseBranch !== revision.baseBranch) return false;
+  return revision.headSha === undefined
+    ? isNewerChecksRead(revision, checks)
+    : checks.headSha === revision.headSha;
+}
+
+function observeChecksRevision(
+  previous: ObservedChecksRevision | undefined,
+  incoming: ObservedPullRequestSummary,
+): ObservedChecksRevision | undefined {
+  if (previous === undefined && incoming.checksUnavailable !== true) return undefined;
+  const { headSha, baseBranch, observedAt: readAt } = incoming.summary;
+  if (
+    previous?.baseBranch === baseBranch &&
+    (headSha === previous.headSha ||
+      (headSha === undefined && incoming.checksUnavailable === undefined))
+  ) {
+    return previous;
+  }
+  return { headSha, baseBranch, readAt, observedAt: incoming.observedAt };
 }
 
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
 ): PullRequestObservations {
-  if (!checksMatchRevision(incoming, current.unavailableChecksRevision)) return current;
-  const newer = isNewerChecksRead(current.checks, incoming);
-  const newerRows = incoming.rows !== undefined && isNewerChecksRead(current.checkRows, incoming);
+  const { checks, checkRows, checksRevision } = current;
+  if (!checksMatchRevision(incoming, checksRevision)) return current;
+  const newer = isNewerChecksRead(
+    checksMatchRevision(checks, checksRevision) ? checks : null,
+    incoming,
+  );
+  const newerRows =
+    incoming.rows !== undefined &&
+    isNewerChecksRead(checksMatchRevision(checkRows, checksRevision) ? checkRows : null, incoming);
   if (!newer && !newerRows) return current;
   return {
     ...current,
@@ -320,16 +346,20 @@ export function observePullRequestChecks(
   };
 }
 
-// The host's rollup passes while a required check has yet to report.
-function observedChecksState({
-  checks,
-  checkRows,
-  unavailableChecksRevision,
-}: PullRequestObservations) {
+function observedChecksState(observations: PullRequestObservations) {
+  const { checksRevision, checksRollup, checkRows } = observations;
+  const checks = checksMatchRevision(observations.checks, checksRevision)
+    ? observations.checks
+    : null;
+  // A later list rollup describes that read. Do not refine it with older revision-bound rows.
+  if (checksRollup !== undefined && isNewerChecksRead(checks, checksRollup)) {
+    return checksRollup.checksState;
+  }
   // Explicitly hide an older revision's badge, including any saved snapshot badge.
-  if (!checksMatchRevision(checks, unavailableChecksRevision)) return null;
+  if (checks === null && checksRevision !== undefined) return null;
+  // The host's rollup passes while a required check has yet to report.
   return checks?.checksState === "passing" &&
-    checksMatchRevision(checkRows, unavailableChecksRevision) &&
+    checksMatchRevision(checkRows, checksRevision) &&
     checkRows?.checksState !== "passing" &&
     checkRows?.rows?.some((check) => check.unreported)
     ? "pending"
@@ -341,25 +371,31 @@ export function observePullRequestMetadata(
   incoming: ObservedPullRequestSummary,
 ): PullRequestObservations {
   const metadata = newestPullRequestObservation(current.metadata, incoming);
-  const unavailableChecksRevision =
-    metadata === current.metadata || incoming.checksUnavailable === undefined
-      ? current.unavailableChecksRevision
-      : incoming.checksUnavailable
-        ? { headSha: incoming.summary.headSha, baseBranch: incoming.summary.baseBranch }
-        : undefined;
+  const checksRevision =
+    metadata === current.metadata
+      ? current.checksRevision
+      : observeChecksRevision(current.checksRevision, incoming);
   const next =
-    metadata === current.metadata ? current : { ...current, metadata, unavailableChecksRevision };
-  const { checksState } = incoming.summary;
-  return checksState === undefined
-    ? next
-    : observePullRequestChecks(next, {
-        checksState,
-        readAt: incoming.summary.observedAt,
-        observedAt: incoming.observedAt,
-        headSha: incoming.summary.headSha,
-        baseBranch: incoming.summary.baseBranch,
-        rows: incoming.rows,
-      });
+    metadata === current.metadata
+      ? current
+      : {
+          ...current,
+          metadata,
+          checksRevision,
+          checksRollup:
+            checksRevision === current.checksRevision ? current.checksRollup : undefined,
+        };
+  const { checksState, observedAt: readAt, headSha, baseBranch } = incoming.summary;
+  if (checksState === undefined) return next;
+  const checks = { checksState, readAt, observedAt: incoming.observedAt, headSha, baseBranch };
+  if (checksRevision !== undefined && headSha === undefined) {
+    return baseBranch === checksRevision.baseBranch &&
+      isNewerChecksRead(checksRevision, checks) &&
+      isNewerChecksRead(next.checksRollup, checks)
+      ? { ...next, checksRollup: checks }
+      : next;
+  }
+  return observePullRequestChecks(next, { ...checks, rows: incoming.rows });
 }
 
 const summariesWithChecks = new WeakMap<PullRequestSummary, PullRequestSummary>();
