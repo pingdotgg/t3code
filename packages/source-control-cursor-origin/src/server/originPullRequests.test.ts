@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
+import * as OriginCli from "./OriginCli.ts";
+import * as OriginPullRequestProvider from "./OriginPullRequestProvider.ts";
 import { checksState, originCheck, pullReference } from "./originPullRequests.ts";
 
 const run = (status: string, conclusion?: string) =>
@@ -36,3 +40,26 @@ describe("pullReference", () => {
       assert.deepStrictEqual(pullReference(branch), { repository: null, number: null });
   });
 });
+
+it.effect("answers a pinned write with the head pushed a moment after the page's read", () =>
+  Effect.gen(function* () {
+    let sha = "seen";
+    const provider = yield* OriginPullRequestProvider.make.pipe(
+      Effect.provideService(OriginCli.OriginCli, {
+        execute: () => Effect.succeed("[]"),
+        viewer: () => Effect.succeed("mo"),
+        personalNamespace: () => Effect.succeed("mo"),
+        resolveRepository: () => Effect.succeed("acme/web"),
+        api: (_input, schema) =>
+          Schema.decodeEffect(Schema.fromJsonString(schema))(
+            `{"number":7,"title":"Checkout","webUrl":"https://cursor.com/codebase/acme/web/pull/7","head":{"ref":"feature","sha":"${sha}"},"base":{"ref":"main"}}`,
+          ).pipe(Effect.orDie),
+      }),
+    );
+    const input = { cwd: "/repo", repository: "acme/web", host: "origin.cursor.com", number: 7 };
+    yield* provider.getChangeRequestSummary!(input);
+    sha = "pushed";
+    const pinned = yield* provider.getViewerPermissions({ ...input, includeHead: true });
+    assert.strictEqual(pinned.headSha, "pushed");
+  }).pipe(Effect.scoped),
+);

@@ -966,15 +966,20 @@ export const make: Effect.Effect<
       target("setState", input).pipe(
         // `az` names a work item by id alone, so the read also proves the item is the scope's own.
         Effect.flatMap((scope) =>
-          workItem({
-            ...scope,
-            cwd: input.cwd,
-            operation: "setState",
-            closed: Effect.succeed(new Set()),
-          }).pipe(
-            Effect.zipWith(
-              workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }),
-              (item, types) => workItemStates(types, item),
+          Effect.all(
+            [
+              workItem({
+                ...scope,
+                cwd: input.cwd,
+                operation: "setState",
+                closed: Effect.succeed(new Set()),
+              }),
+              Effect.result(workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" })),
+            ],
+            { concurrency: 2 },
+          ).pipe(
+            Effect.flatMap(([item, types]) =>
+              Effect.fromResult(types).pipe(Effect.map((types) => workItemStates(types, item))),
             ),
             Effect.filterOrFail(
               (states) => states.some((state) => state.name === input.state),

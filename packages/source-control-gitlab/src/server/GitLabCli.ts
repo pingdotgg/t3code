@@ -147,9 +147,16 @@ export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutEr
 
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
-  { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
+  {
+    ...gitLabCliExecutionErrorContext,
+    userFacingDetail: Schema.optional(Schema.String),
+    forbidden: Schema.optional(Schema.Boolean),
+  },
 ) {
   get detail(): string {
+    if (this.forbidden === true) {
+      return "GitLab refused this (HTTP 403). Your account may not allow it, or its current state may not.";
+    }
     // Use the classified failure, never the upstream text, which can include credentials.
     return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
       ? RESOURCE_NOT_FOUND
@@ -600,6 +607,7 @@ export const make = Effect.gen(function* () {
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
     // The process error drops stderr, so note here which limit refused the request.
     let endpointOnly = false;
+    let forbidden = false;
     return yield* process
       .run({
         operation: "GitLabCli.execute",
@@ -613,6 +621,7 @@ export const make = Effect.gen(function* () {
         },
         classifyFailure: (stderr) => {
           endpointOnly = isEndpointLimit(stderr);
+          forbidden = stderr.toLowerCase().includes("http 403");
           return classifyGlabFailure(stderr);
         },
         notFoundDetail: RESOURCE_NOT_FOUND,
@@ -623,6 +632,9 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError((cause) => {
           const error = mapError(cause);
+          if (forbidden && error._tag === "GitLabCliCommandError") {
+            return new GitLabCliCommandError({ ...error, cause, forbidden });
+          }
           return endpointOnly && error._tag === "GitLabCliRateLimitError"
             ? new GitLabCliRateLimitError({
                 operation: error.operation,

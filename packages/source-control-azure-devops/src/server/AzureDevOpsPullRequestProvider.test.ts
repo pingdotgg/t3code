@@ -266,18 +266,40 @@ describe("policy checks", () => {
   const provide = (
     readPolicies: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli["Service"]["readPolicies"],
     pullRequest = PULL_REQUEST,
+    listIterations: AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli["Service"]["listIterations"] = () =>
+      Effect.succeed([ITERATION]),
   ) =>
     make.pipe(
       Effect.provide(
         Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
           getPullRequest: () => Effect.succeed(pullRequest),
-          listIterations: () => Effect.succeed([ITERATION]),
+          listIterations,
           listIterationChanges: () => Effect.succeed({ changes: [], truncated: false }),
           readPolicies,
           listLabels: () => Effect.succeed([]),
         }),
       ),
     );
+
+  it.effect("answers a pinned write with the newest push, and no head when that is unread", () =>
+    Effect.gen(function* () {
+      let pushed: string | null = "head";
+      const provider = yield* provide(
+        () => Effect.succeed(policies([])),
+        PULL_REQUEST,
+        () =>
+          pushed === null
+            ? Effect.fail(readFailure)
+            : Effect.succeed([ITERATION, { ...ITERATION, id: 4, headCommit: pushed }]),
+      );
+      yield* provider.getChangeRequest(REPOSITORY);
+      const pinned = provider.getViewerPermissions({ ...REPOSITORY, includeHead: true });
+      pushed = "pushed";
+      expect((yield* pinned).headSha).toBe("pushed");
+      pushed = null;
+      expect((yield* pinned).headSha).toBeUndefined();
+    }),
+  );
 
   it.effect("keeps the detail readable when the policies are not", () =>
     Effect.gen(function* () {

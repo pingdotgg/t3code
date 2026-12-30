@@ -86,11 +86,17 @@ const RESPONSES: Record<string, unknown> = {
   "/user": { username: "alice" },
 };
 
+const writes: Array<unknown> = [];
 const api = TanStackSourceApi.TanStackSourceApi.of({
-  request: (input) =>
-    input.path in RESPONSES
+  request: (input) => {
+    if (input.method !== undefined) {
+      writes.push([input.method, input.path, input.body]);
+      return Effect.succeed("{}");
+    }
+    return input.path in RESPONSES
       ? Effect.succeed(JSON.stringify(RESPONSES[input.path]))
-      : Effect.die(`unexpected ${input.path}`),
+      : Effect.die(`unexpected ${input.path}`);
+  },
   response: () => Effect.die("unexpected response read"),
 });
 
@@ -173,3 +179,17 @@ describe("TanStackSourcePullRequestProvider.getChangeRequestActivity", () => {
     }),
   );
 });
+
+it.effect("merges and approves the head already checked without reading it again", () =>
+  Effect.gen(function* () {
+    const input = { host: HOST, repository: "acme/web", number: 99, cwd: "/repo" };
+    const { runAction, submitReview } = yield* provider;
+    const expectedHeadSha = "e".repeat(40);
+    yield* runAction({ ...input, action: "merge", expectedHeadSha });
+    yield* submitReview({ ...input, verdict: "approve", body: "", comments: [], expectedHeadSha });
+    assert.deepStrictEqual(writes.splice(0), [
+      ["PUT", "/repos/acme/web/pulls/99/merge", { merge_method: "merge", sha: expectedHeadSha }],
+      ["POST", "/repos/acme/web/pulls/99/reviews", { verdict: "approved" }],
+    ]);
+  }),
+);

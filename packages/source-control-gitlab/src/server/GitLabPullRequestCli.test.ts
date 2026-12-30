@@ -595,6 +595,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       });
       const merge = mockedExecute.mock.calls.at(-1)?.[0].args ?? [];
       expect(merge[merge.indexOf("--sha") + 1]).toBe("reviewed-head");
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
 
       // A rebase cannot be pinned, so a head that moved refuses it before rebasing.
       mockedExecute.mockClear();

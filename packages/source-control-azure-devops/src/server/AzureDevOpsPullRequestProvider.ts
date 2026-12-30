@@ -547,7 +547,16 @@ export const make = Effect.gen(function* () {
         ),
       ),
 
-    getViewerPermissions: () => Effect.succeed(AZURE_DEVOPS_VIEWER_PERMISSIONS),
+    getViewerPermissions: (input) =>
+      input.includeHead === true
+        ? diffScope({ cwd: input.cwd, number: input.number }).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((scope) => ({
+              ...AZURE_DEVOPS_VIEWER_PERMISSIONS,
+              headSha: scope?.iterations.at(-1)?.headCommit,
+            })),
+          )
+        : Effect.succeed(AZURE_DEVOPS_VIEWER_PERMISSIONS),
 
     // `input.commit` is deliberately dropped: Azure states no commit list on a pull request, so
     // the Code tab has nothing to scope itself to and always asks for the whole change.

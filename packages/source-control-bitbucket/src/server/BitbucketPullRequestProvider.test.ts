@@ -262,6 +262,11 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
     conflictsFailing = false;
     expect((yield* summary(input)).mergeability).toBe("conflicting");
     expect(called()).toEqual(["conflicts", "pullRequest", "statuses"]);
+
+    sourceCommit = "4444444";
+    const pinned = yield* provider.getViewerPermissions({ ...input, includeHead: true });
+    expect(pinned.headSha).toBe("4444444");
+    expect(called()).toEqual(["permission", "pullRequest"]);
   }),
 );
 

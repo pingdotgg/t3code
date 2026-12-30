@@ -589,6 +589,8 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & {
       readonly number: number;
       readonly includeUpdateBranch?: boolean;
+      /** The write is pinned to a head: answer `headSha` from a fresh read, never a cached one. */
+      readonly includeHead?: boolean;
       /** The review thread about to be written to, for a host that can check it in this read. */
       readonly threadId?: string;
     },
