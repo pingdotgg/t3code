@@ -1,4 +1,4 @@
-import { onThreadPopoutFocus } from "../threadPopoutStore";
+import { onThreadPopoutReturn } from "../threadPopoutStore";
 
 export interface DocumentActivity {
   readonly visible: boolean;
@@ -139,19 +139,19 @@ export function subscribePageReturn(listener: () => void): () => void {
 }
 
 /**
- * Fires on every focus of the main window or a thread pop-out, and every return to view. Unlike
- * `subscribeDocumentActivity` it does not wait for the cached activity to flip:
- * focus coming back from an iframe, or an alt-tab whose blur was missed, still
- * counts as a return.
+ * Fires on every main window focus, every return to view, and every return to a thread pop-out
+ * from outside the app. Unlike `subscribeDocumentActivity` it does not wait for the cached
+ * activity to flip: main window focus coming back from an iframe, or an alt-tab whose blur was
+ * missed, still counts as a return.
  */
 export function subscribeDocumentReturn(listener: () => void): () => void {
   if (typeof document === "undefined") return () => {};
   const unsubscribe = subscribePageReturn(listener);
-  const stopPopoutFocus = onThreadPopoutFocus(listener);
+  const stopPopoutReturn = onThreadPopoutReturn(listener);
   window.addEventListener("focus", listener);
   return () => {
     window.removeEventListener("focus", listener);
-    stopPopoutFocus();
+    stopPopoutReturn();
     unsubscribe();
   };
 }

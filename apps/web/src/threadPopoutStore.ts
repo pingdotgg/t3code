@@ -73,12 +73,28 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   );
 }
 
-const popoutFocusListeners = new Set<() => void>();
+const popoutReturnListeners = new Set<() => void>();
 
-/** Runs `listener` each time a pop-out gets focus, which the main window's focus event misses. */
-export function onThreadPopoutFocus(listener: () => void): () => void {
-  popoutFocusListeners.add(listener);
-  return () => popoutFocusListeners.delete(listener);
+/** Runs `listener` when the user comes back to a pop-out from outside the app. */
+export function onThreadPopoutReturn(listener: () => void): () => void {
+  popoutReturnListeners.add(listener);
+  return () => popoutReturnListeners.delete(listener);
+}
+
+// Moving between the app's windows, or minimizing one, blurs a window moments before the next focus.
+const WINDOW_SWITCH_MS = 500;
+let lastWindowBlurAt = -Infinity;
+const recordWindowBlur = () => {
+  lastWindowBlurAt = performance.now();
+};
+
+function isReturnToPopout(child: Window): boolean {
+  if (performance.now() - lastWindowBlurAt < WINDOW_SWITCH_MS) return false;
+  // The window being left can also blur only after this one has focus.
+  const { popouts } = useThreadPopoutStore.getState();
+  return ![window, ...popouts.map((popout) => popout.window)].some(
+    (view) => view !== child && view.document.hasFocus(),
+  );
 }
 
 let watchingMainWindowFocus = false;
@@ -86,6 +102,7 @@ function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
   watchingMainWindowFocus = true;
   window.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: null }));
+  window.addEventListener("blur", recordWindowBlur);
 }
 
 export function isThreadPoppedOut(threadRef: ScopedThreadRef): boolean {
@@ -370,8 +387,10 @@ export async function openThreadPopout(
     watchMainWindowFocus();
     child.addEventListener("focus", () => {
       useThreadPopoutStore.setState({ workingKey: key });
-      for (const listener of popoutFocusListeners) listener();
+      if (!isReturnToPopout(child)) return;
+      for (const listener of popoutReturnListeners) listener();
     });
+    child.addEventListener("blur", recordWindowBlur);
     // A new window opens in front, but the user can leave it while the chat loads.
     useThreadPopoutStore.setState((state) => ({
       popouts: [...state.popouts, popout],

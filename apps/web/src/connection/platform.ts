@@ -62,7 +62,6 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { onThreadPopoutFocus } from "../threadPopoutStore";
 import {
   desktopLocalConnectionId,
   readDesktopBootstrapsResult,
@@ -165,15 +164,12 @@ const layerWakeups = Layer.effect(
               }
             };
             window.addEventListener("focus", listener);
-            const stopPopoutFocus = onThreadPopoutFocus(() => {
-              Queue.offerUnsafe(queue, "application-focused");
-            });
-            return () => {
-              window.removeEventListener("focus", listener);
-              stopPopoutFocus();
-            };
+            return listener;
           }),
-          (unsubscribe) => Effect.sync(() => unsubscribe()),
+          (listener) =>
+            Effect.sync(() => {
+              window.removeEventListener("focus", listener);
+            }),
         ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(
