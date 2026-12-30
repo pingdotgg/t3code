@@ -211,6 +211,11 @@ describe("AcpMcpOverAcpBridge", () => {
         .message({ connectionId, method: "unknown/method" })
         .pipe(Effect.flip);
       expect(rpcFailure.message).toBe("Method not found: unknown/method");
+      expect(rpcFailure.cause).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        error: { code: -32601, message: "Method not found: unknown/method" },
+      });
 
       const httpFailure = yield* bridge
         .message({ connectionId, method: "tools/list" })

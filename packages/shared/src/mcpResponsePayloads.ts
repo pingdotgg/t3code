@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/global-json-in-effect -- parses opaque MCP response payloads that each caller decodes with its own schema
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+
+// Non-2xx error bodies are best-effort diagnostics; bound reads so a stalled body cannot hang callers.
+const ERROR_RESPONSE_BODY_TIMEOUT = "5 seconds";
 
 const SSE_EVENT_SEPARATOR = /(?:\r\n|\r(?!\n)|\n){2}/u;
 // A separator is at most four characters, so one that a new chunk completes starts within the
@@ -95,8 +99,13 @@ export function readJsonRpcErrorResponse(
     return discardResponseBody(response).pipe(Effect.as(null));
   }
   return Stream.runHead(responsePayloads(response, () => null)).pipe(
-    Effect.map((head) =>
-      head._tag === "Some" && isJsonRpcErrorEnvelope(head.value) ? head.value : null,
+    Effect.timeoutOption(ERROR_RESPONSE_BODY_TIMEOUT),
+    Effect.map((result) =>
+      Option.isSome(result) &&
+      Option.isSome(result.value) &&
+      isJsonRpcErrorEnvelope(result.value.value)
+        ? result.value.value
+        : null,
     ),
     Effect.orElseSucceed(() => null),
   );
