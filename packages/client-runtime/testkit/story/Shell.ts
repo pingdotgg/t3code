@@ -63,10 +63,15 @@ const CURRENT_ORIGIN = {
   databaseMigration: null,
   omitIdleSubagents: false,
   omitOlderSettled: false,
+  omitIdleWorkflowSteps: false,
 } as const;
 
 const RECENT_ORIGIN: Persistence.ShellCacheOrigin = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
-const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true } as const;
+const FAMILY_FLAGS = {
+  omitIdleSubagents: true,
+  omitOlderSettled: true,
+  omitIdleWorkflowSteps: true,
+} as const;
 const FAMILY_ORIGIN: Persistence.ShellCacheOrigin = { ...RECENT_ORIGIN, ...FAMILY_FLAGS };
 const FAMILY_CAPABILITIES = {
   repositoryIdentity: true,
@@ -90,6 +95,7 @@ type RecordedShellSub = RecordedRpcSubscription<OrchestrationV2ShellStreamItemTy
 interface RecordedHttpShellQuery {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
+  readonly omitIdleWorkflowSteps: boolean;
   readonly resumeFrom: number | undefined;
 }
 
@@ -219,6 +225,7 @@ const requireSub = (state: ClientStoryState, box: HostRef, name?: string): Recor
 const parseHttpShellQuery = (url: URL): RecordedHttpShellQuery => ({
   omitIdleSubagents: url.searchParams.get("omitIdleSubagents") === "1",
   omitOlderSettled: url.searchParams.get("omitOlderSettled") === "1",
+  omitIdleWorkflowSteps: url.searchParams.get("omitIdleWorkflowSteps") === "1",
   resumeFrom: url.searchParams.has("resumeFrom")
     ? Number(url.searchParams.get("resumeFrom"))
     : undefined,

@@ -208,6 +208,8 @@ function shellIdentity(
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
     omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    // Families serve steps too. A server that does not know the flag sends them, and lists hide them.
+    omitIdleWorkflowSteps: omitIdleSubagents,
   };
 }
 
@@ -224,12 +226,15 @@ function descriptorShellIdentity(
   return shellIdentity(descriptor, descriptor.capabilities);
 }
 
+/** Whether rows loaded as `left` can stand in for rows loaded as `right`. */
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
   return (
     left.serverVersion === right.serverVersion &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
-    left.omitOlderSettled === right.omitOlderSettled
+    left.omitOlderSettled === right.omitOlderSettled &&
+    // Rows that still hold idle steps, as in caches from before the flag, only hold more.
+    (left.omitIdleWorkflowSteps !== true || right.omitIdleWorkflowSteps === true)
   );
 }
 
@@ -942,6 +947,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
+      omitIdleWorkflowSteps: identity?.omitIdleWorkflowSteps === true,
       ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
       ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
     });
@@ -1171,9 +1177,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             }
           }
         }
-        const { omitIdleSubagents, omitOlderSettled } = identity ?? {
+        const { omitIdleSubagents, omitOlderSettled, omitIdleWorkflowSteps } = identity ?? {
           omitIdleSubagents: false,
           omitOlderSettled: false,
+          omitIdleWorkflowSteps: false,
         };
         // Rows the descriptor's flags or build loaded are not kept when the live config differs:
         // their origin then cannot resume, so the load below replaces them.
@@ -1211,6 +1218,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          ...(omitIdleWorkflowSteps ? { omitIdleWorkflowSteps: true as const } : {}),
           compactShell: true as const,
           compactIds: true as const,
           acceptShellDeltas: true as const,
