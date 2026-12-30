@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   repositoryFilePath,
@@ -131,6 +132,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   readProjects,
   readThreadShell,
+  useDelegatedUnderParent,
   useProjects,
   useQuietThreadShell,
   useThreadProjection,
@@ -212,6 +214,7 @@ export {
   isElectron,
   parseDiffFromFile,
   PREFERRED_HIGHLIGHTER,
+  readThreadShell,
   repositoryFilePath,
   sanitizeNewRefName,
   scopedThreadKey,
@@ -229,6 +232,7 @@ export {
   useQuietThreadShell,
   useRenderedAppearance,
   useRightPanelStore,
+  useShownThreadRouteTarget,
   useThreadPreviewState,
 };
 
@@ -1192,6 +1196,7 @@ function shortWorkspaceId(): string {
 export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
+  const delegatedUnderParent = useDelegatedUnderParent();
   const localLastVisitedAtById = useUiStateStore((s) => s.threadLastVisitedAtById);
   const persistedWorktrees = useWorkspaceRegistryStore((s) => s.worktrees);
   const removedKeys = useWorkspaceRegistryStore((s) => s.removedKeys);
@@ -1212,6 +1217,8 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
 
     for (const shell of threads) {
       if (shell.archivedAt !== null || shell.deletedAt !== null) continue;
+      const ref = scopeThreadRef(shell.environmentId, shell.id);
+      if (isShownUnderParent(ref, shell.lineage, delegatedUnderParent)) continue;
       const pKey = `${shell.environmentId}:${shell.projectId}`;
       let worktreeMap = threadsByProjectAndWorktree.get(pKey);
       if (!worktreeMap) {
@@ -1224,7 +1231,7 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
         list = [];
         worktreeMap.set(wtKey, list);
       }
-      const tKey = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+      const tKey = scopedThreadKey(ref);
       list.push(toThreadItem(shell, localLastVisitedAtById[tKey]));
     }
 
@@ -1319,7 +1326,15 @@ export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
     }
 
     return groups;
-  }, [projects, threads, localLastVisitedAtById, persistedWorktrees, removedKeys, projectOrder]);
+  }, [
+    projects,
+    threads,
+    delegatedUnderParent,
+    localLastVisitedAtById,
+    persistedWorktrees,
+    removedKeys,
+    projectOrder,
+  ]);
 }
 
 export function useActiveWorkspaceSelection(groups: ReadonlyArray<ProjectWorkspaceGroup>): {
@@ -1356,6 +1371,31 @@ export function useActiveWorkspaceSelection(groups: ReadonlyArray<ProjectWorkspa
           }
         }
       }
+      // Child / subagent threads are excluded from ws.threads; keep the user in their
+      // parent's (or matching) workspace rather than jumping to the first project.
+      if (activeThreadRef) {
+        const shell = readThreadShell(activeThreadRef);
+        const parentRef = shell?.lineage.parentThreadId
+          ? scopeThreadRef(activeThreadRef.environmentId, shell.lineage.parentThreadId)
+          : null;
+        if (parentRef) {
+          const parentKey = scopedThreadKey(parentRef);
+          for (const group of groups) {
+            for (const ws of group.workspaces) {
+              if (ws.threads.some((t) => t.key === parentKey)) {
+                return ws;
+              }
+            }
+          }
+        }
+        if (shell) {
+          const targetKey = `${shell.environmentId}:${shell.projectId}:${shell.worktreePath ?? MAIN_WORKSPACE_SENTINEL}`;
+          for (const group of groups) {
+            const exact = group.workspaces.find((ws) => ws.key === targetKey);
+            if (exact) return exact;
+          }
+        }
+      }
     }
     if (activeDraftSession) {
       const targetKey = `${activeDraftSession.environmentId}:${activeDraftSession.projectId}:${activeDraftSession.worktreePath ?? MAIN_WORKSPACE_SENTINEL}`;
@@ -1371,7 +1411,7 @@ export function useActiveWorkspaceSelection(groups: ReadonlyArray<ProjectWorkspa
       }
     }
     return groups[0]?.workspaces[0] ?? null;
-  }, [groups, activeThreadKey, activeDraftSession, selectedWorkspaceKey]);
+  }, [groups, activeThreadKey, activeThreadRef, activeDraftSession, selectedWorkspaceKey]);
 
   return { activeThreadRef, activeThreadKey, activeDraftId, activeWorkspace };
 }

@@ -37,6 +37,7 @@ import {
 } from "./workspaceDockTransfer";
 import {
   requestFocusAgentThread,
+  resolveSubWorkspaceLayoutThreadKeys,
   resolveSubWorkspaceThreadKeys,
   useWorkspaceActiveAgentStore,
 } from "./workspaceActiveAgent";
@@ -67,6 +68,7 @@ export function WorkspaceSidebar() {
   const renameSubWorkspace = useWorkspaceRegistryStore((s) => s.renameSubWorkspace);
   const removeSubWorkspace = useWorkspaceRegistryStore((s) => s.removeSubWorkspace);
   const setActiveSubWorkspace = useWorkspaceRegistryStore((s) => s.setActiveSubWorkspace);
+  const setSelectedWorkspaceKey = useWorkspaceRegistryStore((s) => s.setSelectedWorkspaceKey);
   const draggingDockTab = useWorkspaceDockTransferStore((s) => s.draggingTab);
   const layoutThreadKeysByLayoutKey = useWorkspaceActiveAgentStore(
     (s) => s.layoutThreadKeysByLayoutKey,
@@ -121,16 +123,15 @@ export function WorkspaceSidebar() {
   }, [groups, normalizedQuery, subWorkspacesByWorktreeKey]);
 
   const pickPriorityThread = (ws: WorktreeWorkspace, subId: string | null) => {
-    const layoutKeys = resolveSubWorkspaceThreadKeys(ws.key, subId, layoutThreadKeysByLayoutKey);
-    const candidates =
-      layoutKeys.length > 0
-        ? (() => {
-            const keySet = new Set(layoutKeys);
-            return ws.threads.filter((t) => keySet.has(t.key));
-          })()
-        : subId === null
-          ? ws.threads
-          : [];
+    const layout = resolveSubWorkspaceLayoutThreadKeys(ws.key, subId, layoutThreadKeysByLayoutKey);
+    const candidates = layout.hasLayout
+      ? (() => {
+          const keySet = new Set(layout.keys);
+          return ws.threads.filter((t) => keySet.has(t.key));
+        })()
+      : subId === null
+        ? ws.threads
+        : [];
     return (
       candidates.find((t) => t.needsAttention) ??
       candidates.find((t) => t.hasFailed) ??
@@ -147,6 +148,7 @@ export function WorkspaceSidebar() {
       readonly title: string;
     },
   ) => {
+    setSelectedWorkspaceKey(ws.key);
     setActiveSubWorkspace(ws.key, subId);
     const priority = explicitTarget ?? pickPriorityThread(ws, subId);
     if (priority) {
@@ -387,6 +389,29 @@ export function WorkspaceSidebar() {
                           canDropTabOnRoot &&
                           tabDropTarget?.worktreeKey === ws.key &&
                           tabDropTarget.subId === null;
+                        const rootLayout = resolveSubWorkspaceLayoutThreadKeys(
+                          ws.key,
+                          null,
+                          layoutThreadKeysByLayoutKey,
+                        );
+                        let rootActiveCount = ws.activeCount;
+                        let rootCompletedCount = ws.completedCount;
+                        let rootFailedCount = ws.failedCount;
+                        let rootNeedsAttentionCount = ws.needsAttentionCount;
+                        if (rootLayout.hasLayout) {
+                          const rootThreadKeySet = new Set(rootLayout.keys);
+                          rootActiveCount = 0;
+                          rootCompletedCount = 0;
+                          rootFailedCount = 0;
+                          rootNeedsAttentionCount = 0;
+                          for (const t of ws.threads) {
+                            if (!rootThreadKeySet.has(t.key)) continue;
+                            if (t.isWorking) rootActiveCount += 1;
+                            if (t.hasUnseenCompletion) rootCompletedCount += 1;
+                            if (t.hasFailed) rootFailedCount += 1;
+                            if (t.needsAttention) rootNeedsAttentionCount += 1;
+                          }
+                        }
 
                         return (
                           <div key={ws.key} className="flex flex-col">
@@ -458,38 +483,38 @@ export function WorkspaceSidebar() {
 
                               {/* Status & actions */}
                               <div className="flex shrink-0 items-center gap-1">
-                                {ws.activeCount > 0 && (
+                                {rootActiveCount > 0 && (
                                   <span
-                                    title={`${ws.activeCount} running`}
-                                    aria-label={`${ws.activeCount} running`}
+                                    title={`${rootActiveCount} running`}
+                                    aria-label={`${rootActiveCount} running`}
                                     className="size-2 animate-pulse rounded-full bg-sky-500"
                                   />
                                 )}
-                                {ws.completedCount > 0 && (
+                                {rootCompletedCount > 0 && (
                                   <span
-                                    title={`${ws.completedCount} finished`}
-                                    aria-label={`${ws.completedCount} finished`}
+                                    title={`${rootCompletedCount} finished`}
+                                    aria-label={`${rootCompletedCount} finished`}
                                     className={cn(
                                       "inline-flex items-center justify-center rounded-full bg-emerald-500 text-white",
-                                      ws.completedCount > 1
+                                      rootCompletedCount > 1
                                         ? "h-3.5 min-w-3.5 px-1 text-[9px] font-semibold tabular-nums"
                                         : "size-2",
                                     )}
                                   >
-                                    {ws.completedCount > 1 ? ws.completedCount : null}
+                                    {rootCompletedCount > 1 ? rootCompletedCount : null}
                                   </span>
                                 )}
-                                {ws.failedCount > 0 && (
+                                {rootFailedCount > 0 && (
                                   <span
-                                    title={`${ws.failedCount} failed`}
-                                    aria-label={`${ws.failedCount} failed`}
+                                    title={`${rootFailedCount} failed`}
+                                    aria-label={`${rootFailedCount} failed`}
                                     className="size-2 rounded-full bg-red-500"
                                   />
                                 )}
-                                {ws.needsAttentionCount > 0 && (
+                                {rootNeedsAttentionCount > 0 && (
                                   <span
-                                    title={`${ws.needsAttentionCount} waiting for input`}
-                                    aria-label={`${ws.needsAttentionCount} waiting for input`}
+                                    title={`${rootNeedsAttentionCount} waiting for input`}
+                                    aria-label={`${rootNeedsAttentionCount} waiting for input`}
                                     className="text-amber-500"
                                   >
                                     <AlertCircleIcon className="size-3" />

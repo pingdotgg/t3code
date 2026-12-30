@@ -24,16 +24,20 @@ interface WorkspaceActiveAgentState {
   ) => void;
   clearActiveAgentIfPanel: (worktreeKey: string, panelId: string) => void;
   setLayoutThreadKeys: (layoutKey: string, threadKeys: ReadonlyArray<string>) => void;
+  addLayoutThreadKey: (layoutKey: string, threadKey: string) => void;
   clearLayoutThreadKeys: (layoutKey: string) => void;
 }
 
 const DOCK_STORAGE_PREFIX = "t3code:workspace-shell:dockview:v1:";
 
-export function readSavedLayoutThreadKeys(layoutKey: string): ReadonlyArray<string> {
-  if (typeof window === "undefined") return [];
+function readSavedLayoutThreadKeysWithPresence(layoutKey: string): {
+  readonly hasLayout: boolean;
+  readonly keys: ReadonlyArray<string>;
+} {
+  if (typeof window === "undefined") return { hasLayout: false, keys: [] };
   try {
     const raw = window.localStorage.getItem(DOCK_STORAGE_PREFIX + layoutKey);
-    if (!raw) return [];
+    if (!raw) return { hasLayout: false, keys: [] };
     const parsed = JSON.parse(raw) as {
       panels?: Record<
         string,
@@ -47,7 +51,9 @@ export function readSavedLayoutThreadKeys(layoutKey: string): ReadonlyArray<stri
         }
       >;
     };
-    if (!parsed?.panels || typeof parsed.panels !== "object") return [];
+    if (!parsed?.panels || typeof parsed.panels !== "object") {
+      return { hasLayout: true, keys: [] };
+    }
     const keys: string[] = [];
     const seen = new Set<string>();
     for (const panel of Object.values(parsed.panels)) {
@@ -65,10 +71,25 @@ export function readSavedLayoutThreadKeys(layoutKey: string): ReadonlyArray<stri
         }
       }
     }
-    return keys;
+    return { hasLayout: true, keys };
   } catch {
-    return [];
+    return { hasLayout: false, keys: [] };
   }
+}
+
+export function readSavedLayoutThreadKeys(layoutKey: string): ReadonlyArray<string> {
+  return readSavedLayoutThreadKeysWithPresence(layoutKey).keys;
+}
+
+export function resolveSubWorkspaceLayoutThreadKeys(
+  worktreeKey: string,
+  subId: string | null,
+  liveMap: Record<string, ReadonlyArray<string>>,
+): { readonly hasLayout: boolean; readonly keys: ReadonlyArray<string> } {
+  const layoutKey = buildWorkspaceLayoutKey(worktreeKey, subId);
+  const live = liveMap[layoutKey];
+  if (live !== undefined) return { hasLayout: true, keys: live };
+  return readSavedLayoutThreadKeysWithPresence(layoutKey);
 }
 
 export function resolveSubWorkspaceThreadKeys(
@@ -76,10 +97,7 @@ export function resolveSubWorkspaceThreadKeys(
   subId: string | null,
   liveMap: Record<string, ReadonlyArray<string>>,
 ): ReadonlyArray<string> {
-  const layoutKey = buildWorkspaceLayoutKey(worktreeKey, subId);
-  const live = liveMap[layoutKey];
-  if (live !== undefined) return live;
-  return readSavedLayoutThreadKeys(layoutKey);
+  return resolveSubWorkspaceLayoutThreadKeys(worktreeKey, subId, liveMap).keys;
 }
 
 export function resolveActiveAgentComposerTarget(
@@ -221,6 +239,26 @@ export const useWorkspaceActiveAgentStore = create<WorkspaceActiveAgentState>((s
         layoutThreadKeysByLayoutKey: {
           ...state.layoutThreadKeysByLayoutKey,
           [layoutKey]: threadKeys,
+        },
+      };
+    }),
+  addLayoutThreadKey: (layoutKey, threadKey) =>
+    set((state) => {
+      const existing = state.layoutThreadKeysByLayoutKey[layoutKey];
+      const base = existing ?? readSavedLayoutThreadKeys(layoutKey);
+      if (base.includes(threadKey)) {
+        if (existing !== undefined) return state;
+        return {
+          layoutThreadKeysByLayoutKey: {
+            ...state.layoutThreadKeysByLayoutKey,
+            [layoutKey]: base,
+          },
+        };
+      }
+      return {
+        layoutThreadKeysByLayoutKey: {
+          ...state.layoutThreadKeysByLayoutKey,
+          [layoutKey]: [...base, threadKey],
         },
       };
     }),

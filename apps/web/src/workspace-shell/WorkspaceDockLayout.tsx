@@ -21,12 +21,15 @@ import {
   createStandaloneWorkspaceDraft,
   ensureWorkspaceDraftSession,
   isElectron,
+  readThreadShell,
   scopedThreadKey,
   scopeThreadRef,
   selectActiveRightPanelSurface,
   ThreadId,
   useRightPanelStore,
+  useShownThreadRouteTarget,
   type DraftId,
+  type EnvironmentId,
   type ScopedThreadRef,
   type WorktreeWorkspace,
 } from "./t3Adapter";
@@ -209,6 +212,7 @@ export function WorkspaceDockProvider({
         watchPanelTitle(panel);
       }
       disposables.push(api.onDidAddPanel(watchPanelTitle));
+      disposables.push(api.onDidRemovePanel(persistNow));
       disposables.push(api.onDidLayoutChange(persistNow));
       disposables.push(
         api.onDidActivePanelChange((event) => syncActiveAgentFromPanel(event.panel)),
@@ -517,32 +521,57 @@ export function WorkspaceDockProvider({
   );
 
   const focusAgentThread = useCallback(
-    (threadId: ThreadId, title: string) => {
+    (
+      threadId: ThreadId,
+      title: string,
+      options?: {
+        readonly environmentId?: EnvironmentId;
+        readonly kind?: "agent" | "side-chat";
+      },
+    ) => {
       const api = apiRef.current;
       const ws = workspaceRef.current;
       if (!api || !ws) return;
 
-      const id = `agent:server:${threadId}`;
-      const existing = api.getPanel(id);
+      const targetEnvironmentId = options?.environmentId ?? ws.environmentId;
+      const existing = api.panels.find((panel) => {
+        const p = panel.params as Partial<DockPaneParams> | undefined;
+        return (
+          (p?.kind === "agent" || p?.kind === "side-chat") &&
+          p.threadId === threadId &&
+          p.environmentId === targetEnvironmentId
+        );
+      });
       if (existing) {
         existing.api.setActive();
         return;
       }
 
+      const shell = readThreadShell(scopeThreadRef(targetEnvironmentId, threadId));
+      const paneKind = options?.kind ?? (shell?.lineage.sideChat ? "side-chat" : "agent");
+      const id = `${paneKind}:server:${threadId}`;
+      const existingById = api.getPanel(id);
+      if (existingById) {
+        existingById.api.setActive();
+        return;
+      }
+
+      const resolvedTitle = title.trim() || shell?.title?.trim() || "Agent";
+      const resolvedWorktreePath = shell?.worktreePath ?? ws.worktreePath;
       api.addPanel<DockPaneParams>({
         id,
-        component: "agent",
-        title: title || "Agent",
+        component: paneKind,
+        title: resolvedTitle,
         params: attachCallbacks(
           {
-            kind: "agent",
-            environmentId: ws.environmentId,
-            projectId: ws.projectId,
+            kind: paneKind,
+            environmentId: targetEnvironmentId,
+            projectId: shell?.projectId ?? ws.projectId,
             projectName: ws.projectName,
             cwd: ws.projectCwd,
-            worktreePath: ws.worktreePath,
-            branch: ws.branch,
-            workspaceKind: ws.kind,
+            worktreePath: resolvedWorktreePath,
+            branch: shell?.branch ?? ws.branch,
+            workspaceKind: resolvedWorktreePath ? "worktree" : ws.kind,
             threadId,
           },
           (p) => openFileTab(p),
@@ -801,8 +830,9 @@ export function WorkspaceDockProvider({
     [attachCallbacks, focusAgentThread, openFileDiffTab, openFileTab, openTab, registerLiveApi],
   );
 
-  // Intercept upstream rightPanelStore.openFile() calls (e.g. clicking a file in DiffPanel)
-  // so files open as a real Dockview tab instead of an inline side-panel inside ChatView.
+  // Intercept upstream rightPanelStore openFile() / openThread() calls (e.g. clicking a file in
+  // DiffPanel, or clicking a subagent / side chat in SubagentsPanel or ChatView details) so they
+  // open as real Dockview tabs instead of an inline side-panel hidden by embedded ChatView.
   useEffect(() => {
     const checkAndRedirect = (state: ReturnType<typeof useRightPanelStore.getState>) => {
       const ws = workspaceRef.current;
@@ -816,24 +846,75 @@ export function WorkspaceDockProvider({
       for (const panel of api.panels) {
         const p = panel.params as Partial<DockPaneParams> | undefined;
         if (p?.environmentId && p?.threadId) {
-          const ref = scopeThreadRef(p.environmentId, p.threadId);
-          candidateRefs.set(scopedThreadKey(ref), ref);
+          let currentRef: ScopedThreadRef | null = scopeThreadRef(p.environmentId, p.threadId);
+          while (currentRef) {
+            const key = scopedThreadKey(currentRef);
+            if (candidateRefs.has(key)) break;
+            candidateRefs.set(key, currentRef);
+            const parentThreadId: ThreadId | null =
+              readThreadShell(currentRef)?.lineage.parentThreadId ?? null;
+            currentRef = parentThreadId ? scopeThreadRef(p.environmentId, parentThreadId) : null;
+          }
         }
       }
 
       for (const ref of candidateRefs.values()) {
         const surface = selectActiveRightPanelSurface(state.byThreadKey, ref);
         if (surface?.kind === "file") {
+          useRightPanelStore.getState().closeSurface(ref, surface.id);
           useRightPanelStore.getState().close(ref);
           const openTabForFile = surface.tabMode === "diff" ? openFileDiffTab : openFileTab;
           openTabForFile(surface.relativePath);
+          break;
+        }
+        if (surface?.kind === "thread") {
+          useRightPanelStore.getState().closeSurface(ref, surface.id);
+          useRightPanelStore.getState().close(ref);
+          const targetRef = scopeThreadRef(ref.environmentId, surface.threadId);
+          const targetShell = readThreadShell(targetRef);
+          focusAgentThread(surface.threadId, targetShell?.title?.trim() || "Subagent", {
+            environmentId: ref.environmentId,
+            kind: targetShell?.lineage.sideChat ? "side-chat" : "agent",
+          });
           break;
         }
       }
     };
 
     return useRightPanelStore.subscribe(checkAndRedirect);
-  }, [openFileDiffTab, openFileTab]);
+  }, [focusAgentThread, openFileDiffTab, openFileTab]);
+
+  // Also open/focus a Dockview tab when upstream UI navigates directly to a subagent/side-chat
+  // thread (e.g. "Open in main view" in SubagentsPanel, Cmd/Ctrl-click, or "Open parent").
+  const { shownTarget } = useShownThreadRouteTarget();
+  const prevRouteThreadKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
+    const nextKey = nextRef ? scopedThreadKey(nextRef) : null;
+    const prevKey = prevRouteThreadKeyRef.current;
+    prevRouteThreadKeyRef.current = nextKey;
+    if (!nextRef || nextKey === prevKey) return;
+    const shell = readThreadShell(nextRef);
+    if (!shell) return;
+    if (shell.lineage.parentThreadId !== null) {
+      focusAgentThread(nextRef.threadId, shell.title?.trim() || "Subagent", {
+        environmentId: nextRef.environmentId,
+        kind: shell.lineage.sideChat ? "side-chat" : "agent",
+      });
+      return;
+    }
+    const existingPanel = apiRef.current?.panels.find((panel) => {
+      const p = panel.params as Partial<DockPaneParams> | undefined;
+      return (
+        (p?.kind === "agent" || p?.kind === "side-chat") &&
+        p.environmentId === nextRef.environmentId &&
+        p.threadId === nextRef.threadId
+      );
+    });
+    if (existingPanel) {
+      existingPanel.api.setActive();
+    }
+  }, [focusAgentThread, shownTarget]);
 
   // Sync active dock context and move handler for sidebar drops and tab context menus.
   useEffect(() => {

@@ -40,6 +40,7 @@ import {
   dispatchCloseWorkspacePopovers,
 } from "./WorkspaceStatusBar";
 import {
+  buildWorkspaceLayoutKey,
   moveActivePanelToSubWorkspace,
   useWorkspaceDockTransferStore,
 } from "./workspaceDockTransfer";
@@ -62,6 +63,7 @@ import {
   parseDiffFromFile,
   PREFERRED_HIGHLIGHTER,
   runTerminalCommandInTab,
+  scopedThreadKey,
   scopeThreadRef,
   T3ChatView,
   T3ContextWindow,
@@ -312,9 +314,16 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
         draftId: undefined,
       });
       if (worktreeKey) {
-        useWorkspaceActiveAgentStore.getState().updateActiveAgentTarget(worktreeKey, api.id, {
+        const activeSubId =
+          useWorkspaceDockTransferStore.getState().activeContext?.activeSubId ?? null;
+        const activeAgentStore = useWorkspaceActiveAgentStore.getState();
+        activeAgentStore.updateActiveAgentTarget(worktreeKey, api.id, {
           threadId: promoted.threadId,
         });
+        activeAgentStore.addLayoutThreadKey(
+          buildWorkspaceLayoutKey(worktreeKey, activeSubId),
+          scopedThreadKey(promoted),
+        );
       }
     }
   }, [api, promoted, params.draftId, worktreeKey]);
@@ -1017,12 +1026,21 @@ export function DeviceDockPane({ api, params }: IDockviewPanelProps<DockPanePara
   );
 }
 
-export function SubagentsDockPane({ params }: IDockviewPanelProps<DockPaneParams>) {
+export function SubagentsDockPane({ api, params }: IDockviewPanelProps<DockPaneParams>) {
   const promoted = usePromotedDraftRef(params.draftId ?? null);
   const threadRef = useMemo(
     () => promoted ?? scopeThreadRef(params.environmentId, params.threadId),
     [promoted, params.environmentId, params.threadId],
   );
+
+  useEffect(() => {
+    if (promoted && params.draftId) {
+      api.updateParameters({
+        threadId: promoted.threadId,
+        draftId: undefined,
+      });
+    }
+  }, [api, promoted, params.draftId]);
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background">
