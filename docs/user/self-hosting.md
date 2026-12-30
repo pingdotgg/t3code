@@ -328,6 +328,38 @@ Under **Analytics → Budgets & Alerts**, an owner or admin sets what the organi
 
 To get the alerts, [add a webhook](#send-audit-events-to-your-own-tools) and choose **Budget alerts** under its events. Slack and PagerDuty expect their own message format, so send the webhook to an automation that turns our JSON into theirs.
 
+## Hand issues to agents
+
+A dispatch rule gives an issue to an agent on one of your machines. Owners and admins set this up in the dashboard under **Issues**, in a scope's **Automation** tab.
+
+1. On the machine, set `CABRICODE_ACCEPT_ISSUE_DISPATCH=true` in the environment CabriCode starts with, and restart it. Without it, the machine never takes work.
+2. In CabriCode on that machine, open the project the agent should work in and connect it to the scope's issues.
+3. In the dashboard, choose **Create rule**. Pick when it runs, the machine, and the prompt. Leave the provider and model empty to use the project's defaults.
+
+The agent works in a new worktree, and its thread is linked to the issue. **Recent dispatches** shows what was handed over and why something failed. You can cancel work that no machine has taken yet; after that, stop the thread on the machine.
+
+- For a machine that belongs to one person, only they and people with operate access can make or start a rule. To let everyone's rules use it, make it [org-owned](#keep-shared-machines-when-people-leave).
+- The issue's text becomes part of the prompt. Be careful with rules that run on every new issue if people you don't trust can file them.
+- A rule starts at most 60 agents an hour, and one at a time on the same issue.
+
+### File issues from Slack or a script
+
+Under **ChatOps webhooks**, choose **Add webhook**. It can also run a dispatch rule on each issue it files.
+
+**Slack:** create a Slack app, copy its **Signing Secret** from **Basic Information**, and enter it when you add the webhook. Then paste the webhook's address into the app as the Request URL of a slash command, or of **Event Subscriptions** with the `app_mention` event. The first line of a message becomes the title, and the rest the description.
+
+**Generic HMAC:** copy the signing secret, which is shown only once. Sign the time, a dot, and the body:
+
+```sh
+body='{"title":"Disk almost full","labels":["ops"]}'
+time=$(date +%s)
+signature=$(printf '%s.%s' "$time" "$body" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
+curl "$ADDRESS" -H "Content-Type: application/json" -d "$body" \
+  -H "X-CabriCode-Timestamp: $time" -H "X-CabriCode-Signature-256: sha256=$signature"
+```
+
+`body`, `labels`, and `externalUrl` are optional. Add `"dispatch": false` to only file the issue, or a `ruleId` to run another rule of the scope. Requests older than five minutes are refused, and a webhook takes 30 a minute.
+
 ## Send audit events to your own tools
 
 An organization's owners and admins find these in the dashboard under **Integrations**. A superadmin can also set them up for the whole instance.
@@ -428,7 +460,7 @@ docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --i
 docker compose up -d --build
 ```
 
-**Don't replace `BETTER_AUTH_SECRET` in place.** Follow [Change the secrets](#change-the-secrets) instead. It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, and every webhook added again.
+**Don't replace `BETTER_AUTH_SECRET` in place.** Follow [Change the secrets](#change-the-secrets) instead. It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks and ChatOps webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, every webhook added again, and every ChatOps webhook's secret replaced.
 
 ## Change the secrets
 
@@ -462,7 +494,7 @@ Do this on a schedule, when someone with access to the server leaves, or when a 
 
 Keep the old value with the backups you made before step 4: they can't be read without it.
 
-If the old value leaked, don't wait in step 5, and rotate the mint key too. Whoever has the value and a copy of the database can read everything it encrypted, so also replace the client secrets of single sign-on, rotate the signing keys under **Policies**, and add your webhooks again.
+If the old value leaked, don't wait in step 5, and rotate the mint key too. Whoever has the value and a copy of the database can read everything it encrypted, so also replace the client secrets of single sign-on, rotate the signing keys under **Policies**, replace the secrets of your ChatOps webhooks, and add your webhooks again.
 
 ### Rotate the mint key
 

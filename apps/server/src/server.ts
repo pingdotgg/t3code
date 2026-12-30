@@ -231,6 +231,7 @@ import * as CloudHttp from "./cloud/http.ts";
 import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CabriCodeGuestPolicy from "./cloud/CabriCodeGuestPolicy.ts";
+import * as CabriCodeDispatchClient from "./cloud/CabriCodeDispatchClient.ts";
 import * as CabriCodePosture from "./cloud/CabriCodePosture.ts";
 import * as CabriCodeSkillSync from "./cloud/CabriCodeSkillSync.ts";
 import * as CabriCodeUsageReporter from "./cloud/CabriCodeUsageReporter.ts";
@@ -830,6 +831,11 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerCabriCodeIssueSync = CabriCodeIssueSync.layer.pipe(
+  Layer.provide(Layer.merge(layerIssueService, IssueTrackerBindings.layer)),
+  Layer.provide(layerPullRequestService),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -852,9 +858,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,
-  CabriCodeIssueSync.layer.pipe(
-    Layer.provide(Layer.merge(layerIssueService, IssueTrackerBindings.layer)),
-    Layer.provide(layerPullRequestService),
+  layerCabriCodeIssueSync,
+  CabriCodeDispatchClient.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerCabriCodeIssueSync, IssueTrackerBindings.layer, layerThreadIssueService),
+    ),
   ),
   CabriCodeSkillSync.layer,
   KeepAwake.layer,

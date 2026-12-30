@@ -1,0 +1,1988 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "f75e9bae-f093-4994-aa63-6dc395954c2a",
+  "prevIds": ["3cef7a7c-a3c9-42fa-8a13-ecf676ebedef"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_chatops_endpoints"],
+      "writes": [
+        "s|tbl|public.cabricode_chatops_endpoints",
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "e|tbl|public.cabricode_chatops_endpoints",
+        "n|rel|public.cabricode_chatops_endpoints",
+        "n|type|public.cabricode_chatops_endpoints",
+        "n|rel|public.cabricode_chatops_endpoints_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatch_rules"],
+      "writes": [
+        "s|tbl|public.cabricode_issue_dispatch_rules",
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "e|tbl|public.cabricode_issue_dispatch_rules",
+        "n|rel|public.cabricode_issue_dispatch_rules",
+        "n|type|public.cabricode_issue_dispatch_rules",
+        "n|rel|public.cabricode_issue_dispatch_rules_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|tbl|public.cabricode_issue_dispatches",
+        "n|tbl|public.cabricode_issue_dispatches",
+        "e|tbl|public.cabricode_issue_dispatches",
+        "n|rel|public.cabricode_issue_dispatches",
+        "n|type|public.cabricode_issue_dispatches",
+        "n|rel|public.cabricode_issue_dispatches_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_chatops_endpoints",
+        "cabricode_chatops_endpoints_org"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_chatops_endpoints_org",
+        "n|idx|public.cabricode_chatops_endpoints_org",
+        "e|idx|public.cabricode_chatops_endpoints_org",
+        "n|rel|public.cabricode_chatops_endpoints_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.org_id",
+        "n|col|public.cabricode_chatops_endpoints.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_chatops_endpoints",
+        "cabricode_chatops_endpoints_scope"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_chatops_endpoints_scope",
+        "n|idx|public.cabricode_chatops_endpoints_scope",
+        "e|idx|public.cabricode_chatops_endpoints_scope",
+        "n|rel|public.cabricode_chatops_endpoints_scope"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.scope_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_chatops_endpoints",
+        "cabricode_chatops_endpoints_rule"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_chatops_endpoints_rule",
+        "n|idx|public.cabricode_chatops_endpoints_rule",
+        "e|idx|public.cabricode_chatops_endpoints_rule",
+        "n|rel|public.cabricode_chatops_endpoints_rule"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.default_rule_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_chatops_endpoints",
+        "cabricode_chatops_endpoints_creator"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_chatops_endpoints_creator",
+        "n|idx|public.cabricode_chatops_endpoints_creator",
+        "e|idx|public.cabricode_chatops_endpoints_creator",
+        "n|rel|public.cabricode_chatops_endpoints_creator"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.created_by_user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatch_rules",
+        "cabricode_issue_dispatch_rules_org"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatch_rules_org",
+        "n|idx|public.cabricode_issue_dispatch_rules_org",
+        "e|idx|public.cabricode_issue_dispatch_rules_org",
+        "n|rel|public.cabricode_issue_dispatch_rules_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.org_id",
+        "n|col|public.cabricode_issue_dispatch_rules.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatch_rules",
+        "cabricode_issue_dispatch_rules_scope"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatch_rules_scope",
+        "n|idx|public.cabricode_issue_dispatch_rules_scope",
+        "e|idx|public.cabricode_issue_dispatch_rules_scope",
+        "n|rel|public.cabricode_issue_dispatch_rules_scope"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.scope_id",
+        "n|col|public.cabricode_issue_dispatch_rules.trigger_type"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatch_rules",
+        "cabricode_issue_dispatch_rules_creator"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatch_rules_creator",
+        "n|idx|public.cabricode_issue_dispatch_rules_creator",
+        "e|idx|public.cabricode_issue_dispatch_rules_creator",
+        "n|rel|public.cabricode_issue_dispatch_rules_creator"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.created_by_user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_org"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_org",
+        "n|idx|public.cabricode_issue_dispatches_org",
+        "e|idx|public.cabricode_issue_dispatches_org",
+        "n|rel|public.cabricode_issue_dispatches_org"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.org_id",
+        "n|col|public.cabricode_issue_dispatches.status",
+        "n|col|public.cabricode_issue_dispatches.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_environment"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_environment",
+        "n|idx|public.cabricode_issue_dispatches_environment",
+        "e|idx|public.cabricode_issue_dispatches_environment",
+        "n|rel|public.cabricode_issue_dispatches_environment"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.environment_id",
+        "n|col|public.cabricode_issue_dispatches.status",
+        "n|col|public.cabricode_issue_dispatches.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_issue"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_issue",
+        "n|idx|public.cabricode_issue_dispatches_issue",
+        "e|idx|public.cabricode_issue_dispatches_issue",
+        "n|rel|public.cabricode_issue_dispatches_issue"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.issue_id",
+        "n|col|public.cabricode_issue_dispatches.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_rule"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_rule",
+        "n|idx|public.cabricode_issue_dispatches_rule",
+        "e|idx|public.cabricode_issue_dispatches_rule",
+        "n|rel|public.cabricode_issue_dispatches_rule"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.rule_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_scope"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_scope",
+        "n|idx|public.cabricode_issue_dispatches_scope",
+        "e|idx|public.cabricode_issue_dispatches_scope",
+        "n|rel|public.cabricode_issue_dispatches_scope"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.scope_id",
+        "n|col|public.cabricode_issue_dispatches.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_issue_dispatches",
+        "cabricode_issue_dispatches_requester"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_issue_dispatches_requester",
+        "n|idx|public.cabricode_issue_dispatches_requester",
+        "e|idx|public.cabricode_issue_dispatches_requester",
+        "n|rel|public.cabricode_issue_dispatches_requester"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.requested_by_user_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_chatops_endpoints"],
+      "writes": [
+        "s|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_org_id_organization_id_fkey",
+        "n|con|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_chatops_endpoints"],
+      "writes": [
+        "s|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_lh9QNKbRz2GW_fkey",
+        "n|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_lh9QNKbRz2GW_fkey",
+        "e|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_lh9QNKbRz2GW_fkey",
+        "n|con|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_lh9QNKbRz2GW_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_scopes",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.scope_id",
+        "n|col|public.cabricode_issue_scopes.id",
+        "e|uniqueness|public.cabricode_issue_scopes.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_chatops_endpoints"],
+      "writes": [
+        "s|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_nQT72vGG7PEJ_fkey",
+        "n|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_nQT72vGG7PEJ_fkey",
+        "e|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_nQT72vGG7PEJ_fkey",
+        "n|con|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_nQT72vGG7PEJ_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.default_rule_id",
+        "n|col|public.cabricode_issue_dispatch_rules.id",
+        "e|uniqueness|public.cabricode_issue_dispatch_rules.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_chatops_endpoints"],
+      "writes": [
+        "s|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_chatops_endpoints.cabricode_chatops_endpoints_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_chatops_endpoints",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_chatops_endpoints.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatch_rules"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_org_id_organization_id_fkey",
+        "n|con|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatch_rules"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_G8KZDFGxbl5J_fkey",
+        "n|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_G8KZDFGxbl5J_fkey",
+        "e|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_G8KZDFGxbl5J_fkey",
+        "n|con|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_G8KZDFGxbl5J_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_scopes",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.scope_id",
+        "n|col|public.cabricode_issue_scopes.id",
+        "e|uniqueness|public.cabricode_issue_scopes.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatch_rules"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_issue_dispatch_rules.cabricode_issue_dispatch_rules_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatch_rules.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_ylDkSjQzIBYo_fkey",
+        "n|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_ylDkSjQzIBYo_fkey",
+        "e|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_ylDkSjQzIBYo_fkey",
+        "n|con|public.cabricode_issue_dispatches.cabricode_issue_dispatches_ylDkSjQzIBYo_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_dispatch_rules",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.rule_id",
+        "n|col|public.cabricode_issue_dispatch_rules.id",
+        "e|uniqueness|public.cabricode_issue_dispatch_rules.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_org_id_organization_id_fkey",
+        "n|con|public.cabricode_issue_dispatches.cabricode_issue_dispatches_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_OB9bKxnIicgJ_fkey",
+        "n|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_OB9bKxnIicgJ_fkey",
+        "e|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_OB9bKxnIicgJ_fkey",
+        "n|con|public.cabricode_issue_dispatches.cabricode_issue_dispatches_OB9bKxnIicgJ_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issue_scopes",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.scope_id",
+        "n|col|public.cabricode_issue_scopes.id",
+        "e|uniqueness|public.cabricode_issue_scopes.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_issue_id_cabricode_issues_id_fkey",
+        "n|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_issue_id_cabricode_issues_id_fkey",
+        "e|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_issue_id_cabricode_issues_id_fkey",
+        "n|con|public.cabricode_issue_dispatches.cabricode_issue_dispatches_issue_id_cabricode_issues_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|tbl|public.cabricode_issues",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.issue_id",
+        "n|col|public.cabricode_issues.id",
+        "e|uniqueness|public.cabricode_issues.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_issue_dispatches"],
+      "writes": [
+        "s|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_requested_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_requested_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_issue_dispatches.cabricode_issue_dispatches_requested_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_issue_dispatches.cabricode_issue_dispatches_requested_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_issue_dispatches",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_issue_dispatches.requested_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_chatops_endpoints",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_issue_dispatch_rules",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_issue_dispatches",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "scope_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "default_rule_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "default_label",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "scope_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "trigger_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "trigger_label",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "target_environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "prompt_template",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "default_provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "default_model",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "rule_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "scope_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "issue_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "environment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "thread_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'queued'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "trigger_source",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "prompt_rendered",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "default_provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "default_model",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "requested_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "error_message",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "dispatched_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "completed_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_scope",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scope_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_rule",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "default_rule_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_creator",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_by_user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_scope",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scope_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "trigger_type",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_creator",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_by_user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_org",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_environment",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "environment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_issue",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "issue_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_rule",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "rule_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_scope",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scope_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_requester",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "requested_by_user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_lh9QNKbRz2GW_fkey",
+        "nameExplicit": false,
+        "columns": ["scope_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_scopes",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_nQT72vGG7PEJ_fkey",
+        "nameExplicit": false,
+        "columns": ["default_rule_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_dispatch_rules",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_G8KZDFGxbl5J_fkey",
+        "nameExplicit": false,
+        "columns": ["scope_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_scopes",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_ylDkSjQzIBYo_fkey",
+        "nameExplicit": false,
+        "columns": ["rule_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_dispatch_rules",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_OB9bKxnIicgJ_fkey",
+        "nameExplicit": false,
+        "columns": ["scope_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issue_scopes",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_issue_id_cabricode_issues_id_fkey",
+        "nameExplicit": false,
+        "columns": ["issue_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_issues",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_requested_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["requested_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_provider",
+        "value": "\"provider\" in ('slack', 'generic')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_chatops_endpoints",
+        "name": "cabricode_chatops_endpoints_name",
+        "value": "length(\"name\") between 1 and 120",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_name",
+        "value": "length(\"name\") between 1 and 120",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_trigger",
+        "value": "\"trigger_type\" in ('manual', 'issue_created', 'label_added')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_label",
+        "value": "(\"trigger_type\" = 'label_added') = (\"trigger_label\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_prompt",
+        "value": "length(\"prompt_template\") between 1 and 8192",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_provider",
+        "value": "length(\"default_provider\") <= 64",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatch_rules",
+        "name": "cabricode_issue_dispatch_rules_model",
+        "value": "length(\"default_model\") <= 128",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_status",
+        "value": "\"status\" in ('queued', 'dispatched', 'running', 'completed', 'failed', 'cancelled')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_source",
+        "value": "\"trigger_source\" in ('manual', 'auto_rule', 'chatops')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_issue_dispatches",
+        "name": "cabricode_issue_dispatches_error",
+        "value": "length(\"error_message\") <= 500",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

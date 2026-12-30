@@ -28,11 +28,17 @@ import {
   CabriCodeAuthError,
   CabriCodeBudgetScopeType,
   CabriCodeBudgetSpend,
+  CabriCodeChatOpsProvider,
   CabriCodeConflictError,
+  CabriCodeDispatchModel,
+  CabriCodeDispatchPromptTemplate,
+  CabriCodeDispatchProvider,
+  CabriCodeDispatchStatus,
   CabriCodeForbiddenError,
   CabriCodeGuestPolicy,
   CabriCodeHandoff,
   CabriCodeHandoffStatus,
+  CabriCodeIssueDispatch,
   CabriCodeIssueScope,
   CabriCodeIssueScopeCreateInput,
   CabriCodeIssueScopeKey,
@@ -661,6 +667,151 @@ export const CabriCodeAdminIssueScopeDetail = Schema.Struct({
   templates: Schema.Array(CabriCodeAdminIssueTemplate),
 });
 export type CabriCodeAdminIssueScopeDetail = typeof CabriCodeAdminIssueScopeDetail.Type;
+
+// Issue automation
+
+export const CabriCodeDispatchTriggerType = Schema.Literals([
+  "manual",
+  "issue_created",
+  "label_added",
+]);
+export type CabriCodeDispatchTriggerType = typeof CabriCodeDispatchTriggerType.Type;
+
+export const CabriCodeDispatchRule = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  scopeKey: CabriCodeIssueScopeKey,
+  name: Schema.String,
+  triggerType: CabriCodeDispatchTriggerType,
+  /** Only with `label_added`. */
+  triggerLabel: Schema.NullOr(Schema.String),
+  targetEnvironmentId: EnvironmentId,
+  /** Null once the machine is no longer linked to the org: the rule then does nothing. */
+  targetEnvironmentLabel: Schema.NullOr(Schema.String),
+  promptTemplate: Schema.String,
+  defaultProvider: Schema.NullOr(Schema.String),
+  defaultModel: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeDispatchRule = typeof CabriCodeDispatchRule.Type;
+
+const AutomationName = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
+
+/** Also replaces a rule: what is left out is cleared, and `enabled` is then on. */
+export const CabriCodeDispatchRuleInput = Schema.Struct({
+  scopeKey: CabriCodeIssueScopeKey,
+  name: AutomationName,
+  triggerType: CabriCodeDispatchTriggerType,
+  triggerLabel: Schema.optional(Schema.NullOr(ShortName)),
+  targetEnvironmentId: EnvironmentId,
+  promptTemplate: CabriCodeDispatchPromptTemplate,
+  defaultProvider: Schema.optional(Schema.NullOr(CabriCodeDispatchProvider)),
+  defaultModel: Schema.optional(Schema.NullOr(CabriCodeDispatchModel)),
+  enabled: Schema.optional(Schema.Boolean),
+}).check(
+  Schema.makeFilter(
+    ({ triggerType, triggerLabel }) =>
+      (triggerType === "label_added") === (triggerLabel != null) ||
+      "a trigger label belongs to a label_added rule, which needs one",
+  ),
+);
+export type CabriCodeDispatchRuleInput = typeof CabriCodeDispatchRuleInput.Type;
+
+export const CabriCodeChatOpsEndpoint = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  scopeKey: CabriCodeIssueScopeKey,
+  provider: CabriCodeChatOpsProvider,
+  name: Schema.String,
+  /** Where the other side posts. The secret, and not this address, is what lets it in. */
+  url: Schema.String,
+  defaultRuleId: Schema.NullOr(Schema.String),
+  defaultLabel: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeChatOpsEndpoint = typeof CabriCodeChatOpsEndpoint.Type;
+
+/** After a create or a rotation: the only answers that hold the signing secret. */
+export const CabriCodeChatOpsEndpointWithSecret = Schema.Struct({
+  endpoint: CabriCodeChatOpsEndpoint,
+  secret: TrimmedNonEmptyString,
+});
+export type CabriCodeChatOpsEndpointWithSecret = typeof CabriCodeChatOpsEndpointWithSecret.Type;
+
+/**
+ * Slack makes the signing secret of an app itself, so a `slack` endpoint has to be given it. For
+ * `generic` the server makes one, and refuses any other.
+ */
+export const CabriCodeChatOpsSecretInput = Schema.Struct({
+  secret: Schema.optional(
+    Schema.RedactedFromValue(
+      Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(16), Schema.isMaxLength(256)),
+    ),
+  ),
+});
+export type CabriCodeChatOpsSecretInput = typeof CabriCodeChatOpsSecretInput.Type;
+
+const ChatOpsFields = {
+  name: AutomationName,
+  defaultRuleId: Schema.NullOr(TrimmedNonEmptyString),
+  defaultLabel: Schema.NullOr(ShortName),
+  enabled: Schema.Boolean,
+};
+
+export const CabriCodeChatOpsEndpointCreateInput = Schema.Struct({
+  scopeKey: CabriCodeIssueScopeKey,
+  provider: CabriCodeChatOpsProvider,
+  name: ChatOpsFields.name,
+  defaultRuleId: Schema.optional(ChatOpsFields.defaultRuleId),
+  defaultLabel: Schema.optional(ChatOpsFields.defaultLabel),
+  /** On unless it is false. */
+  enabled: Schema.optional(ChatOpsFields.enabled),
+  ...CabriCodeChatOpsSecretInput.fields,
+});
+export type CabriCodeChatOpsEndpointCreateInput = typeof CabriCodeChatOpsEndpointCreateInput.Type;
+
+/** What is left out stays as it is. */
+export const CabriCodeChatOpsEndpointUpdateInput = Schema.Struct({
+  name: Schema.optional(ChatOpsFields.name),
+  defaultRuleId: Schema.optional(ChatOpsFields.defaultRuleId),
+  defaultLabel: Schema.optional(ChatOpsFields.defaultLabel),
+  enabled: Schema.optional(ChatOpsFields.enabled),
+});
+export type CabriCodeChatOpsEndpointUpdateInput = typeof CabriCodeChatOpsEndpointUpdateInput.Type;
+
+/** Never the prompt: it holds the issue's text, which a compliance token may not read. */
+export const CabriCodeAdminDispatch = Schema.Struct({
+  ...CabriCodeIssueDispatch.fields,
+  environmentLabel: Schema.NullOr(Schema.String),
+  ruleId: Schema.NullOr(Schema.String),
+  /** Null once the rule is deleted, or without one. */
+  ruleName: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  requestedByUserId: Schema.NullOr(Schema.String),
+  errorMessage: Schema.NullOr(Schema.String),
+  dispatchedAt: Schema.NullOr(IsoDateTime),
+  completedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminDispatch = typeof CabriCodeAdminDispatch.Type;
+
+/** Newest first. */
+export const CabriCodeAdminDispatchPage = Schema.Struct({
+  items: Schema.Array(CabriCodeAdminDispatch),
+  nextCursor: NextCursor,
+});
+export type CabriCodeAdminDispatchPage = typeof CabriCodeAdminDispatchPage.Type;
+
+export const CabriCodeAdminDispatchQuery = Schema.Struct({
+  scopeKey: Schema.optional(CabriCodeIssueScopeKey),
+  status: Schema.optional(CabriCodeDispatchStatus),
+  ...PageQuery,
+});
+export type CabriCodeAdminDispatchQuery = typeof CabriCodeAdminDispatchQuery.Type;
 
 // Managed policies
 
@@ -1569,6 +1720,9 @@ const OrgThemeParams = { ...OrgParams, themeId: CabriCodeOrgThemeId };
 const OrgSkillParams = { ...OrgParams, skillId: TrimmedNonEmptyString };
 const WebhookParams = { webhookId: TrimmedNonEmptyString };
 const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
+const RuleParams = { ...OrgParams, ruleId: TrimmedNonEmptyString };
+const ChatOpsParams = { ...OrgParams, endpointId: TrimmedNonEmptyString };
+const DispatchParams = { ...OrgParams, dispatchId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
 
 const Errors = [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeValidationError] as const;
@@ -2361,6 +2515,91 @@ const HandoffsAdminGroup = HttpApiGroup.make("handoffsAdmin").add(
     .middleware(CabriCodeAdminReadAuth),
 );
 
+const ScopeFilter = { scopeKey: Schema.optional(CabriCodeIssueScopeKey) };
+
+/** Conflicts are a suspended org, a machine that is not linked, or work that already began. */
+const IssueDispatchAdminGroup = HttpApiGroup.make("issueDispatchAdmin")
+  .add(
+    HttpApiEndpoint.post("createRule", "/v1/admin/orgs/:orgId/dispatch-rules", {
+      params: OrgParams,
+      payload: CabriCodeDispatchRuleInput,
+      success: CabriCodeDispatchRule,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.put("replaceRule", "/v1/admin/orgs/:orgId/dispatch-rules/:ruleId", {
+      params: RuleParams,
+      payload: CabriCodeDispatchRuleInput,
+      success: CabriCodeDispatchRule,
+      error: GuardedErrors,
+    }),
+    // What is queued already still runs.
+    HttpApiEndpoint.delete("deleteRule", "/v1/admin/orgs/:orgId/dispatch-rules/:ruleId", {
+      params: RuleParams,
+      success: Deleted,
+      error: GuardedErrors,
+    }),
+    // Session only, though it holds no secret: it lists where the org's chat comes in.
+    HttpApiEndpoint.get("listEndpoints", "/v1/admin/orgs/:orgId/chatops-endpoints", {
+      params: OrgParams,
+      query: ScopeFilter,
+      success: Schema.Struct({ endpoints: Schema.Array(CabriCodeChatOpsEndpoint) }),
+      error: Errors,
+    }),
+    HttpApiEndpoint.post("createEndpoint", "/v1/admin/orgs/:orgId/chatops-endpoints", {
+      params: OrgParams,
+      payload: CabriCodeChatOpsEndpointCreateInput,
+      success: CabriCodeChatOpsEndpointWithSecret,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("updateEndpoint", "/v1/admin/orgs/:orgId/chatops-endpoints/:endpointId", {
+      params: ChatOpsParams,
+      payload: CabriCodeChatOpsEndpointUpdateInput,
+      success: CabriCodeChatOpsEndpoint,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete(
+      "deleteEndpoint",
+      "/v1/admin/orgs/:orgId/chatops-endpoints/:endpointId",
+      { params: ChatOpsParams, success: Deleted, error: GuardedErrors },
+    ),
+    // The old secret stops working at once.
+    HttpApiEndpoint.post(
+      "rotateEndpointSecret",
+      "/v1/admin/orgs/:orgId/chatops-endpoints/:endpointId/rotate-secret",
+      {
+        params: ChatOpsParams,
+        payload: CabriCodeChatOpsSecretInput,
+        success: CabriCodeChatOpsEndpointWithSecret,
+        error: GuardedErrors,
+      },
+    ),
+    // Only while it is queued: once a machine has it, the thread is stopped there.
+    HttpApiEndpoint.post("cancelDispatch", "/v1/admin/orgs/:orgId/dispatches/:dispatchId/cancel", {
+      params: DispatchParams,
+      success: CabriCodeAdminDispatch,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("listRules", "/v1/admin/orgs/:orgId/dispatch-rules", {
+      params: OrgParams,
+      query: ScopeFilter,
+      success: Schema.Struct({ rules: Schema.Array(CabriCodeDispatchRule) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+    HttpApiEndpoint.get("listDispatches", "/v1/admin/orgs/:orgId/dispatches", {
+      params: OrgParams,
+      query: CabriCodeAdminDispatchQuery,
+      success: CabriCodeAdminDispatchPage,
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -2374,6 +2613,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   SharedThreadSnapshotsGroup,
   SsoProvidersGroup,
   IssueConfigGroup,
+  IssueDispatchAdminGroup,
   OrgPolicyGroup,
   McpCatalogGroup,
   OrgThemesGroup,

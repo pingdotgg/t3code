@@ -9,6 +9,7 @@ import * as AdminTokens from "../admin/AdminTokens.ts";
 import * as AnalyticsAdminService from "../admin/AnalyticsAdminService.ts";
 import { analyticsDownload } from "../admin/analyticsExport.ts";
 import { auditLogsDownload } from "../admin/auditExport.ts";
+import * as AutomationAdminService from "../admin/AutomationAdminService.ts";
 import type { AdminCaller } from "../admin/guards.ts";
 import * as InstanceKeysAdminService from "../admin/InstanceKeysAdminService.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
@@ -350,6 +351,64 @@ const layerIssueConfig = HttpApiBuilder.group(
   }),
 );
 
+const layerIssueDispatchAdmin = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "issueDispatchAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const automation = yield* AutomationAdminService.AutomationAdminService;
+    return handlers
+      .handle("listRules", ({ params, query }) =>
+        asAdmin((caller) =>
+          automation
+            .listRules(caller, params.orgId, query)
+            .pipe(Effect.map((rules) => ({ rules }))),
+        ),
+      )
+      .handle("createRule", ({ params, payload }) =>
+        asAdmin((caller) => automation.createRule(caller, params.orgId, payload)),
+      )
+      .handle("replaceRule", ({ params, payload }) =>
+        asAdmin((caller) => automation.replaceRule(caller, params, payload)),
+      )
+      .handle("deleteRule", ({ params }) =>
+        asAdmin((caller) => automation.deleteRule(caller, params)).pipe(Effect.as(DELETED)),
+      )
+      .handle("listEndpoints", ({ params, query }) =>
+        asAdmin((caller) =>
+          automation
+            .listEndpoints(caller, params.orgId, query)
+            .pipe(Effect.map((endpoints) => ({ endpoints }))),
+        ),
+      )
+      .handle("createEndpoint", ({ params, payload }) =>
+        neverCache.pipe(
+          Effect.andThen(
+            asAdmin((caller) => automation.createEndpoint(caller, params.orgId, payload)),
+          ),
+        ),
+      )
+      .handle("updateEndpoint", ({ params, payload }) =>
+        asAdmin((caller) => automation.updateEndpoint(caller, params, payload)),
+      )
+      .handle("deleteEndpoint", ({ params }) =>
+        asAdmin((caller) => automation.deleteEndpoint(caller, params)).pipe(Effect.as(DELETED)),
+      )
+      .handle("rotateEndpointSecret", ({ params, payload }) =>
+        neverCache.pipe(
+          Effect.andThen(
+            asAdmin((caller) => automation.rotateEndpointSecret(caller, params, payload)),
+          ),
+        ),
+      )
+      .handle("listDispatches", ({ params, query }) =>
+        asAdmin((caller) => automation.listDispatches(caller, params.orgId, query)),
+      )
+      .handle("cancelDispatch", ({ params }) =>
+        asAdmin((caller) => automation.cancelDispatch(caller, params)),
+      );
+  }),
+);
+
 const layerOrgPolicy = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "orgPolicy",
@@ -553,6 +612,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerSharedThreadSnapshots,
     layerSsoProviders,
     layerIssueConfig,
+    layerIssueDispatchAdmin,
     layerOrgPolicy,
     layerMcpCatalog,
     layerOrgThemes,

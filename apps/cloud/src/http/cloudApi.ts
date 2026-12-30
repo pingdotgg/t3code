@@ -36,6 +36,7 @@ import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
+import * as IssueDispatchService from "../issues/IssueDispatchService.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
@@ -402,6 +403,29 @@ const layerEnvironmentPosture = HttpApiBuilder.group(
   }),
 );
 
+const layerIssueDispatchClient = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "issueDispatchClient",
+  Effect.fnUntraced(function* (handlers) {
+    const dispatches = yield* IssueDispatchService.IssueDispatchService;
+    return handlers
+      .handle("dispatch", ({ params, payload }) =>
+        asAuditedCaller((caller, headers) => dispatches.dispatch(caller, params, payload, headers)),
+      )
+      .handle("listQueued", ({ params }) =>
+        asCaller((caller) =>
+          dispatches
+            .listQueued(caller, params.environmentId)
+            .pipe(Effect.map((queued) => ({ dispatches: queued }))),
+        ),
+      )
+      .handle("claim", ({ params }) => asCaller((caller) => dispatches.claim(caller, params)))
+      .handle("complete", ({ params, payload }) =>
+        asAuditedCaller((caller, headers) => dispatches.complete(caller, params, payload, headers)),
+      );
+  }),
+);
+
 const layerUsageReports = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "usageReports",
@@ -631,6 +655,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerIssueScopes,
     layerIssues,
     layerEnvironmentPosture,
+    layerIssueDispatchClient,
     layerUsageReports,
     layerBudgetStatus,
     layerOrgWorkspaceDefaults,

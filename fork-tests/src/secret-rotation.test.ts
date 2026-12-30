@@ -120,6 +120,7 @@ describe("BETTER_AUTH_SECRET", () => {
   let webhook: { readonly id: string; readonly secret: string };
   let provisioner: Awaited<ReturnType<typeof startWebhookReceiver>>;
   let template: { readonly id: string; readonly secret: string };
+  let chatOps: { readonly url: string; readonly secret: string };
   let ssoCookie: string;
   let keyId: string;
   const others: Array<Cloud> = [];
@@ -176,6 +177,7 @@ describe("BETTER_AUTH_SECRET", () => {
     instance.rows(`
       select 'sso' as kind, provider_id as id, client_secret_encrypted as value from cabricode_sso_providers
       union all select 'access', id, access_token from account where access_token is not null
+      union all select 'chatops', id::text, secret_encrypted from cabricode_chatops_endpoints
       union all select 'jwks', id, private_key from jwks
       union all select 'mint', key_id, private_key_encrypted from cabricode_mint_keys
       union all select 'policy', id::text, private_key_encrypted from cabricode_org_policy_keys
@@ -235,6 +237,23 @@ describe("BETTER_AUTH_SECRET", () => {
       }),
     );
     template = { id: made.json.template.id, secret: made.json.signingSecret };
+    await done(
+      owner.api("POST", `/v1/admin/orgs/${owner.orgId}/issue-scopes`, {
+        key: "OPS",
+        name: "Operations",
+      }),
+    );
+    const endpoint = await done(
+      owner.api("POST", `/v1/admin/orgs/${owner.orgId}/chatops-endpoints`, {
+        scopeKey: "OPS",
+        provider: "generic",
+        name: "Alerts",
+      }),
+    );
+    chatOps = {
+      url: `/v1/integrations/chatops/${endpoint.json.endpoint.id}`,
+      secret: endpoint.json.secret,
+    };
     ssoCookie = await ssoSignIn(cloud);
     // What the releases before this one stored: the same, without the version of the secret.
     const bare = (column: string) => `regexp_replace(${column}, '\\$ba\\$[0-9]+\\$', '')`;
@@ -298,6 +317,14 @@ describe("BETTER_AUTH_SECRET", () => {
       "x-cabricode-signature-256": signWebhook(template.secret, timestamp, body),
     })("POST", `/v1/sandboxes/${launched.json.id}/callback`, { status: "running" });
     expect(called.status, called.text).toBe(204);
+    // The signing secret of the inbound ChatOps webhook.
+    const alert = { title: `Disk full ${NodeCrypto.randomUUID()}` };
+    const at = epochSeconds();
+    const filed = await cloud.client({
+      "x-cabricode-timestamp": String(at),
+      "x-cabricode-signature-256": signWebhook(chatOps.secret, at, JSON.stringify(alert)),
+    })("POST", chatOps.url, alert);
+    expect(filed.status, filed.text).toBe(201);
     // The key that machines trust.
     expect(await signerOf(cloud)).toBe(keyId);
   };
@@ -319,7 +346,16 @@ describe("BETTER_AUTH_SECRET", () => {
     async () => {
       const original = await storedSecrets();
       expect(original.map(({ kind }) => kind)).toEqual(
-        expect.arrayContaining(["sso", "access", "jwks", "mint", "policy", "sandbox", "webhook"]),
+        expect.arrayContaining([
+          "sso",
+          "access",
+          "chatops",
+          "jwks",
+          "mint",
+          "policy",
+          "sandbox",
+          "webhook",
+        ]),
       );
       await everythingWorks(instance.cloud, A);
 
@@ -339,6 +375,7 @@ describe("BETTER_AUTH_SECRET", () => {
         cabricode_mint_keys: { total: 1, reencrypted: 1 },
         cabricode_org_policy_keys: { total: 1, reencrypted: 1 },
         cabricode_sandbox_templates: { total: 1, reencrypted: 1 },
+        cabricode_chatops_endpoints: { total: 1, reencrypted: 1 },
         cabricode_webhooks: { total: 1, reencrypted: 1 },
       });
       const moved = await storedSecrets();

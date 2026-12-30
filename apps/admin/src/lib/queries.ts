@@ -151,6 +151,47 @@ export const issueScopeQuery = (params: ScopeParams) =>
     queryFn: ({ signal }) => callAdmin((client) => client.issueConfig.getScope({ params }), signal),
   });
 
+export const dispatchRulesQuery = ({ orgId, scopeKey }: ScopeParams) =>
+  queryOptions({
+    queryKey: ["dispatch-rules", orgId, scopeKey],
+    queryFn: ({ signal }) =>
+      callAdmin(
+        (client) => client.issueDispatchAdmin.listRules({ params: { orgId }, query: { scopeKey } }),
+        signal,
+      ),
+    select: ({ rules }) => rules,
+  });
+
+export const chatOpsEndpointsQuery = ({ orgId, scopeKey }: ScopeParams) =>
+  queryOptions({
+    queryKey: ["chatops-endpoints", orgId, scopeKey],
+    queryFn: ({ signal }) =>
+      callAdmin(
+        (client) =>
+          client.issueDispatchAdmin.listEndpoints({ params: { orgId }, query: { scopeKey } }),
+        signal,
+      ),
+    select: ({ endpoints }) => endpoints,
+  });
+
+export const dispatchesQuery = ({ orgId, scopeKey }: ScopeParams) =>
+  infiniteQueryOptions({
+    queryKey: ["dispatches", orgId, scopeKey],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.issueDispatchAdmin.listDispatches({
+            params: { orgId },
+            query: { scopeKey, limit: PAGE_SIZE, cursor: pageParam },
+          }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+    // Issues queue them, and machines take them, without anyone touching the dashboard.
+    refetchInterval: LIVE_REFRESH_MS,
+  });
+
 export const orgPolicyQuery = (orgId: CabriCodeOrgId) =>
   queryOptions({
     queryKey: ["org-policy", orgId],

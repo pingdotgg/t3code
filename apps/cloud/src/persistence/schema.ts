@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   CabriCodeAdminTokenScope,
+  CabriCodeDispatchTriggerType,
   CabriCodeEnvironmentOwnershipMode,
   CabriCodeGrantSubject,
   CabriCodeOrgMcpServerConfig,
@@ -17,6 +18,9 @@ import type {
 import type {
   CabriCodeAppearanceMode,
   CabriCodeBudgetScopeType,
+  CabriCodeChatOpsProvider,
+  CabriCodeDispatchStatus,
+  CabriCodeDispatchTriggerSource,
   CabriCodeHandoffStatus,
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
@@ -1335,5 +1339,135 @@ export const sandboxInstances = pgTable(
     check("cabricode_sandbox_instances_label", sql`char_length(${table.label}) between 1 and 120`),
     check("cabricode_sandbox_instances_branch", sql`char_length(${table.branch}) <= 120`),
     check("cabricode_sandbox_instances_error", sql`char_length(${table.errorMessage}) <= 500`),
+  ],
+);
+
+// Issue dispatch and ChatOps
+
+const ownOrgId = () =>
+  text("org_id")
+    .notNull()
+    .references(() => organization.id, { onDelete: "cascade" });
+const scopeId = () =>
+  uuid("scope_id")
+    .notNull()
+    .references(() => issueScopes.id, { onDelete: "cascade" });
+
+export const issueDispatchRules = pgTable(
+  "cabricode_issue_dispatch_rules",
+  {
+    id: id(),
+    orgId: ownOrgId(),
+    scopeId: scopeId(),
+    name: text("name").notNull(),
+    triggerType: text("trigger_type").notNull().$type<CabriCodeDispatchTriggerType>(),
+    triggerLabel: text("trigger_label"),
+    /** Checked against the org's linked machines whenever it is written and whenever it fires. */
+    targetEnvironmentId: text("target_environment_id").notNull().$type<EnvironmentId>(),
+    promptTemplate: text("prompt_template").notNull(),
+    defaultProvider: text("default_provider"),
+    defaultModel: text("default_model"),
+    enabled: boolean("enabled").notNull().default(true),
+    /** Whoever last wrote it: a rule reaches a personal machine only while they may use it. */
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("cabricode_issue_dispatch_rules_org").on(table.orgId, table.createdAt),
+    index("cabricode_issue_dispatch_rules_scope").on(table.scopeId, table.triggerType),
+    index("cabricode_issue_dispatch_rules_creator").on(table.createdByUserId),
+    check("cabricode_issue_dispatch_rules_name", sql`length(${table.name}) between 1 and 120`),
+    check(
+      "cabricode_issue_dispatch_rules_trigger",
+      sql`${table.triggerType} in ('manual', 'issue_created', 'label_added')`,
+    ),
+    check(
+      "cabricode_issue_dispatch_rules_label",
+      sql`(${table.triggerType} = 'label_added') = (${table.triggerLabel} is not null)`,
+    ),
+    check(
+      "cabricode_issue_dispatch_rules_prompt",
+      sql`length(${table.promptTemplate}) between 1 and 8192`,
+    ),
+    check("cabricode_issue_dispatch_rules_provider", sql`length(${table.defaultProvider}) <= 64`),
+    check("cabricode_issue_dispatch_rules_model", sql`length(${table.defaultModel}) <= 128`),
+  ],
+);
+
+/** One request to work on an issue, which the machine it names fetches itself. */
+export const issueDispatches = pgTable(
+  "cabricode_issue_dispatches",
+  {
+    id: id(),
+    ruleId: uuid("rule_id").references(() => issueDispatchRules.id, { onDelete: "set null" }),
+    orgId: ownOrgId(),
+    scopeId: scopeId(),
+    issueId: issueId(),
+    environmentId: text("environment_id").notNull().$type<EnvironmentId>(),
+    threadId: text("thread_id").$type<ThreadId>(),
+    status: text("status").notNull().default("queued").$type<CabriCodeDispatchStatus>(),
+    triggerSource: text("trigger_source").notNull().$type<CabriCodeDispatchTriggerSource>(),
+    promptRendered: text("prompt_rendered").notNull(),
+    defaultProvider: text("default_provider"),
+    defaultModel: text("default_model"),
+    requestedByUserId: text("requested_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    errorMessage: text("error_message"),
+    dispatchedAt: instant("dispatched_at"),
+    completedAt: instant("completed_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("cabricode_issue_dispatches_org").on(table.orgId, table.status, table.createdAt),
+    index("cabricode_issue_dispatches_environment").on(
+      table.environmentId,
+      table.status,
+      table.createdAt,
+    ),
+    index("cabricode_issue_dispatches_issue").on(table.issueId, table.createdAt),
+    // Deleting a rule, a scope or an account looks up what names it.
+    index("cabricode_issue_dispatches_rule").on(table.ruleId),
+    index("cabricode_issue_dispatches_scope").on(table.scopeId, table.createdAt),
+    index("cabricode_issue_dispatches_requester").on(table.requestedByUserId),
+    check(
+      "cabricode_issue_dispatches_status",
+      sql`${table.status} in ('queued', 'dispatched', 'running', 'completed', 'failed', 'cancelled')`,
+    ),
+    check(
+      "cabricode_issue_dispatches_source",
+      sql`${table.triggerSource} in ('manual', 'auto_rule', 'chatops')`,
+    ),
+    check("cabricode_issue_dispatches_error", sql`length(${table.errorMessage}) <= 500`),
+  ],
+);
+
+export const chatOpsEndpoints = pgTable(
+  "cabricode_chatops_endpoints",
+  {
+    id: id(),
+    orgId: ownOrgId(),
+    scopeId: scopeId(),
+    provider: text("provider").notNull().$type<CabriCodeChatOpsProvider>(),
+    name: text("name").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    defaultRuleId: uuid("default_rule_id").references(() => issueDispatchRules.id, {
+      onDelete: "set null",
+    }),
+    defaultLabel: text("default_label"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("cabricode_chatops_endpoints_org").on(table.orgId, table.createdAt),
+    index("cabricode_chatops_endpoints_scope").on(table.scopeId),
+    index("cabricode_chatops_endpoints_rule").on(table.defaultRuleId),
+    index("cabricode_chatops_endpoints_creator").on(table.createdByUserId),
+    check("cabricode_chatops_endpoints_provider", sql`${table.provider} in ('slack', 'generic')`),
+    check("cabricode_chatops_endpoints_name", sql`length(${table.name}) between 1 and 120`),
   ],
 );
