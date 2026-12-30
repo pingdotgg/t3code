@@ -9167,7 +9167,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       Effect.gen(function* () {
         const interruptSent = yield* Deferred.make<void>();
         const closeRequested = yield* Deferred.make<void>();
+        const limited = response === "interrupt-hangs";
+        let login = "original";
         const h = yield* makeClaudeHarness({
+          captureUsageLogin: () => {
+            const opened = login;
+            return Effect.succeed(() => Effect.succeed(opened === login));
+          },
           query: {
             closeEndsStream: response !== "late-retry",
             onInterrupt: () =>
@@ -9178,11 +9184,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           },
         });
         yield* h.startTurn("Summarize the repo.");
-        yield* h.claude.emit(F.apiRetry({ attempt: 1, errorStatus: 503, error: "server_error" }));
+        yield* h.claude.emit(
+          F.apiRetry({ attempt: 1, errorStatus: limited ? 429 : 503, error: "server_error" }),
+        );
         yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.type === "error" && e.turnItem.status === "running",
         );
+        login = "replacement";
         yield* TestClock.adjust("9 minutes");
         assert.isEmpty(h.harness.terminals());
         yield* TestClock.adjust("1 minute");
@@ -9196,7 +9205,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         const terminal = yield* h.awaitTerminal(1);
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
-        assert.equal(terminal.failure.code, "api_error_503");
+        assert.equal(terminal.failure.code, limited ? "api_error_429" : "api_error_503");
+        if (limited) {
+          assert.equal(terminal.failure.class, "usage_limit");
+          const current = h.runtime.usageLoginForEvent!(terminal);
+          assert.isDefined(current);
+          assert.isFalse(yield* current());
+        }
         assert.equal(terminal.retry?.attempt, response === "late-retry" ? 2 : 1);
         assert.isTrue(yield* Deferred.isDone(closeRequested));
       }).pipe(Effect.provide(layerAdapterTest)),

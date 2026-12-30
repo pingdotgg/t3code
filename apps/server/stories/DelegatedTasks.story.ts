@@ -1025,7 +1025,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         const now = DateTime.toEpochMillis(yield* DateTime.now);
         const command = limitRecoveryCommand(shell, autoResume, now);
         assert.isNotNull(command);
-        return command;
+        return command.type === "thread.metadata.update"
+          ? { ...command, automaticLimitRecovery: true as const }
+          : command;
       }),
     });
 
@@ -1147,6 +1149,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
   it.effect.each([
     "its auto-resume is cancelled",
+    "its owner settles before reset",
     "its resumed turn fails",
     "a queued result hits a limit",
   ] as const)(
@@ -1180,40 +1183,59 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
               Story.emit(Provider.turnCompleted(child)),
               Story.runs(parent, ["failed", "queued:held"]),
               Story.runs(outer, ["completed"]),
-              ...(ending === "its auto-resume is cancelled"
+              ...(ending === "its owner settles before reset"
                 ? [
-                    Story.when({
-                      _tag: "CommandBuilder",
-                      label: "cancel auto-resume",
-                      threadId: parent,
-                      build: Effect.fn("Story.cancelAutoResume")(function* (ctx, threadId) {
-                        const { thread } = yield* projectionOf(ctx.orchestrator, threadId);
-                        assert.isDefined(thread.limitRecovery);
-                        assert.isNotNull(thread.limitRecovery);
-                        const { runId, resetAt } = thread.limitRecovery;
-                        return {
-                          type: "thread.metadata.update",
-                          commandId: ctx.nextCommandId("cancel-auto-resume"),
-                          threadId,
-                          limitRecovery: { runId, resetAt, autoResume: false },
-                        };
-                      }),
-                    }),
-                    Story.turnStarts(outer, /Usage limit reached/),
-                    Story.runs(parent, ["failed", "queued:held"]),
-                  ]
-                : [
+                    Story.when(Thread.settle(outer)),
+                    Story.call(Provider.unloadThread, { threadId: outer }),
+                    Story.succeed(Provider.unloadThread),
                     Story.advance("61 minutes"),
                     recover(parent, false),
-                    Story.turnStarts(parent, /Continue where you left off/),
-                    Story.emit(
-                      Provider.turnFailed(parent, {
-                        message: "Server error",
-                        class: "provider_error",
-                      }),
+                    Story.projection(parent, (p) =>
+                      assert.isFalse(p.thread.limitRecovery?.autoResume),
                     ),
-                    Story.turnStarts(outer, /Server error/),
-                  ]),
+                    Story.projection(outer, (p) => {
+                      assert.equal(p.subagents[0]?.status, "failed");
+                      assert.match(p.subagents[0]?.result ?? "", /Usage limit reached/);
+                      assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+                      assert.equal(p.thread.settledOverride, "settled");
+                    }),
+                    Story.runs(outer, ["completed"]),
+                    Story.runs(parent, ["failed", "queued:held"]),
+                  ]
+                : ending === "its auto-resume is cancelled"
+                  ? [
+                      Story.when({
+                        _tag: "CommandBuilder",
+                        label: "cancel auto-resume",
+                        threadId: parent,
+                        build: Effect.fn("Story.cancelAutoResume")(function* (ctx, threadId) {
+                          const { thread } = yield* projectionOf(ctx.orchestrator, threadId);
+                          assert.isDefined(thread.limitRecovery);
+                          assert.isNotNull(thread.limitRecovery);
+                          const { runId, resetAt } = thread.limitRecovery;
+                          return {
+                            type: "thread.metadata.update",
+                            commandId: ctx.nextCommandId("cancel-auto-resume"),
+                            threadId,
+                            limitRecovery: { runId, resetAt, autoResume: false },
+                          };
+                        }),
+                      }),
+                      Story.turnStarts(outer, /Usage limit reached/),
+                      Story.runs(parent, ["failed", "queued:held"]),
+                    ]
+                  : [
+                      Story.advance("61 minutes"),
+                      recover(parent, false),
+                      Story.turnStarts(parent, /Continue where you left off/),
+                      Story.emit(
+                        Provider.turnFailed(parent, {
+                          message: "Server error",
+                          class: "provider_error",
+                        }),
+                      ),
+                      Story.turnStarts(outer, /Server error/),
+                    ]),
             ]),
       );
     },

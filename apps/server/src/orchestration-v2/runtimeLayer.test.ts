@@ -6725,77 +6725,78 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
   // Older servers stored a recovery without `explicitResume`.
-  const writeLegacyRecovery = (
+  const writeLegacyRecovery = Effect.fn("runtimeLayerTest.writeLegacyRecovery")(function* (
     threadId: ThreadId,
     lineage?: OrchestrationV2ThreadProjection["thread"]["lineage"],
-  ) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const events = yield* EventSink.EventSinkV2;
-      const { thread } = yield* orchestrator.getThreadProjection(threadId);
-      const { explicitResume: _, ...limitRecovery } = thread.limitRecovery!;
-      assert.match(limitRecovery.requestId!, /^limit-arm:/);
-      yield* events.write({
-        events: [
-          {
-            id: EventId.make(`usage-limit:legacy:${threadId}`),
-            type: "thread.metadata-updated",
-            threadId,
-            occurredAt: yield* DateTime.now,
-            payload: { ...thread, limitRecovery, ...(lineage && { lineage }) },
-          },
-        ],
-      });
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const events = yield* EventSink.EventSinkV2;
+    const { thread } = yield* orchestrator.getThreadProjection(threadId);
+    const { explicitResume: _, ...limitRecovery } = thread.limitRecovery!;
+    assert.match(limitRecovery.requestId!, /^limit-arm:/);
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`usage-limit:legacy:${threadId}`),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, limitRecovery, ...(lineage && { lineage }) },
+        },
+      ],
     });
+  });
 
-  const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
-    Effect.gen(function* () {
-      const { threadId } = run;
-      const events = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      yield* events.write({
-        events: [
-          {
-            id: EventId.make(`usage-limit:run:${run.id}`),
-            type: "run.updated",
+  const failRun = Effect.fn("runtimeLayerTest.failRun")(function* (
+    run: OrchestrationV2Run,
+    resetAt: string | null,
+  ) {
+    const { threadId } = run;
+    const events = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`usage-limit:run:${run.id}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+        },
+        {
+          id: EventId.make(`usage-limit:error:${run.id}`),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`usage-limit:error:${run.id}`),
+            type: "error",
             threadId,
             runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-          },
-          {
-            id: EventId.make(`usage-limit:error:${run.id}`),
-            type: "turn-item.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: TurnItemId.make(`usage-limit:error:${run.id}`),
-              type: "error",
-              threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 2,
-              status: "failed",
-              title: "Usage limit reached",
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-              failure: {
-                class: "usage_limit",
-                message: "Plan limit reached.",
-                code: "usageLimitExceeded",
-                retryable: null,
-                resetAt,
-              },
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed",
+            title: "Usage limit reached",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            failure: {
+              class: "usage_limit",
+              message: "Plan limit reached.",
+              code: "usageLimitExceeded",
+              retryable: null,
+              resetAt,
             },
           },
-        ],
-      });
+        },
+      ],
     });
+  });
 
   it.effect.each([
     "resume",

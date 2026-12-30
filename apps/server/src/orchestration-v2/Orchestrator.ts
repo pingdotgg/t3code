@@ -19471,6 +19471,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Work the parent handed out before it was settled still wakes it; a follow-up that began
       // afterwards is not its own, so the result is only recorded.
       const { settledOverride, settledAt } = parentProjection.thread;
+      // Reporting an abandoned retry must not reopen the parent that stopped it.
+      const abandonedResume =
+        settledOverride === "settled" &&
+        recovery?.runId === childRun.id &&
+        !recovery.autoResume &&
+        !recovery.snooze;
       const followedUpAfterSettle =
         task.id !== forkedFrom.nodeId &&
         settledOverride === "settled" &&
@@ -19488,6 +19494,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(cancelled ? { cancelledRunId: childRun.id } : {}),
         ...(cancelled ||
         followedUpAfterSettle ||
+        abandonedResume ||
         retryingResume ||
         isQuietFollowup(task, childControls.thread)
           ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
@@ -21279,12 +21286,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
     }
-    // Neither ends a run, yet either can leave a delegated thread holding a result it will not
-    // resume for.
+    // A delegated thread can stop waiting for a held result without ending another run.
     if (
       (command.type === "thread.metadata.update" &&
         command.limitRecovery !== undefined &&
         command.limitRecovery?.autoResume !== true) ||
+      (command.type === "message.dispatch" &&
+        command.usageLimitContinuationOfRunId !== undefined &&
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "thread.metadata-updated" &&
+            event.payload.limitRecovery?.runId === command.usageLimitContinuationOfRunId &&
+            event.payload.limitRecovery?.autoResume === false &&
+            event.payload.limitRecovery.requestId === command.usageLimitRecoveryRequestId,
+        )) ||
       (command.type === "message.dispatch" &&
         command.delegatedCompletion !== undefined &&
         committed.storedEvents.some(
