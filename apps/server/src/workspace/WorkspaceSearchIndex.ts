@@ -96,6 +96,8 @@ const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
 const SYMLINK_RESCAN_WAIT = "5 millis";
 // Each page is a synchronous native call; small pages let searches run between them.
 const SYMLINK_DIRECTORY_PAGE_SIZE = 1_000;
+// Leave room for Git, its fixed flags and path quoting under Windows' command-line limit.
+const IGNORE_CANDIDATE_PATHSPEC_MAX_BYTES = 16_000;
 
 export class WorkspaceSearchIndexCreateFailed extends Schema.TaggedError<WorkspaceSearchIndexCreateFailed>()(
   "WorkspaceSearchIndexCreateFailed",
@@ -1660,12 +1662,14 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
   vcsProcess: VcsProcess.VcsProcess["Service"],
   cwd: string,
   hostIsWindows: boolean,
+  candidates?: ReadonlyArray<string>,
 ) {
   const result = yield* vcsProcess
     .run({
       operation: "WorkspaceSearchIndex.listGitIgnoredPaths",
       command: "git",
       args: [
+        ...(candidates === undefined ? [] : ["--literal-pathspecs"]),
         "-c",
         "core.fsmonitor=false",
         "ls-files",
@@ -1674,6 +1678,7 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
         "--exclude-standard",
         "--directory",
         "-z",
+        ...(candidates === undefined ? [] : ["--", ...candidates]),
       ],
       cwd,
       allowNonZeroExit: true,
@@ -1681,7 +1686,7 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
       maxOutputBytes: 16 * 1024 * 1024,
     })
     .pipe(Effect.orElseSucceed(() => undefined));
-  if (!result || result.exitCode !== 0 || result.stdoutTruncated) return [];
+  if (!result || result.exitCode !== 0 || result.stdoutTruncated) return undefined;
   // Folders keep their trailing `/`.
   return result.stdout
     .split("\0")
@@ -1834,12 +1839,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
   };
 
-  let reincludedPaths: ReadonlyArray<string> = [];
-  const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
+  const readIgnoredPaths = Effect.fn("WorkspaceSearchIndex.readIgnoredPaths")(function* (
+    candidates?: ReadonlyArray<string>,
+  ) {
+    const entries = yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows, candidates);
+    if (entries === undefined) return undefined;
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
     const reincluded: string[] = [];
-    for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
+    for (const entry of entries) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
@@ -1847,14 +1855,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         reincluded.push(relativePath);
       }
     }
-    reincludedPaths = reincluded;
-    return ignored;
+    return { ignored, reincluded };
   });
-  let ignoredPaths = yield* loadIgnoredPaths();
+  let ignoredPaths = new Set<string>();
+  let reincludedPaths: ReadonlyArray<string> = [];
   // Bumped by the watcher; a load counts as current only for the generation it started under,
   // so a change reported while a load is in flight still triggers the next one.
   let ignoreFilesGeneration = 0;
-  let ignoredPathsGeneration = 0;
+  let ignoredPathsGeneration = -1;
   const ignoredPathsPermit = yield* Semaphore.make(1);
   const reloadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPaths")(function* (
     onlyIfStale: boolean,
@@ -1864,10 +1872,26 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       Effect.gen(function* () {
         if (onlyIfStale && ignoredPathsGeneration === ignoreFilesGeneration) return;
         const generation = ignoreFilesGeneration;
-        ignoredPaths = yield* loadIgnoredPaths();
+        const paths = yield* readIgnoredPaths();
+        ignoredPaths = paths?.ignored ?? new Set();
+        reincludedPaths = paths?.reincluded ?? [];
         ignoredPathsGeneration = generation;
       }),
     );
+  });
+  const ignoredPathsFor = Effect.fn("WorkspaceSearchIndex.ignoredPathsFor")(function* (
+    candidates?: ReadonlyArray<string>,
+  ) {
+    if (ignoredPathsGeneration < 0 && candidates !== undefined) {
+      if (candidates.length === 0) return new Set<string>();
+      const size = candidates.reduce((bytes, name) => bytes + Buffer.byteLength(name) + 3, 0);
+      if (size <= IGNORE_CANDIDATE_PATHSPEC_MAX_BYTES) {
+        const scoped = yield* readIgnoredPaths(candidates);
+        if (scoped !== undefined) return scoped.ignored;
+      }
+    }
+    yield* reloadIgnoredPaths(true);
+    return ignoredPaths;
   });
   if (variant === "paths") {
     yield* waitForIndexReady(
@@ -1887,6 +1911,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           }),
       }),
     );
+  } else {
+    yield* reloadIgnoredPaths(true);
   }
 
   // fff's isScanning takes the picker lock too, so progress is read off the JS thread.
@@ -2587,8 +2613,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     );
     return done;
   });
-  const listSymlinkEntries = Effect.fn("WorkspaceSearchIndex.listSymlinkEntries")(function* () {
-    yield* reloadIgnoredPaths(true);
+  const listSymlinkEntries = Effect.fn("WorkspaceSearchIndex.listSymlinkEntries")(function* (
+    checkCandidates = false,
+  ) {
     if (
       lastSymlinkScanExpiresAt !== undefined &&
       (yield* Clock.currentTimeMillis) >= lastSymlinkScanExpiresAt
@@ -2607,11 +2634,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     if (result === undefined)
       return yield* Effect.die("The symlink scan finished without a result.");
+    const ignored = yield* ignoredPathsFor(
+      checkCandidates ? result.entries.map((entry) => entry.path) : undefined,
+    );
     return {
       // Git's ignore rules hide a link the same way searchVisible hides the files it indexes.
-      entries: result.entries.filter(
-        (entry) => !isIgnoredPath(ignoredPaths, entry.path, hostIsWindows),
-      ),
+      entries: result.entries.filter((entry) => !isIgnoredPath(ignored, entry.path, hostIsWindows)),
       linkPaths: result.linkPaths,
     };
   });
@@ -2623,16 +2651,19 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     operation: "directorySearch" | "fileSearch" | "mixedSearch",
     execute: (pageSize: number) => Promise<Result<SearchPage<I> & Metadata>>,
     pathOf: (item: I) => string,
+    checkCandidates = false,
   ): Effect.fn.Return<SearchPage<I> & Metadata, WorkspaceSearchIndexSearchFailed> {
-    yield* reloadIgnoredPaths(true);
     let size = pageSize;
     while (true) {
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
-      const items = result.items.filter(
-        (item) => !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows),
+      const ignored = yield* ignoredPathsFor(
+        checkCandidates ? result.items.map(pathOf) : undefined,
       );
-      if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
+      const items = result.items.filter(
+        (item) => !isIgnoredPath(ignored, pathOf(item), hostIsWindows),
+      );
+      if (ignored.size === 0 && items.length === result.items.length) return result;
       if (
         items.length >= pageSize ||
         result.items.length >= result.totalMatched ||
@@ -2737,7 +2768,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     kind: ProjectEntryKind | undefined,
     imageOnly: boolean | undefined,
   ) {
-    const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
+    const searchFiles = (fileQuery: string, size: number) =>
+      searchVisible(
+        query,
+        size,
+        "fileSearch",
+        (fetchSize) => finder.fileSearchAsync(fileQuery, { pageSize: fetchSize }),
+        (item: FileItem) => item.relativePath,
+        true,
+      );
+    // While the first scan looks for links, check the initial file page. A page
+    // crowded by filtered links is still expanded below once their count is known.
+    const readSymlinks = listSymlinkEntries(true);
+    const [{ entries: allSymlinks, linkPaths }, initialFiles] =
+      kind === "file" && !imageOnly && ignoredPathsGeneration < 0 && !initialScanTimedOut
+        ? yield* Effect.all([readSymlinks, searchFiles(query, Math.max(1, limit + 1))], {
+            concurrency: 2,
+          })
+        : ([yield* readSymlinks, null] as const);
     const symlinks = allSymlinks.filter((entry) =>
       imageOnly
         ? entry.kind === "file" && isProjectFaviconPath(entry.path)
@@ -2749,23 +2797,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const merge = (indexed: ProjectSearchEntriesResult) =>
       mergeSymlinkMatches(indexed, linkPaths, symlinks, query, limit);
     if (kind === "file" || imageOnly) {
-      const searchFiles = (fileQuery: string, size: number) =>
-        searchVisible(
-          query,
-          size,
-          "fileSearch",
-          (fetchSize) => finder.fileSearchAsync(fileQuery, { pageSize: fetchSize }),
-          (item: FileItem) => item.relativePath,
-        );
       // Adding a constraint changes fff's lone-path parse; offset pages can skip tied matches.
       if (imageOnly && isLoneFuzzyPath(query)) {
         const result = yield* searchFiles(query, WORKSPACE_INDEX_PAGE_SIZE);
         return merge(mapFileSearchResult(result, indexLimit, hostIsWindows, true));
       }
-      let result = yield* searchFiles(
-        imageOnly ? `${query} ${IMAGE_SEARCH_CONSTRAINT}` : query,
-        pageSize,
-      );
+      let result =
+        initialFiles !== null && indexLimit === limit
+          ? initialFiles
+          : yield* searchFiles(imageOnly ? `${query} ${IMAGE_SEARCH_CONSTRAINT}` : query, pageSize);
       if (
         imageOnly &&
         query.trim() &&
@@ -2788,6 +2828,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         "directorySearch",
         (size) => finder.directorySearchAsync(query, { pageSize: size }),
         (item) => item.relativePath,
+        true,
       );
       return merge(mapDirectorySearchResult(result, indexLimit, hostIsWindows));
     }
@@ -2797,10 +2838,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       "mixedSearch",
       (size) => finder.mixedSearchAsync(query, { pageSize: size }),
       mixedItemPath,
+      true,
     );
     return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
   });
 
+  let fillingIgnoredPaths = false;
   const search: WorkspaceSearchIndex["Service"]["search"] = Effect.fn(
     "WorkspaceSearchIndex.search",
   )(function* (rawQuery, limit, kind, imageOnly) {
@@ -2821,6 +2864,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const named = entries.filter((entry) => entry.path.includes("?"));
       mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
+    // The first small search checks its own candidates. Let later queries reuse
+    // the full ignore list once it finishes filling in the index's scope.
+    if (ignoredPathsGeneration < 0 && !fillingIgnoredPaths) {
+      fillingIgnoredPaths = true;
+      yield* reloadIgnoredPaths(true).pipe(Effect.forkIn(indexScope));
+    }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
 
@@ -2834,7 +2883,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const wholeWordQuery = splitWholeWordQuery(input);
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
-    yield* reloadIgnoredPaths(true);
+    const ignored = yield* ignoredPathsFor();
     const indexReady = yield* isContentIndexReady();
     if (!indexReady) {
       const gitResult = yield* searchContentsWithGit(searchInput, wholeWordQuery !== undefined);
@@ -2923,7 +2972,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       }
 
       const visibleItems = result.items.filter(
-        (match) => !isIgnoredPath(ignoredPaths, match.relativePath, hostIsWindows),
+        (match) => !isIgnoredPath(ignored, match.relativePath, hostIsWindows),
       );
       const rawLineMatches = wholeWordPrefilter
         ? []
