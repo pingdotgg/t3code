@@ -409,15 +409,16 @@ describe("PiAdapter", () => {
     Effect.gen(function* () {
       const host = yield* ProviderHost.ProviderHost;
       const fs = yield* FileSystem.FileSystem;
-      const writeImg = Effect.fn("PiTest.writeImg")(function* (
+      const writeAttachment = Effect.fn("PiTest.writeAttachment")(function* (
         id: string,
+        type: "image" | "file",
         name: string,
         mimeType: string,
         bytes: Uint8Array,
       ) {
         const attachment: ChatAttachment = {
           id: ChatAttachmentId.make(id),
-          type: "image",
+          type,
           name,
           mimeType,
           sizeBytes: bytes.byteLength,
@@ -426,20 +427,35 @@ describe("PiAdapter", () => {
         yield* fs.writeFile(filePath, bytes);
         return { attachment, filePath };
       });
-      const png = yield* writeImg("image", "image.png", "image/png", new Uint8Array([1, 2, 3]));
-      const mislabelled = yield* writeImg(
+      const png = yield* writeAttachment(
+        "image",
+        "image",
+        "image.png",
+        "image/png",
+        new Uint8Array([1, 2, 3]),
+      );
+      const mislabelled = yield* writeAttachment(
         "mislabelled",
+        "image",
         "screenshot.jpg",
         "image/jpeg",
         new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       );
+      const fileImage = yield* writeAttachment(
+        "large-png",
+        "file",
+        "large.png",
+        "image/png",
+        new Uint8Array([4, 5, 6]),
+      );
       const { fake, thread } = yield* openPi();
       yield* thread.startTurn("Hello pi", {
-        attachments: [png.attachment, mislabelled.attachment],
+        attachments: [png.attachment, mislabelled.attachment, fileImage.attachment],
       });
       const prompt = yield* fake.takeRequest("prompt");
       assert.include(String(prompt["message"]), png.filePath);
       assert.include(String(prompt["message"]), mislabelled.filePath);
+      assert.include(String(prompt["message"]), fileImage.filePath);
       assert.deepEqual(prompt["images"], [
         { type: "image", data: "AQID", mimeType: "image/png" },
         { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
@@ -754,7 +770,7 @@ describe("PiAdapter", () => {
         authorizationHeader: "Bearer secret-pi-token",
         browserToolsAvailable: true,
       });
-      const { fake } = yield* openPiSession();
+      const { fake, harness } = yield* openPiSession();
       const { args, env } = fake.lastSpawn();
       const extensions = args.flatMap((arg, i) => (arg === "--extension" ? [args[i + 1]] : []));
       assert.isTrue(extensions.some((file) => file?.endsWith("pi-t3-mcp-extension.ts")));
@@ -767,6 +783,7 @@ describe("PiAdapter", () => {
         T3_MCP_BEARER_TOKEN: "secret-pi-token",
         T3_PI_RUNTIME_MODE: "full-access",
         T3CODE_THREAD_ID: THREAD_ID,
+        T3CODE_LISTENER_OWNER: encodeURIComponent(harness.session.providerSessionId),
       });
     }),
   );
@@ -2403,6 +2420,38 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps a short sentence above the command it introduces",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textDelta("Let me check."),
+        {
+          type: "message_update",
+          assistantMessageEvent: {
+            type: "toolcall_start",
+            contentIndex: 1,
+            id: "call_1",
+            toolName: "bash",
+          },
+        },
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").map((e) => e.turnItem.type),
+        ["assistant_message", "command_execution"],
+      );
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
@@ -2735,6 +2784,36 @@ describe("PiAdapter", () => {
         yield* fake.emit(pi.promptAck(data === undefined ? undefined : { data }));
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
       }),
+  );
+
+  piTest(
+    "keeps the safe exit hint on a failed turn without exposing extension output",
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi();
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const stderr = new TextEncoder().encode(
+        "Error: This extension ctx is stale after session replacement.\nAPI_KEY=super-secret\n",
+      );
+      const spawner = ChildProcessSpawner.make((cmd) =>
+        fake.spawner.spawn(cmd).pipe(
+          Effect.map((child) =>
+            ChildProcessSpawner.makeHandle({
+              ...child,
+              exitCode: Deferred.await(exited),
+              stderr: Stream.fromEffect(Deferred.await(exited).pipe(Effect.as(stderr))),
+            }),
+          ),
+        ),
+      );
+      const { thread } = yield* openPi({ fake, spawner });
+      const turn = yield* beginTurn(thread, fake);
+      yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));
+      yield* fake.closeStdout;
+      const failed = yield* turn.awaitTerminal();
+      assert.equal(failed.status, "failed");
+      assert.include(failed.failure?.message ?? "", "Pi extension");
+      assert.notInclude(failed.failure?.message ?? "", "super-secret");
+    }),
   );
 
   piTest(
@@ -3677,6 +3756,53 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piEach(
+    [
+      { error: "Model not found: extension/model-x", scope: "instance", attempts: 1 },
+      { error: "Provider temporarily busy", scope: "session", attempts: 2 },
+    ],
+    "tries a model a copy cannot select once per $scope: $error",
+    Effect.fnUntraced(function* ({ error, attempts }) {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const sessionFile = `${dir}/live.jsonl`;
+      const entries = [
+        { type: "session", version: 3, id: "s", cwd: dir },
+        sessionMessage("u1", null, "user", 1),
+      ];
+      yield* fs.writeFileString(sessionFile, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
+      const fake = yield* makeFakePi();
+      const forkFake = yield* makeFakePi({
+        override: (req, res) =>
+          Effect.succeed(req["type"] === "set_model" ? { ...res, success: false, error } : res),
+      });
+      const adapter = yield* makeFakePiAdapter(fake, { forkFake });
+      const model = { provider: "extension", id: "model-x", contextWindow: 32_000 };
+      const prepareInNewSession = Effect.fn("PiTest.prepareInNewSession")(function* (id: string) {
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: sel("default"),
+          runtimePolicy: BASE_POLICY,
+          backgroundCompaction: Effect.succeed(true),
+        });
+        fake.queueState({ sessionFile, model });
+        const thread = yield* harness.ensureThread();
+        for (let run = 0; run < 2; run++) {
+          fake.queueState({ sessionFile, model });
+          yield* harness.session.prepareCompaction!({
+            providerThread: thread.currentProviderThread(),
+            modelSelection: sel("default"),
+          }).pipe(Effect.flip);
+        }
+      }, Effect.scoped);
+
+      yield* prepareInNewSession("provider-session-pi-first");
+      yield* prepareInNewSession("provider-session-pi-respawned");
+      assert.lengthOf(forkFake.requestsOf("set_model"), attempts);
+    }),
+  );
+
   piTest(
     "keeps the turn open and updates one retry row through final failure",
     Effect.gen(function* () {
@@ -4109,15 +4235,48 @@ describe("PiRpc framing", () => {
 });
 
 describe("PiRpc early process exit", () => {
-  it.effect("reports a nonzero exit code instead of an unexplained stdout close", () =>
+  it.effect.each([
+    {
+      name: "a silent exit",
+      chunks: [],
+      closes: true,
+      expected: undefined,
+    },
+    {
+      name: "a later unrelated error",
+      chunks: [
+        "Error: This extension ctx is stale after session replacement.\nTypeError: super-secret\n",
+      ],
+      closes: true,
+      expected: undefined,
+    },
+    {
+      name: "stale extension while another process holds stderr open",
+      chunks: [
+        "Error: This extension ctx is ",
+        "stale after session replacement or reload.\r\n    at /private/extension.js\nAPI_KEY=super-secret\n",
+      ],
+      closes: false,
+      expected: /extension used an outdated session/,
+    },
+    {
+      name: "a file blocking directory creation",
+      chunks: ["Error: ENOTDIR: ", "not a directory, mkdir '/private/super-secret'"],
+      closes: true,
+      expected: /could not create a directory/,
+    },
+  ])("reports the exit code for $name without copying stderr", ({ chunks, closes, expected }) =>
     Effect.gen(function* () {
       const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(1));
+      const stdoutClosed = yield* Deferred.make<void>();
+      const stderr = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const spawner = ChildProcessSpawner.make(() =>
         Effect.succeed(
           makeFakeChildHandle({
             exitCode,
             exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
-            stderr: Stream.fromIterable([new TextEncoder().encode("API_KEY=super-secret\n")]),
+            stdout: Stream.fromEffectDrain(Deferred.succeed(stdoutClosed, undefined)),
+            stderr: Stream.fromQueue(stderr),
           }),
         ),
       );
@@ -4128,13 +4287,19 @@ describe("PiRpc early process exit", () => {
         env: {},
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
+      yield* connection.exited;
+      yield* Deferred.await(stdoutClosed);
+      for (const chunk of chunks) yield* Queue.offer(stderr, new TextEncoder().encode(chunk));
+      if (closes) yield* Queue.end(stderr);
       const error = yield* Queue.take(connection.events).pipe(Effect.flip);
       assert.deepInclude(error, {
         _tag: "PiRpcError",
         operation: "read",
         detail: "pi process exited with code 1",
       });
-      for (const secret of ["API_KEY", "super-secret"]) {
+      if (expected) assert.match(error.message, expected);
+      else assert.equal(error.message, "Pi RPC read failed: pi process exited with code 1.");
+      for (const secret of ["API_KEY", "super-secret", "/private", "extension ctx"]) {
         assert.notInclude(error.detail ?? "", secret);
         assert.notInclude(error.message, secret);
       }

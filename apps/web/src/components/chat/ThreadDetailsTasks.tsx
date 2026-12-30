@@ -91,6 +91,7 @@ export function ThreadDetailsTasks({
     >
       <ul
         data-thread-details-task-list
+        aria-keyshortcuts="Space Shift+Space"
         className="relative flex max-h-48 flex-col overflow-y-auto text-xs"
       >
         {!expanded && !current ? (
