@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { selectedSettingsRowTarget } from "../../settings/settings-navigation";
 import {
   workspaceSelectionsIn,
   workspaceTabNavigationState,
@@ -171,5 +172,44 @@ describe("opening a workspace tab", () => {
         ),
       ),
     ).toEqual(["Home", "Settings", "SettingsEnvironments"]);
+  });
+});
+
+describe("selectedSettingsRowTarget", () => {
+  it("maps detail and alias Settings routes to their sidebar row target", () => {
+    expect(selectedSettingsRowTarget("SettingsVoice")).toBe("SettingsVoice");
+    expect(selectedSettingsRowTarget("SettingsVoiceAdvanced")).toBe("SettingsVoice");
+    expect(selectedSettingsRowTarget("SettingsEnvironmentDetail")).toBe("SettingsEnvironments");
+    expect(selectedSettingsRowTarget("SettingsEnvironmentNew")).toBe("SettingsEnvironments");
+    expect(selectedSettingsRowTarget("SettingsEnvironmentNewThreads")).toBe("SettingsThreads");
+    expect(selectedSettingsRowTarget("SettingsEnvironmentAgentBehavior")).toBe("SettingsThreads");
+    expect(selectedSettingsRowTarget("SettingsLanguage")).toBe("SettingsOrganization");
+    expect(selectedSettingsRowTarget("SettingsProjectGrouping")).toBe("SettingsOrganization");
+    expect(selectedSettingsRowTarget("SettingsSourceControlHost")).toBe(
+      "SettingsEnvironmentSourceControl",
+    );
+    expect(selectedSettingsRowTarget("SettingsSourceControlProvider")).toBe(
+      "SettingsEnvironmentSourceControl",
+    );
+    expect(selectedSettingsRowTarget("SettingsIssueTrackerOverview")).toBe(
+      "SettingsEnvironmentSourceControl",
+    );
+    expect(selectedSettingsRowTarget("SettingsIssueTracker")).toBe(
+      "SettingsEnvironmentSourceControl",
+    );
+    expect(selectedSettingsRowTarget("SettingsModelPicker")).toBe(
+      "SettingsEnvironmentSourceControl",
+    );
+    expect(selectedSettingsRowTarget("SettingsScheduledTaskNew")).toBe("SettingsScheduledTasks");
+    expect(selectedSettingsRowTarget("SettingsClientStorage")).toBe("SettingsAbout");
+    expect(selectedSettingsRowTarget("SettingsDiagnostics")).toBe("SettingsAbout");
+    expect(selectedSettingsRowTarget("SettingsOpenSourceLicenses")).toBe("SettingsAbout");
+    expect(selectedSettingsRowTarget("SettingsOpenSourceLicense")).toBe("SettingsAbout");
+    expect(selectedSettingsRowTarget("SettingsUsage")).toBeNull();
+    expect(selectedSettingsRowTarget("SettingsUsageAccount")).toBeNull();
+    expect(selectedSettingsRowTarget("Settings")).toBeNull();
+    expect(selectedSettingsRowTarget("SettingsLegal")).toBeNull();
+    expect(selectedSettingsRowTarget("toString")).toBeNull();
+    expect(selectedSettingsRowTarget(null)).toBeNull();
   });
 });
