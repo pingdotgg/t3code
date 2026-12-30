@@ -4,6 +4,7 @@ import {
   RuntimeRequestId,
   IsoDateTime,
   ThreadId,
+  NodeId,
   RunId,
   NonNegativeInt,
   PositiveInt,
@@ -14,6 +15,7 @@ import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
+  OrchestrationV2RunStatus,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -39,6 +41,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -156,6 +159,7 @@ const question = Schema.Struct({
   ),
   multiSelect: Schema.optional(Schema.Boolean),
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -174,8 +178,21 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
-    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      ...OrchestrationV2DispatchCommandResult.fields,
+      /** For a linked caller: the run the answer started or queued, unless a running turn took it. */
+      started: Schema.optional(
+        Schema.Struct({
+          runId: RunId,
+          status: OrchestrationV2RunStatus,
+          message: Schema.String,
+        }),
+      ),
+      /** The follow-up task recorded here for that run. */
+      taskId: Schema.optional(NodeId),
+    }),
   ]),
+  dependencies: [...commandTool.dependencies, RemoteDelegation.RemoteDelegation],
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);

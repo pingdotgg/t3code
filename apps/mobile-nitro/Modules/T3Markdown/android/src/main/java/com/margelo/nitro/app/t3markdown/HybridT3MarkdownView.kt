@@ -1,7 +1,5 @@
 package com.margelo.nitro.app.t3markdown
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -48,8 +46,10 @@ import android.view.ViewGroup
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
+import androidx.fragment.app.FragmentActivity
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.LayoutNode
 import com.margelo.nitro.renderer.NativeView
@@ -75,7 +75,7 @@ class HybridT3MarkdownView
 private constructor(
   private val container: MarkdownContainerView,
   override val nativeState: ViewState,
-) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
+) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
   private var dirty = false
   private var showsPlaceholder = false
   @Volatile private var pendingMath: RenderedDocument? = null
@@ -269,9 +269,7 @@ private constructor(
           true
         }
         menu.add(style.copyLinkLabel).setOnMenuItemClickListener {
-          val clipboard =
-            anchor.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-          clipboard?.setPrimaryClip(ClipData.newPlainText(url, url))
+          copyWithHaptic(anchor, url, url)
           true
         }
       }
@@ -351,8 +349,24 @@ private constructor(
     onTaskListItemPressListener?.callAndForget(index.toDouble(), toggled.checked, toggled.text)
   }
 
+  private var shownFontScale = container.resources.configuration.fontScale
+
+  // The system text size changes by recreating the Activity, which keeps this view and its measured size.
+  override fun onActivityAttached(activity: FragmentActivity) {
+    val scale = container.resources.configuration.fontScale
+    if (scale == shownFontScale) return
+    shownFontScale = scale
+    if (markdown.isEmpty()) return
+    applyRenderedMarkdown(false)
+    nativeState.invalidateLayout()
+    onLayoutInvalidatedListener?.callAndForget()
+  }
+
+  override fun onActivityDetached() = Unit
+
   init {
     nativeState.bind(this)
+    AndroidHost.register(this)
     container.callbacks.onLinkClick = { url -> handleLinkPress(url) }
     container.callbacks.onLinkLongClick = { url, anchor, x, y -> showLinkMenu(url, anchor, x, y) }
     container.callbacks.onImageClick = { url -> onImagePressListener?.callAndForget(url) }
@@ -398,6 +412,9 @@ private constructor(
       return HybridT3MarkdownView(container, ViewState(container, measure))
     }
 
+    // Formulas are drawn at the system text size.
+    private fun fontScaleBits(): Int = AndroidHost.context.resources.configuration.fontScale.toRawBits()
+
     private fun cacheKey(
       styleJson: String,
       linksJson: String,
@@ -406,7 +423,7 @@ private constructor(
       mathJson: String,
       markdown: String,
     ): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:${mathJson.hashCode()}:$markdown"
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${fontScaleBits()}:${if (softBreaks) 1 else 0}:${mathJson.hashCode()}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
