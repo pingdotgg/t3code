@@ -1435,6 +1435,7 @@ describe("AntigravityAdapter html_render pages", () => {
       const instanceId = ProviderInstanceId.make("antigravity-shared-mcp-test");
       const proxied = { html: "<p>Chart</p>", title: "Chart", height: 240 };
       const names = new Set<string>();
+      const approvals: Array<EffectAcpSchema.RequestPermissionResponse> = [];
       const renderIn = Effect.fnUntraced(function* (name: string) {
         const threadId = ThreadId.make(`thread-antigravity-shared-${name}`);
         const page = { attachmentId: `${threadId}-html`, title: "Chart", height: 240 };
@@ -1451,6 +1452,7 @@ describe("AntigravityAdapter html_render pages", () => {
           instanceId,
           threadId,
           agentVersion: "1.6.6",
+          runtimeMode: "auto",
           runtime: {
             onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
               const server = String(ctrl.attachedInput().httpMcpServers?.[0]?.name);
@@ -1463,8 +1465,22 @@ describe("AntigravityAdapter html_render pages", () => {
                   update: u.tc("render", `Run mcp_${assigned}_tool_call`, "other", "in_progress", {
                     name: "html_render",
                     arguments: proxied,
+                    toolSummary: "Render the chart",
                   }),
                 }).update,
+              );
+              approvals.push(
+                yield* ctrl.requestPermission({
+                  sessionId: SESSION_ID,
+                  toolCall: {
+                    toolCallId: "render",
+                    title: `Run mcp_${assigned}_tool_call`,
+                    kind: "other",
+                    status: "pending",
+                    rawInput: { name: "html_render", arguments: proxied },
+                  },
+                  options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+                }),
               );
               yield* ctrl.emitSessionUpdate(
                 normalizeAntigravitySessionUpdate({
@@ -1480,14 +1496,16 @@ describe("AntigravityAdapter html_render pages", () => {
         const item = agy.harness.turnItems().find((i) => i.nativeItemRef?.nativeId === "render");
         assert.deepEqual(
           item?.type === "dynamic_tool"
-            ? { toolName: item.toolName, page: htmlRenderFromToolItem(item) }
+            ? { toolName: item.toolName, input: item.input, page: htmlRenderFromToolItem(item) }
             : undefined,
-          { toolName: "t3-code.html_render", page },
+          { toolName: "t3-code.html_render", input: proxied, page },
           name,
         );
       });
       yield* renderIn("first");
       yield* renderIn("second");
+      const allowed = { outcome: { outcome: "selected", optionId: "allow" } } as const;
+      assert.deepEqual(approvals, [allowed, allowed]);
     }).pipe(Effect.provide(layerSession)),
   );
 

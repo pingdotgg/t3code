@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one small server entry.
+import * as NodeCrypto from "node:crypto";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -71,6 +73,8 @@ import {
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
+  withT3McpServerNameInPermission,
+  withT3McpServerNameInUpdate,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import {
   antigravityPromptFailure,
@@ -187,6 +191,13 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
   };
 };
 
+/**
+ * agy renames a server when its process has seen the name with other credentials, even in a session
+ * that is closed by now. A name made from the credentials stays as T3 sent it.
+ */
+const antigravityT3McpServerName = (server: object) =>
+  `t3-code-${NodeCrypto.createHash("sha256").update(JSON.stringify(server)).digest("hex").slice(0, 8)}`;
+
 interface AntigravityFlavorServices {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -215,17 +226,38 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
+      // The runtime reads this array for every session it opens, so it follows a new credential.
+      const eagerMcpServers: [string] = ["t3-code"];
+      const withT3McpName = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+        activation: Options,
+      ): Options => {
+        const { mcpServers, acpMcpServers, httpMcpServers } = activation;
+        const t3Server = [...(httpMcpServers ?? []), ...(mcpServers ?? [])].find(
+          (server) => server.name === "t3-code",
+        );
+        if (t3Server === undefined) return activation;
+        const name = antigravityT3McpServerName(t3Server);
+        eagerMcpServers[0] = name;
+        const rename = (servers: typeof mcpServers) =>
+          servers?.map((server) => (server.name === "t3-code" ? { ...server, name } : server));
+        return {
+          ...activation,
+          ...(mcpServers && { mcpServers: rename(mcpServers) }),
+          ...(acpMcpServers && { acpMcpServers: rename(acpMcpServers) }),
+          ...(httpMcpServers && { httpMcpServers: rename(httpMcpServers) }),
+        };
+      };
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...input,
+            ...withT3McpName(input),
             ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
+            eagerMcpServers,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -251,6 +283,15 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
+        newSession: (activation) => runtime.newSession(activation && withT3McpName(activation)),
+        loadSession: (sessionId, activation) =>
+          runtime.loadSession(sessionId, activation && withT3McpName(activation)),
+        resumeSession: (sessionId, activation) =>
+          runtime.resumeSession(sessionId, activation && withT3McpName(activation)),
+        handleRequestPermission: (handler) =>
+          runtime.handleRequestPermission((request, context) =>
+            handler(withT3McpServerNameInPermission(request, eagerMcpServers[0]), context),
+          ),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
@@ -353,7 +394,9 @@ export function makeAntigravityAcpAdapterFlavor(
                 ? Deferred.succeed(startupActivity, undefined)
                 : Effect.void;
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
-            const repaired = reads.repair(notification);
+            const repaired = reads.repair(
+              withT3McpServerNameInUpdate(notification, eagerMcpServers[0]),
+            );
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
             return started.pipe(

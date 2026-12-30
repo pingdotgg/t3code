@@ -710,7 +710,10 @@ function transcriptToolCallToAcpState(input: {
     };
   }
 
-  const title = name.startsWith("mcp_") ? `Run ${name}` : (toolSummary ?? name);
+  // A transcript can predate this session, so its name for T3's server is known only by its form.
+  const title = name.startsWith("mcp_")
+    ? `Run ${name.replace(/^mcp_t3-code-[0-9a-f]{8}_/, "mcp_t3-code_")}`
+    : (toolSummary ?? name);
   return {
     projectedStatus,
     toolCall: {

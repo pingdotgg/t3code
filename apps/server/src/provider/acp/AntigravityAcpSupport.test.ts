@@ -227,6 +227,9 @@ describe("Antigravity Auto", () => {
           Arguments: { name: "unknown_tool", arguments: {} },
         }),
         request("Run mcp_github_create_issue"),
+        // Only the adapter knows the session's name for T3's server; one like it proves nothing.
+        request("Run mcp_t3-code-1a2b3c4d_preview_status"),
+        request("Run mcp_t3-code_1a2b3c4d_preview_status"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
         request("Run mcp_t3-code_preview_status", {

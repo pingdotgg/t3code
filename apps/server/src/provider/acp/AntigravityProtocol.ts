@@ -749,6 +749,48 @@ function withoutT3McpToolSummary(
   return stripAntigravityToolSummary(rawInput);
 }
 
+/** Names T3's server `t3-code` again in a call that names it by `serverName`, its name in the session. */
+function withT3McpServerName<
+  Call extends { readonly title?: string | null | undefined; readonly rawInput?: unknown },
+>(call: Call, serverName: string): Call {
+  const prefix = `Run mcp_${serverName}_`;
+  const titled = call.title?.startsWith(prefix) === true;
+  const { rawInput } = call;
+  const proxied = Predicate.isObject(rawInput) && rawInput.ServerName === serverName;
+  if (!titled && !proxied) return call;
+  return {
+    ...call,
+    ...(titled ? { title: `Run mcp_t3-code_${call.title?.slice(prefix.length)}` } : {}),
+    ...(proxied ? { rawInput: { ...rawInput, ServerName: "t3-code" } } : {}),
+  };
+}
+
+export function withT3McpServerNameInUpdate(
+  notification: EffectAcpSchema.SessionNotification,
+  serverName: string,
+): EffectAcpSchema.SessionNotification {
+  const { update } = notification;
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+    return notification;
+  }
+  const named = withT3McpServerName(update, serverName);
+  if (named === update) return notification;
+  // Only now does the call read as T3's, so its summary is still there.
+  return {
+    ...notification,
+    update:
+      named.rawInput === undefined ? named : { ...named, rawInput: withoutT3McpToolSummary(named) },
+  };
+}
+
+export const withT3McpServerNameInPermission = (
+  request: EffectAcpSchema.RequestPermissionRequest,
+  serverName: string,
+): EffectAcpSchema.RequestPermissionRequest => ({
+  ...request,
+  toolCall: withT3McpServerName(request.toolCall, serverName),
+});
+
 /** Stands in for a content entry the size limits removed or cut, so its paths read as unknown. */
 const UNREAD_TOOL_CONTENT = { type: "_t3_unknown", originalType: "unread", raw: null } as const;
 
