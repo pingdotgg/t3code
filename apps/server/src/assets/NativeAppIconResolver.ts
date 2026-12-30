@@ -98,7 +98,7 @@ const resolveApplicationPath = Effect.fn("NativeAppIconResolver.resolveApplicati
   const path = yield* Path.Path;
   if (app._tag === "app-path") {
     const appPath = expandHomePath(app.path, yield* HostProcess.HomeDirectory);
-    return path.isAbsolute(appPath) && appPath.endsWith(".app") ? appPath : null;
+    return path.isAbsolute(appPath) && /\.app\/?$/i.test(appPath) ? appPath : null;
   }
   const query =
     app._tag === "app-id"
