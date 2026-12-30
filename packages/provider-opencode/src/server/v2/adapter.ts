@@ -85,7 +85,7 @@ import {
   splitsSurrogatePair,
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { skillNamesMentioned } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -882,10 +882,6 @@ const commandOf = (text: string) => {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   return match === null ? undefined : { name: match[1]!, text: match[2] ?? "" };
 };
-
-const skillMentions = (text: string) => [
-  ...new Set([...text.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => match[2] ?? [])),
-];
 
 const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["status"]) => {
   // A step whose start was missed, in a reconnect gap or as an unreadable event, ran on an unreported model.
@@ -6402,7 +6398,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillMentions(userTextOfExpandedCitations(text));
+      const mentions = skillNamesMentioned(userTextOfExpandedCitations(text));
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {

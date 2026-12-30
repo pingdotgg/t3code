@@ -1,7 +1,7 @@
-import { nextCodeFence } from "./composerCodeFence.ts";
+import { composerCodeBlockRanges, nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { inlineCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -316,30 +316,40 @@ export function composerMathRanges(
   }));
 }
 
+// A `$name` in a fenced code block or a code span is a variable of that code, not a skill.
+// Code is only looked for where it could hold a name: a fence or backtick before one, and for a
+// code span a backtick after one too. Any other text is matched as before.
+function skillsOutsideCode(text: string, pattern: RegExp) {
+  if (!/\p{Sc}/u.test(text)) return [];
+  const skills = Array.from(text.matchAll(pattern), (match) => {
+    const start = match.index + (match[1] ?? "").length;
+    return { value: match[2] ?? "", start, end: match.index + match[0].length };
+  });
+  const first = skills[0];
+  const last = skills.at(-1);
+  if (!first || !last) return skills;
+  const firstCode = text.search(/`|~~~/);
+  if (firstCode < 0 || firstCode > last.start) return skills;
+  const spans =
+    text.lastIndexOf("`") >= first.end
+      ? Array.from(inlineCodeRanges(text), ([start, end]) => ({ start, end }))
+      : [];
+  return excludeOverlappingRanges(skills, [...composerCodeBlockRanges(text), ...spans]);
+}
+
+/** The skills a message names with `$name`, each once, leaving out variables in its code. */
+export function skillNamesMentioned(text: string): string[] {
+  return [...new Set(skillsOutsideCode(text, SKILL_MENTION_PATTERN).map((skill) => skill.value))];
+}
+
 export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  if (/\p{Sc}/u.test(text)) {
-    for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
-      const fullMatch = match[0];
-      const prefix = match[1] ?? "";
-      const value = match[2] ?? "";
-      if (!value) {
-        continue;
-      }
-      const start = (match.index ?? 0) + prefix.length;
-      const end = start + fullMatch.length - prefix.length;
-      matches.push({
-        type: "skill",
-        value,
-        source: text.slice(start, end),
-        start,
-        end,
-      });
-    }
+  for (const { value, start, end } of skillsOutsideCode(text, SKILL_TOKEN_REGEX)) {
+    matches.push({ type: "skill", value, source: text.slice(start, end), start, end });
   }
 
   for (const token of options.preserveTrailingFrom ?? []) {
