@@ -1,4 +1,4 @@
-// CoreGraphics registers osascript as a foreground app; go background-only first to avoid a Dock tile.
+// CoreGraphics registers osascript as a foreground app. Go background-only first to avoid a Dock tile.
 ObjC.import("AppKit");
 $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
 ObjC.import("CoreGraphics");
@@ -10,9 +10,11 @@ function monitorModifiers(observe) {
   try {
     ObjC.bindFunction("CGPreflightListenEventAccess", ["bool", []]);
     if (!$.CGPreflightListenEventAccess()) return null;
+    // Keep typing and modifier changes in event order even if callbacks arrive late.
+    // Only the event kind and modifier flags matter. Never read key codes or characters.
     return $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(
-      $.NSEventMaskFlagsChanged,
-      (event) => observe(event.modifierFlags, event.timestamp),
+      $.NSEventMaskFlagsChanged | $.NSEventMaskKeyDown,
+      (event) => observe(event.modifierFlags, event.type === $.NSEventTypeKeyDown),
     );
   } catch {
     return null;
@@ -22,27 +24,30 @@ function monitorModifiers(observe) {
 // oxlint-disable-next-line no-unused-vars -- osascript calls run as the script entry point.
 function run(argv) {
   const both = Number(argv[0]) | Number(argv[1]);
-  const uptime = () => $.NSProcessInfo.processInfo.systemUptime;
-  const lastKeyDown = () =>
-    uptime() - $.CGEventSourceSecondsSinceLastEventType(0, $.kCGEventKeyDown);
-  let previous = 0;
-  let since = uptime();
-  function observe(flags, at) {
-    const current = flags & both;
-    // A key typed since the press began means rolled modifiers while typing, not a deliberate
-    // press. Events carry the time the first key went down, so a late callback still compares
-    // against the real press. Polling can miss that moment, so it uses the last idle sample.
-    if (polling ? current === 0 : previous === 0) since = at;
-    if (current === both && previous !== both && lastKeyDown() < since) console.log("trigger");
-    previous = current;
+  const flags = () => $.CGEventSourceFlagsState(0);
+  const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
+  let active = false;
+  // A hold already in progress at startup or used for typing must end before we can capture.
+  let blocked = (flags() & both) !== 0;
+  function observe(modifiers, typed) {
+    const held = modifiers & both;
+    if (held === 0) blocked = false;
+    else if (typed) blocked = true;
+    if (held === both && !active && !blocked) console.log("trigger");
+    active = held === both;
   }
 
   // A short overlap can fall entirely between polls when macOS throttles background timers.
   const monitor = monitorModifiers(observe);
   const polling = !monitor || monitor.isNil();
+  let lastKeyDowns = keyDowns();
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(polling ? 0.02 : 1, true, () => {
     if ($.getppid() === 1) $.exit(0);
-    if (polling) observe($.CGEventSourceFlagsState(0), uptime());
+    if (!polling) return;
+    const modifiers = flags();
+    const count = keyDowns();
+    observe(modifiers, count !== lastKeyDowns);
+    lastKeyDowns = count;
   });
   console.log("ready");
   return $.NSApplication.sharedApplication.run;
