@@ -270,19 +270,10 @@ const makeHandler = Effect.gen(function* () {
         );
       }),
     ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
-    // A grant still held means the refresh failed, not the sign-in: a later try can succeed.
-    const noToken = Effect.gen(function* () {
-      if (!(yield* oauth.holdsToken(upstream))) return yield* signInRequired;
-      return refuse(
-        502,
-        "mcp_upstream_unreachable",
-        `The sign-in to ${name} couldn't be renewed right now. Try again.`,
-      );
-    });
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
-    if (token.value === undefined) return yield* noToken;
+    if (token.value === undefined) return yield* signInRequired;
     if (!(yield* authorized)) return revokedResponse;
     const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
@@ -291,8 +282,7 @@ const makeHandler = Effect.gen(function* () {
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;
-      if (next.value === undefined) return yield* noToken;
-      if (next.value === token.value) return yield* signInRequired;
+      if (next.value === undefined || next.value === token.value) return yield* signInRequired;
       // Anything may have changed while the refresh waited.
       if (!(yield* authorized)) return revokedResponse;
       const retried = yield* whileRouted(send(next.value));

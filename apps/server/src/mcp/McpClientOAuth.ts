@@ -34,6 +34,8 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     untrusted: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
+    /** The sign-in server gave no verdict (no answer, or an outage): a later try can succeed. */
+    unavailable: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -263,11 +265,14 @@ export class McpClientOAuth extends Context.Service<
     ) => Effect.Effect<
       "signedIn" | "signedOut" | "noSignIn" | "unreachable" | "untrustedCertificate" | undefined
     >;
-    /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
+    /**
+     * A fresh access token; undefined when only a new sign-in can give one. Fails when a refresh
+     * is due but the sign-in server is unavailable.
+     */
     readonly accessToken: (
       server: ResolvedMcpServer,
       refused?: string,
-    ) => Effect.Effect<string | undefined>;
+    ) => Effect.Effect<string | undefined, McpClientOAuthError>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
@@ -309,6 +314,12 @@ const make = Effect.gen(function* () {
     server.transport.type === "http" ? server.transport.url : undefined;
   const fail = (server: ResolvedMcpServer, detail: string) =>
     new McpClientOAuthError({ server: server.name, detail });
+  const unreachable = (server: ResolvedMcpServer) =>
+    new McpClientOAuthError({
+      server: server.name,
+      detail: `Couldn't reach ${server.name}'s sign-in server.`,
+      unavailable: true,
+    });
   const refuseTrust = (server: ResolvedMcpServer) =>
     new McpClientOAuthError({
       server: server.name,
@@ -452,7 +463,7 @@ const make = Effect.gen(function* () {
       }
     }
     const response = yield* send(HttpClientRequest.bodyUrlParams(request, fields)).pipe(
-      Effect.mapError(() => fail(server, `Couldn't reach ${server.name}'s sign-in server.`)),
+      Effect.mapError(() => unreachable(server)),
     );
     const accessToken = stringOf(response.body?.access_token);
     if (response.status === 200 && accessToken !== undefined) {
@@ -472,6 +483,9 @@ const make = Effect.gen(function* () {
       server: server.name,
       ...((response.status === 400 || response.status === 401) && TERMINAL_OAUTH_ERRORS.has(code)
         ? { rejected: true }
+        : {}),
+      ...(response.status >= 500 || response.status === 429 || response.status === 408
+        ? { unavailable: true }
         : {}),
       detail:
         code === "invalid_client"
@@ -672,12 +686,12 @@ const make = Effect.gen(function* () {
 
   /**
    * A token good for a few more minutes, refreshed when it isn't or when the upstream just
-   * refused it; none once it can't be.
+   * refused it; none once it can't be. Fails when the sign-in server is unavailable.
    */
   const freshToken = (
     server: ResolvedMcpServer,
     refused?: string,
-  ): Effect.Effect<StoredToken | undefined> =>
+  ): Effect.Effect<StoredToken | undefined, McpClientOAuthError> =>
     keyOf(server).pipe(
       Effect.flatMap((key) =>
         refreshLock.withLock(
@@ -728,6 +742,9 @@ const make = Effect.gen(function* () {
               if (refreshed.failure.rejected === true && usable === undefined) {
                 yield* forget(server);
               }
+              if (refreshed.failure.unavailable === true && usable === undefined) {
+                return yield* refreshed.failure;
+              }
               return usable;
             }
             // A refresh without `expires_in` leaves no expiry, not the old token's.
@@ -755,6 +772,7 @@ const make = Effect.gen(function* () {
             // still ends at its own timeout.
           }).pipe(
             Effect.tap((token) => keepFresh(key, server, token)),
+            Effect.tapError(() => keepFresh(key, server, undefined)),
             Effect.uninterruptible,
           ),
         ),
@@ -790,14 +808,16 @@ const make = Effect.gen(function* () {
       if (grant?.expiresAt !== expiresAt) return;
       // Only an unchanged grant (the issuer was unreachable) is retried here; a new one has
       // its own refresh, and a lapsed one has none.
-      if ((yield* freshToken(grant.server))?.expiresAt !== expiresAt) return;
+      const token = yield* freshToken(grant.server).pipe(Effect.orElseSucceed(() => undefined));
+      if (token?.expiresAt !== expiresAt) return;
     }
   });
 
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
     if (url === undefined) return undefined;
-    if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
+    const token = yield* freshToken(server).pipe(Effect.orElseSucceed(() => undefined));
+    if (token !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) return "signedOut" as const;
     // GET may open an event stream. Any HEAD response, even a 405, confirms the server answered.
     return yield* http.execute(HttpClientRequest.head(url)).pipe(

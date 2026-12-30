@@ -524,7 +524,10 @@ const make = Effect.gen(function* () {
     // A refresh it starts must finish and save, or a rotated token could be lost.
     const token =
       holds && Option.isSome(oauth)
-        ? yield* oauth.value.accessToken(server).pipe(Effect.uninterruptible)
+        ? yield* oauth.value.accessToken(server).pipe(
+            Effect.orElseSucceed(() => undefined),
+            Effect.uninterruptible,
+          )
         : undefined;
     return yield* icons.value.iconFor(
       server.transport.url,

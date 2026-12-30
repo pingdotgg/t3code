@@ -380,7 +380,7 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
 
     // The upstream refused "first" and the token endpoint is down: no token now, grant kept.
     mock.refresh = { status: 503, body: {} };
-    assert.isUndefined(yield* oauth.accessToken(server, "first"));
+    assert.isTrue((yield* Effect.flip(oauth.accessToken(server, "first"))).unavailable);
     assert.isTrue(yield* oauth.holdsToken(server));
 
     // Back up, and answering without `expires_in`: the new token carries no old expiry.

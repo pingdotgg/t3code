@@ -871,7 +871,7 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   }).pipe(Effect.scoped),
 );
 
-it.live("keeps the sign-in when a refresh fails in an outage, and asks once it is refused", () =>
+it.live("asks for a sign-in when the issuer refuses a refresh, not when it is down", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers, gateway } = yield* setup;
     const projections = Context.get(services, ProjectionStore.ProjectionStoreV2);
@@ -903,9 +903,9 @@ it.live("keeps the sign-in when a refresh fails in an outage, and asks once it i
     delete upstream.refresh.failure;
     assert.strictEqual((yield* toolCall).status, 200);
 
-    // A refused grant is gone for good, so only a new sign-in helps.
+    // AWS refuses an expired grant with a code of its own; only a new sign-in helps.
     upstream.refused.add("second");
-    upstream.refresh.failure = { status: 400, error: "invalid_grant" };
+    upstream.refresh.failure = { status: 401, error: "TOKEN_EXPIRED" };
     assert.strictEqual((yield* toolCall).status, 401);
     assert.strictEqual((yield* notices).length, 1);
     assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
