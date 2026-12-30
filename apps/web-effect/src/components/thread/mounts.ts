@@ -879,53 +879,6 @@ export const RevealCitation = Mount.makeStream(
     ),
 );
 
-export const SelectedItems = Schema.Struct({ first: Schema.String, last: Schema.String });
-
-/**
- * apps/web useSelectedTimelineRowIds: the keys of the first and last items of the sibling virtual
- * list that a text selection covers, or null once it collapses or leaves the list. Reports only
- * when they change.
- */
-export const TrackSelectedItems = Mount.makeStream(
-  "TrackSelectedItems",
-  { args: {} },
-  (node: HTMLElement) =>
-    Stream.callback<typeof SelectedItems.Type | null>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const document = node.ownerDocument;
-          let reported: typeof SelectedItems.Type | null = null;
-          const update = () => {
-            const selection = document.getSelection();
-            const list = node.parentElement?.querySelector('[data-slot="virtual-list"]');
-            const range =
-              list && selection && !selection.isCollapsed && selection.rangeCount > 0
-                ? selection.getRangeAt(0)
-                : null;
-            let first: string | null = null;
-            let last: string | null = null;
-            if (list && range?.intersectsNode(list)) {
-              for (const item of list.children) {
-                const key = item.getAttribute("data-key");
-                if (key === null || !range.intersectsNode(item)) continue;
-                first ??= key;
-                last = key;
-              }
-            }
-            const next = first === null || last === null ? null : { first, last };
-            if (next?.first === reported?.first && next?.last === reported?.last) return;
-            reported = next;
-            Queue.offerUnsafe(queue, next);
-          };
-          document.addEventListener("selectionchange", update);
-          return update;
-        }),
-        (update) =>
-          Effect.sync(() => node.ownerDocument.removeEventListener("selectionchange", update)),
-      ),
-    ),
-);
-
 /**
  * apps/web's minimap sits inside the timeline's scroller, so a wheel over it scrolls like the
  * chat: diagonal swipes included, and scrolling up lets go of the live end.

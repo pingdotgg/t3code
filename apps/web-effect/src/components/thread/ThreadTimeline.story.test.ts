@@ -24,7 +24,7 @@ import {
   ThreadTimelineProps,
 } from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
-import { PrefetchEarlierHistory, TrackSelectedItems, TrackTimelineNavigation } from "./mounts.ts";
+import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { FollowReadAloudTimeline } from "./ReadAloud.ts";
 import { agentLayout } from "./timelineAgents.ts";
 
@@ -230,7 +230,6 @@ describe("ThreadTimeline", () => {
                   }),
                 )
                 .expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }))
-                .expectMount(TrackSelectedItems({}))
                 .expectMount(
                   PrefetchEarlierHistory({
                     threadId,
@@ -280,7 +279,6 @@ describe("ThreadTimeline", () => {
         }),
       );
       s.expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }));
-      s.expectMount(TrackSelectedItems({}));
       // Held while the list places itself, so opening a thread loads nothing of its own.
       s.expectMount(
         PrefetchEarlierHistory({

@@ -718,16 +718,19 @@ it.live(
         // As the press that starts a selection does, focus the conversation, which also keeps
         // entering the thread from focusing the composer, and the selection with it, later.
         container.querySelector<HTMLElement>('[data-workspace-area="conversation"]')!.focus();
-        // The timeline learns of a selection from `selectionchange`, which the browser queues, and
-        // keeps its rows by the next frame; a reader selects before scrolling away.
-        yield* Effect.promise(() => {
-          const changed = new Promise((resolve) =>
-            document.addEventListener("selectionchange", resolve, { once: true }),
-          );
-          selection.setBaseAndExtent(start, 12, start, 4);
-          return changed;
-        });
-        yield* nextFrame;
+        // The browser queues `selectionchange` and may scroll first, so hold every report until the
+        // top is drawn: the timeline must keep the selected row without one.
+        const holdReport = (event: Event) => event.stopImmediatePropagation();
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            window.addEventListener("selectionchange", holdReport, { capture: true }),
+          ),
+          () =>
+            Effect.sync(() =>
+              window.removeEventListener("selectionchange", holdReport, { capture: true }),
+            ),
+        );
+        selection.setBaseAndExtent(start, 12, start, 4);
 
         const scroller = container.querySelector<HTMLElement>("[data-thread-timeline]")!;
         yield* Effect.promise(async () => {
@@ -741,6 +744,8 @@ it.live(
               { timeout: 20_000 },
             )
             .toBe(true);
+          expect(selection.anchorNode).toBe(start);
+          window.removeEventListener("selectionchange", holdReport, { capture: true });
           await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
           await expectBrowser.poll(() => reply(40)).not.toBe(null);
         });
