@@ -187,6 +187,7 @@ import {
   interactionModeRank,
   refuseAgentModePick,
   resolveInteractionMode,
+  resolveLaunchRuntimeMode,
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
@@ -4285,11 +4286,6 @@ const make = Effect.gen(function* () {
                           },
                         });
                         yield* assertTargetEnabledForProject(parent, commandId, peer);
-                        yield* resolveRuntimeMode(
-                          parent.thread.runtimeMode,
-                          request.runtimeMode,
-                          peer,
-                        );
                         return peer;
                       }),
                     )
@@ -4304,10 +4300,15 @@ const make = Effect.gen(function* () {
                       providers,
                       cwd,
                     });
-              const runtimeMode = yield* resolveRuntimeMode(
+              const resolvedMembers = peers?.map((peer) => peer.modelSelection);
+              if (resolvedMembers) {
+                const error = roomInputError({ ...request, teamMembers: resolvedMembers });
+                if (error) return yield* failure("invalid_request", error);
+              }
+              const runtimeMode = yield* resolveLaunchRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
-                target,
+                target ? [target, ...(peers ?? [])] : [],
               );
               const interactionMode = yield* resolveInteractionMode(
                 parent.thread.interactionMode,
@@ -4351,7 +4352,7 @@ const make = Effect.gen(function* () {
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection,
-                  ...(peers ? { teamMembers: peers.map((peer) => peer.modelSelection) } : {}),
+                  ...(resolvedMembers ? { teamMembers: resolvedMembers } : {}),
                   ...(peers && request.teamMode !== undefined
                     ? { teamMode: request.teamMode }
                     : {}),

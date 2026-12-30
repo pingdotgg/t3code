@@ -2525,6 +2525,7 @@
   "b5c3bd0f05b3cde3": "The chat isn't ready to accept input right now.",
   "a4207f6bc2774754": [["count", "plural", { "one": [["count"], " queued"], "other": [["count"], " queued"] }]],
   "f863c4bfc0ca0aec": "Update this server to collaborate with a team of models.",
+  "13f7bdd4cffdd47c": "Model unavailable. Open model settings.",
   "29bf6823ba2e2ef7": "Update this server to run alternating Driver and Reviewer turns.",
   "024d5355bf507366": "Compare needs a new draft thread in a Git project.",
   "98f049078256055a": "Update this server to compare models in separate worktrees.",

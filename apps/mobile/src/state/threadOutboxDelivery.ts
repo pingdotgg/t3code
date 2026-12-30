@@ -1,4 +1,4 @@
-import { roomUnavailable } from "@t3tools/client-runtime/state/team-roster";
+import { roomLaunchError } from "@t3tools/client-runtime/state/team-roster";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -46,6 +46,8 @@ import { serializeComposerMessageForServer, uploadedComposerContext } from "../l
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import {
   describeUnavailableModelSelection,
+  buildModelOptions,
+  serverConfigForCwd,
   isModelSelectionUnavailable,
 } from "../lib/modelOptions";
 import {
@@ -1139,7 +1141,7 @@ export function createThreadOutboxDelivery(): {
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
-    const modelSelection = queuedMessage.modelSelection;
+    const modelSelection = creation.room?.teamMembers[0] ?? queuedMessage.modelSelection;
     if (modelSelection === undefined) {
       return yield* retryDelivery;
     }
@@ -1206,7 +1208,17 @@ export function createThreadOutboxDelivery(): {
     );
     if (!currentConfig) return yield* retryDelivery;
     if (creation.room) {
-      const unavailable = roomUnavailable(creation.room, currentConfig.environment.capabilities, m);
+      const unavailable = roomLaunchError(
+        creation.room,
+        currentConfig.environment.capabilities,
+        buildModelOptions(
+          serverConfigForCwd(currentConfig, creation.worktreePath ?? projectCwd),
+          null,
+          undefined,
+          creation.projectId,
+        ),
+        m,
+      );
       if (unavailable) return yield* restoreQueuedMessage(persistedMessage, unavailable);
     }
     if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, creation.projectId)) {

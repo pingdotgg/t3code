@@ -53,6 +53,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  resolveLaunchRuntimeMode,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as LaunchNotices from "../../LaunchNotices.ts";
@@ -628,20 +629,22 @@ const launchesThread = McpToolAccess.startsThreads(
               Effect.orElseSucceed(() => runtimeMode),
             )
           : runtimeMode;
+      const roomProviders = replaying
+        ? []
+        : yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       if (!replaying) {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-        startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
-          modelSelection,
-          supportedRuntimeModes: providers.find(
-            (provider) => provider.instanceId === modelSelection.instanceId,
-          )?.supportedRuntimeModes,
-        });
+        startedRuntimeMode = yield* resolveLaunchRuntimeMode(
+          startedRuntimeMode,
+          input.runtimeMode,
+          [modelSelection, ...(teamMembers ?? [])].map((selection) => ({
+            modelSelection: selection,
+            supportedRuntimeModes: roomProviders.find(
+              (provider) => provider.instanceId === selection.instanceId,
+            )?.supportedRuntimeModes,
+          })),
+        );
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
-      const roomProviders =
-        teamMembers && !replaying
-          ? yield* (yield* ProviderRegistry.ProviderRegistry).getProviders
-          : [];
       const launch = ThreadMessageIntake.launchThread({
         commandId,
         threadId,

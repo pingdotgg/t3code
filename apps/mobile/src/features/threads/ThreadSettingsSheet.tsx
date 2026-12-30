@@ -1,6 +1,7 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   roomSummary,
+  roomOptionMember,
   roomFromThread,
   roomActions,
   toggleRoomMember,
@@ -350,6 +351,7 @@ export type ExistingThreadSettingsRouteParams = {
 
 type ThreadSettingsSessionValue = {
   readonly roomBar: ReactNode;
+  readonly editingMember: boolean;
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -403,26 +405,30 @@ function ThreadSettingsSessionProvider(
   );
   const [editing, setEditing] = useState<RoomSettings>();
   const [saving, setSaving] = useState(false);
-  const roomAllowed =
-    props.onSaveRoom && config?.environment.capabilities.threadTeams && props.selectedModel;
-  const room = roomAllowed ? (editing ?? props.room) : undefined;
-  const actions =
-    roomAllowed && props.selectedModel
-      ? roomActions({
-          saved: props.room,
-          editing,
-          primary: props.selectedModel,
-          turns: config?.environment.capabilities.threadTeamTurns === true,
-          edit: setEditing,
-          m: messages,
-          apply: async (next) => {
-            if (saving || !props.onSaveRoom) return;
-            setSaving(true);
-            const saved = await props.onSaveRoom(next).finally(() => setSaving(false));
-            if (saved) props.onClose();
-          },
-        })
-      : [];
+  const [optionKey, setOptionKey] = useState<string>();
+  const teams = config?.environment.capabilities.threadTeams === true;
+  const room = props.onSaveRoom && teams ? (editing ?? props.room) : undefined;
+  const optionMember = roomOptionMember(room, optionKey);
+  const displayed = room ? (optionMember ?? null) : props.selectedModel;
+  const actions = props.onSaveRoom
+    ? roomActions({
+        teams,
+        optionMember,
+        selectOptions: setOptionKey,
+        saved: props.room,
+        editing,
+        primary: props.selectedModel,
+        turns: config?.environment.capabilities.threadTeamTurns === true,
+        edit: setEditing,
+        m: messages,
+        apply: async (next) => {
+          if (saving || !props.onSaveRoom) return;
+          setSaving(true);
+          const saved = await props.onSaveRoom(next).finally(() => setSaving(false));
+          if (saved) props.onClose();
+        },
+      })
+    : [];
   const roomBar = actions.length ? (
     <View className="px-3">
       <View className="flex-row flex-wrap items-center gap-x-3">
@@ -585,10 +591,13 @@ function ThreadSettingsSessionProvider(
     () => new Set(),
   );
   const appliedModel =
-    providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
+    providerGroups
+      .flatMap((group) => group.models)
+      .find((option) => displayed && teamModelKey(option.selection) === teamModelKey(displayed)) ??
+    null;
   const displayedDescriptors = resolveProviderOptionDescriptors({
     capabilities: appliedModel?.capabilities,
-    selections: props.selectedModel?.options,
+    selections: displayed?.options,
   });
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
@@ -631,7 +640,17 @@ function ThreadSettingsSessionProvider(
     const next = change
       ? (change.modelOptions ?? [])
       : applyProviderOptionSelection(displayedDescriptors, { id, value });
-    if (next) props.onUpdateOptionSelections(next);
+    if (!next || saving) return;
+    if (room && optionMember) {
+      setEditing({
+        ...room,
+        teamMembers: room.teamMembers.map((member) =>
+          teamModelKey(member) === teamModelKey(optionMember)
+            ? { ...member, options: next }
+            : member,
+        ),
+      });
+    } else if (!room) props.onUpdateOptionSelections(next);
   };
 
   const toggleProvider = (providerKey: string) => {
@@ -689,7 +708,7 @@ function ThreadSettingsSessionProvider(
 
   const environmentId = props.environmentId;
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
-  const providerInstanceId = props.selectedModel?.instanceId;
+  const providerInstanceId = displayed?.instanceId;
   const scannedInstanceId =
     rail === FAVORITES_SECTION_KEY ? providerInstanceId : ProviderInstanceId.make(rail);
   const workspaceScan =
@@ -711,10 +730,11 @@ function ThreadSettingsSessionProvider(
       },
     },
     roomBar,
+    editingMember: Boolean(optionMember),
     displayedDescriptors,
     promptTraits,
-    displayedModelSelection: props.selectedModel,
-    currentModelLabel: appliedModel?.shortName ?? props.selectedModel?.model,
+    displayedModelSelection: displayed,
+    currentModelLabel: appliedModel?.shortName ?? displayed?.model,
     reportedModelSelection: props.reportedModelSelection ?? null,
     favoriteKeys,
     favoritesLoaded,
@@ -1263,9 +1283,9 @@ function ThreadSettingsMainContent(props: {
     hasOptions &&
     !searching &&
     height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
-  const showModel = !catalogItems.some(
-    (item) => item.kind === "model" && session.isApplied(item.option),
-  );
+  const showModel =
+    session.editingMember ||
+    !catalogItems.some((item) => item.kind === "model" && session.isApplied(item.option));
   const listItems =
     searching || pinsOptions || !hasOptions
       ? catalogItems

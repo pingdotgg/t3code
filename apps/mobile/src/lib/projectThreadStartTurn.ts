@@ -49,6 +49,7 @@ export function buildProjectThreadStartTurnInput(
     resolve,
   );
   const isWorktree = spec.workspaceMode === "worktree";
+  const modelSelection = spec.room?.teamMembers[0] ?? spec.modelSelection;
   return {
     commandId: CommandId.make(spec.commandId),
     creationSource: "mobile" as const,
@@ -60,7 +61,7 @@ export function buildProjectThreadStartTurnInput(
       ...(spec.context ? { context: spec.context } : {}),
       attachments: spec.uploadedAttachments,
     },
-    modelSelection: spec.modelSelection,
+    modelSelection,
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
@@ -69,7 +70,7 @@ export function buildProjectThreadStartTurnInput(
         ...spec.room,
         projectId: spec.projectId,
         title,
-        modelSelection: spec.modelSelection,
+        modelSelection,
         runtimeMode: spec.runtimeMode,
         interactionMode: spec.interactionMode,
         branch: spec.branch,

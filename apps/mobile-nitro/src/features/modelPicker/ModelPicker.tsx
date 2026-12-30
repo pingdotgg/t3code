@@ -1,6 +1,7 @@
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   roomSummary,
+  roomOptionMember,
   roomFromThread,
   roomActions,
   toggleRoomMember,
@@ -176,7 +177,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
   const selection: ModelSelection | null =
     (queuedEdit
       ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
-      : settings.modelSelection) ??
+      : ((shell ? shell.teamMembers?.[0] : settings.room?.teamMembers[0]) ??
+        settings.modelSelection)) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),
@@ -827,8 +829,7 @@ function ModelPickerContent() {
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
-  const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const current = draftTarget ? draftCurrent : threadPicks.current;
+  const soloSelection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
   const { shell, queuedEdit, draftProjectId } = threadPicks;
   const saved = shell ? roomFromThread(shell) : threadPicks.settings.room;
@@ -837,11 +838,12 @@ function ModelPickerContent() {
   const roomKey = JSON.stringify([threadTarget?.environmentId, threadTarget?.threadId, saved]);
   const editing = pendingRoom?.key === roomKey ? pendingRoom.room : undefined;
   const edit = (room: RoomSettings) => setPendingRoom({ key: roomKey, room });
+  const [optionKey, setOptionKey] = useState<string>();
+  const teams = config?.environment.capabilities.threadTeams === true;
+  const optionMember = roomOptionMember(editing ?? saved, optionKey);
   const actions =
     threadTarget &&
     !queuedEdit &&
-    selection &&
-    config?.environment.capabilities.threadTeams &&
     (shell
       ? !threadRuntimeIsActive(shell.runtime) &&
         sessionHasScope(
@@ -852,8 +854,11 @@ function ModelPickerContent() {
       ? roomActions({
           saved,
           editing,
-          primary: selection,
-          turns: config.environment.capabilities.threadTeamTurns === true,
+          primary: soloSelection,
+          teams,
+          optionMember,
+          selectOptions: setOptionKey,
+          turns: config?.environment.capabilities.threadTeamTurns === true,
           edit,
           m,
           apply: async (next) => {
@@ -879,7 +884,13 @@ function ModelPickerContent() {
           },
         })
       : [];
-  const room = actions.length ? (editing ?? saved) : undefined;
+  const room = actions.length && teams ? (editing ?? saved) : undefined;
+  const selection = room ? (optionMember ?? null) : soloSelection;
+  const current = room
+    ? findModelOption(config, options, selection)
+    : draftTarget
+      ? draftCurrent
+      : threadPicks.current;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const providers = config?.providers ?? [];
@@ -1015,7 +1026,16 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (selection) applySelection(withOption(selection, id, value));
+        if (!selection || saving) return;
+        const next = withOption(selection, id, value);
+        if (room) {
+          edit({
+            ...room,
+            teamMembers: room.teamMembers.map((member) =>
+              teamModelKey(member) === teamModelKey(selection) ? next : member,
+            ),
+          });
+        } else applySelection(next);
       },
       setRuntimeMode: (mode) => {
         if (target === null) return;
@@ -1103,7 +1123,7 @@ function ModelPickerContent() {
     runtimeMode,
     runtimeModes,
     currentModelLabel: current?.shortName ?? selection?.model ?? null,
-    showModelSubtitle: !currentInVisibleRail,
+    showModelSubtitle: Boolean(room) || !currentInVisibleRail,
   };
 
   const railItems = [

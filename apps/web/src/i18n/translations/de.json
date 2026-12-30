@@ -3115,6 +3115,7 @@
   "b5c3bd0f05b3cde3": "Der Chat kann gerade keine Eingaben annehmen.",
   "a4207f6bc2774754": [["count", "plural", { "one": [["count"], " eingereiht"], "other": [["count"], " eingereiht"] }]],
   "f863c4bfc0ca0aec": "Aktualisiere diesen Server, um mit einem Team aus Modellen zusammenzuarbeiten.",
+  "13f7bdd4cffdd47c": "Modell nicht verfügbar. Modelleinstellungen öffnen.",
   "29bf6823ba2e2ef7": "Aktualisiere diesen Server, um abwechselnde Driver- und Reviewer-Züge auszuführen.",
   "024d5355bf507366": "Vergleich erfordert einen neuen Entwurfs-Thread in einem Git-Projekt.",
   "98f049078256055a": "Aktualisiere diesen Server, um Modelle in getrennten Worktrees zu vergleichen.",

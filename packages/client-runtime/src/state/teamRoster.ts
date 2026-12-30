@@ -39,7 +39,7 @@ export function roomSummary(room: RoomSettings, m: M) {
   const members = room.teamMembers.map(({ model, instanceId }, index) =>
     [
       room.teamMode === "turns" && index === 0 ? m(msg("Driver")) + ":" : "",
-      model,
+      "#" + (index + 1) + " " + model,
       "(" + instanceId + ")",
     ]
       .filter(Boolean)
@@ -59,6 +59,36 @@ export function roomUnavailable(
     return m(msg("Update this server to collaborate with a team of models."));
   return null;
 }
+/** Validate against the destination's selectable catalog, never a fallback row.
+ * A missing peer must not silently change the account, roster or collaboration mode. */
+export function roomLaunchError(
+  room: RoomSettings,
+  capabilities: Parameters<typeof roomUnavailable>[1],
+  catalog: ReadonlyArray<{ readonly selection: ModelSelection; readonly isUnavailable?: boolean }>,
+  m: M,
+) {
+  const unavailable = roomUnavailable(room, capabilities, m);
+  if (unavailable) return unavailable;
+  const keys = new Set(
+    catalog.filter((item) => !item.isUnavailable).map((item) => teamModelKey(item.selection)),
+  );
+  const missing = room.teamMembers.filter((member) => !keys.has(teamModelKey(member)));
+  if (
+    missing.length ||
+    room.teamMembers.length < 2 ||
+    normalizeTeamMembers(room.teamMembers).length !== room.teamMembers.length
+  )
+    return [
+      m(msg("Model unavailable. Open model settings.")),
+      ...missing.map((member) => member.model + " (" + member.instanceId + ")"),
+    ].join(" · ");
+  return null;
+}
+
+export function roomOptionMember(room: RoomSettings | undefined, key: string | undefined) {
+  return room?.teamMembers.find((member) => teamModelKey(member) === key) ?? room?.teamMembers[0];
+}
+
 export function toggleRoomMember(room: RoomSettings, pick: ModelSelection): RoomSettings {
   const remaining = room.teamMembers.filter(
     (member) => teamModelKey(member) !== teamModelKey(pick),
@@ -71,17 +101,23 @@ export function toggleRoomMember(room: RoomSettings, pick: ModelSelection): Room
 export function roomActions(input: {
   saved: RoomSettings | undefined;
   editing: RoomSettings | undefined;
-  primary: ModelSelection;
+  primary: ModelSelection | null;
+  teams: boolean;
+  optionMember: ModelSelection | undefined;
+  selectOptions: (key: string) => void;
   turns: boolean;
   edit: (room: RoomSettings) => void;
   apply: (room: RoomSettings | undefined) => void;
   m: M;
 }) {
   const { saved, editing, primary, turns, edit, apply, m } = input;
+  const solo = { label: m(msg("Solo")), active: false, press: () => apply(undefined) };
   const room = editing ?? saved;
+  const first = primary ?? room?.teamMembers[0];
+  if (!input.teams || !first) return saved ? [solo] : [];
   const mode = (teamMode: OrchestrationV2TeamMode) =>
     edit({
-      teamMembers: room?.teamMembers ?? [primary],
+      teamMembers: room?.teamMembers ?? [first],
       teamMode,
       teamMaxTurns: room?.teamMaxTurns ?? DEFAULT_TURNS_MAX_STEPS,
     });
@@ -113,7 +149,23 @@ export function roomActions(input: {
         }),
     });
   }
-  if (saved) actions.push({ label: m(msg("Solo")), active: false, press: () => apply(undefined) });
+  const target = input.optionMember;
+  if (target && room) {
+    const members = room.teamMembers;
+    const index = members.findIndex((member) => teamModelKey(member) === teamModelKey(target));
+    if (members.length > 1)
+      actions.push({
+        label: m(msg("Options")) + ": " + (index + 1) + "/" + members.length + " ↻",
+        active: true,
+        press: () => input.selectOptions(teamModelKey(members[(index + 1) % members.length]!)),
+      });
+    actions.push({
+      label: m(msg("Remove")) + " #" + (index + 1),
+      active: false,
+      press: () => edit(toggleRoomMember(room, target)),
+    });
+  }
+  if (saved) actions.push(solo);
   if (editing && editing.teamMembers.length >= 2 && (editing.teamMode === "team" || turns))
     actions.push({ label: m(msg("Apply")), active: true, press: () => apply(editing) });
   return actions;

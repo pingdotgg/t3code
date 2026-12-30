@@ -9,6 +9,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 import {
   roomActions,
+  roomLaunchError,
+  roomOptionMember,
   roomFromThread,
   toggleRoomMember,
   roomUnavailable,
@@ -32,6 +34,35 @@ const gemini: ModelSelection = {
 };
 
 describe("teamRoster (equal peers & turns roles)", () => {
+  it("blocks partial, unavailable or duplicate destination rosters and permits clearing a stranded draft", () => {
+    const room = roomFromThread({ teamMembers: [codex, claude, gemini] })!;
+    const catalog = room.teamMembers.map((selection) => ({ selection }));
+    const caps = { threadTeams: true };
+    expect(roomLaunchError(room, caps, catalog, mSource)).toBeNull();
+    expect(roomLaunchError(room, caps, catalog.slice(1), mSource)).toContain(codex.model);
+    expect(
+      roomLaunchError({ ...room, teamMembers: [claude, claude] }, caps, catalog, mSource),
+    ).not.toBeNull();
+    let saved: RoomSettings | undefined = room;
+    const actions = roomActions({
+      saved,
+      editing: undefined,
+      primary: null,
+      teams: false,
+      turns: false,
+      optionMember: undefined,
+      selectOptions: () => {},
+      edit: () => {},
+      apply: (next) => {
+        saved = next;
+      },
+      m: mSource,
+    });
+    expect(actions.map((action) => action.label)).toEqual(["Solo"]);
+    actions[0]!.press();
+    expect(saved).toBeUndefined();
+    expect(roomOptionMember(room, "claudeAgent:" + claude.model)).toBe(claude);
+  });
   it("stages a driver change without mutating the saved room and preserves an unlimited turn limit", () => {
     const saved = roomFromThread({
       teamMembers: [codex, claude, gemini],
@@ -41,6 +72,9 @@ describe("teamRoster (equal peers & turns roles)", () => {
     const edits: RoomSettings[] = [];
     const actions = roomActions({
       primary: codex,
+      teams: true,
+      optionMember: codex,
+      selectOptions: () => {},
       editing: undefined,
       saved,
       turns: true,

@@ -1,4 +1,5 @@
-import { RoomSettings, roomUnavailable } from "@t3tools/client-runtime/state/team-roster";
+import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { RoomSettings, roomLaunchError } from "@t3tools/client-runtime/state/team-roster";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -387,7 +388,12 @@ async function deliver(chat: QueuedNewChat) {
         scheduleRetry(chat);
         return;
       }
-      const unavailable = roomUnavailable(chat.room, config.environment.capabilities, mNow);
+      const unavailable = roomLaunchError(
+        chat.room,
+        config.environment.capabilities,
+        buildModelOptions(config, null, chat.projectId),
+        mNow,
+      );
       if (unavailable) {
         await fail(chat, unavailable);
         return;
@@ -419,7 +425,7 @@ async function deliver(chat: QueuedNewChat) {
             attachments: uploaded.references,
             ...(chat.context ? { context: chat.context } : {}),
           },
-          modelSelection: chat.modelSelection,
+          modelSelection: chat.room?.teamMembers[0] ?? chat.modelSelection,
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
@@ -428,7 +434,7 @@ async function deliver(chat: QueuedNewChat) {
               ...chat.room,
               projectId: chat.projectId,
               title: chat.title,
-              modelSelection: chat.modelSelection,
+              modelSelection: chat.room?.teamMembers[0] ?? chat.modelSelection,
               runtimeMode: chat.runtimeMode,
               interactionMode: chat.interactionMode,
               branch: workspace.branch,

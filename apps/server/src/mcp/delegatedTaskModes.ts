@@ -73,6 +73,41 @@ export function resolveRuntimeMode(
   );
 }
 
+/** A room stores one mode for all peers. Intersect their capabilities before
+ * choosing a fallback: stepping down once per peer can invalidate an earlier pick. */
+export function resolveLaunchRuntimeMode(
+  parent: RuntimeMode,
+  requested: OrchestratorMcpRuntimeMode | undefined,
+  targets: ReadonlyArray<NonNullable<Parameters<typeof resolveRuntimeMode>[2]>>,
+): Effect.Effect<RuntimeMode, OrchestratorMcpFailure> {
+  if (targets.length < 2) return resolveRuntimeMode(parent, requested, targets[0]);
+  return Effect.gen(function* () {
+    const ceiling = yield* resolveRuntimeMode(parent, requested);
+    let shared: ReadonlyArray<RuntimeMode> = [
+      "full-access",
+      "auto",
+      "auto-accept-edits",
+      "approval-required",
+    ];
+    for (const target of targets) {
+      const supported = target.supportedRuntimeModes;
+      if (!supported?.length) continue;
+      if (requested !== undefined && requested !== "inherit") {
+        yield* resolveRuntimeMode(parent, requested, target);
+      }
+      shared = shared.filter((mode) => supported.includes(mode));
+    }
+    const mode = shared.find((candidate) => runtimeModeRank(candidate) <= runtimeModeRank(ceiling));
+    if (!mode)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "The selected models have no compatible runtime mode within the caller's permissions.",
+      });
+    return mode;
+  });
+}
+
 /** The same, for interaction modes. */
 export function resolveInteractionMode(
   parentMode: ProviderInteractionMode,

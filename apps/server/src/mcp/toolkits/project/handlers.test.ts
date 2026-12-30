@@ -496,7 +496,10 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
     Effect.gen(function* () {
       // Pi offers no Auto; a mode a provider lacks would run as Supervised.
       const pi = ProviderInstanceId.make("pi");
-      const launchPi = Effect.fn("test.launchPi")(function* (runtimeMode?: RuntimeMode) {
+      const launchPi = Effect.fn("test.launchPi")(function* (
+        runtimeMode?: RuntimeMode,
+        room = false,
+      ) {
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         const { projectId, call } = yield* clientLaunchHarness({
           runtimeModeCeiling: "auto",
@@ -521,7 +524,14 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
         const result = yield* call("t3_thread_launch", {
           projectId,
           title: "Fix",
-          modelSelection: { instanceId: pi, model: "pi-model" },
+          ...(room
+            ? {
+                teamMembers: [
+                  { instanceId: ProviderInstanceId.make("first"), model: "driver" },
+                  { instanceId: pi, model: "pi-model" },
+                ],
+              }
+            : { modelSelection: { instanceId: pi, model: "pi-model" } }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
         });
         return { result: result.at(-1)?.result, launched };
@@ -534,6 +544,11 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
       expect(requested.result).toMatchObject({ code: "invalid_request" });
       expect(requested.launched).toHaveLength(0);
 
+      const inheritedRoom = yield* launchPi(undefined, true);
+      expect(inheritedRoom.launched[0]?.runtimeMode).toBe("auto-accept-edits");
+      const explicitRoom = yield* launchPi("auto", true);
+      expect(explicitRoom.result).toMatchObject({ code: "invalid_request" });
+      expect(explicitRoom.launched).toHaveLength(0);
       const offered = yield* launchPi("approval-required");
       expect(offered.launched[0]?.runtimeMode).toBe("approval-required");
     }),

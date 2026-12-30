@@ -157,7 +157,8 @@ export function resolveQueuedThreadSettings(
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const selection = message.modelSelection ?? thread.modelSelection;
+  const selection =
+    message.creation?.room?.teamMembers[0] ?? message.modelSelection ?? thread.modelSelection;
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   return {
     modelSelection:
