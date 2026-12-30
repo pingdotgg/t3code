@@ -2,11 +2,9 @@ import type {
   OrchestrationV2FileChangeDetail,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { turnItemHasDetail } from "@t3tools/client-runtime/work-log/item-detail";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import type { MessageResolver } from "~/i18n/messages";
 
 export function fileReadNotFoundText(
   item: OrchestrationV2TurnItem,
@@ -91,16 +89,13 @@ export function labelNamesFile(label: string, filePath: string): boolean {
   return false;
 }
 
-export function inspectorRepeatsLabel(
-  item: OrchestrationV2TurnItem,
-  label: string,
-  resolve: MessageResolver,
-): boolean {
+export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: string): boolean {
   const text = label.trim();
   if (!text) return false;
   switch (item.type) {
+    // The label is the notice's own message, in the app's language.
     case "system_notice":
-      return runStopReasonLabel(item.message, resolve).trim() === text;
+      return true;
     case "notification":
       return (
         item.detail?.trim() === text ||

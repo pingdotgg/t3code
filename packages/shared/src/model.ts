@@ -1,5 +1,6 @@
 import {
   type CustomModelSetting,
+  type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
@@ -166,6 +167,16 @@ function resolveDescriptorChoiceValue(
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
 }
 
+// Prompt-injected levels such as Ultrathink still work when typed, but pickers and agents' option
+// lists do not offer them.
+export function selectableProviderOptionChoices(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+) {
+  return descriptor.options.filter(
+    (option) => !descriptor.promptInjectedValues?.includes(option.id),
+  );
+}
+
 function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
   return descriptor.type === "select"
     ? {
@@ -293,17 +304,18 @@ export function getProviderOptionCurrentValue(
   const hasExplicitOption = selection?.options?.some((option) => option.id === descriptor.id);
   // Reported values are display-only; callers that build dispatch options omit this context.
   const reportedValue = getReportedOptionValue(descriptor.id, selection, reportedSelection);
-  if (reportedValue !== undefined) return reportedValue;
-  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
-  if (
+  const offersDefaultVariant =
     descriptor.type === "select" &&
     descriptor.id === "variant" &&
-    selection &&
-    !hasExplicitOption &&
-    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID)
-  ) {
-    return DEFAULT_VARIANT_CHOICE_ID;
-  }
+    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID);
+  // OpenCode 2 reports a session without a variant as "default", unless the model names one so.
+  const reportsNoVariant =
+    offersDefaultVariant &&
+    reportedValue === "default" &&
+    !descriptor.options.some((option) => option.id === reportedValue);
+  if (reportedValue !== undefined && !reportsNoVariant) return reportedValue;
+  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
+  if (offersDefaultVariant && selection && !hasExplicitOption) return DEFAULT_VARIANT_CHOICE_ID;
   if (descriptor.id === "variant" && selection && !hasExplicitOption) return undefined;
   if (descriptor.type === "boolean") {
     return descriptor.currentValue;
@@ -338,6 +350,16 @@ export function getProviderOptionCurrentLabel(
         ? "Unknown"
         : undefined)
   );
+}
+
+/** Custom model presets store translated labels. Providers can also give a named tier their own id. */
+export function serviceTierSpeed(
+  option: ProviderOptionChoice | undefined,
+): "fast" | "ultrafast" | null {
+  if (!option || option.id === "default") return null;
+  if (option.id === "ultrafast") return "ultrafast";
+  if (option.id === "fast" || option.id === "priority") return "fast";
+  return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
 export function buildProviderOptionSelectionsFromDescriptors(
