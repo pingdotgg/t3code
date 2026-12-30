@@ -20,6 +20,7 @@ import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
@@ -34,6 +35,7 @@ import {
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
   deriveThreadPendingBackgroundTasks,
+  previousModelLimitNotice,
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
@@ -634,6 +636,22 @@ describe("deriveThreadPendingBackgroundTasks", () => {
         }),
       ),
     ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
+  });
+});
+
+// regression: #69024 the recovery notice sat above a model that had not reached its limit
+describe("previousModelLimitNotice", () => {
+  it("returns the server's sentence only for a limit that belongs to the previous model", () => {
+    const lastError =
+      "The previous model, model-a, reached its usage limit while Codex compacted this conversation for model-b. Send again to continue in a new Codex session.\nYou’ve hit your usage limit.";
+    expect(
+      previousModelLimitNotice({
+        lastError,
+        lastErrorCode: CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
+      }),
+    ).toBe(lastError.split("\n")[0]);
+    expect(previousModelLimitNotice({ lastError, lastErrorCode: "usageLimitExceeded" })).toBeNull();
+    expect(previousModelLimitNotice(null)).toBeNull();
   });
 });
 

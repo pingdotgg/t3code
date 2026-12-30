@@ -32,10 +32,8 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
-import {
-  CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
-  classifyCodexManagedError,
-} from "../../provider/CodexManagedErrors.ts";
+import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
@@ -1622,7 +1620,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
   latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
-  /** The model this native thread last ran, when this turn's prompt asks for another one. */
+  /** The model the native thread last ran, when this turn's prompt asks for another one. */
   readonly previousModel?: string;
   /** A compaction that began before this turn's model replied and has not completed. */
   openingCompactionItemId?: string;
@@ -3244,8 +3242,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const turnTerminalizationPermit = yield* Semaphore.make(1);
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         const rootProviderThreads = new Map<string, OrchestrationV2ProviderThread>();
-        // Codex compacts for a smaller model with the model of the thread's last turn that ran.
-        const lastRunModels = new Map<string, string>();
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
@@ -3630,10 +3626,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeTurnId: input.nativeTurnId,
           });
           const model = input.turnInput.modelSelection.model;
-          const previousModel =
-            input.hasPrompt && openingNativeThreadId != null
-              ? lastRunModels.get(openingNativeThreadId)
-              : undefined;
+          // Stored history, because Codex keeps that model with the native thread across sessions.
+          const previousModel = input.hasPrompt
+            ? input.turnInput.nativeThreadModelSelection?.model
+            : undefined;
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
@@ -8338,7 +8334,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 code: CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
                 // Bounded again: the sentence is added to a message that may already be at the cap.
                 message: makeProviderFailure({
-                  message: `Codex compacts this conversation with the previous model, ${context.previousModel}, before it can continue on ${context.input.modelSelection.model}, and ${context.previousModel} reached its usage limit. Send again to continue in a new Codex session.\n${current.failure.message}`,
+                  message: `The previous model, ${context.previousModel}, reached its usage limit while Codex compacted this conversation for ${context.input.modelSelection.model}. Send again to continue in a new Codex session.\n${current.failure.message}`,
                 }).message,
               },
             };
@@ -8394,13 +8390,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             continuedRuns.delete(turn.providerTurnId);
           }
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-          // A turn that ended before its model replied leaves Codex compacting with the earlier model.
-          if (
-            nativeThreadId != null &&
-            (event.status === "completed" || context.latestContextUsage !== undefined)
-          ) {
-            lastRunModels.set(nativeThreadId, context.input.modelSelection.model);
-          }
           const rootProviderThread =
             nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId);
           if (nativeThreadId != null && rootProviderThread !== undefined) {

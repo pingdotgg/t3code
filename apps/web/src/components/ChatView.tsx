@@ -148,6 +148,7 @@ import {
   pendingProviderStartup,
   shellPendingBackgroundTasks,
   limitRecoveryOwnsSnooze,
+  previousModelLimitNotice,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -3197,6 +3198,7 @@ export default function ChatView(props: ChatViewProps) {
       ? {
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
+          notice: previousModelLimitNotice(serverRuntime),
           resetAt: limitRecoveryResetAt,
           isRetry: limitRecoveryResetAt !== (activeThreadShell.runtime?.usageLimitResetAt ?? null),
           stoppedAt:

@@ -3,6 +3,7 @@ import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtim
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   limitRecoveryOwnsSnooze,
+  previousModelLimitNotice,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -90,6 +91,7 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
+  const notice = previousModelLimitNotice(thread.runtime);
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
@@ -172,19 +174,23 @@ function UsageLimitRecoveryCardContent(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : retryPending
-        ? m(msg("Usage limit reached. Waiting to retry."))
-        : resetDate !== null
-          ? resumesUpcoming
-            ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
-            : resetPassed
-              ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
-              : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
-          : m(
-              msg(
-                "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-              ),
-            );
+      : notice !== null
+        ? resetText === null
+          ? notice
+          : `${notice} ${resetText}`
+        : retryPending
+          ? m(msg("Usage limit reached. Waiting to retry."))
+          : resetDate !== null
+            ? resumesUpcoming
+              ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
+              : resetPassed
+                ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+                : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
+            : m(
+                msg(
+                  "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+                ),
+              );
 
   return (
     <View

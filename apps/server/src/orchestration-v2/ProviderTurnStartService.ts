@@ -29,10 +29,10 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -2552,6 +2552,7 @@ export const layer: Layer.Layer<
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
           sameNativeThread,
+          nativeModelSelection: measuredContext?.modelSelection,
           handoffUsage,
           deliveredItemIds,
           isCovered,
@@ -3120,7 +3121,9 @@ export const layer: Layer.Layer<
           )).some(
             (item) =>
               item.failure.code === "invalid_encrypted_content" ||
-              item.failure.code === CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE ||
+              // Only the model whose opening compaction failed needs a session without that history.
+              (item.failure.code === CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE &&
+                previous.modelSelection.model === run.modelSelection.model) ||
               classifyCodexManagedError(item.failure.message)?.code ===
                 "invalid_encrypted_content" ||
               isCodexRejectedAudioInput(item.failure),
@@ -3388,8 +3391,14 @@ export const layer: Layer.Layer<
       }
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
-      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
-        handoffContext;
+      const {
+        sameNativeThread,
+        nativeModelSelection,
+        handoffUsage,
+        deliveredItemIds,
+        acceptedAttempts,
+        budget,
+      } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
       // provider thread never answered (e.g. a voice note that hit a usage limit) ride on this
@@ -4139,6 +4148,9 @@ export const layer: Layer.Layer<
         ),
         providerTurnOrdinal: nextProviderTurnOrdinal(projection, providerThread.id, attempt.id),
         resume: manualResume && unsentResumeMessage === undefined,
+        ...(sameNativeThread && nativeModelSelection !== undefined
+          ? { nativeThreadModelSelection: nativeModelSelection }
+          : {}),
         nativeThreadHasTurns:
           acceptedAttempts.some(
             (source) =>

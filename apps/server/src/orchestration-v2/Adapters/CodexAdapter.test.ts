@@ -70,7 +70,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "../../provider/CodexManagedErrors.ts";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
@@ -5016,7 +5016,11 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         },
       });
       yield* thread.turn("Continue.", { modelSelection: previous });
-      const { terminal } = yield* thread.turn("Continue.", { modelSelection: selected });
+      // Turn start reads the native thread's last model from stored runs.
+      const { terminal } = yield* thread.turn("Continue.", {
+        modelSelection: selected,
+        nativeThreadModelSelection: previous,
+      });
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.include(terminal.failure.message, previous.model);
@@ -5031,16 +5035,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         const previous = { ...CODEX_TEST_MODEL_SELECTION, model: "model-a" };
         const selected = { ...CODEX_TEST_MODEL_SELECTION, model: "model-b" };
         let turns = 0;
+        // No turn on the previous model runs here: its session was released before the switch.
         const { thread, controller } = yield* openCodexHarness({
           scenario: `model-switch-compaction-${mode}`,
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 turns += 1;
-                if (turns === 1) {
-                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-                  return;
-                }
                 yield* controller.emitItem({
                   phase: "started",
                   threadId,
@@ -5059,15 +5060,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               }),
           },
         });
-        yield* thread.turn("Continue.", { modelSelection: previous });
         if (mode === "plan-limit") {
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: exhaustedAllowance,
           });
         }
-        // The second failed turn never ran the selected model, so Codex still compacts with the first.
         for (const _attempt of [1, 2]) {
-          const { terminal } = yield* thread.turn("Continue.", { modelSelection: selected });
+          const { terminal } = yield* thread.turn("Continue.", {
+            modelSelection: selected,
+            nativeThreadModelSelection: previous,
+          });
           assert.equal(terminal.status, "failed");
           if (terminal.status !== "failed") return;
           assert.equal(terminal.failure.class, "usage_limit");
@@ -5080,6 +5082,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             assert.include(terminal.failure.message, previous.model);
           }
         }
+        // The same compaction failure on the model the native thread last ran is that model's own.
+        const { terminal } = yield* thread.turn("Continue.", {
+          modelSelection: previous,
+          nativeThreadModelSelection: previous,
+        });
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.code, "usageLimitExceeded");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

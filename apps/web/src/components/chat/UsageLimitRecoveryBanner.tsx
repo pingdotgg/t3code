@@ -27,6 +27,8 @@ import { copyAdminRequest } from "./ThreadErrorBanner";
 type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
+  /** Says the limit belongs to the thread's previous model and how to continue. */
+  notice: string | null;
   resetAt: string | null;
   isRetry: boolean;
   stoppedAt: string;
@@ -123,7 +125,12 @@ function usageLimitRecoveryBannerItem(
       group: "environment",
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
-      description: resetDescription,
+      description:
+        props.notice === null
+          ? resetDescription
+          : formattedTime === null && !(props.isRetry && displayPassed)
+            ? props.notice
+            : `${props.notice} ${resetDescription}`,
       actions: recoveryActions,
     };
   }

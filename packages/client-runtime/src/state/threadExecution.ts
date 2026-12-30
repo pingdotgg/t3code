@@ -43,6 +43,7 @@ import {
 } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -699,6 +700,15 @@ export function limitRecoveryOwnsSnooze(input: {
     snoozedUntil != null &&
     Date.parse(snoozedUntil) === Date.parse(resetAt)
   );
+}
+
+/** The server's sentence naming the previous model as the limited one, when the limit is not the selected model's. */
+export function previousModelLimitNotice(
+  runtime: Pick<ThreadRuntimeSummary, "lastError" | "lastErrorCode"> | null | undefined,
+): string | null {
+  if (runtime?.lastErrorCode !== CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE) return null;
+  // The provider's own text follows on the next line and names no model.
+  return runtime.lastError?.split("\n", 1)[0]?.trim() || null;
 }
 
 export function threadLimitNoticeResetAt(thread: EnvironmentThreadShell, nowMs: number) {

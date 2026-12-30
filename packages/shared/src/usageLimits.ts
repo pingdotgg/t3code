@@ -192,6 +192,11 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/**
+ * Before the first turn on a model with a smaller context window, Codex compacts with the model
+ * the thread used last. This limit is that model's, not the selected one's.
+ */
+export const CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE = "previous_model_usage_limit";
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */

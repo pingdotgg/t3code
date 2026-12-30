@@ -798,6 +798,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly nativeThreadModelSelection?: ModelSelection;
   readonly resume?: boolean;
   readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
     ReadonlyArray<InheritedBackgroundTurnItemRoute>,
@@ -2998,6 +2999,9 @@ export const layer: Layer.Layer<
           ...(input.nativeThreadHasTurns === undefined
             ? {}
             : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
+          ...(input.nativeThreadModelSelection === undefined
+            ? {}
+            : { nativeThreadModelSelection: input.nativeThreadModelSelection }),
           ...(input.run.restartContinuationOfRunId === undefined
             ? {}
             : {

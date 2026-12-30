@@ -79,12 +79,6 @@ function sharingCode(value: unknown) {
   return isManagedCode(code) ? code : undefined;
 }
 
-/**
- * Before the first turn on a model with a smaller context window, Codex compacts with the model
- * the thread used last. While that model is out of quota, every turn on the native thread fails.
- */
-export const CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE = "previous_model_usage_limit";
-
 /** Codex keeps a rejected audio input in its native thread, so every later turn there fails too. */
 export function isCodexRejectedAudioInput(failure: { code: string | null; message: string }) {
   return (

@@ -687,6 +687,8 @@ export interface ProviderAdapterTurnInput {
   readonly runId: RunId;
   readonly runOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  /** The selection of the last stored turn on this native thread whose provider reported usage. */
+  readonly nativeThreadModelSelection?: ModelSelection;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;
