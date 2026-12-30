@@ -797,7 +797,7 @@ export function resolveThreadStatusPresentation(
                     label: gt({ context: "thread status" })`Waiting`,
                     icon: "waiting" as const,
                   }),
-          className: "text-muted-foreground",
+          className: input.pullRequestWait ? "text-warning-foreground" : "text-muted-foreground",
         }
       : input.status === "approval"
         ? {
@@ -1769,6 +1769,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
+        // Passing checks can release the thread while the watch remains active.
+        if (
+          prBadge &&
+          topStatus?.icon !== "waitingPullRequest" &&
+          thread.pullRequests.some(
+            (link) => link.watch !== undefined && link.source !== "stack-dismissed",
+          )
+        ) {
+          return (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <EyeIcon
+                role="img"
+                aria-label={gt({
+                  context: "thread status: waits for any pull request news",
+                })`Watching PR`}
+                className="size-3 shrink-0 text-warning-foreground"
+              />
+              {prBadge}
+            </span>
+          );
+        }
         return prBadge;
       case "issues":
         return issueBadge;

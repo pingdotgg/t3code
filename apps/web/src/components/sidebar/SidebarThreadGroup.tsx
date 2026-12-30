@@ -465,7 +465,9 @@ export function SidebarThreadGroup(props: {
               <TopStatusIcon
                 icon={status.icon}
                 className={
-                  headingStatus?.status === "waiting" ? "text-info-foreground" : status.className
+                  headingStatus?.status === "waiting" && !headingStatus.pullRequestWait
+                    ? "text-info-foreground"
+                    : status.className
                 }
               />
               <span className="sr-only">{status.label}</span>
