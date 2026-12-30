@@ -18897,6 +18897,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
             // the scope interrupts the stream fiber, so it may never mark its query closed.
             yield* Deferred.succeed(existing.closed, undefined);
+            yield* markQueryStopping(existing);
             yield* existing.query.close.pipe(Effect.ignore);
           }
           yield* Effect.yieldNow;

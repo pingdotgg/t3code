@@ -10444,19 +10444,26 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("releases an unread background wait when the Claude process exits", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Run tests.");
-      const wait = yield* h.runtime.awaitBackgroundTasks!({
-        providerThread: h.providerThread,
-        taskIds: [WAKE_TASK_ID],
-        awaited: true,
-      }).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* h.claude.endStream;
-      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, []);
-      yield* h.awaitTerminal(1);
-    }).pipe(Effect.provide(layerAdapterTest)),
+  it.effect.each(["process exit", "session shutdown"] as const)(
+    "releases an unread background wait on %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const sessionScope = yield* Scope.fork(yield* Effect.scope);
+        const h = yield* makeClaudeHarness().pipe(Scope.provide(sessionScope));
+        yield* h.startTurn("Run tests.");
+        const wait = yield* h.runtime.awaitBackgroundTasks!({
+          providerThread: h.providerThread,
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        }).pipe(Effect.forkScoped({ startImmediately: true }));
+        if (reason === "session shutdown") {
+          yield* Scope.close(sessionScope, Exit.void);
+        } else {
+          yield* h.claude.endStream;
+          yield* h.awaitTerminal(1);
+        }
+        assert.deepStrictEqual((yield* Fiber.join(wait)).matched, []);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("does not match a wait on a task that dies with its foreground subagent", () =>
