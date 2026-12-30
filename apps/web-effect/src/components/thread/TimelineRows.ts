@@ -14,6 +14,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import { markdownPlainText } from "../../lib/wordsMarkdown.ts";
+import type { MarkdownModelMention } from "../../lib/markdown/mentions.ts";
 import { ThreadViewMessage } from "./messages.ts";
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { LucideIcon, PlainButton } from "../../ui/index.ts";
@@ -53,13 +54,24 @@ export function minimapTurns(rows: ReadonlyArray<ThreadRow>): ReadonlyArray<Mini
 }
 
 const previewCache = new Map<string, string>();
+let previewModels: ReadonlyArray<MarkdownModelMention> = [];
 
 /**
- * apps/web markdownMinimapPreview: the text a message renders, on one line. The tooltip shows a
- * few lines, so only the start is read.
+ * apps/web markdownMinimapPreview: the text a message renders, on one line, with a model it draws
+ * as a chip read as the model's slug. The tooltip shows a few lines, so only the start is read.
  */
-function minimapPreview(markdown: string, userMessage: boolean): string {
+function minimapPreview(
+  markdown: string,
+  userMessage: boolean,
+  models: () => ReadonlyArray<MarkdownModelMention>,
+): string {
   const key = `${userMessage ? "u" : "a"}:${markdown}`;
+  // Read only for a mention: a preview without one never needs the catalog.
+  const known = markdown.includes("model:") ? models() : previewModels;
+  if (known !== previewModels) {
+    previewModels = known;
+    previewCache.clear();
+  }
   const cached = previewCache.get(key);
   if (cached !== undefined) return cached;
   // Before Markdown, which would reduce a citation link to "Assistant quote".
@@ -68,10 +80,11 @@ function minimapPreview(markdown: string, userMessage: boolean): string {
         replaceComposerContextReferences(markdown, (reference) => reference.label),
       )
     : markdown;
-  const text = markdownPlainText(
-    source.slice(0, splitsSurrogatePair(source, 1_500) ? 1_499 : 1_500),
-    userMessage,
-  );
+  const end = splitsSurrogatePair(source, 1_500) ? 1_499 : 1_500;
+  const text = markdownPlainText(source.slice(0, end), userMessage, {
+    known,
+    cut: source.length > end,
+  });
   if (previewCache.size >= 200) previewCache.clear();
   previewCache.set(key, text);
   return text;
@@ -133,7 +146,12 @@ export function renderMinimap(
   h: H,
   rows: ReadonlyArray<ThreadRow>,
   m: M,
-  state: { readonly hoverRowId: string | null; readonly currentRowId: string | null },
+  state: {
+    readonly hoverRowId: string | null;
+    readonly currentRowId: string | null;
+    /** The models a message draws as chips. */
+    readonly models: () => ReadonlyArray<MarkdownModelMention>;
+  },
 ) {
   const turns = minimapTurns(rows);
   if (turns.length < MINIMAP_MIN_TURNS) return null;
@@ -163,8 +181,8 @@ export function renderMinimap(
     hovered === undefined
       ? undefined
       : {
-          userText: minimapPreview(hovered.userText, true),
-          assistantText: minimapPreview(hovered.assistantText, false),
+          userText: minimapPreview(hovered.userText, true, state.models),
+          assistantText: minimapPreview(hovered.assistantText, false, state.models),
         };
   const keydown = (press: {
     readonly key: string;

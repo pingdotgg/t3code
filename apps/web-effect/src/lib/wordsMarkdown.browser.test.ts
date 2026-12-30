@@ -254,6 +254,64 @@ it("keeps task list markers, as copied text does, as apps/web's minimap (#61115)
   expect(markdownPlainText("- [x] Tests\n\n- [ ] Docs", false)).toBe("[x] Tests [ ] Docs");
 });
 
+const knownModels = (...sources: ReadonlyArray<string>) =>
+  sources.map((source) => {
+    const [instanceId = "", ...model] = source.split("/");
+    return {
+      instanceId,
+      model: model.join("/"),
+      label: source,
+      providerLabel: "",
+      driver: "codex",
+      providerDisplayName: "",
+      iconUrl: "",
+      accent: "",
+    };
+  });
+
+it("reads a known model mention as its slug only where the message shows a chip, as apps/web's minimap (#69244)", () => {
+  const known = knownModels("codex/o1", "codex/o3", "codex/o4[1m]", "my_codex/gpt_5_4_mini");
+  expect(
+    markdownPlainText(
+      "# Plan for model:codex/o1\n\nAsk model:my_codex/gpt_5_4_mini, not `model:codex/o1`, [model:codex/o1](https://example.org) or model:missing/custom\n\n- then **model:codex/o4[1m]**\n\n| Model |\n| --- |\n| model:codex/o3 |\n\n```\nmodel:codex/o3\n```",
+      true,
+      { known, cut: false },
+    ),
+  ).toBe(
+    "Plan for model:codex/o1 Ask gpt_5_4_mini, not model:codex/o1, model:codex/o1 or model:missing/custom then o4[1m] Model o3 model:codex/o3",
+  );
+  expect(
+    markdownPlainText("Ran “model:codex/o1” and model:codex/o1-extra.", false, {
+      known,
+      cut: false,
+    }),
+  ).toBe("Ran “o1” and model:codex/o1-extra.");
+});
+
+it("keeps mentions a cut preview's missing text can still change, as apps/web's minimap (#69244)", () => {
+  const known = knownModels("codex/o1");
+  const cutAfterO1 = `${"Ask model:codex/o1 [Details](https://example.org/".padEnd(1_483, "a")}) model\\:codex/o1`;
+  // The cut leaves the last block's words, headings and links unsettled.
+  expect(markdownPlainText(cutAfterO1, true, { known, cut: true })).toBe(
+    "Ask model:codex/o1 Details model:codex/o1",
+  );
+  expect(markdownPlainText(cutAfterO1, true, { known, cut: false })).toBe("Ask o1 Details o1");
+  expect(
+    markdownPlainText(`Ask model:codex/o1 first.\n\nThen model:codex/o1 ${"a".repeat(20)}`, false, {
+      known,
+      cut: true,
+    }),
+  ).toMatch(/^Ask o1 first\. Then model:codex\/o1 a+$/);
+  // A definition past the cut can make bracketed text a link's label, which the message leaves as written.
+  expect(
+    markdownPlainText(
+      "Use model:codex/o1. See [model:codex/o1][docs] and [the *new* model:codex/o1].\n\nThen model:codex/o1 again.\n\naaaa",
+      false,
+      { known, cut: true },
+    ),
+  ).toBe("Use o1. See [model:codex/o1][docs] and [the new model:codex/o1]. Then o1 again. aaaa");
+});
+
 it("keeps adjacent badge labels apart, linked or not, as apps/web's minimap (#61233)", () => {
   expect(
     markdownPlainText(
