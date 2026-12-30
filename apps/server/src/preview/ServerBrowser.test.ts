@@ -3754,6 +3754,7 @@ it.live.each([
     input: { url: "http://preview.test/next" },
     dialog: "beforeunload",
   },
+  { operation: "press" as const, input: { key: "Enter" }, dialog: "alert" },
   { operation: "evaluate" as const, input: { expression: "alert('hi')" }, dialog: "alert" },
 ])("$operation returns when the page opens a dialog", ({ operation, input, dialog }) =>
   Effect.scoped(
@@ -3770,7 +3771,7 @@ it.live.each([
         await context.route("http://preview.test/**", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: "<input><script>onbeforeunload = (event) => event.preventDefault()</script>",
+            body: "<input onkeydown=\"if(event.key==='Enter')alert('hi')\"><script>onbeforeunload = (event) => event.preventDefault()</script>",
           }),
         );
         await page.goto("http://preview.test/");

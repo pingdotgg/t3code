@@ -1634,7 +1634,9 @@ export const press = async (
       detail: { reason },
     });
   }
-  await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  const pressed = page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  void pressed.catch(Function.constVoid);
+  await orDialog(page, pressed, Function.constVoid);
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
