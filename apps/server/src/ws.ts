@@ -4334,7 +4334,18 @@ const layerWsRpc = (
               );
               return { outcome };
             }),
-          [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
+          [WS_METHODS.providerAuthStart]: (input) =>
+            providerAuth.start(
+              {
+                ...input,
+                // Phones and older clients omit this. A loopback peer can be an SSH forward, so only
+                // the desktop app's own session proves the browser can reach this machine.
+                callbackMode:
+                  input.callbackMode ??
+                  (currentSession.subject === "desktop-bootstrap" ? "server" : "client"),
+              },
+              currentSessionId,
+            ),
           [WS_METHODS.providerAuthRespond]: (input) =>
             Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
               Effect.andThen(providerAuth.respond(input, currentSessionId)),
