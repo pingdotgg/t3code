@@ -56,9 +56,10 @@ const QUOTED_PATTERN = new RegExp(
   "gu",
 );
 // An unquoted path from a root may hold spaces, up to its file extension. A dash between two spaces
-// is part of it too, as in `OneDrive - Company`. The length limit keeps very long lines fast.
+// is part of it too, as in `OneDrive - Company`. The limit is Linux's longest path; without one,
+// very long lines are slow.
 const SPACED_PATTERN = new RegExp(
-  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([])){1,1024}?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
+  String.raw`${TOKEN_START}(?:[A-Za-z]:|~|\.{1,2})?[/\\](?:[^\s:"'\x60<>|]| (?=(?:- )?[\p{L}\p{N}([])){1,4096}?\.\p{L}[${WORD}]*(?=\.?(?:[\s:,;()\]]|$))${LINE_AND_COLUMN}`,
   "gu",
 );
 // `(3,7)`, `(3:7)` or `(3)`, or `, line 3`, ` on line 3` and `: line 3`, right after a path.
