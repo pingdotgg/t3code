@@ -1,4 +1,4 @@
-import type { MessageId, PlanId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, PlanId, TurnItemId } from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2PlanArtifact,
@@ -6,14 +6,14 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { omitLocalVisibleTurnItems } from "@dume/shared/orchestrationV2BoundedSnapshot";
+import { dedupeSnapshotBodies } from "@dume/shared/orchestrationV2DedupedBodies";
 
 import { extendsPrefix } from "./assistantStreaming.ts";
 import { streamingTextSource } from "./streamingText.ts";

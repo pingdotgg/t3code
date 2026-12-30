@@ -2,12 +2,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import type { VcsInitInput } from "@t3tools/contracts/git";
+import type { VcsInitInput } from "@dume/contracts/git";
 import {
   type VcsDriverKind,
   type VcsError,
   VcsUnsupportedOperationError,
-} from "@t3tools/contracts/vcs";
+} from "@dume/contracts/vcs";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
 export class VcsProvisioningService extends Context.Service<
@@ -15,7 +15,7 @@ export class VcsProvisioningService extends Context.Service<
   {
     readonly initRepository: (input: VcsInitInput) => Effect.Effect<void, VcsError>;
   }
->()("t3/vcs/VcsProvisioningService") {}
+>()("dume/vcs/VcsProvisioningService") {}
 
 function resolveRequestedKind(
   kind: VcsDriverKind | undefined,

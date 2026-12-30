@@ -1,8 +1,8 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProjectEntry } from "@dume/contracts/project";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery } from "@dume/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { useMessages, msg } from "gt-react";
@@ -182,7 +182,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     return startRequest(directoryPath, refresh);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
   useEffect(() => {
     active.current = true;
     if (!requests.current.has("") && !loaded.current.has("")) void startRequest("", false);

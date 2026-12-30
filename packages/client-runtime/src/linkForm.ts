@@ -1,5 +1,5 @@
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AuthMcpClientAccess } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 import { ANOTHER_ADDRESS, type LinkableMachine } from "./linkRequest.ts";
 import type { PeerLinkHealth } from "./state/peerLinks.ts";

@@ -20,12 +20,12 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/web", "t3"]],
+  [/^scripts\/lib\//, ["@dume/desktop", "@dume/web", "dume"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
-  [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
-  [/^native\/browser-secret\//, ["@t3tools/desktop"]],
-  [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
-  [/^native\/libghostty-vt\//, ["@t3tools/web"]],
+  [/^apps\/desktop\/gnome-extension\//, ["@dume/scripts"]],
+  [/^native\/browser-secret\//, ["@dume/desktop"]],
+  [/^native\/kde-snap-shot\//, ["@dume/desktop"]],
+  [/^native\/libghostty-vt\//, ["@dume/web"]],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
@@ -33,31 +33,31 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text, and each client's search
   // order to test where results land.
-  "@t3tools/evals": ["t3", "@t3tools/client-runtime", "@t3tools/web"],
-  "@t3tools/scripts": ["@t3tools/desktop", "@t3tools/web", "t3"],
+  "@dume/evals": ["dume", "@dume/client-runtime", "@dume/web"],
+  "@dume/scripts": ["@dume/desktop", "@dume/web", "dume"],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
+const BUILD_ONLY_DEPS = { dume: ["@dume/web"] };
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["dume", "@dume/web", "@dume/monorepo"]);
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
-  "@t3tools/client-runtime",
-  "@t3tools/contracts",
-  "@t3tools/desktop",
-  "@t3tools/evals",
-  "@t3tools/oxlint-plugin-t3code",
-  "@t3tools/provider-acp",
-  "@t3tools/provider-acp-registry",
-  "@t3tools/provider-core",
-  "@t3tools/provider-opencode",
-  "@t3tools/provider-testing",
-  "@t3tools/secret-provider-core",
-  "@t3tools/shared",
-  "@t3tools/source-control-core",
-  "@t3tools/source-control-github",
-  "@t3tools/ssh",
-  "@t3tools/tailscale",
+  "@dume/client-runtime",
+  "@dume/contracts",
+  "@dume/desktop",
+  "@dume/evals",
+  "@dume/oxlint-plugin-dume",
+  "@dume/provider-acp",
+  "@dume/provider-acp-registry",
+  "@dume/provider-core",
+  "@dume/provider-opencode",
+  "@dume/provider-testing",
+  "@dume/secret-provider-core",
+  "@dume/shared",
+  "@dume/source-control-core",
+  "@dume/source-control-github",
+  "@dume/ssh",
+  "@dume/tailscale",
   "effect-acp",
   "effect-codex-app-server",
 ]);
@@ -109,7 +109,7 @@ function ownersOf(file, roots) {
   if (path.posix.basename(file) === "package.json") return null;
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
-  if (RUST.test(file)) return ["@t3tools/scripts", ...extra];
+  if (RUST.test(file)) return ["@dume/scripts", ...extra];
 
   let end = file.lastIndexOf("/");
   while (end > 0) {
@@ -164,12 +164,12 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web"),
+      build: has("@dume/desktop") || has("dume") || has("@dume/web"),
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
-      test_web: has("@t3tools/web"),
-      test_server: has("t3"),
+      test_web: has("@dume/web"),
+      test_server: has("dume"),
       rust: everything || rust,
     },
   };

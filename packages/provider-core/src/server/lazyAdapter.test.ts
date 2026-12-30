@@ -5,13 +5,13 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { TextGenerationError } from "@t3tools/contracts/git";
+} from "@dume/contracts/baseSchemas";
+import { TextGenerationError } from "@dume/contracts/git";
 import type {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,7 +29,7 @@ import { turnScopedSelectionTransition } from "./selectionTransition.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 
 class TestDependency extends Context.Service<TestDependency, { readonly label: string }>()(
-  "@t3tools/provider-core/server/lazyAdapter.test/TestDependency",
+  "@dume/provider-core/server/lazyAdapter.test/TestDependency",
 ) {}
 
 const DRIVER = ProviderDriverKind.make("codex");

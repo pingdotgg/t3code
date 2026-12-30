@@ -1,4 +1,4 @@
-import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ProjectScript } from "@dume/contracts/project";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 

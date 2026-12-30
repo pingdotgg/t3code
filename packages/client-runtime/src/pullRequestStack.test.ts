@@ -1,6 +1,6 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestStack } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { ProjectId } from "@dume/contracts/baseSchemas";
+import type { PullRequestStack } from "@dume/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

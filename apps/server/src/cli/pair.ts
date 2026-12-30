@@ -1,15 +1,15 @@
-import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
-import { PortSchema } from "@t3tools/contracts/baseSchemas";
+import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@dume/contracts/auth";
+import { PortSchema } from "@dume/contracts/baseSchemas";
 import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts/environment";
-import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
-import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+} from "@dume/contracts/environment";
+import { resolveWorktreeDumeHome } from "@dume/shared/devHome";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { formatHostForUrl, isWildcardHost } from "@dume/shared/hostClassification";
+import { DEFAULT_SIGNAL_EXPORT } from "@dume/shared/observability";
+import { buildPairingAppLink } from "@dume/shared/remote";
+import * as OtelEnvironment from "@dume/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
@@ -17,7 +17,7 @@ import {
   readTailscaleServeRootHolder,
   readTailscaleServePortIsShareable,
   readTailscaleStatus,
-} from "@t3tools/tailscale";
+} from "@dume/tailscale";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -55,7 +55,7 @@ import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, TtlFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
-const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
+const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/dume/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS = 5;
@@ -76,7 +76,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
 ) {
   override get message(): string {
     return [
-      "No running T3 Code server found.",
+      "No running Dum-E server found.",
       ...this.checkedStatePaths.map((statePath) => `  checked ${statePath}`),
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
@@ -100,7 +100,7 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
 ) {
   override get message(): string {
     return [
-      `The running T3 Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
+      `The running Dum-E server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
       `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
     ].join("\n");
   }
@@ -163,7 +163,7 @@ export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherE
   { servePort: Schema.Number },
 ) {
   override get message(): string {
-    return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+    return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different Dum-E server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 
   override get [CliError.userMessage]() {
@@ -211,7 +211,7 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   { servePort: Schema.Number },
 ) {
   override get message(): string {
-    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a Dum-E server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 
   override get [CliError.userMessage]() {
@@ -289,7 +289,7 @@ type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
   | { readonly _tag: "path-not-mounted" }
-  | { readonly _tag: "not-a-t3-server" };
+  | { readonly _tag: "not-a-dume-server" };
 
 // Tailscale Serve's reply for a path without a handler. It is Go's stock one, so other servers send it too.
 const GO_NOT_FOUND_BODY = "404 page not found\n";
@@ -316,12 +316,12 @@ const probeEnvironmentDescriptor: (
         Effect.orElseSucceed(() => ""),
       );
       return {
-        _tag: body === GO_NOT_FOUND_BODY ? "path-not-mounted" : "not-a-t3-server",
+        _tag: body === GO_NOT_FOUND_BODY ? "path-not-mounted" : "not-a-dume-server",
       } as const;
     }
     const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-      Effect.mapError(() => ({ _tag: "not-a-t3-server" }) as const),
+      Effect.mapError(() => ({ _tag: "not-a-dume-server" }) as const),
     );
     return { _tag: "descriptor", descriptor } as const;
   },
@@ -345,15 +345,15 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
     bases.push(yield* resolveBaseDir(explicitBaseDir));
   } else {
     // Same precedence as dev-runner: inside a linked worktree only its own
-    // `.t3` counts. Minting opens the target database with this checkout's
+    // `.dume` counts. Minting opens the target database with this checkout's
     // migrations, so falling back to the shared home could migrate the live
     // install with unreleased schema.
-    const worktreeHome = yield* resolveWorktreeT3Home(yield* HostProcess.WorkingDirectory);
+    const worktreeHome = yield* resolveWorktreeDumeHome(yield* HostProcess.WorkingDirectory);
     if (worktreeHome !== undefined) {
       bases.push(worktreeHome);
       inLinkedWorktree = true;
     } else {
-      const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
+      const envHome = yield* Config.String("DUME_HOME").pipe(Config.option);
       bases.push(yield* resolveBaseDir(Option.getOrUndefined(envHome)));
     }
   }
@@ -492,7 +492,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         return { baseUrl, notes };
       }
     }
-    if (existing._tag === "not-a-t3-server") {
+    if (existing._tag === "not-a-dume-server") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
     // A listener the Serve config does not show may have sent the 404, and publishing would hide it.
@@ -567,7 +567,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
     return yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
-      label: Option.getOrElse(input.label, () => "t3 pair"),
+      label: Option.getOrElse(input.label, () => "dume pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
   }).pipe(
@@ -615,7 +615,7 @@ export const pairCommand = Command.make("pair", {
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
-    "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+    "Mint a pairing token for a running Dum-E server and print it as a QR code.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -637,7 +637,7 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `t3 update ${target.descriptor.serverVersion} && t3 pair${baseDirArgs}`,
+          pairCommand: `dume update ${target.descriptor.serverVersion} && dume pair${baseDirArgs}`,
         });
       }
 

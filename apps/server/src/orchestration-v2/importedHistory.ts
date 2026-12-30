@@ -1,11 +1,11 @@
-import { EventId, MessageId, TurnItemId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { EventId, MessageId, TurnItemId, type ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationMessageContext } from "@dume/contracts/composerContext";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { OrchestratorMcpImportedSender } from "@t3tools/contracts/orchestratorMcp";
+} from "@dume/contracts/orchestrationV2";
+import type { OrchestratorMcpImportedSender } from "@dume/contracts/orchestratorMcp";
 import * as DateTime from "effect/DateTime";
 
 /** One message of a conversation that happened before its thread ran here. */

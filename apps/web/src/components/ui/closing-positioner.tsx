@@ -18,7 +18,7 @@ function ClosingPositioner({
     const { position, top, right, bottom, left, transform } = style;
     setOpenPlacement({ position, top, right, bottom, left, transform });
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Base UI renders this again for each new position, and the caller's DOM write has to paint with it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Base UI renders this again for each new position, and the caller's DOM write has to paint with it
   useLayoutEffect(() => onPlaced?.());
   return (
     <div {...props} style={open ? style : { ...style, ...openPlacement }}>

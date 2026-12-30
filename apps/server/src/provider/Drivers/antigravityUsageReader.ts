@@ -5,8 +5,8 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as Function from "effect/Function";
 
-import type { UsageTokenTotals } from "@t3tools/contracts/usage";
-import type { UsageRecord } from "@t3tools/provider-core/server/usage";
+import type { UsageTokenTotals } from "@dume/contracts/usage";
+import type { UsageRecord } from "@dume/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

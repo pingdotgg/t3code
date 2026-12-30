@@ -2,8 +2,8 @@ import {
   type AttachmentAddition,
   beginAttachmentAddition,
   endAttachmentAddition,
-} from "@t3tools/client-runtime/state/attachments";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+} from "@dume/client-runtime/state/attachments";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@dume/contracts/chatAttachment";
 
 export function remainingComposerAttachmentSlots(
   attachmentCount: number,

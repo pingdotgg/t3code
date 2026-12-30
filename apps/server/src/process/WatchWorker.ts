@@ -2,7 +2,7 @@
 import * as NodeEvents from "node:events";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

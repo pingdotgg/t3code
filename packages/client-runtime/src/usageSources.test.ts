@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@dume/contracts/settings";
+import { applyServerSettingsPatch } from "@dume/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 

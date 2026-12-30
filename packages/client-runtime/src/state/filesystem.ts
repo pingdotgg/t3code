@@ -2,13 +2,13 @@ import {
   AuthFilesystemReadScope,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t3tools/contracts/auth";
-import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/auth";
+import type { FilesystemBrowseEntry } from "@dume/contracts/filesystem";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import { request } from "../rpc/client.ts";
-import { foldSearchText } from "@t3tools/shared/path";
-import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import { foldSearchText } from "@dume/shared/path";
+import { scoreQueryMatch } from "@dume/shared/searchRanking";
+import { graphemeCutIndex } from "@dume/shared/String";
 import * as Atom from "effect/reactivity/Atom";
 
 import { mSource, msg } from "gt-i18n";
@@ -315,7 +315,7 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:workspace:add-task-folder-repository",
       tag: WS_METHODS.workspaceAddTaskFolderRepository,
     }),
-    /** A project's `worktreeLayout` commands as its `t3.json` holds them now, and whether each is approved. */
+    /** A project's `worktreeLayout` commands as its `dume.json` holds them now, and whether each is approved. */
     layoutCommands: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:layout-commands",
       tag: WS_METHODS.workspaceLayoutCommands,

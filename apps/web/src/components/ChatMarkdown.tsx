@@ -1,10 +1,10 @@
-import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { projectPanelPath } from "@dume/client-runtime/project-entry-path";
+import type { ProviderMentionSkill } from "@dume/client-runtime/providerSkills";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolvePathLinkTarget } from "@dume/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@dume/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
   shouldRenderMarkdownImageAsFileLink,
@@ -16,31 +16,31 @@ import {
   parseMarkdownSandboxFileLink,
   markdownImageSizeKey,
   safeDecodeURIComponent,
-} from "@t3tools/shared/markdownLinks";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+} from "@dume/shared/markdownLinks";
+import { maskMarkdownFrontmatter } from "@dume/shared/markdownFrontmatter";
+import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@dume/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   SOURCE_CONTROL_MEDIA_ASSET,
   AssetWorkspaceAssetNotFoundError,
-} from "@t3tools/contracts/assets";
+} from "@dume/contracts/assets";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { EditorId } from "@t3tools/contracts/editor";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts/orchestrationV2";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
-import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+} from "@dume/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import type { EditorId } from "@dume/contracts/editor";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { OrchestrationV2MessageMediaSizes } from "@dume/contracts/orchestrationV2";
+import type { ServerConfig } from "@dume/contracts/server";
+import type { ThreadPullRequestKey } from "@dume/contracts/threadPullRequest";
+import { chatMarkdownImageSource } from "@dume/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
-} from "@t3tools/shared/composerContextClipboard";
+} from "@dume/shared/composerContextClipboard";
 import {
   Code2Icon,
   EyeIcon,
@@ -62,19 +62,19 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+} from "@dume/client-runtime/state/runtime";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
 import type {
   CodexArtifactTemplate,
   CodexArtifactTemplateKind,
-} from "@t3tools/shared/codexArtifactTemplates";
-import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
+} from "@dume/shared/codexArtifactTemplates";
+import { codexArtifactTemplatePresentationLabel } from "@dume/shared/codexArtifactTemplatesCopy";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
-} from "@t3tools/client-runtime/markdown-images";
-import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
+} from "@dume/client-runtime/markdown-images";
+import { mediaUrlReference } from "@dume/client-runtime/media-reference";
+import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@dume/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { AttachedImagesContext, HostImageUrlContext } from "./chat/hostImageUrl";
 import * as Cause from "effect/Cause";
@@ -95,14 +95,14 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
-import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
+import { parseAssistantCitationHref } from "@dume/shared/assistantCitations";
+import { parseComposerContextHref } from "@dume/shared/composerContextReferences";
+import { parseThreadLinkHref } from "@dume/shared/threadLinks";
+import { parseWorkflowRunHref } from "@dume/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink";
-import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
+import { artifactTemplateFromHastProperties } from "@dume/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
   renderCodexInlineDirectivesAsMarkdown,
@@ -141,7 +141,7 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
-import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
+import { chatMarkdownClipboardPayload } from "@dume/shared/markdownClipboard";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
@@ -163,7 +163,7 @@ import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { findLatestTurnChangingFile } from "@dume/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -192,10 +192,10 @@ import {
   pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
-} from "@t3tools/client-runtime/workspace-basename-lookup";
-import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
-import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+} from "@dume/client-runtime/workspace-basename-lookup";
+import { resolvePullRequestPreviewTarget } from "@dume/client-runtime/change-request-links";
+import { resolveIssueLinkTarget } from "@dume/client-runtime/issue-links";
+import { sourceControlClients } from "@dume/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
   startDeferredChangeRequestLinkOpen,
@@ -232,12 +232,12 @@ import {
   withProperties,
 } from "./chat/markdownIslands";
 import type { Element as HastElement, Root as HastRoot } from "hast";
-import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { matchInlineSkills } from "@dume/shared/inlineSkills";
+import { collectComposerModelMentions } from "@dume/client-runtime/composer-model-mentions";
 import {
   splitMarkdownStreamBlocks,
   type MarkdownStreamBlocks,
-} from "@t3tools/shared/markdownStreamBlocks";
+} from "@dume/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -806,7 +806,7 @@ function useChatMarkdownState(
     setLocalMedia(null);
   }
   // Layout cleanup blocks stale requests from reaching onImageExpand before paint.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout cleanup invalidates media requests still loading for the old scope before paint
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- layout cleanup invalidates media requests still loading for the old scope before paint
   useLayoutEffect(
     () => () => {
       mediaRequestId.current += 1;
@@ -2572,7 +2572,7 @@ const MarkdownSource = memo(function MarkdownSource({
 }) {
   const render = markdownRenderer(markdown);
   const entry = render.parse(text, offset);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
     if (cache) {
       render.remember(entry);
@@ -2651,7 +2651,7 @@ function ChatMarkdown({
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
     if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
   }, [isStreaming, streamingId]);

@@ -2,10 +2,10 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
-} from "@t3tools/client-runtime/state/thread-repositories";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { foldSearchText } from "@t3tools/shared/path";
+} from "@dume/client-runtime/state/thread-repositories";
+import type { EnvironmentProject } from "@dume/client-runtime/state/shell";
+import { trimAsciiWhitespace } from "@dume/contracts/baseSchemas";
+import { foldSearchText } from "@dume/shared/path";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
@@ -72,7 +72,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const messages = useMessages();
   const noChoice = choices?.length === 0;
   const refreshFolders = useEffectEvent(refresh);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered, as a repository may have had its first commit since. The chat view re-reads them when the user returns.
   useEffect(() => {
     if (noChoice) refreshFolders();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another project's folders are read again even when neither project offers a choice

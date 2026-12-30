@@ -3,19 +3,19 @@ import {
   AuthMcpRegistrationError,
   AuthMcpTokenError,
   MCP_PEER_LINK_SOFTWARE_ID,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+} from "@dume/contracts/auth";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@dume/contracts/environment";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
+import { managedCapabilityDenial } from "@dume/contracts/managedPolicy";
 import {
   type PeerLink,
   type PeerLinkCreateInput,
   type PeerLinkName,
   type PeerLinkSummary,
   PeerLinkError,
-} from "@t3tools/contracts/peerLink";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@dume/contracts/peerLink";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -40,8 +40,8 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as NodeNet from "node:net";
-import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLocalLoopbackHost, isTailnetHost } from "@dume/shared/hostClassification";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -54,7 +54,7 @@ const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .annotateMerge(EnvironmentHttpApi.annotations);
 
 /** The redirect registered for a link. Nothing ever listens there: the code comes back in the response. */
-const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
+const LINK_REDIRECT_URI = "http://127.0.0.1/dume-peer-link";
 /**
  * How long a peer's descriptor or MCP handshake may take before a route counts
  * as unreachable. A tailnet or relayed route to a machine that is waking up takes longer.
@@ -97,7 +97,7 @@ export interface ResolvedPeerLink {
 }
 
 /** What a link's session is called in the peer's Connections, before this environment's label. */
-export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
+export const LINK_CLIENT_NAME_PREFIX = "Dum-E · ";
 
 /**
  * Links from this environment to others. Linking signs this environment in to
@@ -144,7 +144,7 @@ export class PeerLinks extends Context.Service<
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
   }
->()("t3/peer/PeerLinks") {}
+>()("dume/peer/PeerLinks") {}
 
 interface PeerLinkRow {
   readonly environment_id: string;
@@ -262,7 +262,7 @@ export class LinkedPeerSilent extends PeerLinkError.extend<LinkedPeerSilent>("Li
 }
 export const isLinkedPeerSilent = Schema.is(LinkedPeerSilent);
 
-/** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
+/** Why `origin` did not answer as Dum-E, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
   error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
@@ -283,14 +283,14 @@ const probeFailure = (
     );
   }
   return new PeerLinkError({
-    reason: "not_a_t3_environment",
-    message: `${origin} answered, but not as a T3 Code environment this version understands.`,
+    reason: "not_a_dume_environment",
+    message: `${origin} answered, but not as a Dum-E environment this version understands.`,
   });
 };
 
 /** Whether a host is this machine's own loopback. Tests serve their peers there, so they narrow it. */
 export const LoopbackHost = Context.Reference<(host: string) => boolean>(
-  "t3/peer/PeerLinks/LoopbackHost",
+  "dume/peer/PeerLinks/LoopbackHost",
   { defaultValue: () => isLocalLoopbackHost },
 );
 
@@ -348,7 +348,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.HttpClient, peerHttpClient),
     );
 
-  /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
+  /** The environment answering at `origin`, or why nothing there answers as Dum-E. */
   const probe = (origin: string, retryDelay = Duration.seconds(1)) => {
     const timeout = probeTimeout(origin);
     return clientFor(origin).pipe(
@@ -671,7 +671,7 @@ const make = Effect.gen(function* () {
     if (!linkLimitsHold(peer)) {
       return yield* new PeerLinkError({
         reason: "incompatible",
-        message: `${peer.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
+        message: `${peer.label} runs a Dum-E version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
@@ -895,7 +895,7 @@ const make = Effect.gen(function* () {
       }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
-        message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,
+        message: `This environment is not linked to ${environmentId}. dume_environment_links lists the linked ones.`,
       });
       let row = yield* readRow(environmentId);
       if (Option.isNone(row)) return yield* notLinked;
@@ -953,7 +953,7 @@ const make = Effect.gen(function* () {
       if (!linkLimitsHold(peer)) {
         return yield* new PeerLinkError({
           reason: "incompatible",
-          message: `${link.label} runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.`,
+          message: `${link.label} runs a Dum-E version that cannot keep a linked agent's limits. Update it, then link again.`,
         });
       }
       return {

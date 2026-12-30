@@ -33,7 +33,7 @@ export function ThemeEditorHost() {
   const seedTheme = useThemeDefinition(session?.seedThemeId);
   const previousSession = useRef(session);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the browser drops focus to the body only once the panel has left the DOM
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- the browser drops focus to the body only once the panel has left the DOM
   useEffect(() => {
     const closedSession = previousSession.current;
     previousSession.current = session;

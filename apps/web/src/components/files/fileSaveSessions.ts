@@ -1,15 +1,15 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { AuthFilesystemWriteScope } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@dume/contracts/project";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+} from "@dume/client-runtime/state/runtime";
+import { fileContentRevision } from "@dume/shared/fileContentRevision";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
@@ -300,7 +300,7 @@ export function useFileSaveSession(
   { environmentId, cwd, relativePath }: FileSaveTarget,
   onPendingChange: FilePendingListener,
 ): void {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
     () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
     [environmentId, cwd, relativePath, onPendingChange],

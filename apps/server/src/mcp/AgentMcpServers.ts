@@ -1,25 +1,25 @@
 /**
  * Reads the MCP servers agents load from their own config files, so Settings → Tools can offer
- * to add them to T3's list. Read-only: T3 never writes a provider's config.
+ * to add them to Dum-E's list. Read-only: Dum-E never writes a provider's config.
  */
 import {
   type AgentMcpServer,
   type AgentMcpServerSource,
   McpServerTransport,
-} from "@t3tools/contracts/agentTools";
+} from "@dume/contracts/agentTools";
 import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
-} from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/providerInstance";
 import {
   ClaudeSettings,
   CodexSettings,
   resolveProviderInstanceEnabled,
-} from "@t3tools/contracts/settings";
-import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+} from "@dume/contracts/settings";
+import { expandHomeVariable } from "@dume/provider-core/server/pathExpansion";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { workspaceRelativeFilePath } from "@dume/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -132,7 +132,7 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
-  // Claude's WebSocket servers aren't HTTP ones, and T3 has no transport for them.
+  // Claude's WebSocket servers aren't HTTP ones, and Dum-E has no transport for them.
   if (entry.type === "ws") return undefined;
   const headers = variables(
     entry.headers,
@@ -206,9 +206,9 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
       disabled: entry.enabled === false,
     };
     // Names Codex passes through from its own environment, skipping unset ones: an empty default
-    // keeps T3 from leaving the whole server out over one.
+    // keeps Dum-E from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap((item) => {
-      // Codex also takes `{ name, source }`; T3 starts the server on its own host either way.
+      // Codex also takes `{ name, source }`; Dum-E starts the server on its own host either way.
       const variable = (
         typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined
       )?.trim();
@@ -267,7 +267,7 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
-  // An instance's own environment can move its home, as it does when T3 starts the agent.
+  // An instance's own environment can move its home, as it does when Dum-E starts the agent.
   const variable = (instance: ProviderInstanceConfig, name: string) => {
     const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
     return (
@@ -325,7 +325,7 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   ] satisfies ReadonlyArray<ConfigFile>;
 });
 
-/** Two files name the same server when everything T3 would save matches. */
+/** Two files name the same server when everything Dum-E would save matches. */
 function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "disabled">) {
   if (transport === undefined) return [name, unsupported].join("\n");
   const values = transport.type === "stdio" ? transport.env : transport.headers;
@@ -350,7 +350,7 @@ export class AgentMcpServers extends Context.Service<
      */
     readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
   }
->()("t3/mcp/AgentMcpServers") {}
+>()("dume/mcp/AgentMcpServers") {}
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -416,7 +416,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
         merged.set(key, { server: { ...server, sources, dropped }, sources, dropped });
       } else {
         existing.sources.push(source);
-        // Every file's settings T3 leaves out are named, not just the first's.
+        // Every file's settings Dum-E leaves out are named, not just the first's.
         for (const setting of server.dropped) {
           if (!existing.dropped.includes(setting)) existing.dropped.push(setting);
         }

@@ -1,16 +1,16 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
-import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@dume/contracts/keybindings";
+import { hiddenSettingsTitle } from "@dume/client-runtime/hidden-settings";
+import type { EnvironmentConnectionPhase } from "@dume/client-runtime/connection";
 import {
   sourceControlClients,
   type SourceControlDefinition,
   sourceControlProviderName,
-} from "@t3tools/client-runtime/source-control-clients";
-import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+} from "@dume/client-runtime/source-control-clients";
+import { DEFAULT_KEYBINDINGS } from "@dume/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
@@ -886,7 +886,7 @@ const SETTINGS_ROWS = [
     scope: "project-defaults",
     searchTerms: [
       msg({ context: "settings section about creating worktrees" })`Creation`,
-      msg("git submodule init recursive top-level none worktree t3.json"),
+      msg("git submodule init recursive top-level none worktree dume.json"),
     ],
   },
   {
@@ -984,7 +984,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "cli-command",
-    title: msg("t3 command"),
+    title: msg("dume command"),
     to: "/settings/about",
     searchTerms: [msg("cli terminal shell path install command line")],
     desktopOnly: true,
@@ -1217,7 +1217,7 @@ const SETTINGS_ROWS = [
   },
   {
     id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in T3 Code"),
+    title: msg("Open pull requests in Dum-E"),
     to: "/settings/diffs",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
@@ -1352,7 +1352,7 @@ const SETTINGS_ROWS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
+    searchTerms: [msg("commands scripts setup run dev server checkout worktree dume.json import")],
   },
   {
     id: "project-repositories",

@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ProviderAuthState } from "@dume/contracts/providerSetup";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-login-" });
+  const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-codex-login-" });
   const log = path.join(dir, "requests.jsonl");
   const binaryPath = path.join(dir, "codex");
   const peer = path.join(import.meta.dirname, "testFixtures", "codexLoginMockPeer.mjs");
@@ -46,7 +46,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,
-      environment: { T3_CODEX_LOGIN_LOG: log, T3_CODEX_LOGIN_SCENARIO: scenario },
+      environment: { DUME_CODEX_LOGIN_LOG: log, DUME_CODEX_LOGIN_SCENARIO: scenario },
     },
     onChanged: Effect.sync(() => {
       changed += 1;

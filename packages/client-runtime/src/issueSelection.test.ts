@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { IssueTrackerKind } from "@dume/contracts/issue";
 
 import {
   issueAssigneeSearchView,

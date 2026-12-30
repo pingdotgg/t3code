@@ -6,7 +6,7 @@ import {
   isTerminalUrl,
   resolveTerminalLinkTarget,
   type TerminalBufferLineLike,
-} from "@t3tools/terminal-ghostty/links";
+} from "@dume/terminal-ghostty/links";
 
 function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLike {
   return {

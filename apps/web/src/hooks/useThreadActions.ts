@@ -3,25 +3,25 @@ import {
   markedTextEnglish,
   type MarkedText,
   thrownErrorMessage,
-} from "@t3tools/client-runtime/errors";
+} from "@dume/client-runtime/errors";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
-} from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+} from "@dume/client-runtime/environment";
+import { settlePromise, squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
+import { canSnooze, threadWokeAt } from "@dume/client-runtime/state/thread-settled";
+import { threadRuntimeCanArchive } from "@dume/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+} from "@dume/contracts/auth";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { resolveWorktreeCleanup } from "@dume/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -33,7 +33,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@dume/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -72,7 +72,7 @@ import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
-import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import * as ThreadUndo from "@dume/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";

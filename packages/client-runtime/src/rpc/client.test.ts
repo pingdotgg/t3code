@@ -1,10 +1,10 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import type {
   ServerConfig,
   ServerLifecycleStreamEvent,
   ServerSelfUpdateProgressEvent,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

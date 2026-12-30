@@ -1,5 +1,5 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@dume/contracts/desktopBootstrap";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +16,7 @@ import * as CliError from "effect/cli/CliError";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
+import { CLI_RELEASE_BASE_URL_ENV } from "@dume/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -66,11 +66,11 @@ export {
   serviceUnitProgramOf as bootServiceProgramOf,
 } from "./serviceProtocol.ts";
 
-const BOOT_SERVICE_NAME = "navcode";
+const BOOT_SERVICE_NAME = "dume";
 export const BOOT_SERVICE_UNIT_FILE = `${BOOT_SERVICE_NAME}.service`;
 // `.service` suffix keeps the label distinct from the desktop app's bundle id
-// (com.t3tools.t3code), so launchd and TCC records never collide.
-export const BOOT_SERVICE_LAUNCHD_LABEL = "com.navcode.service";
+// (com.dume.app), so launchd and TCC records never collide.
+export const BOOT_SERVICE_LAUNCHD_LABEL = "com.dume.service";
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
 
@@ -88,8 +88,8 @@ const resolveBootServiceLogPath = Effect.fn("cloud.boot_service.resolve_log_path
   const path = yield* Path.Path;
   const homeDir = yield* launchdHomeDir;
   if (homeDir === "") return path.join(logsDir, BOOT_SERVICE_LOG_FILE);
-  // launchd opens these before t3 runs and may lack access to an external T3 home.
-  return path.join(homeDir, "Library", "Logs", "T3Code", BOOT_SERVICE_LOG_FILE);
+  // launchd opens these before dume runs and may lack access to an external Dum-E home.
+  return path.join(homeDir, "Library", "Logs", "Dume", BOOT_SERVICE_LOG_FILE);
 });
 
 // Callers read the result, so only this known path is taken from the unit, never another it names.
@@ -103,7 +103,7 @@ const legacyBootServiceLogPathOf = (
   if (unitPath === undefined || path.basename(unitPath) !== BOOT_SERVICE_LOG_FILE) {
     return Effect.undefined;
   }
-  // The unit may name a linked T3 home by its other path.
+  // The unit may name a linked Dum-E home by its other path.
   const canonicalPath = (dir: string) =>
     fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
   return Effect.zipWith(
@@ -144,7 +144,7 @@ export interface BootServicePlan {
 }
 
 // systemd refuses an executable with a quote, backslash or control character even when
-// quoted. The executable lives under the T3 home, so this also catches a home with a newline.
+// quoted. The executable lives under the Dum-E home, so this also catches a home with a newline.
 const systemdUnsafeValue = (plan: BootServicePlan) =>
   /[\x00-\x1f\x7f"'\\]/.test(plan.program[0] ?? "");
 
@@ -156,17 +156,17 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
   // The user manager has no reliable network-online target; server networking retries itself.
   return [
     "[Unit]",
-    "Description=T3 Code server",
+    "Description=Dum-E server",
     "StartLimitIntervalSec=300",
     "StartLimitBurst=5",
     "",
     "[Service]",
     "Type=simple",
     "WorkingDirectory=%h",
-    `Environment=T3CODE_HOME=${quoteSystemdValue(plan.baseDir)}`,
+    `Environment=DUME_HOME=${quoteSystemdValue(plan.baseDir)}`,
     ...(plan.installBinDir === undefined
       ? []
-      : [`Environment=T3CODE_INSTALL_BIN_DIR=${quoteSystemdValue(plan.installBinDir)}`]),
+      : [`Environment=DUME_INSTALL_BIN_DIR=${quoteSystemdValue(plan.installBinDir)}`]),
     `Environment=${SERVICE_UNIT_ENV}=${BOOT_SERVICE_UNIT_FILE}`,
     `ExecStart=${plan.program.map(quoteSystemdValue).join(" ")}`,
     // Let the launcher mark an explicit stop before it signals the server.
@@ -183,7 +183,7 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     // protection of user.slice and user@.service, which only root can grant.
     "MemoryLow=1536M",
     // A user manager's own score, the lowest it may set: below its other services (200) and agents (300).
-    // `t3 service protect` lowers it further through a drop-in.
+    // `dume service protect` lowers it further through a drop-in.
     "OOMScoreAdjust=100",
     `StandardOutput=append:${escapeSystemdSpecifiers(plan.logPath)}`,
     `StandardError=append:${escapeSystemdSpecifiers(plan.logPath)}`,
@@ -253,8 +253,8 @@ export function renderBootServicePlist(
     program: plan.program,
     environment: {
       PATH: options.environmentPath,
-      T3CODE_HOME: plan.baseDir,
-      T3CODE_INSTALL_BIN_DIR: plan.installBinDir,
+      DUME_HOME: plan.baseDir,
+      DUME_INSTALL_BIN_DIR: plan.installBinDir,
       [SERVICE_UNIT_ENV]: BOOT_SERVICE_PLIST_FILE,
     },
     homeDir: options.homeDir,
@@ -277,7 +277,7 @@ export function renderBootServicePlist(
 const LAUNCHD_HANDOFF_SCRIPT =
   'plist=$1; target=$2; shift 2; "$@"; status=$?; rm -f "$plist"; launchctl bootout "$target" >/dev/null 2>&1 || true; exit "$status"';
 
-// Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
+// Shell, not `dume service restart`: the unit's launcher copy lacks the modules a CLI command loads.
 const LAUNCHD_RELOAD_SCRIPT =
   'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
 
@@ -307,7 +307,7 @@ export function renderBootServiceTask(
   return [
     `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
     `  <RegistrationInfo>`,
-    `    <Description>T3 Code server</Description>`,
+    `    <Description>Dum-E server</Description>`,
     `  </RegistrationInfo>`,
     `  <Triggers>`,
     `    <LogonTrigger>`,
@@ -776,7 +776,7 @@ export class BootServiceInstallError extends Schema.TaggedError<BootServiceInsta
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not set up the T3 Code background service.";
+    return "Could not set up the Dum-E background service.";
   }
 }
 
@@ -793,21 +793,21 @@ type BootServiceProblem = typeof BootServiceProblem.Type;
 export function formatBootServiceProblem(
   problem: BootServiceProblem,
   commands: { readonly install: string; readonly restart: string } = {
-    install: "t3 service install",
-    restart: "t3 service restart",
+    install: "dume service install",
+    restart: "dume service restart",
   },
 ): string {
   switch (problem) {
     case "user-manager-unavailable":
-      return "Cannot reach the systemd user manager. Run `systemctl --user status` in a login session for the service user. Install your distribution's systemd user-session support if it is missing; do not run T3 with sudo.";
+      return "Cannot reach the systemd user manager. Run `systemctl --user status` in a login session for the service user. Install your distribution's systemd user-session support if it is missing; do not run Dum-E with sudo.";
     case "linger-unavailable":
       return 'Cannot check whether this user can run services after logout. Run `loginctl show-user "$(id -un)" --property=Linger` and check that systemd-logind is available.';
     case "linger-disabled":
-      return 'Lingering is disabled. T3 Code will stop when your last login session ends and will not start at boot. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then retry the service command as your normal user.';
+      return 'Lingering is disabled. Dum-E will stop when your last login session ends and will not start at boot. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then retry the service command as your normal user.';
     case "service-disabled":
       return `The service is not enabled to start automatically. Run \`${commands.install}\` to repair it.`;
     case "service-stopped":
-      return `The service is not running. Check the service log (on Linux, also \`systemctl --user status navcode.service\`), then run \`${commands.install}\`.`;
+      return `The service is not running. Check the service log (on Linux, also \`systemctl --user status dume.service\`), then run \`${commands.install}\`.`;
     case "restart-pending":
       return `A newer version is installed but the service is still running the previous one. Run \`${commands.restart}\` to switch.`;
   }
@@ -850,7 +850,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace dume@${this.installedVersion} with older dume@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
   }
 
   override get [CliError.userMessage]() {
@@ -869,7 +869,7 @@ export class BootServiceOtherBaseDirError extends Schema.TaggedError<BootService
   },
 ) {
   override get message(): string {
-    return `The T3 Code service on this machine serves ${this.installedBaseDir}, not ${this.baseDir}. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it, or run \`t3 service uninstall ${formatBootServiceBaseDirOption(this.installedBaseDir)}\` first to move it; both data directories are kept.`;
+    return `The Dum-E service on this machine serves ${this.installedBaseDir}, not ${this.baseDir}. Pass ${formatBootServiceBaseDirOption(this.installedBaseDir)} to manage it, or run \`dume service uninstall ${formatBootServiceBaseDirOption(this.installedBaseDir)}\` first to move it; both data directories are kept.`;
   }
 
   // A refusal the user fixes by rerunning, so the CLI prints the message, not a stack trace.
@@ -883,7 +883,7 @@ export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootS
   { baseDir: Schema.String },
 ) {
   override get message(): string {
-    return `systemd cannot run T3 Code from ${JSON.stringify(this.baseDir)}: the path contains a quote, backslash or control character. Choose another T3 home with --base-dir.`;
+    return `systemd cannot run Dum-E from ${JSON.stringify(this.baseDir)}: the path contains a quote, backslash or control character. Choose another Dum-E home with --base-dir.`;
   }
 
   override get [CliError.userMessage]() {
@@ -908,7 +908,7 @@ export interface BootServiceStatus {
   readonly current: boolean;
   readonly installedVersion?: string;
   readonly installedBaseDir?: string;
-  /** Set when the installed unit serves a different T3 home than this CLI. */
+  /** Set when the installed unit serves a different Dum-E home than this CLI. */
   readonly otherBaseDir?: string;
   readonly problems?: ReadonlyArray<BootServiceProblem>;
   readonly unitPath: string;
@@ -941,7 +941,7 @@ export class BootService extends Context.Service<
     readonly uninstall: Effect.Effect<boolean, BootServiceError>;
     readonly status: Effect.Effect<BootServiceStatus, BootServiceError>;
   }
->()("t3/cloud/bootService") {}
+>()("dume/cloud/bootService") {}
 
 export interface BootServiceHost {
   readonly execPath: string;
@@ -967,7 +967,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const xdgConfigHome = yield* Config.String("XDG_CONFIG_HOME").pipe(Config.withDefault(""));
   const installerPath = yield* Config.String("PATH").pipe(Config.withDefault(""));
   const installBinDir = Option.getOrUndefined(
-    yield* Config.String("T3CODE_INSTALL_BIN_DIR").pipe(Config.option),
+    yield* Config.String("DUME_INSTALL_BIN_DIR").pipe(Config.option),
   );
   const xdgRuntimeDir = yield* Config.String("XDG_RUNTIME_DIR").pipe(Config.withDefault(""));
   // Root under sudo must not reach or start a separate root service.
@@ -1037,7 +1037,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }),
   );
   // During an update, the running CLI and a PATH inherited from the service name the runtime
-  // being replaced, possibly through another spelling of a symlinked T3 home. The service and
+  // being replaced, possibly through another spelling of a symlinked Dum-E home. The service and
   // its agent shells should find the runtime it starts.
   const realVersionsDir = yield* canonicalPath(versionsDir);
   // The npm launcher runs its default home's runtime even when installing for another home.
@@ -1306,7 +1306,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
   const planForUnit = (unit: string): BootServicePlan => {
     const effectiveInstallBinDir =
-      installBinDir || serviceUnitEnvironmentValueOf(unit, "T3CODE_INSTALL_BIN_DIR");
+      installBinDir || serviceUnitEnvironmentValueOf(unit, "DUME_INSTALL_BIN_DIR");
     return effectiveInstallBinDir ? { ...plan, installBinDir: effectiveInstallBinDir } : plan;
   };
   // `__service-launcher` loads only Node built-ins, so the executable alone is the launcher.
@@ -1560,7 +1560,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       environment: {
         HOME: homeDir,
         PATH: environmentPath,
-        T3CODE_INSTALL_BIN_DIR: installBinDir,
+        DUME_INSTALL_BIN_DIR: installBinDir,
         [SERVICE_UNIT_ENV]: "",
       },
       homeDir,
@@ -1752,7 +1752,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                       // PowerShell has no inline variable assignment; the launcher takes a flag.
                       recoveryCommand: windows
                         ? `& ${launcher(installedVersion)} __service-launcher --base-dir ${quote(input.baseDir)}`
-                        : `T3CODE_HOME=${quote(input.baseDir)} ${launcher(installedVersion)} __service-launcher`,
+                        : `DUME_HOME=${quote(input.baseDir)} ${launcher(installedVersion)} __service-launcher`,
                     }
                   : {},
               );

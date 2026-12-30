@@ -1,4 +1,4 @@
-import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
+import { isJavaScriptReplTool } from "@dume/shared/toolActivity";
 
 import {
   resolveWorkEntryToolPresentation,
@@ -25,7 +25,7 @@ export type WorkEntryIconName =
   | "square-pen"
   | "terminal"
   | "pull-request"
-  | "t3-code"
+  | "dume"
   | "wrench"
   | "x"
   | "zap";
@@ -47,7 +47,7 @@ export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryI
     case "command":
       return "terminal";
     case "thread-create":
-      return "t3-code";
+      return "dume";
     case "browser":
       return "browser";
     case "search":
@@ -101,7 +101,7 @@ export function workEntryIconName(entry: WorkLogPresentationEntry): WorkEntryIco
       case "background_task":
         return "zap";
       case "system":
-        return "t3-code";
+        return "dume";
       default:
         payload.source satisfies never;
         return "zap";

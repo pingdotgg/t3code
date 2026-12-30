@@ -1,12 +1,12 @@
-import { MessageId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { MessageId, ProjectId, ThreadId, TurnItemId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 export const v2Now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");

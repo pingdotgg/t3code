@@ -1,6 +1,6 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@dume/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -23,14 +23,14 @@ const state = vi.hoisted(() => ({
   assetUrlForRevision: null as
     | ((revision: string | null | undefined) => import("~/assets/assetUrls").AssetUrlState)
     | null,
-  assetResources: [] as Array<import("@t3tools/contracts/assets").AssetResource>,
+  assetResources: [] as Array<import("@dume/contracts/assets").AssetResource>,
   mintUrl: vi.fn<() => Promise<string | null>>(),
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+vi.mock(import("@dume/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   runAtomCommand: ((_registry: unknown, _command: unknown, request: unknown) =>
     state.writeFile(request)) as never,
@@ -76,7 +76,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlRefresh: () => state.mintUrl,
   useAssetUrlState: (
     _environmentId: unknown,
-    resource: import("@t3tools/contracts/assets").AssetResource | null,
+    resource: import("@dume/contracts/assets").AssetResource | null,
     revision?: string | null,
   ) => {
     if (resource) state.assetResources.push(resource);
@@ -225,7 +225,7 @@ import FilePreviewPanel from "./FilePreviewPanel";
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = ["dume.fileExplorerOpen", "dume.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
@@ -754,7 +754,7 @@ describe("source file scroll", () => {
       expectedIncludedLine,
     }) => {
       using _settings = setup();
-      localStorage.setItem("t3code.renderMarkdown", "false");
+      localStorage.setItem("dume.renderMarkdown", "false");
       const style = document.createElement("style");
       style.textContent = appCss;
       document.head.append(style);
@@ -950,7 +950,7 @@ describe("workspace document previews", () => {
 describe("workspace image previews", () => {
   it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
     using _settings = setup();
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("dume.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
       url: "/favicon-16x16.png",
@@ -1004,7 +1004,7 @@ describe("workspace browser preview refresh", () => {
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.setItem("dume.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";
     const v1Url = `data:${mediaType},v1`;
@@ -1734,7 +1734,7 @@ describe("source file highlight quoting", () => {
 
 it("saves every file selected in the explorer and carries on past one that fails", async () => {
   using _settings = setup();
-  localStorage.setItem("t3code.fileExplorerOpen", "true");
+  localStorage.setItem("dume.fileExplorerOpen", "true");
   state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
   await using screen = await render(filePreview("a.txt", null, null));
   const realFetch = globalThis.fetch;

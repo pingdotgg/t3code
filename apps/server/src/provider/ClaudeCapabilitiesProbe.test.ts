@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
-import { ClaudeSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
+import { ClaudeSettings } from "@dume/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,

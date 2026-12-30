@@ -10,29 +10,29 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 Usage aggregates history across Codex, Claude Code, OpenCode, and Antigravity from your selected environments. Estimates reflect API-equivalent rates (not your subscription bill); **Premium** shows Fast/Ultrafast surcharge, and **Other** shows unsplit provider-reported costs.
 
 - **Cache savings** compare the price of cached input with the full input price. A provider can report the total charge even when those rates are missing. Usage then shows **Unavailable** for savings. A partial amount covers only the cached input with known rates.
-- **Show in Usage**: T3 Code reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent with **Show in Usage** in **Settings → Providers**. OpenCode Go and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
-- **Retention**: Servers keep scanned usage history for **92 days** by default (preserving Claude history after Claude's 30-day cleanup). Change `usageHistoryRetentionDays` in `<t3-home>/userdata/settings.json` (e.g. `365` or `"unlimited"`; views show up to 90 days).
-- **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_DATA_DIR`, and `ANTIGRAVITY_DATA_DIR`. Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
+- **Show in Usage**: Dum-E reads an agent's local history only for agents you have turned on and allowed. The first time you open Usage, it asks which agents to include; change your answer per agent with **Show in Usage** in **Settings → Providers**. OpenCode Go and Antigravity limits, Claude reset credits, and matching Claude limits to your account read the agent's sign-in, so they also wait for this permission.
+- **Retention**: Servers keep scanned usage history for **92 days** by default (preserving Claude history after Claude's 30-day cleanup). Change `usageHistoryRetentionDays` in `<dume-home>/userdata/settings.json` (e.g. `365` or `"unlimited"`; views show up to 90 days).
+- **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `OPENCODE_DATA_DIR`, and `ANTIGRAVITY_DATA_DIR`. Use absolute or `~/` paths. Set `DUME_HOST_ID` to pin a container's host identity.
 - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
 
 ## See your year in Wrapped
 
-**T3 Code Wrapped 2026** is a short story about your year: your models, your hours, and what your agents did across all your computers. It ends with a card you can share.
+**Dum-E Wrapped 2026** is a short story about your year: your models, your hours, and what your agents did across all your computers. It ends with a card you can share.
 
 - **Open it**: Click the gift in the sidebar, run **Open Wrapped 2026** from the command palette, or type `/wrapped` in the composer.
-- **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older T3 Code is read from its threads, so some numbers are missing.
-- **Other tools**: Wrapped can compare T3 Code with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
-- **Prices** are API-equivalent estimates, not what you paid, and start when T3 Code began storing token counts.
+- **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older Dum-E is read from its threads, so some numbers are missing.
+- **Other tools**: Wrapped can compare Dum-E with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
+- **Prices** are API-equivalent estimates, not what you paid, and start when Dum-E began storing token counts.
 - **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. The card has no project names, computer names, or prices.
 
 ## Read usage from the CLI
 
-Run these commands on the machine hosting your T3 Code server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/t3-home` or `T3CODE_HOME` to select another local server.
+Run these commands on the machine hosting your Dum-E server. Each prints one JSON object for the running local environment. Use `--base-dir /path/to/dume-home` or `DUME_HOME` to select another local server.
 
 ```sh
-t3 usage limits
-t3 usage tokens
-t3 usage cost --since 2026-09-01 --until 2026-09-26
+dume usage limits
+dume usage tokens
+dume usage cost --since 2026-09-01 --until 2026-09-26
 ```
 
 `limits` reads cached quotas, counts duplicate accounts once, and reports remaining percentages, reset times, and when each account was checked. HTTP quotas appear under `quotaSources`. Check `notices` for failed readings. The command never refreshes providers or spends reset credits.
@@ -42,7 +42,7 @@ t3 usage cost --since 2026-09-01 --until 2026-09-26
 ## Custom model prices and filtering
 
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.
-- **Filter models**: Add `usageModelFilter` to `<t3-home>/userdata/settings.json` (applied before **Map to**):
+- **Filter models**: Add `usageModelFilter` to `<dume-home>/userdata/settings.json` (applied before **Map to**):
 
 ```json
 {

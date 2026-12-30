@@ -1,25 +1,25 @@
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { graphemeCutIndex } from "@t3tools/shared/String";
+import type { PullRequestSummary } from "@dume/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
+import { graphemeCutIndex } from "@dume/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
-} from "@t3tools/source-control-core/shared/threadPullRequests";
+} from "@dume/source-control-core/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
 export {
   threadPullRequestSearchTerms,
   visibleThreadPullRequests,
-} from "@t3tools/shared/threadPullRequests";
+} from "@dume/shared/threadPullRequests";
 export {
   pullRequestListLines,
   type PullRequestListLine,
   type ThreadCurrentPullRequest,
   type ThreadPullRequestBadge,
   type ThreadPullRequestChain,
-} from "@t3tools/source-control-core/shared/threadPullRequests";
+} from "@dume/source-control-core/shared/threadPullRequests";
 
 export const {
   normalizeThreadPullRequestKey,

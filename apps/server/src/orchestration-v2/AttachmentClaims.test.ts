@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ChatAttachmentId, type ChatAttachment } from "@dume/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -18,7 +18,7 @@ import * as ServerConfig from "../config.ts";
 import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "dume-attachment-claims-" })),
   Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
 );
 

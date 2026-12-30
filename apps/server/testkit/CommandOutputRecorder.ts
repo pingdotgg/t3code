@@ -1,9 +1,9 @@
-import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { TurnItemId } from "@dume/contracts/baseSchemas";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   type TerminalOutputState,
-} from "@t3tools/shared/terminalOutput";
+} from "@dume/shared/terminalOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +20,7 @@ export interface RecordedCommandOutput {
 export class CommandOutputRecorder extends Context.Service<
   CommandOutputRecorder,
   { readonly snapshot: Effect.Effect<ReadonlyMap<TurnItemId, RecordedCommandOutput>> }
->()("t3/testkit/CommandOutputRecorder") {}
+>()("dume/testkit/CommandOutputRecorder") {}
 
 export const layer: Layer.Layer<
   CommandOutputHub.CommandOutputHub | CommandOutputRecorder,

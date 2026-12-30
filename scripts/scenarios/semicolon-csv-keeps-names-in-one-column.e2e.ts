@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
-test("Semicolon CSV keeps commas in names", WEB, async ({ t3, app, browser, screen }) => {
-  const project = await t3.project("demo", {
+test("Semicolon CSV keeps commas in names", WEB, async ({ dume, app, browser, screen }) => {
+  const project = await dume.project("demo", {
     "people.csv": "Last, first;Role\nDoe, Jane;Engineer\nRoe, Rick;Designer\nPrince;Artist\n",
   });
-  const thread = await t3.thread({ project, title: "Check people", messages: ["Start"] });
-  await t3.open(thread);
+  const thread = await dume.thread({ project, title: "Check people", messages: ["Start"] });
+  await dume.open(thread);
   await screen.getByText("fixture turn complete", { exact: false }).waitFor();
   await browser.keyboard.press("Control+p");
   await screen.getByPlaceholder("Search files…").fill("people.csv");

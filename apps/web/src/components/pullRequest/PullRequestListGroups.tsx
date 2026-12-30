@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
-import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { PullRequestAction } from "@dume/contracts/pullRequest";
+import { type EnvironmentPullRequestEntry } from "@dume/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
 import { Fragment, useDeferredValue, type RefCallback } from "react";

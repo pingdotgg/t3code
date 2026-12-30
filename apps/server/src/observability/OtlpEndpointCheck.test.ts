@@ -1,9 +1,9 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ObservabilitySettings } from "@t3tools/contracts/settings";
-import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import type { ObservabilitySettings } from "@dume/contracts/settings";
+import { DEFAULT_SIGNAL_EXPORT } from "@dume/shared/observability";
+import * as OtelEnvironment from "@dume/shared/otelEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
@@ -56,7 +56,7 @@ const checkWith = (
       const config = yield* ServerConfig.ServerConfig;
       return ServerConfig.make({ ...config, ...overrides });
     }),
-  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-otlp-check-" })));
+  ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "dume-otlp-check-" })));
   const layer = OtlpEndpointCheck.layer.pipe(
     Layer.provide(httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient)),
     Layer.provide(configLayer),
@@ -73,7 +73,7 @@ const check = (input: Parameters<OtlpEndpointCheck.OtlpEndpointCheck["Service"][
   });
 
 describe("OtlpEndpointCheck", () => {
-  it.effect("keeps T3 credentials paired with each running signal endpoint", () => {
+  it.effect("keeps Dum-E credentials paired with each running signal endpoint", () => {
     const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
     const { requests, layer } = checkWith(200, {
       otlpTracesUrl: "https://collector.example.com/v1/traces",
@@ -109,7 +109,7 @@ describe("OtlpEndpointCheck", () => {
       200,
       {
         otlpLogsUrl: runningUrl,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer dume" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -122,7 +122,7 @@ describe("OtlpEndpointCheck", () => {
 
       yield* check({ signal: "logs", url: runningUrl });
       assert.strictEqual(requests[1]?.url, runningUrl);
-      assert.strictEqual(requests[1]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[1]?.headers.authorization, "Bearer dume");
     }).pipe(Effect.provide(layer));
   });
 
@@ -132,7 +132,7 @@ describe("OtlpEndpointCheck", () => {
       200,
       {
         otlpLogsUrl: url,
-        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer t3" } },
+        otlpLogsExport: { ...DEFAULT_SIGNAL_EXPORT, headers: { authorization: "Bearer dume" } },
         otelEnvironment: OtelEnvironment.none,
       },
       undefined,
@@ -144,7 +144,7 @@ describe("OtlpEndpointCheck", () => {
         url: "https://collector.example.com/v1/logs?api_key=REDACTED",
       });
       assert.strictEqual(requests[0]?.url, url);
-      assert.strictEqual(requests[0]?.headers.authorization, "Bearer t3");
+      assert.strictEqual(requests[0]?.headers.authorization, "Bearer dume");
     }).pipe(Effect.provide(layer));
   });
 

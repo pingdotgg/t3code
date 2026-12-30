@@ -1,5 +1,5 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { projectEntryPath, projectPanelPath } from "@dume/client-runtime/project-entry-path";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -7,13 +7,13 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ContextMenuSource } from "@dume/contracts/ipc";
+import type { ProjectEntry } from "@dume/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { settlePromise } from "@dume/client-runtime/state/runtime";
+import { serializeComposerFileLink } from "@dume/shared/composerTrigger";
+import { resolveEventKeys } from "@dume/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -31,7 +31,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
-import { T3_PIERRE_ICONS } from "~/pierre-icons";
+import { DUME_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
@@ -399,7 +399,7 @@ export default function FileBrowserPanel({
     fileTreeSearchMode: "hide-non-matches",
     flattenEmptyDirectories: true,
     initialExpansion: "closed",
-    icons: T3_PIERRE_ICONS,
+    icons: DUME_PIERRE_ICONS,
     onSelectionChange: handleSelectionChange,
     paths: [],
     renderRowDecoration: ({ item, row }) => {
@@ -408,7 +408,7 @@ export default function FileBrowserPanel({
       // Pierre calls this for the rows it renders, which is the only sign of what is on screen.
       revalidateDirectory(open ? path : path.slice(0, Math.max(0, path.lastIndexOf("/"))));
       return open && loadingDirectoriesRef.current.has(path)
-        ? { icon: "t3-tree-icon-loading", title: gt`Loading…` }
+        ? { icon: "dume-tree-icon-loading", title: gt`Loading…` }
         : null;
     },
     search: false,
@@ -418,13 +418,13 @@ export default function FileBrowserPanel({
     },
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
     if (loadingDirectoriesRef.current === loadingDirectories) return;
     loadingDirectoriesRef.current = loadingDirectories;
     model.setComposition(model.getComposition());
   }, [loadingDirectories, model]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the Pierre tree model, which is gone once this panel unmounts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- the selection lives in the Pierre tree model, which is gone once this panel unmounts
   useEffect(() => () => onSelectedFilesChange?.([]), [onSelectedFilesChange]);
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
@@ -455,7 +455,7 @@ export default function FileBrowserPanel({
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
     return subscribePreviewAction(onPanelAction, view);
@@ -467,7 +467,7 @@ export default function FileBrowserPanel({
   // Folders just opened and not listed yet, with how many only-child folders may open below each.
   // Pierre merges such a chain into one row that takes its open state from the last folder.
   const openingPathsRef = useRef(new Map<string, number>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
     const currentPaths = new Set(directoryPaths);
     for (const path of expandedPathsRef.current) {
@@ -544,7 +544,7 @@ export default function FileBrowserPanel({
     loadExpanded();
     return model.subscribe(loadExpanded);
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
     model.setGitStatus(
       entries
@@ -555,7 +555,7 @@ export default function FileBrowserPanel({
         })),
     );
   }, [entries, model]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
   useEffect(() => {
     if (!selectedPath) return;
     const controller = new AbortController();
@@ -608,7 +608,7 @@ export default function FileBrowserPanel({
     resourceKey: `files:${environmentId}:${cwd}`,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
     if (!ready) return;
     if (previousTreePathsRef.current === treePaths) return;
@@ -638,13 +638,13 @@ export default function FileBrowserPanel({
     }
   }, [ready, entryKinds, model, treePaths]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
     if (expandAll && !query.trim())
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
   }, [expandableDirectoryPaths, expandAll, model, query]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
     if (!selectedPath) {
       handledRevealRef.current = null;

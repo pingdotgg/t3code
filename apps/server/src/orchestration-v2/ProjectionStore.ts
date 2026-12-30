@@ -1,4 +1,4 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import type { ProjectThreadAwarenessV2Input } from "@dume/shared/agentAwareness";
 import {
   type PlanId,
   type ProviderThreadId,
@@ -14,7 +14,7 @@ import {
   TurnItemId,
   NodeId,
   ProjectId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
@@ -76,19 +76,19 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { ProviderRequestKind } from "@dume/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
+import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@dume/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
-import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
+import { unsentManualContinuationSource } from "@dume/shared/orchestrationV2ManualContinuation";
+import { truncatedCommandNotificationPrefix } from "@dume/shared/toolActivity";
 import {
   latestRootProviderFailure,
   latestUnheldRun,
@@ -96,7 +96,7 @@ import {
   runRanAfter,
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@dume/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   anchorsModelSwitch,
@@ -106,12 +106,12 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   withPreviousProviderTurnUsage,
-} from "@t3tools/shared/orchestrationV2Timeline";
+} from "@dume/shared/orchestrationV2Timeline";
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@dume/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -122,10 +122,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
-import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import { MCP_APP_OUTPUT_KEY } from "@dume/shared/mcpApp";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@dume/shared/toolOutput";
+import { normalizeProjectPathForComparison } from "@dume/shared/path";
+import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@dume/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -181,7 +181,7 @@ import {
   type TurnFoldCandidateRun,
 } from "./threadHistoryPaging.ts";
 import { resumingMessageCondition } from "./resumingMessage.ts";
-import { routineSpan } from "@t3tools/shared/observability";
+import { routineSpan } from "@dume/shared/observability";
 
 export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
   "ProjectionStoreApplyEventError",
@@ -1427,7 +1427,7 @@ type ProjectionWindow = Omit<
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
-  "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
+  "dume/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
 
 // The provider batch owns the writer, so no other write can change these rows before it commits.
@@ -1439,7 +1439,7 @@ export interface ProviderBatchProjection {
 }
 export class ProviderBatchProjectionState extends Context.Reference<
   ProviderBatchProjection | undefined
->("t3/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
+>("dume/orchestration-v2/ProjectionStore/ProviderBatchProjectionState", {
   defaultValue: () => undefined,
 }) {}
 
@@ -2577,7 +2577,7 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
+  // Dum-E's own idle compactions stay out of the shell unless they fail, so thread lists,
   // notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
   const latestRun =
@@ -3099,7 +3099,7 @@ const INLINE_WORK_OUTPUT = new RegExp(
   "i",
 );
 const TOOL_NAME_PREFIX = /"toolName":"/i;
-const INLINE_TOOL_NAME = /(?:delegate.task|send.to.user|t3.widget.set)"/is;
+const INLINE_TOOL_NAME = /(?:delegate.task|send.to.user|dume.widget.set)"/is;
 
 const isInlineWorkOutput = (payloadJson: string) => {
   if (INLINE_WORK_OUTPUT.test(payloadJson)) return true;

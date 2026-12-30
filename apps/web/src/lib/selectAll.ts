@@ -1,4 +1,4 @@
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@dume/shared/keybindingMatching";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { isMacPlatform } from "./utils";

@@ -1,5 +1,5 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { graphemePrefix } from "@dume/shared/graphemes";
+import { splitsSurrogatePair } from "@dume/shared/assistantCitations";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { readWorkflowPane } from "../components/workflows/workflowPane.logic";

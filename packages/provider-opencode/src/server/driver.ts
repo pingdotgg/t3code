@@ -1,7 +1,7 @@
-import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import { resolveProviderProbeTimeoutMs } from "@dume/provider-core/server/snapshotProbe";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ServerProviderModel } from "@dume/contracts/server";
+import { settingsSecretLiteral } from "@dume/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -26,21 +26,21 @@ import {
   loadProviderModule,
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
-} from "@t3tools/provider-core/server/lazyAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+} from "@dume/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@dume/provider-core/server/selectionTransition";
+import * as ProviderLatestVersions from "@dume/provider-core/server/ProviderLatestVersions";
+import * as ProviderHost from "@dume/provider-core/server/ProviderHost";
+import { expandHomePath } from "@dume/provider-core/server/pathExpansion";
+import { AgentScope } from "@dume/shared/AgentScope";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { compareSemverVersions } from "@dume/shared/semver";
 import type * as OpenCodeAdapter from "./adapter.ts";
 import { OpenCode2ProviderCapabilities, OpenCodeProviderCapabilities } from "./capabilities.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
+import type { ProviderTextGeneration } from "@dume/provider-core/server/textGeneration";
+import { ProviderDriverError } from "@dume/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
-import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
+import { withUsageAccess, workspaceUsage } from "@dume/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
@@ -60,7 +60,7 @@ import {
   withOpenCode2Catalog,
   type OpenCode2Model,
 } from "./status.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import { makeManagedServerProvider } from "@dume/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
   makeOpenCodeRuntimeProbe,
@@ -75,10 +75,10 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
+} from "@dume/provider-core/server/driver";
+import { withInstanceIdentity } from "@dume/provider-core/server/instanceIdentity";
+import { mergeProviderInstanceEnvironment } from "@dume/provider-core/server/instanceEnvironment";
+import { providerProbeEnvironment } from "@dume/provider-core/server/snapshotProbe";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
@@ -86,12 +86,12 @@ import {
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
-} from "@t3tools/provider-core/server/maintenanceResolver";
+} from "@dume/provider-core/server/maintenanceResolver";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
+} from "@dume/provider-core/server/snapshotSettings";
 const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("opencode");
@@ -438,14 +438,14 @@ export const OpenCodeDriver: ProviderDriver<
         connection.events,
         loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
       );
-    // Locations whose scan T3 saw end on the current server; a scan is announced only once.
+    // Locations whose scan Dum-E saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
     // Skills that appear after a location's scan, such as a new SKILL.md or an MCP server's skills,
     // are announced by another skill.updated.
     const skillRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(skillRescans));
     const skillUpdates = new Map<string, number>();
-    // Locations T3 has listed, by the cwd the registry asked for.
+    // Locations Dum-E has listed, by the cwd the registry asked for.
     const listed = new Map<string, string>();
     const driverScope = yield* Effect.scope;
     // A configured server keeps one connection, so a dropped event stream is resubscribed on read.
@@ -556,7 +556,7 @@ export const OpenCodeDriver: ProviderDriver<
             stream._tag === "None" || seen.has(directory),
             processEnv,
           );
-          // A location loaded before T3 watched never announces its scan; wait for it only once.
+          // A location loaded before Dum-E watched never announces its scan; wait for it only once.
           seen.add(directory);
           listed.set(directory, cwd);
           // The listener rescans a listed location itself; a first read may miss what it announced.
@@ -628,7 +628,7 @@ export const OpenCodeDriver: ProviderDriver<
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
-      // so cold starts and T3CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.
+      // so cold starts and DUME_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) => ({
           checkedAt: DateTime.formatIso(now),

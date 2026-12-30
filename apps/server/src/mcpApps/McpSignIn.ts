@@ -5,9 +5,9 @@ import {
   type ResolvedMcpServer,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+} from "@dume/contracts/agentTools";
+import type { ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import { managedCapabilityDenial } from "@dume/contracts/managedPolicy";
 import {
   type McpGatewayServerInput,
   type McpGatewaySignOutInput,
@@ -21,13 +21,13 @@ import {
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
   ProviderMcpSignInError,
-} from "@t3tools/contracts/provider";
+} from "@dume/contracts/provider";
 import type {
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
-} from "@t3tools/contracts/settings";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+} from "@dume/contracts/settings";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -46,7 +46,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -58,7 +58,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 /**
  * Signs an agent's MCP server in through the session that reported it needs
  * one. Agents keep the credential themselves, so this never starts a session.
- * With the MCP gateway on, T3 signs a server it can relay in itself and keeps the token.
+ * With the MCP gateway on, Dum-E signs a server it can relay in itself and keeps the token.
  */
 export class McpSignIn extends Context.Service<
   McpSignIn,
@@ -78,14 +78,14 @@ export class McpSignIn extends Context.Service<
     ) => Effect.Effect<McpGatewayServers, ServerSettingsError>;
     /** Each server's icon, without the status checks `gatewayServers` makes. */
     readonly serverIcons: Effect.Effect<McpServerIconsResult, ServerSettingsError>;
-    /** T3's own sign-in to one of the environment's servers or a project's own, outside any thread. */
+    /** Dum-E's own sign-in to one of the environment's servers or a project's own, outside any thread. */
     readonly gatewaySignInStart: (
       input: McpGatewayServerInput,
     ) => Effect.Effect<McpGatewaySignInStartResult, ProviderMcpSignInError>;
     readonly gatewaySignInComplete: (
       input: McpGatewaySignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** Forgets T3's sign-in; agents routed to the server are asked to sign in again. */
+    /** Forgets Dum-E's sign-in; agents routed to the server are asked to sign in again. */
     readonly gatewaySignOut: (
       input: McpGatewaySignOutInput,
     ) => Effect.Effect<void, ProviderMcpSignInError>;
@@ -103,7 +103,7 @@ export class McpSignIn extends Context.Service<
       readonly eager?: boolean | undefined;
     }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
->()("t3/mcpApps/McpSignIn") {}
+>()("dume/mcpApps/McpSignIn") {}
 
 /** How long a server may take to say whether it takes a sign-in before the page shows none. */
 const GATEWAY_STATUS_WAIT = "10 seconds";
@@ -123,7 +123,7 @@ const make = Effect.gen(function* () {
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   /**
-   * Servers with `${NAME}` references expanded as agents' sessions expand them, so T3 signs in to
+   * Servers with `${NAME}` references expanded as agents' sessions expand them, so Dum-E signs in to
    * the address agents reach. One whose variable isn't set keeps its references.
    */
   const expanded = Effect.fn("McpSignIn.expanded")(function* (
@@ -178,13 +178,13 @@ const make = Effect.gen(function* () {
    * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
-  const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
+  const owners = new Map<string, { readonly owner: "dume" | "agent" }>();
   const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
   /**
-   * The server, when T3 signs it in itself for the gateway rather than the agent: no
+   * The server, when Dum-E signs it in itself for the gateway rather than the agent: no
    * policy turns it off, and the card's provider thread on the provider instance the gateway routed for.
    */
   const gatewayTarget = Effect.fn("McpSignIn.gatewayTarget")(function* (
@@ -274,7 +274,7 @@ const make = Effect.gen(function* () {
         throughRunOrdinal: 0,
         keepIf: unfinished,
         reason: "manual_shutdown",
-        detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
+        detail: `Signed in to ${input.server}; reopening through Dum-E's MCP gateway.`,
       });
       if (!released) {
         yield* Effect.logInfo("mcp-sign-in.reopen-deferred", {
@@ -311,7 +311,7 @@ const make = Effect.gen(function* () {
     );
     if (runtime === undefined) return yield* stopped(input.server);
     if (runtime.mcpSignIn === undefined) {
-      return yield* fail(input.server, "This agent can't sign MCP servers in from T3 Code.");
+      return yield* fail(input.server, "This agent can't sign MCP servers in from Dum-E.");
     }
     return { providerThread, mcpSignIn: runtime.mcpSignIn };
   });
@@ -335,14 +335,14 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
-          owners.set(key, { owner: "t3" });
+          owners.set(key, { owner: "dume" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
-        // T3 refused where the server sends its sign-in: nothing else may sign it in either.
+        // Dum-E refused where the server sends its sign-in: nothing else may sign it in either.
         if (started.failure.untrusted === true) {
           return yield* fail(input.server, started.failure.detail);
         }
-        // T3 can't sign this one in; the agent's own sign-in still can, and then the server
+        // Dum-E can't sign this one in; the agent's own sign-in still can, and then the server
         // stays the agent's rather than the gateway's.
         const native = yield* resolve(input).pipe(Effect.option);
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
@@ -366,7 +366,7 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * After T3 signs a server in: a server already routed takes the new grant on its next request,
+   * After Dum-E signs a server in: a server already routed takes the new grant on its next request,
    * but a provider that failed it at startup has to connect it again, in the same session. One the
    * agent still holds natively needs its session reopened through the gateway.
    */
@@ -421,8 +421,8 @@ const make = Effect.gen(function* () {
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt.owner === "t3") {
-        // The provider instance and the server must all still route through T3.
+      if (attempt.owner === "dume") {
+        // The provider instance and the server must all still route through Dum-E.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
           forget();
@@ -564,7 +564,7 @@ const make = Effect.gen(function* () {
       (server) =>
         Effect.gen(function* () {
           const unavailable = unavailableReason(enabled, switchedOn, server);
-          // A grant T3 holds is a sign-in, through any outage, and it must stay possible to sign
+          // A grant Dum-E holds is a sign-in, through any outage, and it must stay possible to sign
           // out of. Only without one is the server asked: a status check may refresh a held
           // grant, and a timeout cutting that short could lose a rotated token.
           const holds =
@@ -609,7 +609,7 @@ const make = Effect.gen(function* () {
     return { enabled, servers: listed, ...(projectId === undefined ? {} : { projectId }) };
   });
 
-  /** A server T3 may sign in to for the gateway right now. */
+  /** A server Dum-E may sign in to for the gateway right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (
     input: McpGatewayServerInput,
   ) {
@@ -620,7 +620,7 @@ const make = Effect.gen(function* () {
     const unavailable = unavailableReason(enabled, switchedOn, server);
     if (gatewayDenial !== undefined) return yield* fail(name, gatewayDenial);
     if (unavailable !== undefined || Option.isNone(oauth)) {
-      return yield* fail(name, `T3 Code can't sign ${name} in for the gateway.`);
+      return yield* fail(name, `Dum-E can't sign ${name} in for the gateway.`);
     }
     return { server, oauth: oauth.value };
   });
@@ -812,7 +812,7 @@ const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             fail(
               input.name,
-              `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
+              `Saved, but Dum-E couldn't sign out of the old address: ${error.detail}`,
             ),
           ),
         );

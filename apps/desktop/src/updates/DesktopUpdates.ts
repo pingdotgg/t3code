@@ -2,7 +2,7 @@ import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts/desktopBootstrap";
+} from "@dume/contracts/desktopBootstrap";
 import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
@@ -10,14 +10,14 @@ import {
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
-} from "@t3tools/contracts/ipc";
-import { errorTag } from "@t3tools/shared/observability";
+} from "@dume/contracts/ipc";
+import { errorTag } from "@dume/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -54,8 +54,8 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { CLI_RELEASE_REPOSITORY, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { CLI_RELEASE_REPOSITORY, desktopUpdateChannelOf } from "@dume/shared/cliRelease";
+import { compareSemverVersions } from "@dume/shared/semver";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -257,7 +257,7 @@ export class DesktopUpdates extends Context.Service<
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
->()("@t3tools/desktop/updates/DesktopUpdates") {}
+>()("@dume/desktop/updates/DesktopUpdates") {}
 
 const {
   logInfo: logUpdaterInfo,
@@ -392,7 +392,7 @@ const dpkgOwnsExecutable = Effect.fn("desktop.updates.dpkgOwnsExecutable")(
 
     // Startup waits for this, and --search scans the files of every installed package.
     const packageFiles = yield* fileSystem
-      .readFileString("/var/lib/dpkg/info/t3code.list")
+      .readFileString("/var/lib/dpkg/info/dume.list")
       .pipe(Effect.orElseSucceed(() => ""));
     const executableName = executable.slice(executable.lastIndexOf("/"));
     for (const file of packageFiles.split("\n")) {
@@ -437,7 +437,7 @@ function getAutoUpdateDisabledReason(args: {
     return "Automatic updates are only available in packaged production builds.";
   }
   if (args.disabledByEnv) {
-    return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
+    return "Automatic updates are disabled by the DUME_DISABLE_AUTO_UPDATE setting.";
   }
   if (args.manualInstall) return null;
   if (args.platform === "linux" && !args.canInstallLinuxPackage) {
@@ -1004,7 +1004,7 @@ export const make = Effect.gen(function* () {
       `${environment.appUserModelId}.ShipIt`,
       "ShipItState.plist",
     );
-    const tempPath = `${statePath}.t3.tmp`;
+    const tempPath = `${statePath}.dume.tmp`;
     const state = yield* fileSystem
       .readFileString(statePath)
       .pipe(Effect.flatMap(decodeSquirrelInstallState));
@@ -1780,7 +1780,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? "Your administrator manages T3 Code updates.",
+          policyMessage: policy.message ?? "Your administrator manages Dum-E updates.",
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

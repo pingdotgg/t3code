@@ -1,13 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
-import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ApplicationStoredEvent } from "@dume/contracts/applicationEvent";
+import { ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

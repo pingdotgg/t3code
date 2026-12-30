@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Base64 from "effect/encoding/Base64";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlHost from "@dume/source-control-core/server/SourceControlHost";
 
 export interface CascadeLayer {
   readonly number: number;
@@ -54,7 +54,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const { token } = yield* appAccess.credentialFor(input.host, input.repository);
   const first = input.layers[0];
   if (first === undefined) return 0;
-  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-stack-rebase-" }).pipe(
+  const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-stack-rebase-" }).pipe(
     Effect.mapError(
       (cause) =>
         new GitHubStackRebaseGitError({
@@ -74,10 +74,10 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
     GIT_CONFIG_KEY_1: "user.name",
-    GIT_CONFIG_VALUE_1: "T3 Code",
+    GIT_CONFIG_VALUE_1: "Dum-E",
     GIT_CONFIG_KEY_2: "user.email",
-    GIT_CONFIG_VALUE_2: "noreply@t3.codes",
-    // Commits are made as T3 Code, which the user's signing key cannot sign for.
+    GIT_CONFIG_VALUE_2: "noreply@dume.invalid",
+    // Commits are made as Dum-E, which the user's signing key cannot sign for.
     GIT_CONFIG_KEY_3: "commit.gpgsign",
     GIT_CONFIG_VALUE_3: "false",
   };

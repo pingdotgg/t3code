@@ -2,8 +2,8 @@ import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
-} from "@t3tools/contracts/server";
-import { CLI_RELEASE_MANIFEST_FILE, CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+} from "@dume/contracts/server";
+import { CLI_RELEASE_MANIFEST_FILE, CLI_RELEASES_PAGE_URL } from "@dume/shared/cliRelease";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -29,7 +29,7 @@ export class NpmRelease extends Context.Service<
       input: ServerNpmReleaseInput,
     ) => Effect.Effect<ServerNpmRelease | null, ServerNpmReleaseError>;
   }
->()("t3/cloud/npmRelease") {}
+>()("dume/cloud/npmRelease") {}
 
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const http = HttpClient.followRedirects(yield* HttpClient.HttpClient, 5);
@@ -66,7 +66,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     get: Effect.fn("NpmRelease.get")(function* (input) {
       const { spec } = yield* decodeInput(input).pipe(
         Effect.mapError(
-          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
+          // oxlint-disable-next-line dume/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );

@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { getMessages, useMessages, msg, T, useGT } from "gt-react";
 import { useEffectEvent, useEffect, useState } from "react";
 import template from "./fontViewer.html?raw";
@@ -60,7 +60,7 @@ export default function FontViewer(props: {
   const gt = useGT();
   const { theme, resolvedTheme, themeHalves } = useTheme();
   const [[background, foreground], setColors] = useState(fontColors);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed font preview receives the current palette.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
     setColors(fontColors());
@@ -68,7 +68,7 @@ export default function FontViewer(props: {
   }, [theme, resolvedTheme, themeHalves]);
   const [data, setData] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the font from its URL and abort the request and timeout when the source changes or unmounts.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Load the font from its URL and abort the request and timeout when the source changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => {

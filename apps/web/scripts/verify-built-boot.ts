@@ -7,7 +7,7 @@ import * as NodeURL from "node:url";
 import { chromium } from "playwright";
 
 const distDir = NodeURL.fileURLToPath(new URL("../dist/", import.meta.url));
-const origin = "http://t3-boot.test";
+const origin = "http://dume-boot.test";
 const timeoutMs = 60_000;
 
 if (!NodeFS.existsSync(NodePath.join(distDir, "index.html"))) {

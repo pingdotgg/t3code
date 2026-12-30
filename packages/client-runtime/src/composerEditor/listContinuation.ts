@@ -1,4 +1,4 @@
-import { nextCodeFence } from "@t3tools/shared/composerCodeFence";
+import { nextCodeFence } from "@dume/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {

@@ -1,10 +1,10 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
+import { DUME_HOME } from "../e2e.config.ts";
 import { SECOND_HOME, startSecondServer } from "./second-server.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { rpcClient, runPromise, test, WEB } from "./dume.ts";
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
@@ -56,22 +56,22 @@ const reviewGuideProvider = (home: string, origin: string) =>
 test(
   "The review guide model switch saves a model every selected environment has",
   WEB,
-  async ({ t3, app, screen }) => {
-    await t3.project("demo");
+  async ({ dume, app, screen }) => {
+    await dume.project("demo");
     const origin = app.baseUrl ?? "";
     const server = startSecondServer(origin);
     try {
       const { host, token } = await server.ready;
-      await setProviders(T3_HOME, origin, true);
+      await setProviders(DUME_HOME, origin, true);
       await setProviders(SECOND_HOME, host, false);
       await expect
-        .poll(() => usableProviders(T3_HOME, origin), { timeout: 60_000 })
+        .poll(() => usableProviders(DUME_HOME, origin), { timeout: 60_000 })
         .toEqual([claude, codex]);
       await expect
         .poll(() => usableProviders(SECOND_HOME, host), { timeout: 60_000 })
         .toEqual([claude]);
 
-      await t3.open("/settings/connections");
+      await dume.open("/settings/connections");
       await screen.getByRole("button", "Add environment").tap();
       const dialog = screen.getByRole("dialog", "Add Environment", { exact: true });
       await dialog.getByPlaceholder("backend.example.com").fill(host);
@@ -79,7 +79,7 @@ test(
       await dialog.getByRole("button", "Add environment", { exact: true }).tap();
       await dialog.waitFor({ state: "hidden" });
 
-      await t3.open("/settings/source-control");
+      await dume.open("/settings/source-control");
       const guides = screen.getByRole("switch", "Review guides", { exact: true });
       await guides.waitFor({ timeout: 60_000 });
       await guides.tap();
@@ -89,11 +89,11 @@ test(
       await app.screenshot("before-switch");
       await modelSwitch.tap();
       await expect
-        .poll(() => reviewGuideProvider(T3_HOME, origin), { timeout: 15_000 })
+        .poll(() => reviewGuideProvider(DUME_HOME, origin), { timeout: 15_000 })
         .not.toBe(null);
       await app.screenshot("after-switch");
       expect([
-        await reviewGuideProvider(T3_HOME, origin),
+        await reviewGuideProvider(DUME_HOME, origin),
         await reviewGuideProvider(SECOND_HOME, host),
       ]).toEqual([claude, claude]);
       await expect(modelSwitch).toBeChecked();

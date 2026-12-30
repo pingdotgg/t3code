@@ -4,9 +4,9 @@ import {
   AuthStandardClientScopes,
   MCP_PEER_LINK_SOFTWARE_ID,
   type AuthCreatePairingCredentialInput,
-} from "@t3tools/contracts/auth";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/auth";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -38,7 +38,7 @@ class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)
   .add(EnvironmentHttpApi.groups.mcpOAuth) {}
 
-const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" });
+const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "dume-mcp-oauth-test-" });
 const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ManagedPolicy.layerTest()),
   Layer.provide(Sqlite.layerMemory),

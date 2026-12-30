@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type {
   EnvironmentTheme,
   ServerConfig,
@@ -6,17 +6,17 @@ import type {
   ServerLifecycleLegacyThreadMigrationPayload,
   ServerLifecycleWelcomePayload,
   ServerProvider,
-} from "@t3tools/contracts/server";
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+} from "@dume/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@dume/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   presentConnectionState,
   type EnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
-import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
-import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
-import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
-import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+} from "@dume/client-runtime/connection";
+import { createServerEnvironmentAtoms } from "@dume/client-runtime/state/server";
+import { createOutdatedServerUpdateCommand } from "@dume/client-runtime/state/outdatedServerUpdate";
+import { createEnvironmentServerConfigsAtom } from "@dume/client-runtime/state/shell";
+import { mergeWithDefaultKeybindings } from "@dume/shared/keybindings";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -31,7 +31,7 @@ import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import {
   type ProviderUpdateCandidate,
   uncheckedProviderNames,
-} from "@t3tools/client-runtime/provider-update-all";
+} from "@dume/client-runtime/provider-update-all";
 import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
@@ -270,7 +270,7 @@ const environmentUncheckedProvidersAtom = Atom.family((environmentId: Environmen
   ).pipe(Atom.withLabel(`web-unchecked-providers:${environmentId}`)),
 );
 
-/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+/** Providers Dum-E could update, by environment, whose latest version it could not look up. */
 export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
   const next = new Map<EnvironmentId, string>();
   for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {

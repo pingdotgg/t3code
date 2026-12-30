@@ -26,7 +26,7 @@ it.each([
       ],
       {
         encoding: "utf8",
-        env: { ...process.env, T3CODE_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
+        env: { ...process.env, DUME_DESKTOP_UNTRUSTED_BUNDLE: untrusted ? "true" : "" },
       },
     );
     expect(result.status, result.stderr).toBe(0);
@@ -47,7 +47,7 @@ it.each([
 ])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hook-cache-")),
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-hook-cache-")),
   );
   try {
     const resources = NodePath.join(root, layout.resources);
@@ -116,7 +116,7 @@ it.each([
 
 it("seeds relocated cache entries without allowing writes into shipped resources", () => {
   const root = NodeFS.realpathSync(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-prepared-test-")),
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-prepared-test-")),
   );
   try {
     const prepared = NodePath.join(root, "resources", "server-compile-cache");
@@ -165,7 +165,7 @@ it.each(["app"])(
     const { spawnSync } = await import("node:child_process");
     const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
     const root = NodeFS.realpathSync(
-      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-cache-engine-")),
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-cache-engine-")),
     );
     const env = {
       ...process.env,

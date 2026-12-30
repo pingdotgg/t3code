@@ -2,17 +2,17 @@
 // The DOM lib types the function this scenario runs in the page.
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 const MESSAGE = "one\ntwo\n===\n\nalpha\nbeta\n---\n\nafter";
 
 test(
   "A copied multi-line heading pastes back as one heading",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Headings", messages: [MESSAGE] });
-    await t3.open(thread);
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    const thread = await dume.thread({ project, title: "Headings", messages: [MESSAGE] });
+    await dume.open(thread);
     // A message sent through the CLI shows collapsed under its sender.
     await screen.getByRole("button", /^Agent one/).tap();
     await expect(screen.getByText("after")).toBeVisible();

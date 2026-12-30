@@ -1,8 +1,8 @@
 import { render, fakeTimers } from "../../../test/render";
-import { AuthFilesystemWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProjectWriteFileError } from "@t3tools/contracts/project";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import { AuthFilesystemWriteScope, type AuthSessionState } from "@dume/contracts/auth";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@dume/contracts/project";
+import { fileContentRevision } from "@dume/shared/fileContentRevision";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode } from "react";
@@ -13,7 +13,7 @@ const { runAtomCommand, sessionState, disk } = vi.hoisted(() => ({
   sessionState: { atom: null as unknown },
   disk: { text: "read" },
 }));
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
+vi.mock(import("@dume/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
   runAtomCommand: runAtomCommand as never,
 }));

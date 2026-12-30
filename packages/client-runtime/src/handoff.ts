@@ -1,16 +1,16 @@
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
 import type {
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+} from "@dume/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@dume/contracts/server";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
-} from "@t3tools/shared/model";
+} from "@dume/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";

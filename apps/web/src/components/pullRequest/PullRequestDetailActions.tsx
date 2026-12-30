@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type {
   PullRequestAction,
   PullRequestMergeMethod,
   PullRequestRef,
   PullRequestUpdateMethod,
-} from "@t3tools/contracts/pullRequest";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+} from "@dume/contracts/pullRequest";
+import { squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
 import {
   CheckIcon,
   ChevronDownIcon,

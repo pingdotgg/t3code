@@ -1,6 +1,6 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { type ProviderInteractionMode, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import { type ProviderInteractionMode, type RuntimeMode } from "@dume/contracts/providerPolicy";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 

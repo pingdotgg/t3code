@@ -8,8 +8,8 @@ import type {
   McpServerOAuth,
   McpServerProjectOverride,
   McpServerVariable,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectSettingsOverrides, ServerSettings } from "@t3tools/contracts/settings";
+} from "@dume/contracts/agentTools";
+import type { ProjectSettingsOverrides, ServerSettings } from "@dume/contracts/settings";
 
 /** Where a server lives: the environment, or one project's overrides. */
 type McpServerOwner = { readonly kind: "environment" } | { readonly kind: "project"; id: string };

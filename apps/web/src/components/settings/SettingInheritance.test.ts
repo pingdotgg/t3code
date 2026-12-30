@@ -1,6 +1,6 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@dume/contracts/settings";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./SettingInheritance";

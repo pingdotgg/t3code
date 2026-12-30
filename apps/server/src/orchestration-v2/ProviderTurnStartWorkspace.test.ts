@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EventId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as DumeProjectFileLoader from "../project/DumeProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
@@ -33,7 +33,7 @@ import * as RuntimeLayer from "./runtimeLayer.ts";
 
 const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provide(RepositoryIdentityResolver.layer),
-  Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(T3ProjectFileLoader.layer))),
+  Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(DumeProjectFileLoader.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
 );
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
@@ -292,7 +292,7 @@ it.effect(
             scenario,
           );
         }
-        assert.equal(yield* branchConfig("t3-merge-base"), expected.base, scenario);
+        assert.equal(yield* branchConfig("dume-merge-base"), expected.base, scenario);
       }
     }).pipe(Effect.provide(layerTest)),
 );
@@ -448,7 +448,7 @@ it.effect("keeps files written since a worktree removal was stopped", () =>
     yield* fs.writeFileString(path.join(aside, "src", "moved.txt"), "moved\n");
     yield* fs.writeFileString(path.join(aside, ".env"), "SECRET=1\n");
     const adminDir = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
-    yield* fs.writeFileString(path.join(adminDir, "t3-removing"), aside);
+    yield* fs.writeFileString(path.join(adminDir, "dume-removing"), aside);
 
     yield* restore.restore(thread);
     const read = (...file: string[]) => fs.readFileString(path.join(...file));
@@ -456,7 +456,7 @@ it.effect("keeps files written since a worktree removal was stopped", () =>
     assert.equal(yield* read(worktreePath, "src", "moved.txt"), "moved\n");
     assert.equal(yield* read(worktreePath, ".env"), "SECRET=1\n");
     assert.equal(yield* read(aside, "src", "both.txt"), "old\n");
-    assert.isFalse(yield* fs.exists(path.join(adminDir, "t3-removing")));
+    assert.isFalse(yield* fs.exists(path.join(adminDir, "dume-removing")));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -542,7 +542,7 @@ it.effect("brings removed checkouts back on what they held, not on the thread's 
       assert.deepEqual((yield* remove).kept, []);
       return restore.restore(thread);
     });
-    const savedIn = (repository: string) => git(repository, ["for-each-ref", "refs/t3/"]);
+    const savedIn = (repository: string) => git(repository, ["for-each-ref", "refs/dume/"]);
     const held = (cwd: string) =>
       Effect.all([git(cwd, ["branch", "--show-current"]), git(cwd, ["rev-parse", "HEAD"])]);
 
@@ -626,7 +626,7 @@ it.effect.each([
       if (scenario !== "restart") {
         // Simulate a failed Git admin directory write without relying on Unix permissions.
         const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
-        yield* fs.remove(path.join(admin, "t3-submodules-pending"));
+        yield* fs.remove(path.join(admin, "dume-submodules-pending"));
       }
 
       const notes = path.join(worktreePath, "notes.md");

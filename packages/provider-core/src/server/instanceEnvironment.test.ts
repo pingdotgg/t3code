@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SecretProviderId } from "@dume/contracts/secretReference";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import {
   mergeProviderInstanceEnvironment,
@@ -88,7 +88,7 @@ describe("mergeProviderInstanceEnvironment", () => {
       }),
   );
 
-  const appDir = "/tmp/.mount_T3-CodXXXX";
+  const appDir = "/tmp/.mount_Dum-E-XXXX";
   const systemLibraryPath = "/home/ada/lib:/home/ada/.local/lib";
   it.effect.each([
     {
@@ -108,9 +108,9 @@ describe("mergeProviderInstanceEnvironment", () => {
     ({ environment, libraryPath, keptLibraryPath }) =>
       Effect.gen(function* () {
         const merged = yield* mergeProviderInstanceEnvironment(environment, {
-          APPIMAGE: "/home/ada/T3-Code.AppImage",
+          APPIMAGE: "/home/ada/Dum-E.AppImage",
           APPDIR: appDir,
-          ARGV0: "/home/ada/T3-Code.AppImage",
+          ARGV0: "/home/ada/Dum-E.AppImage",
           OWD: "/home/ada",
           PATH: `${appDir}:${appDir}/usr/sbin::/usr/bin`,
           LD_LIBRARY_PATH: libraryPath,
@@ -130,9 +130,9 @@ describe("mergeProviderInstanceEnvironment", () => {
   it.live("keeps the AppImage runtime out of a spawn that extends the server's environment", () =>
     Effect.gen(function* () {
       const runtime = {
-        APPIMAGE: "/home/ada/T3-Code.AppImage",
+        APPIMAGE: "/home/ada/Dum-E.AppImage",
         APPDIR: appDir,
-        ARGV0: "/home/ada/T3-Code.AppImage",
+        ARGV0: "/home/ada/Dum-E.AppImage",
         OWD: "/home/ada",
         LD_LIBRARY_PATH: `${appDir}/usr/lib`,
       };

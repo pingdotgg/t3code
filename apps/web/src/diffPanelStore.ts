@@ -1,13 +1,13 @@
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ThreadStructureVisibleTurnItem } from "@dume/client-runtime/state/shell";
+import { turnItemDetailRevision } from "@dume/client-runtime/work-log/item-detail";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
 import {
   trimAsciiWhitespace,
   type RunId,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+} from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -263,7 +263,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         }),
     }),
     {
-      name: "t3code:diff-panel-state:v1",
+      name: "dume:diff-panel-state:v1",
       version: 2,
       storage: diffPanelStorage,
       partialize: (state) => ({

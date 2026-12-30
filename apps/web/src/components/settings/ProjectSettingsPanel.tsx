@@ -1,9 +1,9 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { AuthOrchestrationOperateScope } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { SidebarProjectGroupingMode } from "@dume/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
@@ -13,8 +13,8 @@ import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
-import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
-import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
+import { derivePhysicalProjectKey } from "@dume/client-runtime/state/project-grouping";
+import { SCRATCH_PROJECT_TITLE } from "@dume/client-runtime/state/scratch-project-title";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,

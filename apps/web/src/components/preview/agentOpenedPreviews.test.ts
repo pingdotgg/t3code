@@ -1,6 +1,6 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { scopedThreadKey, scopeThreadRef } from "@dume/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@dume/contracts/preview";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";

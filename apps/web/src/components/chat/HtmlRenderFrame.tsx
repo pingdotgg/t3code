@@ -1,6 +1,6 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { AssetResource } from "@dume/contracts/assets";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import {
   clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -10,7 +10,7 @@ import {
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
-} from "@t3tools/shared/htmlRender";
+} from "@dume/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -102,7 +102,7 @@ export function HtmlRenderFrame(props: {
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
   const expanded = expandedSrc !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- holds the parent's fullscreen pin while expanded and releases it on collapse or unmount
   useEffect(() => {
     if (!expanded) return;
     onFullscreenChange?.(true);

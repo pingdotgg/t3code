@@ -1,10 +1,10 @@
-import { snoozeRemainingLabel } from "@t3tools/client-runtime/state/thread-settled";
+import { snoozeRemainingLabel } from "@dume/client-runtime/state/thread-settled";
 import { useGT, useMessages } from "gt-react";
 import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatRelativeTimeLabel } from "@dume/client-runtime/relative-time";
 import { InlineButton } from "../ui/button";
 
 export function ThreadStatusLine(props: {

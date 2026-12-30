@@ -17,7 +17,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
       const filePath = path.join(root, "cache.json");
       yield* fs.writeFileString(filePath, "a much longer previous document");
       const chunks = ["é".repeat(700_000), "🙂".repeat(400_000), "end"];
@@ -33,7 +33,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
       const destination = path.join(root, "dotfiles", "settings.json");
       const link = path.join(root, "home", "settings.json");
       yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
@@ -52,7 +52,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
       const filePath = path.join(root, "settings.json");
       yield* fs.writeFileString(filePath, "before");
       const firstAttempt = yield* Deferred.make<void>();
@@ -93,7 +93,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
         const filePath = path.join(root, "settings.json");
         const mode = Number.parseInt(octal, 8);
         yield* fs.writeFileString(filePath, "before");
@@ -113,7 +113,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
         const filePath = path.join(root, "settings.json");
 
         yield* writeFileStringAtomically({ filePath, contents: "fresh" });
@@ -126,7 +126,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-atomic-write-" });
       const filePath = path.join(root, "settings.json");
       const events: Array<string> = [];
       const recording = FileSystem.make({

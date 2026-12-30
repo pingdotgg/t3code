@@ -41,19 +41,19 @@ const buildVersion =
 const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(buildVersion) ? "nightly" : "latest";
 // Official release workflows set the telemetry channel; local builds and forks use "dev".
 const TELEMETRY_CHANNELS = ["stable", "nightly", "preview", "dev"];
-const telemetryChannel = process.env.T3CODE_TELEMETRY_CHANNEL?.trim() || "dev";
+const telemetryChannel = process.env.DUME_TELEMETRY_CHANNEL?.trim() || "dev";
 if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
   throw new Error(
-    `T3CODE_TELEMETRY_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
+    `DUME_TELEMETRY_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
   );
 }
 
 // tsdown SEA needs one chunk (sourcemaps count) and Node >=25.7, so package separately.
-// "bundle" emits the embedded CLI. "1" builds dist-exe/t3 from the bootstrap.
-const packMode = process.env.T3CODE_PACK_EXE;
+// "bundle" emits the embedded CLI. "1" builds dist-exe/dume from the bootstrap.
+const packMode = process.env.DUME_PACK_EXE;
 const packBootstrap = packMode === "1";
 const packExecutable = packBootstrap || packMode === "bundle";
-const cliAssetDir = process.env.T3CODE_CLI_ASSET_DIR ?? "";
+const cliAssetDir = process.env.DUME_CLI_ASSET_DIR ?? "";
 if (packExecutable && !cliAssetDir) throw new Error("Build the executable with build:exe.");
 const bundledOfficeEngines = new Set<string>();
 const SEA_TARGETS = {
@@ -63,7 +63,7 @@ const SEA_TARGETS = {
   "win-arm64": { platform: "win", arch: "arm64" },
   "win-x64": { platform: "win", arch: "x64" },
 } as const;
-const packExecutableTarget = process.env.T3CODE_PACK_EXE_TARGET?.trim();
+const packExecutableTarget = process.env.DUME_PACK_EXE_TARGET?.trim();
 const cliNodeVersion = rootPackageJson.engines.node;
 if (packExecutable && !packExecutableTarget && process.versions.node !== cliNodeVersion) {
   throw new Error(
@@ -72,7 +72,7 @@ if (packExecutable && !packExecutableTarget && process.versions.node !== cliNode
 }
 if (packExecutableTarget && !Object.hasOwn(SEA_TARGETS, packExecutableTarget)) {
   throw new Error(
-    `T3CODE_PACK_EXE_TARGET must be one of ${Object.keys(SEA_TARGETS).join(", ")}, got "${packExecutableTarget}".`,
+    `DUME_PACK_EXE_TARGET must be one of ${Object.keys(SEA_TARGETS).join(", ")}, got "${packExecutableTarget}".`,
   );
 }
 const packExecutableTargets = packExecutableTarget
@@ -97,7 +97,7 @@ export default mergeConfig(
       tasks: {
         build: {
           command: "node scripts/cli.ts build",
-          dependsOn: ["@t3tools/web#build"],
+          dependsOn: ["@dume/web#build"],
           cache: false,
         },
       },
@@ -106,7 +106,7 @@ export default mergeConfig(
       plugins: [
         {
           // Every server module reads its version from this manifest import.
-          name: "t3code:build-version",
+          name: "dume:build-version",
           load(id) {
             if (NodePath.resolve(id) !== serverManifestPath) return;
             return {
@@ -116,9 +116,9 @@ export default mergeConfig(
           },
         },
         {
-          // T3 always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
+          // Dum-E always launches the user's Copilot CLI. The SDK's in-process runtime is unused, and
           // it imports koffi, which a single executable cannot load.
-          name: "t3code:copilot-in-process-runtime",
+          name: "dume:copilot-in-process-runtime",
           load: {
             filter: { id: /copilot-sdk[\\/]dist[\\/]ffiRuntimeHost\.js$/ },
             handler: () => ({ code: "export const FfiRuntimeHost = undefined;", moduleType: "js" }),
@@ -126,7 +126,7 @@ export default mergeConfig(
         },
         {
           // The web client beside the bundle already ships these engines.
-          name: "t3code:office-engines",
+          name: "dume:office-engines",
           transform: {
             filter: { id: /@betteroffice/, code: /_bg\.wasm/ },
             handler: (source) => ({
@@ -169,7 +169,7 @@ export default mergeConfig(
       ...(packBootstrap
         ? {
             exe: {
-              fileName: "t3",
+              fileName: "dume",
               outDir: "dist-exe",
               ...(packExecutableTargets ? { targets: packExecutableTargets } : {}),
               // Node SEA useCodeCache breaks import(), which the server needs.
@@ -195,11 +195,11 @@ export default mergeConfig(
         js: "#!/usr/bin/env node\n",
       },
       define: {
-        get __T3CODE_SERVER_ASSETS__() {
+        get __DUME_SERVER_ASSETS__() {
           return JSON.stringify(readServerAssets());
         },
-        __T3CODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
-        __T3CODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        __DUME_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
+        __DUME_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
       },
     },
     test: {

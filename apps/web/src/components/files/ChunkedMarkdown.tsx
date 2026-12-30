@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
-import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
-import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@dume/shared/fileLinks";
+import { isMarkdownFileLinkLabel } from "@dume/shared/markdownLinks";
+import { THREAD_FIND_BLOCK_TAGS } from "@dume/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -199,7 +199,7 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
 // dragged past them. Keep the selected rows, and every row between them, mounted.
 function useSelectedRowIndices(container: HTMLElement | null) {
   const [span, setSpan] = useState<readonly [number, number] | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
   useEffect(() => {
     if (!container) return;
     const { ownerDocument } = container;

@@ -43,7 +43,7 @@ export const PopupActionsProvider = PopupActionsContext;
 /** Rendered inside a popup's portal, so it is mounted exactly while the popup is open. */
 export function OpenPopupRegistration(): null {
   const actionsRef = use(PopupActionsContext);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks this popup in the module-level set while it is mounted
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- tracks this popup in the module-level set while it is mounted
   useEffect(() => {
     if (!actionsRef) return;
     const entry = { actionsRef };
@@ -69,7 +69,7 @@ export function watchBack(onBack: () => void): () => void {
 
 export function useCloseOnBack(open: boolean, close: () => void): void {
   const onBack = useEffectEvent(close);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds a browser CloseWatcher while the layer is open
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- holds a browser CloseWatcher while the layer is open
   useEffect(() => (open ? watchBack(onBack) : undefined), [open]);
 }
 

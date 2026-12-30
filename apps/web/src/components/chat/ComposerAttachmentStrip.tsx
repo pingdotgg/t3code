@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
   SnapShotSource,
-} from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { addedOrderIndex, formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+} from "@dume/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { addedOrderIndex, formatAttachmentSize } from "@dume/client-runtime/state/attachments";
 import { getFormattingLocale } from "~/i18n/runtime";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -163,7 +163,7 @@ function SnapShotAttachmentFrame({
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the mounted tile into view and registers it as the SnapShot animation destination
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- scrolls the mounted tile into view and registers it as the SnapShot animation destination
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (!frame || (!animationId && !arrival)) return;

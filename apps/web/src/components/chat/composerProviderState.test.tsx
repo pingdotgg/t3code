@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@dume/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProviderModel } from "@dume/contracts/server";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");

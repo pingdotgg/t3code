@@ -20,19 +20,19 @@ Codex on another device shows a code instead: copy it, then enter it on the page
 - **Set up all**: Installs every agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens.
 - **Older servers**: When the computer cannot install or sign in for you, the step opens a terminal with the command typed in.
 - **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers**. **Browse** opens the ACP Registry.
-- **Desktop CLI**: Click **Add to PATH** if the `t3` command isn't yet on your shell `PATH`.
+- **Desktop CLI**: Click **Add to PATH** if the `dume` command isn't yet on your shell `PATH`.
 - **From a chat**: When an agent is not installed or not signed in, its banner offers **Set up**, which opens this page with that agent's setup started.
 
 Projects open once one agent is ready. Click **Start** then, or **Start without an agent** to enter the app immediately.
 
 ## Projects and conversation import
 
-T3 Code scans directories used by Claude Code and Codex.
+Dum-E scans directories used by Claude Code and Codex.
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects). Use **Review all** to customize the selection.
-- Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `t3 project add ~`, and it appears in **Review all** with its conversations.
+- Your home directory, the system temporary directory, and `Downloads` are never offered on their own. Add one as a project first, for example `dume project add ~`, and it appears in **Review all** with its conversations.
 - Codex chats kept in its scratch folder count toward their Codex project.
-- Conversations active in the last 30 days are imported so you can continue them in T3 Code.
+- Conversations active in the last 30 days are imported so you can continue them in Dum-E.
 
 ### Import limits
 

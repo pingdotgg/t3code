@@ -2,8 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import { GitCommandError } from "@t3tools/contracts/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { GitCommandError } from "@dume/contracts/git";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -363,7 +363,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   const writeIndex = (target: string, index: Uint8Array) => {
-    const temporary = `${target}.t3-${NodeCrypto.randomUUID()}`;
+    const temporary = `${target}.dume-${NodeCrypto.randomUUID()}`;
     return Effect.uninterruptible(
       fileSystem
         .writeFile(temporary, index)

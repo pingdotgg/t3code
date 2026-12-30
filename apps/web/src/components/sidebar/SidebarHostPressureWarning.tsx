@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
+import { hostReportsMoveBlockers, threadCanMoveNow } from "@dume/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -11,15 +11,15 @@ import {
   hostPressureTitle,
   macOSMemoryMessage,
   shownHostPressureKinds,
-} from "@t3tools/client-runtime/host-pressure-dismissals";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/client-runtime/host-pressure-dismissals";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
   hostPressureRanking,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
-} from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/contracts/resourceTelemetry";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
@@ -48,7 +48,7 @@ type Strained = {
   readonly kinds: ReadonlyArray<HostPressureKind>;
 };
 
-const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
+const DISMISSALS_KEY = "dume:host-pressure-dismissals";
 
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const m = useMessages();

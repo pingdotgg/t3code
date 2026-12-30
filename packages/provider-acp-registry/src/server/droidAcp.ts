@@ -1,6 +1,6 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
-import type { AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
+import { TrimmedNonEmptyString } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2UserInputQuestion } from "@dume/contracts/orchestrationV2";
+import type { AcpAdapterFlavor } from "@dume/provider-acp/server/adapter";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 

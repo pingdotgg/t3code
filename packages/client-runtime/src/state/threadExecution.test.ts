@@ -8,18 +8,18 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
-} from "@t3tools/shared/orchestrationV2ThreadError";
+} from "@dume/shared/orchestrationV2ThreadError";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";

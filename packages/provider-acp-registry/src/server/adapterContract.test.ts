@@ -1,7 +1,7 @@
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
-import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { makeAcpContractDriver } from "@dume/provider-acp/testing";
+import * as AdapterContract from "@dume/provider-testing/adapterContract";
+import { resolveSelfInvocation } from "@dume/shared/nodeRuntime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

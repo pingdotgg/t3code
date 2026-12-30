@@ -20,7 +20,7 @@ export function useDeferredBackgroundInert(background: boolean): boolean {
   // Reset in the closing commit, so the next open defers again instead of reusing this one.
   if (!background && inert) setInert(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animation frames after the modal paints, so applying inert does not restyle the thread ahead of it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- animation frames after the modal paints, so applying inert does not restyle the thread ahead of it
   useEffect(() => {
     if (!background) return;
     let secondFrameId = 0;

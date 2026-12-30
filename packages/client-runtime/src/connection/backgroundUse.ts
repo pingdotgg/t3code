@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 
 const environmentsByWork = new Map<string | symbol, ReadonlySet<EnvironmentId>>();
 const listeners = new Set<() => void>();

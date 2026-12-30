@@ -33,7 +33,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 
 import * as Schema from "effect/Schema";
 
@@ -56,7 +56,7 @@ import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
   previewThreads,
   seededPreviewRandom,
-} from "@t3tools/client-runtime/thread-row-preview-threads";
+} from "@dume/client-runtime/thread-row-preview-threads";
 
 import { cn } from "~/lib/utils";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
@@ -237,7 +237,7 @@ function SidebarRowLayoutEditor({
       },
     }),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Capture Escape before child popups and release the sensor when the editor unmounts.
   useLayoutEffect(() => {
     const cancelOnEscape = (event: KeyboardEvent) => {
       const sensor = sensorRef.current;
@@ -292,7 +292,7 @@ function SidebarRowLayoutEditor({
       saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
     endDrag();
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
   useLayoutEffect(() => {
     const key = focusKeyRef.current;
     if (key === null) return;

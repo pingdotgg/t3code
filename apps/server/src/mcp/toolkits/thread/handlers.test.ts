@@ -6,10 +6,10 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/baseSchemas";
+import { ComposerContextId } from "@dume/contracts/composerContext";
+import type { OrchestrationV2ThreadProjection } from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -62,7 +62,7 @@ it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a que
   }
 });
 
-it.effect("t3_queue edit keeps the context a person attached to the waiting message", () => {
+it.effect("dume_queue edit keeps the context a person attached to the waiting message", () => {
   const instanceId = ProviderInstanceId.make("codex");
   const model = "gpt-5";
   const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
@@ -119,13 +119,13 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
         text: `${id} failed`,
       }) as const;
     const [build, tests] = ["build", "tests"].map(
-      (id) => `[${id}](t3-context://v1/terminal/${id})`,
+      (id) => `[${id}](dume-context://v1/terminal/${id})`,
     );
     for (const [id, text] of [
       ["active", "Work"],
       [
         "waiting",
-        `Fix ${build} and ${tests} on [vps](t3-context://v1/environment/vps), then ${build} again`,
+        `Fix ${build} and ${tests} on [vps](dume-context://v1/environment/vps), then ${build} again`,
       ],
     ] as const) {
       yield* orchestrator.dispatch({
@@ -158,7 +158,7 @@ it.effect("t3_queue edit keeps the context a person attached to the waiting mess
     const queuedRunId = runs.find((run) => run.userMessageId === "waiting")!.id;
     const edit = Effect.fnUntraced(function* (text: string) {
       yield* toolkit
-        .handle("t3_queue", { action: "edit", threadId, queuedRunId, text })
+        .handle("dume_queue", { action: "edit", threadId, queuedRunId, text })
         .pipe(Stream.unwrap, Stream.runDrain);
       const { messages } = yield* orchestrator.getThreadProjection(threadId);
       return messages.find((message) => message.id === "waiting")!.text;

@@ -9,17 +9,17 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { TextGenerationError } from "@t3tools/contracts/git";
-import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { ProjectId } from "@dume/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
+import { TextGenerationError } from "@dume/contracts/git";
+import type { PullRequestActivity, PullRequestRef } from "@dume/contracts/pullRequest";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
+import * as TextGenerationOperations from "@dume/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
   ProviderChangeRequestStack,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+} from "@dume/source-control-core/server/PullRequestProvider";
+import { fakePullRequestProvider } from "@dume/source-control-testing/fakeSourceControlDriver";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -63,7 +63,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
 
 const makeRepositories = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-guide-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-review-guide-" });
   const remote = `${root}/remote`;
   const workspace = `${root}/workspace`;
   yield* fs.makeDirectory(remote);
@@ -252,7 +252,7 @@ const makeService = (input: {
             : { worktreesDirectory: input.worktreesDirectory }),
         }),
       ),
-      Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
+      Layer.provide(ServerConfig.layerTest(input.root, { prefix: "dume-review-guide-config-" })),
     );
     const context = yield* Layer.build(
       input.gitDriver === undefined
@@ -264,7 +264,7 @@ const makeService = (input: {
 
 const layerBase = Layer.mergeAll(
   GitVcsDriver.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-review-guide-git-" })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "dume-review-guide-git-" })),
     Layer.provideMerge(VcsProcess.layer),
   ),
   SqlitePersistence.layerMemory,

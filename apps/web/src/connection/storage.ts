@@ -22,9 +22,9 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
-} from "@t3tools/client-runtime/platform";
+} from "@dume/client-runtime/platform";
 import { getMessages, msg } from "gt-react";
-import { translatableDetail, translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableDetail, translatableMessage } from "@dume/client-runtime/errors";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -34,11 +34,11 @@ import {
   StoredPullRequestRoutingPermission,
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { VcsListRefsResult } from "@t3tools/contracts/git";
-import { ServerConfig } from "@t3tools/contracts/server";
+} from "@dume/client-runtime/connection";
+import { EnvironmentQueryStore } from "@dume/client-runtime/state/query-persistence";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import { VcsListRefsResult } from "@dume/contracts/git";
+import { ServerConfig } from "@dume/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -52,7 +52,7 @@ import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
-const DATABASE_NAME = "t3code:connection-runtime";
+const DATABASE_NAME = "dume:connection-runtime";
 const DATABASE_VERSION = 5;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
@@ -699,8 +699,8 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
 
 // The stored names predate the rename and stay, so a tab still on an older version and an
 // updated one read and revoke the same grants.
-const PULL_REQUEST_ROUTING_KEY_PREFIX = "t3code:github-routing:";
-const PULL_REQUEST_ROUTING_CHANGED = "t3code:github-routing-changed";
+const PULL_REQUEST_ROUTING_KEY_PREFIX = "dume:github-routing:";
+const PULL_REQUEST_ROUTING_CHANGED = "dume:github-routing-changed";
 const isStoredPullRequestRoutingPermission = Schema.is(StoredPullRequestRoutingPermission);
 const encodeStoredPullRequestRoutingPermission = Schema.encodeSync(
   Schema.fromJsonString(StoredPullRequestRoutingPermission),

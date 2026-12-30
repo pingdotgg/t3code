@@ -1,7 +1,7 @@
-import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
+import { graphemePrefix } from "@dume/shared/graphemes";
+import { boundedZip } from "@dume/client-runtime/zip/bounded-zip";
 import JSZip from "jszip";
-import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
+import { checkZipDirectory } from "@dume/client-runtime/zip/directory";
 import { SaxesParser } from "saxes";
 import { externalUrl } from "./office/links";
 import { columnDigitWidth } from "./office/sheet-sizing";

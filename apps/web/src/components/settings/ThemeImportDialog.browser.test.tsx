@@ -10,13 +10,13 @@ import {
   invalidateCustomThemes,
   themeColorToHex,
 } from "../../themePalette";
-import { parseVsCodeThemeFile } from "@t3tools/shared/vscodeThemeImport";
+import { parseVsCodeThemeFile } from "@dume/shared/vscodeThemeImport";
 import { ThemeImportDialog } from "./ThemeImportDialog";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
 vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("@t3tools/shared/openVsxThemes", () => ({
+vi.mock("@dume/shared/openVsxThemes", () => ({
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
 }));

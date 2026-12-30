@@ -3,7 +3,7 @@ import {
   applyTerminalAttachStreamEvent,
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   nextTerminalAttachSeedState,
-} from "@t3tools/client-runtime/state/terminal";
+} from "@dume/client-runtime/state/terminal";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 import { webGhosttyHost } from "./host";
 
@@ -11,8 +11,8 @@ import {
   GhosttyTerminalCore,
   type GhosttyCell,
   type GhosttyRow,
-} from "@t3tools/terminal-ghostty/core";
-import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
+} from "@dume/terminal-ghostty/core";
+import { extractTerminalLinks } from "@dume/terminal-ghostty/links";
 import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
@@ -22,16 +22,16 @@ import {
   terminalWheelDeltaRows,
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
-} from "@t3tools/terminal-ghostty/surface";
+} from "@dume/terminal-ghostty/surface";
 
-vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
-  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
+vi.mock("@dume/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
+  default: (await import("@dume/terminal-ghostty/vendor/ghostty-vt.wasm?inline")).default,
 }));
-vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
-  default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
+vi.mock("@dume/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
+  default: (await import("@dume/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
-vi.mock("@t3tools/terminal-ghostty/links", async (importOriginal) => {
-  const links = await importOriginal<typeof import("@t3tools/terminal-ghostty/links")>();
+vi.mock("@dume/terminal-ghostty/links", async (importOriginal) => {
+  const links = await importOriginal<typeof import("@dume/terminal-ghostty/links")>();
   return { ...links, extractTerminalLinks: vi.fn(links.extractTerminalLinks) };
 });
 
@@ -1011,7 +1011,7 @@ describe("GhosttyTerminalSurface visibility", () => {
   it("reuses an OSC 8 hover range until output changes the viewport", async () => {
     const harness = createHarness();
     const surface = await harness.create();
-    const link = (label: string) => `\x1b]8;;https://t3.codes\x1b\\${label}\x1b]8;;\x1b\\`;
+    const link = (label: string) => `\x1b]8;;https://dume.invalid\x1b\\${label}\x1b]8;;\x1b\\`;
     surface.write(link("terminal link"));
     harness.flushFrame();
     const lookup = vi.spyOn(GhosttyTerminalCore.prototype, "hyperlinkAt");

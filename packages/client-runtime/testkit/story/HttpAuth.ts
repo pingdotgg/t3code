@@ -1,17 +1,17 @@
 import { expect } from "@effect/vitest";
-import type { AuthEnvironmentScope, AuthSessionState } from "@t3tools/contracts/auth";
-import { type EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AuthEnvironmentScope, AuthSessionState } from "@dume/contracts/auth";
+import { type EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-} from "@t3tools/contracts/environment";
+} from "@dume/contracts/environment";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadTranscript,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -65,7 +65,7 @@ const AUTH = {
   policy: "remote-reachable",
   bootstrapMethods: ["one-time-token"],
   sessionMethods: ["dpop-access-token"],
-  sessionCookieName: "t3_session",
+  sessionCookieName: "dume_session",
 } satisfies AuthSessionState["auth"];
 const THREAD = {
   snapshotSequence: 2,
@@ -407,7 +407,7 @@ const assertDpopProofs = (
 };
 
 const descriptorCount = (fakeHost: FakeHost) =>
-  fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/t3/environment").length;
+  fakeHost.httpRequests.filter((r) => r.pathname === "/.well-known/dume/environment").length;
 
 const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(function* (
   state: ClientStoryState,

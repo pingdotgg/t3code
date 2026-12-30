@@ -1,12 +1,12 @@
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { runRanAfter } from "@dume/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
+import { CommandId, MessageId, type RunId, type ThreadId } from "@dume/contracts/baseSchemas";
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type {
@@ -327,8 +327,8 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
                 input.cause === "provider_exit"
                   ? "The agent runtime exited and stopped background work"
                   : note.settled
-                    ? "T3 Code restarted and stopped background work"
-                    : "T3 Code restarted and resumed this turn",
+                    ? "Dum-E restarted and stopped background work"
+                    : "Dum-E restarted and resumed this turn",
               detail: text,
             },
         attachments: [],

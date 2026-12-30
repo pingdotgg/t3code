@@ -108,7 +108,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   // Bounds and caps can change mid-drag (sidebar opens, window narrows), and the render
   // that carries them rewrites the committed width, so re-apply the live pointer position.
   const { refresh } = drag;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reapplies the live drag pointer position to the DOM before paint; does nothing without a drag
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- reapplies the live drag pointer position to the DOM before paint; does nothing without a drag
   useLayoutEffect(() => refresh({ min: minWidth, max: maxWidth }));
 
   return {

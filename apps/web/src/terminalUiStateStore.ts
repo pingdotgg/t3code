@@ -1,5 +1,5 @@
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@dume/client-runtime/environment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createTabMergedStorage } from "./lib/storage";
@@ -19,7 +19,7 @@ interface ThreadTerminalUiState {
   activeTerminalGroupId: string;
 }
 
-const TERMINAL_UI_STATE_STORAGE_KEY = "t3code:terminal-state:v1";
+const TERMINAL_UI_STATE_STORAGE_KEY = "dume:terminal-state:v1";
 
 interface PersistedTerminalUiStateStoreState {
   terminalUiStateByThreadKey?: Record<string, ThreadTerminalUiState>;

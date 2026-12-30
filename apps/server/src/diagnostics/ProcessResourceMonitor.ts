@@ -1,8 +1,8 @@
-import type { ResourceTelemetryProcessCategory } from "@t3tools/contracts/resourceTelemetry";
+import type { ResourceTelemetryProcessCategory } from "@dume/contracts/resourceTelemetry";
 import type {
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +17,7 @@ export class ProcessResourceMonitor extends Context.Service<
       input: ServerProcessResourceHistoryInput,
     ) => Effect.Effect<ServerProcessResourceHistoryResult>;
   }
->()("t3/diagnostics/ProcessResourceMonitor") {}
+>()("dume/diagnostics/ProcessResourceMonitor") {}
 
 function isLegacyBackendCategory(category: ResourceTelemetryProcessCategory): boolean {
   return (

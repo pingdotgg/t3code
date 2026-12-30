@@ -1,4 +1,4 @@
-import { INLINE_CODE_POSITION_PATTERN } from "@t3tools/shared/markdownLinks";
+import { INLINE_CODE_POSITION_PATTERN } from "@dume/shared/markdownLinks";
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
@@ -343,9 +343,9 @@ function UncachedShikiCodeBlock({
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the tokenizer the last render used once the fence is closed; no dependencies, since a later code change creates another
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- releases the tokenizer the last render used once the fence is closed; no dependencies, since a later code change creates another
   useEffect(() => {
     if (!isStreaming) incrementalHighlight?.dispose();
   });

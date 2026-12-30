@@ -1,6 +1,6 @@
-import { CommandId } from "@t3tools/contracts/baseSchemas";
-import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { CommandId } from "@dume/contracts/baseSchemas";
+import { randomUuidV4 } from "@dume/provider-core/server/randomUuid";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

@@ -14,14 +14,14 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type ServerAuthSessionMethod,
-} from "@t3tools/contracts/auth";
-import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
-import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
-import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
-import { parseUrl } from "@t3tools/shared/url";
+} from "@dume/contracts/auth";
+import type { AuthSessionId, EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { AdvertisedEndpoint } from "@dume/contracts/remoteAccess";
+import type { ServerDirectEndpoint } from "@dume/contracts/server";
+import { createAdvertisedEndpoint } from "@dume/shared/advertisedEndpoint";
+import { isLocalLoopbackHost, isWildcardHost } from "@dume/shared/hostClassification";
+import { setPairingTokenOnUrl } from "@dume/shared/remote";
+import { parseUrl } from "@dume/shared/url";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, part as gtPart, plural, type M } from "gt-i18n";
 
@@ -354,7 +354,7 @@ export function resolveDirectPairingUrl(endpointUrl: string, credential: string)
 
 /** Whether `url` names the same machine on another device, rather than that device itself. */
 function namesThisMachineElsewhere(url: URL): boolean {
-  // The packaged desktop window loads from t3code://app, which no other device can open.
+  // The packaged desktop window loads from dume://app, which no other device can open.
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     isLocalLoopbackHost(url.hostname) ||

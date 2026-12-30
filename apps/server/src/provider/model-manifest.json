@@ -4,7 +4,7 @@
   "compatibility": [
     {
       "driver": "codex",
-      "t3CodeRange": ">=0.0.44",
+      "dumeRange": ">=0.0.44",
       "recommendedRange": ">=0.159.0",
       "ranges": [
         {
@@ -23,7 +23,7 @@
     },
     {
       "driver": "codex",
-      "t3CodeRange": ">=0.0.42 <0.0.44",
+      "dumeRange": ">=0.0.42 <0.0.44",
       "recommendedRange": ">=0.156.0",
       "ranges": [
         {
@@ -42,7 +42,7 @@
     },
     {
       "driver": "claudeAgent",
-      "t3CodeRange": ">=0.0.42",
+      "dumeRange": ">=0.0.42",
       "recommendedRange": ">=2.1.301",
       "ranges": [
         {
@@ -61,7 +61,7 @@
     },
     {
       "driver": "opencode",
-      "t3CodeRange": ">=0.0.42 <0.0.46",
+      "dumeRange": ">=0.0.42 <0.0.46",
       "recommendedRange": ">=1.14.19 <2.0.0",
       "recommendedVersion": "1.14.19",
       "ranges": [
@@ -81,7 +81,7 @@
     },
     {
       "driver": "opencode",
-      "t3CodeRange": ">=0.0.46",
+      "dumeRange": ">=0.0.46",
       "versionPattern": "^(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=2.0.18",
       "ranges": [
@@ -105,7 +105,7 @@
     },
     {
       "driver": "antigravity",
-      "t3CodeRange": ">=0.0.42 <0.1.10",
+      "dumeRange": ">=0.0.42 <0.1.10",
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": "=1.4.5 || =1.4.1",
       "ranges": [
@@ -129,7 +129,7 @@
     },
     {
       "driver": "antigravity",
-      "t3CodeRange": ">=0.1.10",
+      "dumeRange": ">=0.1.10",
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=1.5.22 <2",
       "ranges": [

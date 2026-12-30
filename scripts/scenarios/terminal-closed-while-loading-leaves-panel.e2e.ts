@@ -1,20 +1,20 @@
 /// <reference lib="dom" />
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@dume/contracts/baseSchemas";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { DUME_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./dume.ts";
 
 type Observed = { attached: string[]; closedEvents: number };
 
 test(
   "A panel terminal closed by another client while it loads leaves the panel",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ dume, app, browser, screen }) => {
     await browser.emulateMedia({ colorScheme: "dark" });
-    const cwd = await t3.project("demo");
-    const thread = await t3.thread({
+    const cwd = await dume.project("demo");
+    const thread = await dume.thread({
       project: cwd,
       title: "Loading terminal",
       messages: ["first"],
@@ -55,7 +55,7 @@ test(
       await route.continue();
     });
 
-    await t3.open(thread);
+    await dume.open(thread);
     const togglePanel = screen.getByRole("button", "Toggle right panel");
     await togglePanel.waitFor();
     holdRenderer = true;
@@ -70,7 +70,7 @@ test(
 
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const client = yield* rpcClient(DUME_HOME, app.baseUrl ?? "");
         yield* client["terminal.close"]({ threadId, terminalId, deleteHistory: true });
       }).pipe(Effect.scoped),
     );

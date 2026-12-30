@@ -1,7 +1,7 @@
-import { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { stableStringify } from "@t3tools/shared/stableStringify";
+import { MessageId } from "@dume/contracts/baseSchemas";
+import type { ChatAttachment } from "@dume/contracts/chatAttachment";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
+import { stableStringify } from "@dume/shared/stableStringify";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -30,7 +30,7 @@ import { AttachmentToolkit } from "./tools.ts";
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
   scope: McpInvocationContext.McpInvocationScope,
   threadId: string,
-  input: Tool.Parameters<typeof AttachmentToolkit.tools.t3_thread_send_attachments>,
+  input: Tool.Parameters<typeof AttachmentToolkit.tools.dume_thread_send_attachments>,
 ) {
   if (input.clientRequestId === undefined) {
     const commandId = yield* newCommandId();
@@ -79,7 +79,7 @@ export const layer = McpToolAccess.toLayer(
     return {
       // A pending upload belongs to its caller until a send claims it, so
       // linked callers may stage the uploads their own sends need.
-      t3_attachment_prepare_upload: McpToolAccess.writes(
+      dume_attachment_prepare_upload: McpToolAccess.writes(
         (input) =>
           Effect.gen(function* () {
             const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
@@ -98,7 +98,7 @@ export const layer = McpToolAccess.toLayer(
           }),
         { linkedCallers: "allowed" },
       ),
-      t3_attachment_discard: McpToolAccess.writes(
+      dume_attachment_discard: McpToolAccess.writes(
         (input) =>
           Effect.gen(function* () {
             const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -116,7 +116,7 @@ export const layer = McpToolAccess.toLayer(
           }),
         { linkedCallers: "allowed" },
       ),
-      t3_thread_send_attachments: McpToolAccess.writesThreads(
+      dume_thread_send_attachments: McpToolAccess.writesThreads(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {

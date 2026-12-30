@@ -1,6 +1,6 @@
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { AssistantCitation } from "@dume/contracts/assistantCitations";
+import { MessageId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 
 export function htmlRenderCitation(
   thread: ScopedThreadRef,

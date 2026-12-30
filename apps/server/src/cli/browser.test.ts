@@ -1,9 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NetService from "@dume/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -20,7 +20,7 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand, openBrowserUrl } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const BROWSER_ROOT = "/home/me/.navcode/tools/chrome-headless-shell";
+const BROWSER_ROOT = "/home/me/.dume/tools/chrome-headless-shell";
 const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
 
 const notFound = (method: string, path: string) =>
@@ -109,7 +109,7 @@ const runSetupAsRoot = (input: {
     yield* Command.runWith(browserCommand, { version: packageJson.version })([
       "setup",
       "--base-dir",
-      "/home/me/.navcode",
+      "/home/me/.dume",
     ]);
     return {
       output: (yield* TestConsole.logLines).join("\n"),
@@ -148,17 +148,17 @@ it.effect.each([
     written: PreviewBrowserHost.APPARMOR_PROFILE,
     said: "Wrote and loaded",
   },
-])("t3 browser setup as root $label", (input) =>
+])("dume browser setup as root $label", (input) =>
   Effect.gen(function* () {
     const result = yield* runSetupAsRoot({ profile: input.profile });
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
-    expect(result.output).toContain("This host is ready for T3's browser.");
+    expect(result.output).toContain("This host is ready for Dum-E's browser.");
   }),
 );
 
-it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
+it.effect("dume browser setup asks apt once, only about libraries with a t64 alternative", () =>
   Effect.gen(function* () {
     const result = yield* runSetupAsRoot({
       profile: PreviewBrowserHost.APPARMOR_PROFILE,
@@ -175,7 +175,7 @@ it.effect("t3 browser setup asks apt once, only about libraries with a t64 alter
 
 const OAUTH_URL = "https://github.com/login/device?code=AB&next=/";
 const inThread = (url: string) =>
-  `Opened in T3 Code's browser. If the page does not load, use this URL: ${url}`;
+  `Opened in Dum-E's browser. If the page does not load, use this URL: ${url}`;
 const onHost = (url: string) =>
   `Opened in this host's default browser. If no page opens, use this URL: ${url}`;
 const nowhere = (url: string) => `No browser could open the page. Use this URL: ${url}`;
@@ -183,7 +183,7 @@ const nowhere = (url: string) => `No browser could open the page. Use this URL: 
 it.effect.each([
   {
     label: "opens a web page in the terminal's thread",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { DUME_THREAD_ID: "thread-1", BROWSER: "/dume/bin/dume-browser" },
     url: OAUTH_URL,
     thread: "app" as const,
     hostFails: false,
@@ -191,15 +191,15 @@ it.effect.each([
   },
   {
     label: "opens on this host when the server says links open there",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser" },
+    env: { DUME_THREAD_ID: "thread-1", BROWSER: "/dume/bin/dume-browser" },
     url: OAUTH_URL,
     thread: "system" as const,
     hostFails: false,
     expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [onHost(OAUTH_URL)] },
   },
   {
-    label: "opens on this host when T3 cannot",
-    env: { T3CODE_THREAD_ID: "thread-1", BROWSER: "/t3/bin/t3-browser", Browser: "x" },
+    label: "opens on this host when Dum-E cannot",
+    env: { DUME_THREAD_ID: "thread-1", BROWSER: "/dume/bin/dume-browser", Browser: "x" },
     url: OAUTH_URL,
     thread: "fails" as const,
     hostFails: false,
@@ -207,7 +207,7 @@ it.effect.each([
   },
   {
     label: "opens on this host outside a thread's terminal",
-    env: { BROWSER: "/t3/bin/t3-browser" },
+    env: { BROWSER: "/dume/bin/dume-browser" },
     url: OAUTH_URL,
     thread: "app" as const,
     hostFails: false,
@@ -215,7 +215,7 @@ it.effect.each([
   },
   ...["file:///tmp/report.html", "javascript:alert(1)", "example.com"].map((url) => ({
     label: `leaves ${url} to this host`,
-    env: { T3CODE_THREAD_ID: "thread-1" },
+    env: { DUME_THREAD_ID: "thread-1" },
     url,
     thread: "app" as const,
     hostFails: false,
@@ -223,13 +223,13 @@ it.effect.each([
   })),
   {
     label: "prints the URL when no browser can open it",
-    env: { T3CODE_THREAD_ID: "thread-1" },
+    env: { DUME_THREAD_ID: "thread-1" },
     url: OAUTH_URL,
     thread: "fails" as const,
     hostFails: true,
     expected: { thread: [OAUTH_URL], host: [OAUTH_URL], printed: [nowhere(OAUTH_URL)] },
   },
-])("t3 browser open $label", (input) =>
+])("dume browser open $label", (input) =>
   Effect.gen(function* () {
     const thread: Array<string> = [];
     const host: Array<string> = [];

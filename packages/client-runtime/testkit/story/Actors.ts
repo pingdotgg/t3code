@@ -1,5 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ServerConfigStreamEvent } from "@dume/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

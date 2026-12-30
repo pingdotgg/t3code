@@ -9,12 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { IssueTrackerAccountId, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { IssueTrackerAccountId, IssueTrackerKind } from "@dume/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
-} from "@t3tools/source-control-core/server/IssueTracker";
-import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
+} from "@dume/source-control-core/server/IssueTracker";
+import * as IssueTrackerHost from "@dume/source-control-core/server/IssueTrackerHost";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 

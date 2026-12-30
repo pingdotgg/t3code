@@ -1,16 +1,16 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
-import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isLocalEditorFileUrl } from "@dume/contracts/editor";
+import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@dume/shared/path";
 import {
   inlineCodeFilePathCandidate,
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+} from "@dume/shared/markdownLinks";
+import { parseFileUrlHref, splitFilePathPosition } from "@dume/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
-import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
+import { isTerminalLinkActivation } from "@dume/terminal-ghostty/links";
 
 export interface MarkdownFileLinkMeta {
   filePath: string;

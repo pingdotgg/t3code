@@ -1,7 +1,7 @@
 import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type { IssueRef } from "@t3tools/contracts/issue";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { IssueRef } from "@dume/contracts/issue";
+import type { PullRequestRef } from "@dume/contracts/pullRequest";
 import {
   WorkflowIssueAddress,
   WorkflowPullRequestAddress,
@@ -15,14 +15,14 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts/workflow";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+} from "@dume/contracts/workflow";
+import { GITHUB_ALERT_MARKER } from "@dume/shared/markdownGithubAlerts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isTableDelimiter, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { graphemeCutIndex } from "@t3tools/shared/String";
-import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { isTableDelimiter, markdownLinkDestinationScanner } from "@dume/shared/markdownLinks";
+import { formatDuration } from "@dume/shared/orchestrationTimingCopy";
+import { graphemeCutIndex } from "@dume/shared/String";
+import { isWebUrl, parseUrl } from "@dume/shared/url";
 
 export interface WorkflowQuestionChoice {
   readonly value: string;

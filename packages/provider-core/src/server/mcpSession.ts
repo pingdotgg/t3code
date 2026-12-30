@@ -1,7 +1,7 @@
-import type { ResolvedMcpServer, ThreadToolOverrides } from "@t3tools/contracts/agentTools";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ResolvedMcpServer, ThreadToolOverrides } from "@dume/contracts/agentTools";
+import type { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@dume/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 /**
@@ -10,12 +10,12 @@ import * as Effect from "effect/Effect";
  * keeps a fixed core set plus `tool_search` (with schemas) and `tool_call` (for clients that
  * freeze their toolbox per turn).
  */
-export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
+export const MCP_TOOL_EXPOSURE_HEADER = "dume-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
-export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
-export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
-  CODEX_DIRECT_ONLY_T3_TOOLS,
+export const MCP_DIRECT_TOOLS_HEADER = "dume-direct-tools";
+export const CODEX_DIRECT_ONLY_DUME_TOOLS = ["dume_thread_wait", "delegate_task"] as const;
+export const CODEX_DIRECT_ONLY_DUME_TOOL_SET: ReadonlySet<string> = new Set(
+  CODEX_DIRECT_ONLY_DUME_TOOLS,
 );
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
@@ -29,7 +29,7 @@ export function parseMcpToolExposureMode(
 
 /**
  * The user's tools for one thread, resolved from settings and the thread's overrides when the
- * session is prepared. Adapters add the servers next to `t3-code` and hide
+ * session is prepared. Adapters add the servers next to `dume` and hide
  * the skills where their provider can.
  */
 export interface McpProviderSessionTools {
@@ -52,7 +52,7 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 
-/** Where an agent runs and what it would pass to a command server it starts itself. T3 adds the thread. */
+/** Where an agent runs and what it would pass to a command server it starts itself. Dum-E adds the thread. */
 export interface McpCommandHost {
   readonly agent: string;
   readonly cwd: string;
@@ -76,7 +76,7 @@ export interface McpProviderSessionConfig {
   readonly refreshGatewayTools?: (
     thread: OrchestrationV2AppThread,
   ) => Effect.Effect<McpProviderSessionConfig | undefined>;
-  /** Set while T3 can start command servers itself; see `withCommandsOnFirstUse`. */
+  /** Set while Dum-E can start command servers itself; see `withCommandsOnFirstUse`. */
   readonly relayCommands?: (
     session: McpProviderSessionConfig,
     host: McpCommandHost,
@@ -91,14 +91,14 @@ export interface McpProviderSessionConfig {
       }
     | undefined;
   /**
-   * MCP gateway: whether T3 must sign this routed server in again before it can serve it.
+   * MCP gateway: whether Dum-E must sign this routed server in again before it can serve it.
    * Only then should Settings offer sign-in for a failed startup.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
 
 /**
- * The session to give an agent: its command servers become T3 addresses that start the command on
+ * The session to give an agent: its command servers become Dum-E addresses that start the command on
  * the first call. Read other things, such as which servers the user added, from the original.
  */
 export const withCommandsOnFirstUse = (

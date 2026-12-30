@@ -1,11 +1,11 @@
 {
-  "name": "@t3tools/secret-provider-definitions",
+  "name": "@dume/secret-provider-definitions",
   "private": true,
   "type": "module",
   "exports": {
     "./registry": "./src/registry.ts"
   },
   "dependencies": {
-    "@t3tools/secret-provider-core": "workspace:*"
+    "@dume/secret-provider-core": "workspace:*"
   }
 }

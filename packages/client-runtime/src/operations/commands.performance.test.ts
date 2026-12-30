@@ -1,4 +1,4 @@
-import { CommandId, EnvironmentId, MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, MessageId, TurnItemId } from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2RpcSchemas,
@@ -6,7 +6,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

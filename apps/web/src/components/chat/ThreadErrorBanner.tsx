@@ -1,9 +1,9 @@
-import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ProviderFailureClass } from "@dume/contracts/orchestrationV2";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+} from "@dume/shared/usageLimits";
 import { getMessages, msg, T, useGT } from "gt-react";
 import { memo } from "react";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";

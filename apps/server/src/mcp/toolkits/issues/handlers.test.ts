@@ -6,22 +6,22 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   type IssueDetail,
   type IssueTrackerProjectBinding,
   type ThreadIssueLink,
-} from "@t3tools/contracts/issue";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/issue";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import type { OrchestrationV2DomainEvent } from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@dume/source-control-core/server/IssueTracker";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -77,12 +77,12 @@ const project: OrchestrationProjectShell = {
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T3Tools/T3Code.git",
+      remoteUrl: "git@github.com:DumeTools/Dume.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T3Tools/T3Code",
-    owner: "T3Tools",
-    name: "T3Code",
+    displayName: "DumeTools/Dume",
+    owner: "DumeTools",
+    name: "Dume",
   },
   createdAt: "2026-08-01T00:00:00.000Z",
   updatedAt: "2026-08-01T00:00:00.000Z",
@@ -95,7 +95,7 @@ const detail: IssueDetail = {
   key: "7",
   displayKey: "#7",
   title: "Seven",
-  url: "https://github.com/T3Tools/T3Code/issues/7",
+  url: "https://github.com/DumeTools/Dume/issues/7",
   author: null,
   state: { category: "open", name: "open" },
   createdAt: "2026-08-01T00:00:00.000Z",
@@ -160,7 +160,7 @@ interface HarnessOptions {
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: HarnessOptions = {}) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
-    prefix: "t3-mcp-issues-",
+    prefix: "dume-mcp-issues-",
     name: "mcp-issues",
     environmentDescriptor: {
       environmentId: ENVIRONMENT_ID,
@@ -484,7 +484,7 @@ describe("issue toolkit handlers", () => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_issue", {
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "https://github.com/DumeTools/Dume/issues/7",
         });
         expect(result).toEqual({
           projectId: PROJECT_ID,
@@ -492,7 +492,7 @@ describe("issue toolkit handlers", () => {
           host: "github.com",
           scope: "t3tools/t3code",
           key: "7",
-          url: "https://github.com/T3Tools/T3Code/issues/7",
+          url: "https://github.com/DumeTools/Dume/issues/7",
           alreadyLinked: false,
         });
         expect(yield* Ref.get(harness.links)).toEqual([
@@ -505,7 +505,7 @@ describe("issue toolkit handlers", () => {
               scope: "t3tools/t3code",
               key: "7",
             },
-            url: "https://github.com/T3Tools/T3Code/issues/7",
+            url: "https://github.com/DumeTools/Dume/issues/7",
             displayKey: detail.displayKey,
             title: detail.title,
             source: "agent",

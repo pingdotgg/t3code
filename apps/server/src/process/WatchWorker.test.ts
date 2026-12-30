@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import * as WatchWorker from "./WatchWorker.ts";
 
@@ -22,7 +22,7 @@ it.live("reports a file's creation, update and removal in a folder that can then
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-watch-worker-" });
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-watch-worker-" });
     const folder = path.join(root, "folder");
     const file = path.join(folder, "settings.json");
     yield* fs.makeDirectory(folder);

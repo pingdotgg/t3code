@@ -1,7 +1,7 @@
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
-} from "@t3tools/shared/threadSearch";
+} from "@dume/shared/threadSearch";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import {
@@ -146,7 +146,7 @@ function fileFindHighlights(doc: Document) {
     highlights.set(name, highlight);
     return highlight;
   };
-  return { all: register("t3-file-find", 0), active: register("t3-file-find-active", 1) };
+  return { all: register("dume-file-find", 0), active: register("dume-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */
@@ -230,7 +230,7 @@ export function RenderedMarkdownFind(props: {
   }));
   const readRowText = useEffectEvent((row: number) => props.rowText?.(row) ?? "");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
   useEffect(() => {
     if (!surface || !searching) return;
     const highlights = fileFindHighlights(surface.ownerDocument);
@@ -388,7 +388,7 @@ export function RenderedMarkdownFind(props: {
     indexes,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Counts matches in rows outside the DOM in time slices; a new query or new text cancels the count.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Counts matches in rows outside the DOM in time slices; a new query or new text cancels the count.
   useEffect(() => {
     if (!searching || !indexes) return;
     let cancelled = false;
@@ -420,7 +420,7 @@ export function RenderedMarkdownFind(props: {
     indexes,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Moves the active CSS Highlight and the scroll position to the selected match.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Moves the active CSS Highlight and the scroll position to the selected match.
   useEffect(() => {
     controller.current?.sync();
   }, [
@@ -430,7 +430,7 @@ export function RenderedMarkdownFind(props: {
     search.revealId,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focuses and selects the Find input when it mounts and each time the shortcut fires again.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Focuses and selects the Find input when it mounts and each time the shortcut fires again.
   useLayoutEffect(() => {
     if (!open) return;
     inputRef.current?.focus({ preventScroll: true });
@@ -473,7 +473,7 @@ export function RenderedMarkdownFind(props: {
   };
 
   const openFromShortcut = useEffectEvent(openFind);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the find shortcut for this surface while it is mounted.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Registers the find shortcut for this surface while it is mounted.
   useEffect(() => {
     if (!surface) return;
     return registerCommands(

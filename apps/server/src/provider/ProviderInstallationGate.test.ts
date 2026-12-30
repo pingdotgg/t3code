@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
-} from "@t3tools/provider-core/server/maintenanceResolver";
+} from "@dume/provider-core/server/maintenanceResolver";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -79,7 +79,7 @@ it.effect("waits while another server on the machine replaces the installation i
     const fileSystem = yield* FileSystem.FileSystem;
     // The lock files another server process would see.
     const marker = fileInstallingMarker(
-      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-installing-" }),
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-installing-" }),
     );
     const otherServer = ProviderInstallationGate.make(marker);
     const thisServer = ProviderInstallationGate.make(marker);

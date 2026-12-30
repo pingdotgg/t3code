@@ -1,10 +1,10 @@
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { resolveProviderInstanceDisplayName } from "@dume/client-runtime/state/provider-instance-display";
 import {
   saveUsageAccess,
   type UsageAccessPrompt,
   usageAccessPromptKey as promptKey,
   usageAccessReadsLabel,
-} from "@t3tools/client-runtime/state/usage-access";
+} from "@dume/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -153,7 +153,7 @@ function UsageAccessTitle() {
 }
 
 function UsageAccessIntro() {
-  return <T>T3 Code reads these from each agent, system-wide. Pick which agents to allow.</T>;
+  return <T>Dum-E reads these from each agent, system-wide. Pick which agents to allow.</T>;
 }
 
 function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices }) {

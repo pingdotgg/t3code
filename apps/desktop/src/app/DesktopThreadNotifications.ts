@@ -2,7 +2,7 @@ import {
   DesktopThreadNotificationTarget,
   type DesktopThreadNotification,
   type DesktopThreadNotificationEvent,
-} from "@t3tools/contracts/ipc";
+} from "@dume/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +20,7 @@ import * as ElectronNotification from "../electron/ElectronNotification.ts";
 import { THREAD_NOTIFICATION_EVENT_CHANNEL } from "../ipc/channels.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
-const PREFIX = "t3-thread-v1:";
+const PREFIX = "dume-thread-v1:";
 const MAX_NOTIFICATIONS = 128;
 const isTarget = Schema.is(DesktopThreadNotificationTarget);
 
@@ -60,7 +60,7 @@ export class DesktopThreadNotifications extends Context.Service<
     readonly close: (id: string) => Effect.Effect<void>;
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
   }
->()("@t3tools/desktop/app/DesktopThreadNotifications") {}
+>()("@dume/desktop/app/DesktopThreadNotifications") {}
 
 const { logWarning } = makeComponentLogger("desktop-thread-notifications");
 
@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
       const notification = yield* notifications.create({
         // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
         id: input.id,
-        groupId: "t3-threads",
+        groupId: "dume-threads",
         timeoutType: "default",
         silent: true,
         toastXml: `<toast launch="${xmlText(launch)}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,

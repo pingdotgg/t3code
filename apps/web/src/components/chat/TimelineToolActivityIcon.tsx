@@ -1,10 +1,10 @@
-import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
+import type { WorkEntryIconName } from "@dume/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
-import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
-import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
+import type { ToolActivityIcon } from "@dume/contracts/providerRuntime";
+import { toolActivityFaviconUrl } from "@dume/shared/favicon";
+import { getProjectFaviconCacheKey } from "@dume/shared/projectFavicon";
 import { use, useState } from "react";
-import { T3Wordmark } from "../T3Wordmark";
+import { DumeWordmark } from "../DumeWordmark";
 import {
   BotIcon,
   BrainIcon,
@@ -220,8 +220,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <BrowserAppIcon className={className} />;
     case "code":
       return <Code2Icon className={className} aria-hidden />;
-    case "t3-code":
-      return <T3Wordmark className={className} aria-hidden />;
+    case "dume":
+      return <DumeWordmark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
     case "list-todo":

@@ -1,14 +1,14 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+} from "@dume/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type {
   DesktopBridge,
   DesktopPendingSnapShot,
   DesktopSnapShotEvent,
-} from "@t3tools/contracts/ipc";
+} from "@dume/contracts/ipc";
 import { getMessages, useMessages, msg } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -24,12 +24,12 @@ import {
   readLastUsedProjectKey,
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
-import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey } from "@dume/client-runtime/environment";
 import {
   type AttachmentAddition,
   beginAttachmentAddition,
   endAttachmentAddition,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@dume/client-runtime/state/attachments";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import type { ThreadRouteTarget } from "../../threadRoutes";
@@ -541,7 +541,7 @@ function Active({
       }
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to SnapShot events from the desktop bridge and drains pending ones while enabled
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- subscribes to SnapShot events from the desktop bridge and drains pending ones while enabled
   useEffect(() => {
     const bridge = getDesktopSnapShotBridge();
     if (
@@ -554,7 +554,7 @@ function Active({
     return bridge.onSnapShotEvent((event) => handleSnapShotEvent(bridge, event));
   }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget, drainingRef]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
   useEffect(() => {
     const dismissOnBlur = () => {
       pendingAnimationStartsRef.current.clear();
@@ -596,7 +596,7 @@ function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
           projectId: workspace.projectId,
         })
       : draftProjectKey;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
     if (projectKey && projectKey !== readLastUsedProjectKey()) {
       writeLocalStorageValue(

@@ -13,15 +13,15 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { historicalMessage, limitCommandOutput } from "@dume/provider-core/server/handoffBudget";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -494,7 +494,7 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         step("unnamed", 2, { toolName: null }),
         step("failed", 3, { status: "failed" }),
         step("page", 4, { output: { htmlRender: { attachmentId: "page" } } }),
-        step("recording", 5, { toolName: "mcp__t3-code__preview_recording_stop" }),
+        step("recording", 5, { toolName: "mcp__dume__preview_recording_stop" }),
         turnItemUpdatedEvent(`event:${id}:answer`, {
           ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 6 }),
           type: "assistant_message",
@@ -595,7 +595,7 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
       }),
       makeDynamicToolItem(threadId, TurnItemId.make("recording"), now, {
         ordinal: 3,
-        toolName: "mcp__t3-code__preview_recording_stop",
+        toolName: "mcp__dume__preview_recording_stop",
         output: { id: "recording", note: log },
       }),
       makeDynamicToolItem(threadId, TurnItemId.make("other-conversation"), now, {

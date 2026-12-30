@@ -1,7 +1,7 @@
 import "~/index.css";
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { EnvironmentId, NodeId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2ThreadFamily } from "@dume/contracts/orchestrationV2";
+import type { ServerProvider } from "@dume/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -110,7 +110,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
       : AsyncResult.failure(Cause.fail(new Error("Connection lost")))) as never,
 }));
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
 
 import { render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";

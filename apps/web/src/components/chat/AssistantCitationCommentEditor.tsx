@@ -1,7 +1,7 @@
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
-} from "@t3tools/contracts/assistantCitations";
+} from "@dume/contracts/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import { useImperativeHandle, useRef, useState, type Ref, type RefObject } from "react";
 import { flushSync } from "react-dom";

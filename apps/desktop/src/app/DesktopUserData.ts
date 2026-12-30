@@ -41,7 +41,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
       return path.resolve(input.userDataDirectoryOverride);
     }
-    return path.join(input.appDataDirectory, input.isDevelopment ? "navcode-dev" : "navcode");
+    return path.join(input.appDataDirectory, input.isDevelopment ? "dume-dev" : "dume");
   },
 );
 

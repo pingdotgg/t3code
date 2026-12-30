@@ -1,4 +1,4 @@
-import { trimOptionalString as trimmed } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { trimOptionalString as trimmed } from "@dume/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
@@ -36,14 +36,14 @@ import type {
   PullRequestLabelCandidateList,
   PullRequestState,
   PullRequestThreadComment,
-} from "@t3tools/contracts/pullRequest";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+} from "@dume/contracts/pullRequest";
+import { quoteGitPatchPath } from "@dume/shared/gitPatchPath";
+import { decodeJsonResult } from "@dume/shared/schemaJson";
 import {
   dedupeChecks,
   rollupCheckStatuses,
-} from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@dume/source-control-core/server/pullRequestChecks";
+import type { ProviderChangeRequestSummary } from "@dume/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {

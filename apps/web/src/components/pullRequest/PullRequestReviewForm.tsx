@@ -1,11 +1,11 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestReviewVerdict } from "@dume/contracts/pullRequest";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
 import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useState, type ReactNode, type RefObject } from "react";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
 
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";

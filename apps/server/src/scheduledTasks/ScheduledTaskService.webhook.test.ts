@@ -2,10 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
-import { SecretRequestError } from "@t3tools/contracts/secretRequest";
+import { ThreadId } from "@dume/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@dume/contracts/managedPolicy";
+import { ScheduledTaskUpsertInput } from "@dume/contracts/scheduledTask";
+import { SecretRequestError } from "@dume/contracts/secretRequest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

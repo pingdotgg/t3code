@@ -11,10 +11,10 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@dume/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -45,9 +45,9 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@dume/provider-core/server/ProviderContinuationRequests";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -155,7 +155,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(NodeCrypto.layer),
     Layer.provideMerge(layerThreads),
     Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-requests-" }).pipe(
+      ServerConfig.layerTest(process.cwd(), { prefix: "dume-peer-link-requests-" }).pipe(
         Layer.provide(NodeServices.layer),
       ),
     ),
@@ -174,7 +174,7 @@ const makeLaptop = Effect.gen(function* () {
     sql: Context.get(database, SqlClient.SqlClient),
     call: (args: Record<string, unknown>, callScope = scope) =>
       server
-        .callTool({ name: "t3_environment_link", arguments: args })
+        .callTool({ name: "dume_environment_link", arguments: args })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, callScope),
           Effect.provideService(McpSchema.McpServerClient, mcpClient),
@@ -815,10 +815,10 @@ it.effect("an agent below full access may not ask, and no card is shown", () =>
 it.effect("work another environment's link started may not ask, and no card is shown", () =>
   Effect.gen(function* () {
     const a = yield* makeLaptop;
-    yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "T3 Code · Desk" });
+    yield* seedThread(a, "full-access", { sessionId: "session:desk", label: "Dum-E · Desk" });
     const refused = yield* a.call({ url: "https://box.example" });
     expect(errorOf(refused)).toMatchObject({ code: "capability_denied" });
-    expect(errorOf(refused).message).toContain("T3 Code · Desk");
+    expect(errorOf(refused).message).toContain("Dum-E · Desk");
     expect(yield* cardOf(a)).toBeUndefined();
   }),
 );

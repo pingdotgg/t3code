@@ -2,7 +2,7 @@ import type {
   ResourceMonitorEvent,
   ResourceMonitorProcessSample,
   ResourceMonitorSnapshotEvent,
-} from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/contracts/resourceTelemetry";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -88,8 +88,8 @@ function nativeSnapshot(input: {
       pid: MONITOR_PID,
       ppid: SERVER_PID,
       startTimeMs: 400,
-      name: "t3-resource-monitor",
-      command: "t3-resource-monitor",
+      name: "dume-resource-monitor",
+      command: "dume-resource-monitor",
       cpuTimeMs: input.sequence * 5,
     }),
   ];
@@ -241,7 +241,7 @@ describe("ResourceTelemetry", () => {
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ResourceMonitorBinary.ResourceMonitorBinary, {
-              resolve: Effect.succeed("/fake/t3-resource-monitor"),
+              resolve: Effect.succeed("/fake/dume-resource-monitor"),
             }),
             ServerConfig.layerTest(process.cwd(), { prefix }),
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -264,7 +264,7 @@ describe("ResourceTelemetry", () => {
         const streamingEnabled = yield* Deferred.make<void>();
         const commands: Array<Record<string, unknown>> = [];
         const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
-          "t3code-native-ring-",
+          "dume-native-ring-",
           (parsed) =>
             Effect.gen(function* () {
               commands.push(parsed);
@@ -346,7 +346,7 @@ describe("ResourceTelemetry", () => {
         }),
       );
       const { layerClient, emit } = yield* makeMockNativeTelemetryLayer(
-        "t3code-native-gap-",
+        "dume-native-gap-",
         (parsed): Effect.Effect<void> =>
           Effect.gen(function* () {
             if (parsed.type === "setStreaming" && parsed.enabled === true) {

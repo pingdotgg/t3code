@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/source-control-core",
+  "name": "@dume/source-control-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,8 +19,8 @@
     "./server/SourceControlRateLimit": "./src/server/SourceControlRateLimit.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@dume/contracts": "workspace:*",
+    "@dume/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, ThreadId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ChatMessage } from "../../types";

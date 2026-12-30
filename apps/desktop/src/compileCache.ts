@@ -10,14 +10,14 @@ try {
   if (!process.env.APPIMAGE || process.env.ELECTRON_RUN_AS_NODE === "1") {
     const xdgCacheHome = process.env.XDG_CACHE_HOME;
     const cacheRoot =
-      // oxlint-disable-next-line t3code/no-global-process-runtime -- Loads before any Effect runtime.
+      // oxlint-disable-next-line dume/no-global-process-runtime -- Loads before any Effect runtime.
       process.platform === "linux"
         ? // The XDG spec ignores relative paths.
           xdgCacheHome && NodePath.isAbsolute(xdgCacheHome)
           ? xdgCacheHome
           : NodePath.join(NodeOS.homedir(), ".cache")
         : NodeOS.tmpdir();
-    const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");
+    const directory = NodePath.join(cacheRoot, "dume", "compile-cache");
     const prepared =
       process.env.ELECTRON_RUN_AS_NODE === "1" &&
       enablePreparedServerCache(process.argv[1] ?? "", directory);

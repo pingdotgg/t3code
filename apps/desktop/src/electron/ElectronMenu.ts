@@ -1,4 +1,4 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,7 +41,7 @@ export class ElectronMenu extends Context.Service<
     readonly pasteAndMatchStyle: Effect.Effect<void>;
     readonly popupTemplate: (input: ElectronMenuTemplateInput) => Effect.Effect<void>;
   }
->()("@t3tools/desktop/electron/ElectronMenu") {}
+>()("@dume/desktop/electron/ElectronMenu") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

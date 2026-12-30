@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
 import {
   lookUpLatestVersion,
   makeCachedProviderMaintenanceResolution,
@@ -7,9 +7,9 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
   type ProviderMaintenanceResolverServices,
-} from "@t3tools/provider-core/server/maintenanceResolver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { fromLenientJson } from "@t3tools/shared/schemaJson";
+} from "@dume/provider-core/server/maintenanceResolver";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { fromLenientJson } from "@dume/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

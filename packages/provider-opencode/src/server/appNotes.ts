@@ -1,4 +1,4 @@
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 
 export type AppNotes = NonNullable<ProviderAdapter.ProviderAdapterTurnInput["appContext"]>;
 

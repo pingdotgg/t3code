@@ -1,11 +1,11 @@
-import type { McpServerConfig } from "@t3tools/contracts/agentTools";
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { McpServerConfig } from "@dume/contracts/agentTools";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@dume/contracts/auth";
+import { ProjectId } from "@dume/contracts/baseSchemas";
 import {
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForServerSettingsPatch,
   ServerSettings,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyThreadToolOverrides } from "./agentTools.ts";

@@ -1,13 +1,13 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Try again in Sharing & access checks a failed session again",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    await t3.project("demo");
+  async ({ dume, app, screen, browser }) => {
+    await dume.project("demo");
     let broken = false;
     let failures = 0;
     await browser.route("**/api/auth/session", async (route) => {
@@ -28,7 +28,7 @@ test(
         },
       });
     });
-    await t3.open("/settings/access");
+    await dume.open("/settings/access");
     await screen.getByText(/Every device and browser that can connect/).waitFor();
     await screen.getByRole("button", "Create link").waitFor();
 

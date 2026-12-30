@@ -1,4 +1,4 @@
-import { routineSpan } from "@t3tools/shared/routineSpan";
+import { routineSpan } from "@dume/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
   MarkedText,
@@ -11,14 +11,14 @@ import {
   EnvironmentAuthorizationError,
   authScopeRequiredResponse,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   clientRpcRequiredScopes,
   type ClientGuardedRpcTag,
-} from "@t3tools/contracts/clientRpcPermissions";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/clientRpcPermissions";
+import { ORCHESTRATION_V2_WS_METHODS } from "@dume/contracts/orchestrationV2";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -53,7 +53,7 @@ class EnvironmentRpcRequestObserver extends Context.Reference<{
   readonly observe: (
     request: EnvironmentRpcRequestObservation,
   ) => Effect.Effect<Effect.Effect<void>>;
-}>("@t3tools/client-runtime/rpc/EnvironmentRpcRequestObserver", {
+}>("@dume/client-runtime/rpc/EnvironmentRpcRequestObserver", {
   defaultValue: () => ({
     observe: () => Effect.succeed(Effect.void),
   }),
@@ -114,7 +114,7 @@ export class EnvironmentRpcSubscriptionObserver extends Context.Reference<{
   readonly observe: (
     subscription: EnvironmentRpcSubscriptionObservation,
   ) => Effect.Effect<Effect.Effect<void>>;
-}>("@t3tools/client-runtime/rpc/EnvironmentRpcSubscriptionObserver", {
+}>("@dume/client-runtime/rpc/EnvironmentRpcSubscriptionObserver", {
   defaultValue: () => ({
     observe: () => Effect.succeed(Effect.void),
   }),
@@ -211,7 +211,7 @@ export class RpcPermissionGuard extends Context.Reference<{
     method: string,
     input: unknown,
   ) => Effect.Effect<void, EnvironmentAuthorizationError>;
-}>("@t3tools/client-runtime/rpc/RpcPermissionGuard", {
+}>("@dume/client-runtime/rpc/RpcPermissionGuard", {
   defaultValue: () => ({
     authorize: (_environmentId, method, input) => {
       const scope = clientRpcRequiredScopes(method, input)[0];

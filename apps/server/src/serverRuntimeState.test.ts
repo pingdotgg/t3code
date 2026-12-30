@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@dume/contracts/desktopBootstrap";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,10 +34,10 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-boot-service-" });
-  const t3Home = path.join(root, ".t3");
-  const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : t3Home;
-  for (const home of [t3Home, serviceHome]) {
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-boot-service-" });
+  const dumeHome = path.join(root, ".dume");
+  const serviceHome = input.unitServesOtherHome ? path.join(root, "other") : dumeHome;
+  for (const home of [dumeHome, serviceHome]) {
     yield* fs.makeDirectory(path.join(home, "userdata"), { recursive: true });
   }
   yield* fs.makeDirectory(path.join(serviceHome, "runtime"));
@@ -63,11 +63,11 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
-          path.join(root, "Library", "LaunchAgents", "com.navcode.service.plist"),
+          path.join(root, "Library", "LaunchAgents", "com.dume.service.plist"),
           renderBootServicePlist(plan, { homeDir: root, environmentPath: "" }),
         ]
       : [
-          path.join(root, ".config", "systemd", "user", "navcode.service"),
+          path.join(root, ".config", "systemd", "user", "dume.service"),
           renderBootServiceUnit(plan),
         ];
   yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
@@ -101,7 +101,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
       }),
   });
   const result = yield* Effect.scoped(
-    ServerOwnership.acquireServerOwnership(path.join(t3Home, "userdata", "server-runtime.json")),
+    ServerOwnership.acquireServerOwnership(path.join(dumeHome, "userdata", "server-runtime.json")),
   ).pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(HostProcess.Platform, input.platform),
@@ -120,7 +120,7 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     ["launchctl print", "launchctl print-disabled", "systemctl is-active", "systemctl is-enabled"],
     probes,
   );
-  return { result, t3Home };
+  return { result, dumeHome };
 });
 
 describe("server ownership", () => {
@@ -144,7 +144,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-race-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-race-" });
       const statePath = path.join(root, "server-runtime.json");
       const attempts = yield* Effect.all(
         [
@@ -159,11 +159,11 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
-  it.live("t3 serve refuses an owned state directory without a stack trace", () =>
+  it.live("dume serve refuses an owned state directory without a stack trace", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-serve-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-serve-" });
       const stateDir = path.join(baseDir, "userdata");
       yield* ServerOwnership.holdServerOwnershipLock(path.join(stateDir, "server-runtime.json"));
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -187,7 +187,7 @@ describe("server ownership", () => {
         { concurrency: "unbounded" },
       );
       assert.equal(exitCode, SERVER_EXIT_CODE_STATE_DIR_OWNED);
-      assert.include(output, `A T3 Code server already owns ${stateDir}.`);
+      assert.include(output, `A Dum-E server already owns ${stateDir}.`);
       assert.notInclude(output, "ServerAlreadyRunningError");
       assert.notInclude(output, "serverOwnership.ts:");
     }).pipe(Effect.provide(layerOwnership)),
@@ -197,7 +197,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-base-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-base-" });
       const userdata = path.join(baseDir, "userdata");
       const dev = path.join(baseDir, "dev");
       assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
@@ -218,7 +218,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-" });
       const statePath = path.join(root, "server-runtime.json");
       const state = yield* makeState;
       yield* Effect.scoped(
@@ -243,7 +243,7 @@ describe("server ownership", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-legacy-" });
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-owner-legacy-" });
       const statePath = path.join(root, "server-runtime.json");
       const state = yield* makeState;
       yield* ServerRuntimeState.persistServerRuntimeState({
@@ -294,7 +294,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.navcode.service" => false',
+                stdout: '"com.dume.service" => false',
               },
             },
           },
@@ -319,14 +319,14 @@ describe("server ownership", () => {
             environment: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}" },
           },
         ] as const) {
-          const { result, t3Home } = yield* startBesideBootService(fixture);
+          const { result, dumeHome } = yield* startBesideBootService(fixture);
           assert.equal(result._tag, "Failure");
           if (result._tag !== "Failure") return;
           assert.equal(result.failure._tag, "OlderBootServiceError");
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
-          assert.include(result.failure.message, t3Home);
-          assert.include(result.failure.message, "t3 update");
-          assert.include(result.failure.message, "t3 service restart");
+          assert.include(result.failure.message, dumeHome);
+          assert.include(result.failure.message, "dume update");
+          assert.include(result.failure.message, "dume service restart");
           assert.include(result.failure.message, "No server was stopped");
         }
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
@@ -379,7 +379,7 @@ describe("server ownership", () => {
               "launchctl print": { code: 113 },
               "launchctl print-disabled": {
                 code: 0,
-                stdout: '"com.navcode.service" => disabled',
+                stdout: '"com.dume.service" => disabled',
               },
             },
           },

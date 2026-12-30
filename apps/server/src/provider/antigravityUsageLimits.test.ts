@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
@@ -54,7 +54,7 @@ const USAGE_OUTPUT = {
   },
 };
 
-const USER_HOME = "/t3-test-user-home";
+const USER_HOME = "/dume-test-user-home";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
@@ -68,7 +68,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
   if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
@@ -193,7 +193,7 @@ describe("Antigravity usage limits", () => {
         if (yield* HostProcess.isWindows) return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-home-" });
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "dume-agy-mise-home-" });
         const installed = path.join(userHome, ".local/share/mise/installs/agy/1.5.30/bin/agy");
         yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
         yield* fs.writeFileString(
@@ -404,7 +404,7 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-email-" });
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "dume-agy-email-" });
         if (token !== undefined) {
           yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"));
           yield* fs.writeFileString(

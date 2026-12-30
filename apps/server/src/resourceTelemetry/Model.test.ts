@@ -5,7 +5,7 @@ import {
   type ResourceMonitorSnapshotEvent,
   ResourceTelemetryAggregate,
   ResourceTelemetryProcess,
-} from "@t3tools/contracts/resourceTelemetry";
+} from "@dume/contracts/resourceTelemetry";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -173,7 +173,7 @@ describe("resource telemetry process model", () => {
     expect(result.groups.backend.processCount).toBe(4);
     expect(result.groups.monitor.processCount).toBe(1);
     expect(result.groups.monitor.processStarts).toBe(1);
-    expect(result.groups.allT3.processStarts).toBe(5);
+    expect(result.groups.allDume.processStarts).toBe(5);
   });
 
   it("deduplicates Electron metrics and classifies Electron descendants", () => {
@@ -280,8 +280,8 @@ describe("resource telemetry process model", () => {
       processStarts: 2,
     });
     expect(result.groups.monitor.processCount).toBe(1);
-    expect(result.groups.allT3.currentCpuPercent).toBe(511);
-    expect(result.groups.allT3.currentRssBytes).toBe(6_144);
+    expect(result.groups.allDume.currentCpuPercent).toBe(511);
+    expect(result.groups.allDume.currentRssBytes).toBe(6_144);
   });
 
   it("rounds fractional estimated CPU time to contract integers", () => {

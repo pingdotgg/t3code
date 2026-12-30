@@ -1,21 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProjectScript } from "@t3tools/contracts/project";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { ProjectId } from "@dume/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@dume/contracts/managedPolicy";
+import { ModelSelection } from "@dume/contracts/modelSelection";
+import { ProjectScript } from "@dume/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import { SecretProviderId } from "@dume/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
-} from "@t3tools/contracts/settings";
-import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
-import { createModelSelection } from "@t3tools/shared/model";
+} from "@dume/contracts/settings";
+import type { SettingsSecretValue } from "@dume/contracts/settingsSecretValue";
+import { UsageLimitSourceId } from "@dume/contracts/usageLimitSourceId";
+import { mcpServerStartsEagerly } from "@dume/shared/agentTools";
+import { createModelSelection } from "@dume/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,8 +33,8 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import { writeFileStringAtomically } from "@dume/shared/atomicWrite";
+import { redactConfiguredUrl } from "@dume/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -60,7 +60,7 @@ const layerServerSettings = (policy?: ManagedPolicyDocument) =>
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "dume-server-settings-test-",
         }),
       ),
     ),
@@ -74,7 +74,7 @@ const layerServerSettingsWithSecrets = () =>
     Layer.provideMerge(
       Layer.fresh(
         ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3code-server-settings-test-",
+          prefix: "dume-server-settings-test-",
         }),
       ),
     ),
@@ -119,7 +119,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const approval = {
         projectId: ProjectId.make("project-first"),
         instanceId: ProviderInstanceId.make("codex"),
-        server: "t3-code-direct",
+        server: "dume-direct",
         tool: "delegate_task",
       } as const;
       const other = { ...approval, projectId: ProjectId.make("project-other") };
@@ -132,7 +132,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
       assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
-      const secondTool = { ...approval, tool: "t3_thread_wait" };
+      const secondTool = { ...approval, tool: "dume_thread_wait" };
       yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
       yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
       const revoked = yield* decodeServerSettingsJson(
@@ -294,7 +294,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const service = yield* ServerSettingsModule.ServerSettingsService;
-      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+      const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "dume-settings-dotfiles-" });
       const linkedSettingsPath = path.join(dotfiles, "settings.json");
       yield* fs.writeFileString(linkedSettingsPath, `{ "responseStreamingMode": "turn" }`);
       yield* fs.remove(config.settingsPath, { force: true });
@@ -589,7 +589,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
       Layer.provideMerge(
         Layer.fresh(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3code-settings-secret-cache-test-" }),
+          ServerConfig.layerTest(process.cwd(), { prefix: "dume-settings-secret-cache-test-" }),
         ),
       ),
     );
@@ -2286,7 +2286,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       const shared = ServerSecretStore.layer.pipe(
         Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
         Layer.provideMerge(
-          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "t3code-hidden-secret-" })),
+          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "dume-hidden-secret-" })),
         ),
       );
       const withPolicy = <A, E>(
@@ -2468,7 +2468,7 @@ it.effect("publishes edits made before the restored settings watch is registered
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "t3-settings-dotfiles-" });
+    const dotfiles = yield* fs.makeTempDirectoryScoped({ prefix: "dume-settings-dotfiles-" });
     const active = path.join(dotfiles, "active");
     const restored = path.join(dotfiles, "restored");
     const target = path.join(active, "settings.json");

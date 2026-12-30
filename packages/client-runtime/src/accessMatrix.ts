@@ -8,10 +8,10 @@ import {
   type AuthSessionState,
   AuthTerminalOperateScope,
   sessionGrantsScope,
-} from "@t3tools/contracts/auth";
-import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+} from "@dume/contracts/auth";
+import type { AuthSessionId, EnvironmentId } from "@dume/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@dume/contracts/server";
+import { AUTH_SCOPE_OPTIONS } from "@dume/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -47,7 +47,7 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 
 // The server's `MCP_CLIENT_SUBJECT` and `LINK_CLIENT_NAME_PREFIX`.
 const MCP_CLIENT_SUBJECT = "mcp-client";
-const LINKED_MACHINE_PREFIX = "T3 Code · ";
+const LINKED_MACHINE_PREFIX = "Dum-E · ";
 
 export interface AccessEnvironment extends MatrixEnvironment {
   /** "denied": this client may not see who has access. "pending" also while offline. */

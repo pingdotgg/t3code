@@ -1,4 +1,4 @@
-import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
+import { shortHexColor, typedHexColor } from "@dume/client-runtime/hex-color";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { MessageResolver } from "../../i18n/messages";
@@ -298,7 +298,7 @@ function ThemeColorPicker({
   // still firing through the exit animation) are dropped instead of landing on the restored colors.
   const cancelledRef = useRef(false);
   // Unmounting with the popover open (the editor closes mid-drag) never fires onOpenChange.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes the frame committer on unmount, since an open popover never fires onOpenChange
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- flushes the frame committer on unmount, since an open popover never fires onOpenChange
   useEffect(() => committer.flush, [committer]);
   return (
     <Popover

@@ -1,14 +1,14 @@
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@t3tools/contracts/chatAttachment";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
-import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+} from "@dume/contracts/chatAttachment";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@dume/contracts/model";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { ProviderSendTurnInput } from "@dume/contracts/provider";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
+import type { ServerProviderModel } from "@dume/contracts/server";
+import type { AntigravityAuthMethod } from "@dume/contracts/settings";
+import { directoryCandidateNames } from "@dume/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -32,23 +32,23 @@ import {
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-export { spawnAcpAgent } from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@dume/provider-acp/server/AcpSessionRuntime";
+export { spawnAcpAgent } from "@dume/provider-acp/server/AcpSessionRuntime";
 import {
   acpPermissionDisposition,
   unknownRecord,
   type AcpRuntimePolicy,
-} from "@t3tools/provider-acp/server/clientPolicy";
-import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+} from "@dume/provider-acp/server/clientPolicy";
+import { collectSessionConfigOptionValues } from "@dume/provider-acp/server/runtimeModel";
+import { imageMimeTypeFromBytes } from "@dume/shared/image";
+import { getProviderOptionCurrentValue } from "@dume/shared/model";
+import { DUME_MCP_TOOL_NAMES } from "@dume/shared/dumeMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
   antigravityModelOptions,
-  antigravityServesT3Code,
+  antigravityServesDume,
   antigravitySessionMode,
   antigravityThinkingConfig,
   compareAntigravityVersions,
@@ -58,7 +58,7 @@ import {
 } from "./AntigravityConfig.ts";
 export {
   antigravityModelOptions,
-  antigravityServesT3Code,
+  antigravityServesDume,
   antigravitySessionMode,
   antigravityThinkingConfig,
   legacyAntigravityFamily,
@@ -81,7 +81,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 > {
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly onAuthorizationUrl?: (url: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
-  /** Serve `fs/read_text_file` from T3 instead of the agent's native reader. */
+  /** Serve `fs/read_text_file` from Dum-E instead of the agent's native reader. */
   readonly clientFileReads?: boolean;
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
@@ -156,7 +156,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
 > {
   const profileMcpNames = new Set(input.profileMcpNames);
   const threadEnvironment =
-    input.threadId === undefined ? [] : [{ name: "T3CODE_THREAD_ID", value: input.threadId }];
+    input.threadId === undefined ? [] : [{ name: "DUME_THREAD_ID", value: input.threadId }];
   const withSessionMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
@@ -189,7 +189,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       cancelBehavior: "wait-for-prompt",
       // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
       acceptsUnadvertisedHttpMcp: true,
-      clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },
+      clientInfo: { name: "dume", title: "Dum-E", version: packageJson.version },
       sessionMeta: (initializeResult) =>
         antigravitySessionMeta(
           initializeResult,
@@ -249,46 +249,46 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 
 /**
  * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
- * Those stay in `default`, where it asks before acting and T3 answers from the live runtime
+ * Those stay in `default`, where it asks before acting and Dum-E answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
-// Only calls that name T3's server: before agy 1.5.8 "Running <tool>" names no server, so another
+// Only calls that name Dum-E's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass.
-const ANTIGRAVITY_T3_MCP_TITLE = /^Run mcp_t3-code_(?<tool>[A-Za-z0-9_]+)\??$/;
+const ANTIGRAVITY_DUME_MCP_TITLE = /^Run mcp_dume_(?<tool>[A-Za-z0-9_]+)\??$/;
 
 // call_mcp_tool is the one call whose rawInput names a server and tool; in every other call
 // rawInput is the tool's own arguments.
 const ANTIGRAVITY_PROXIED_MCP_TITLE = /^MCP Tool (?<tool>[A-Za-z0-9_]+)\??$/;
 
-const isAntigravityT3McpTool = (
+const isAntigravityDumeMcpTool = (
   tool: string,
   toolArgs: Record<string, unknown> | undefined,
 ): boolean => {
-  if (T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
+  if (DUME_MCP_TOOL_NAMES.has(tool) || tool === TOOL_SEARCH) return true;
   if (tool !== TOOL_CALL) return false;
   const target = typeof toolArgs?.name === "string" ? toolArgs.name.trim() : "";
   return (
     target.length > 0 &&
     target !== TOOL_CALL &&
     target !== TOOL_SEARCH &&
-    T3_MCP_TOOL_NAMES.has(target)
+    DUME_MCP_TOOL_NAMES.has(target)
   );
 };
 
-function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function isAntigravityDumeMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
   const title = request.toolCall.title?.trim() ?? "";
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     return (
-      rawInput?.ServerName === "t3-code" &&
+      rawInput?.ServerName === "dume" &&
       rawInput.ToolName === proxiedTool &&
-      isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
+      isAntigravityDumeMcpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
-  const tool = ANTIGRAVITY_T3_MCP_TITLE.exec(title)?.groups?.tool;
-  return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
+  const tool = ANTIGRAVITY_DUME_MCP_TITLE.exec(title)?.groups?.tool;
+  return tool !== undefined && isAntigravityDumeMcpTool(tool, rawInput);
 }
 
 export function antigravityPermissionDisposition(
@@ -297,11 +297,11 @@ export function antigravityPermissionDisposition(
 ) {
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
-  // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // Dum-E authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
-    isAntigravityT3McpRequest(request)
+    isAntigravityDumeMcpRequest(request)
   ) {
     return "allow";
   }

@@ -1,7 +1,7 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { AssistantCitation } from "@dume/contracts/assistantCitations";
+import type { MessageId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { type M, useMessages, msg } from "gt-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
@@ -18,7 +18,7 @@ const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 const CITATION_HIGHLIGHT_PEAK = 1;
-const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
+const COMMENT_HIGHLIGHT_NAME = "dume-assistant-citation-comment";
 /** The body belongs to this window. A pop-out mirrors the main window's root attributes. */
 const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
@@ -160,8 +160,8 @@ function observeAssistantCitationSource(
     selected.range.endContainer === selected.snapshot.endContainer &&
     selected.range.endOffset === selected.snapshot.endOffset;
   const clear = () => {
-    if (highlighted && registry?.get("t3-assistant-citation") === highlighted) {
-      registry.delete("t3-assistant-citation");
+    if (highlighted && registry?.get("dume-assistant-citation") === highlighted) {
+      registry.delete("dume-assistant-citation");
     }
     highlighted = null;
     ownedRange = null;
@@ -254,7 +254,7 @@ function observeAssistantCitationSource(
     }
     if (view?.Highlight && registry) {
       highlighted = new view.Highlight(range);
-      registry.set("t3-assistant-citation", highlighted);
+      registry.set("dume-assistant-citation", highlighted);
       ownedRange = range;
       root.dataset.citationHighlighted = "true";
     } else {
@@ -301,7 +301,7 @@ function observeAssistantCitationSource(
             ],
         { duration: CITATION_HIGHLIGHT_TOTAL_MS, easing: "ease-in-out" },
       );
-      pulseAnimation.id = "t3-assistant-citation-pulse";
+      pulseAnimation.id = "dume-assistant-citation-pulse";
       pulseAnimation.currentTime = Math.max(0, performance.now() - pulse.startedAt);
       void pulseAnimation.finished.then(finishHighlight, () => {});
     }
@@ -388,7 +388,7 @@ export function AssistantCitationSource({
 }) {
   const m = useMessages();
   const rootRef = useRef<HTMLDivElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
   useEffect(() => {
     const root = rootRef.current;
     const list = listRef.current;

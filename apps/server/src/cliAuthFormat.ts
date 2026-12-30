@@ -2,7 +2,7 @@ import type {
   AuthClientMetadata,
   AuthClientSession,
   AuthPairingLink,
-} from "@t3tools/contracts/auth";
+} from "@dume/contracts/auth";
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";

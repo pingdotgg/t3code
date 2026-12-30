@@ -1,6 +1,6 @@
 import { compareSemverVersions } from "./semver.ts";
 
-export const CLI_RELEASE_REPOSITORY = "prnvtripathi/navcode";
+export const CLI_RELEASE_REPOSITORY = "prnvtripathi/dum-e";
 const INSTALL_SCRIPTS_URL = `https://raw.githubusercontent.com/${CLI_RELEASE_REPOSITORY}/main/scripts`;
 export const CLI_INSTALL_SH_URL = `${INSTALL_SCRIPTS_URL}/install.sh`;
 export const CLI_INSTALL_SH_COMMAND = `curl -fsSL ${CLI_INSTALL_SH_URL} | sh`;
@@ -9,7 +9,7 @@ export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITOR
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 /** `{ version, databaseMigration }`, written by scripts/write-release-manifest.ts. */
 export const CLI_RELEASE_MANIFEST_FILE = "release.json";
-export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
+export const CLI_RELEASE_BASE_URL_ENV = "DUME_RELEASE_BASE_URL";
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
@@ -42,7 +42,7 @@ export function cliArchiveTarCommand(
 }
 
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
-  return `t3-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+  return `dume-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;

@@ -3,13 +3,13 @@ import {
   AgentAttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
-} from "@t3tools/contracts/assets";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/assets";
+import { MessageId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
+import { OrchestrationV2RunStatus } from "@dume/contracts/orchestrationV2";
 import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
+} from "@dume/contracts/orchestratorMcp";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -34,7 +34,7 @@ const shared = {
     SecureRandom.SecureRandom,
   ],
 };
-const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
+const AttachmentUploadTool = Tool.make("dume_attachment_prepare_upload", {
   ...shared,
   description:
     "POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send or launch with `attachmentId`.",
@@ -44,17 +44,17 @@ const AttachmentUploadTool = Tool.make("t3_attachment_prepare_upload", {
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
-const AttachmentDiscardTool = Tool.make("t3_attachment_discard", {
+const AttachmentDiscardTool = Tool.make("dume_attachment_discard", {
   ...shared,
   description: "Discard a pending upload (not a sent attachment).",
   parameters: AttachmentDeleteInput,
   success: Schema.Struct({}),
 }).annotate(Tool.Destructive, true);
-const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
+const AttachmentSendTool = Tool.make("dume_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: T3 accepted it.",
+    "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: Dum-E accepted it.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

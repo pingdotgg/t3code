@@ -1,4 +1,4 @@
-import type { ServerConfigIssue, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import type { ServerConfigIssue, ServerConfigStreamEvent } from "@dume/contracts/server";
 
 /** The section of Settings → Keybindings that lists rejected entries. */
 export const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";

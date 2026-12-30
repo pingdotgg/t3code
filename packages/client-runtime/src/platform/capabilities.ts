@@ -1,9 +1,9 @@
-import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AuthClientPresentationMetadata } from "@dume/contracts/auth";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts/ipc";
+} from "@dume/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -32,7 +32,7 @@ export interface ProvisionedSshEnvironment extends PreparedSshEnvironment {
  * then opens with that turn's prompt, a gap, and its latest rows.
  */
 export class TimelineHistoryGaps extends Context.Reference<boolean>(
-  "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
+  "@dume/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
 ) {}
 
@@ -41,14 +41,14 @@ export class ClientPresentation extends Context.Service<
   {
     readonly metadata: AuthClientPresentationMetadata;
   }
->()("@t3tools/client-runtime/platform/capabilities/ClientPresentation") {}
+>()("@dume/client-runtime/platform/capabilities/ClientPresentation") {}
 
 export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,
   {
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
   }
->()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
+>()("@dume/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 
 export class SshEnvironmentGateway extends Context.Service<
   SshEnvironmentGateway,
@@ -77,4 +77,4 @@ export class SshEnvironmentGateway extends Context.Service<
       target: DesktopSshEnvironmentTarget,
     ) => Effect.Effect<void, ConnectionAttemptError>;
   }
->()("@t3tools/client-runtime/platform/capabilities/SshEnvironmentGateway") {}
+>()("@dume/client-runtime/platform/capabilities/SshEnvironmentGateway") {}

@@ -1,10 +1,10 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import { isManagedSettingPath } from "@dume/contracts/managedPolicy";
 import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+} from "@dume/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@dume/contracts/server";
 import { msg } from "gt-i18n";
 
 import type { EnvironmentServerConfig } from "./connection/presentation.ts";

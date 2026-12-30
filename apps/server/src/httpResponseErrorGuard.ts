@@ -2,7 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
-import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts/server";
+import type { DatabaseMigrationProgress, ServerStartupStatus } from "@dume/contracts/server";
 import { rawAsset } from "./rawAsset.ts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
@@ -89,13 +89,13 @@ export function allowLongUpload(request: {
 const startupTemplate = rawAsset("startup.raw.html");
 
 const LONG_MIGRATION_HINT =
-  "This step can take a while with a lot of chat history. T3 Code opens when it's done.";
+  "This step can take a while with a lot of chat history. Dum-E opens when it's done.";
 
 // The hint always takes its space, so a long step does not shift the centered page.
 function startupPage(migration: DatabaseMigrationProgress | null): string {
   const content = migration
     ? `<h1>Finishing update</h1><div class="track"><div style="width:${((migration.current - 1) / migration.total) * 100}%"></div></div><p>Step ${migration.current} of ${migration.total}</p><p class="hint${migration.long ? "" : " off"}">${LONG_MIGRATION_HINT}</p>`
-    : "<h1>Starting T3 Code…</h1><p>The app opens when startup finishes.</p>";
+    : "<h1>Starting Dum-E…</h1><p>The app opens when startup finishes.</p>";
   return startupTemplate.replace("__content__", () => content);
 }
 

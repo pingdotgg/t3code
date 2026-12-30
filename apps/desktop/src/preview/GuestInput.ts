@@ -39,7 +39,7 @@ const FOCUSED_UNREADABLE_FRAME = `function () {
 const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
 
 /** The queued key's keydown watch, read once its key events have reached the page. */
-const KEY_DOWN = "globalThis.__t3PreviewKeyDown";
+const KEY_DOWN = "globalThis.__dumePreviewKeyDown";
 
 const editingCommands = (params: Record<string, unknown>) =>
   Array.isArray(params["commands"])

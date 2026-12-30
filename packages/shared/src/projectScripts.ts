@@ -1,6 +1,6 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectScript } from "@t3tools/contracts/project";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import type { ProjectScript } from "@dume/contracts/project";
+import type { ServerSettings } from "@dume/contracts/settings";
 
 type ProjectScriptSettings = Pick<
   ServerSettings,
@@ -43,10 +43,10 @@ export function projectScriptRuntimeEnv(
   input: ProjectScriptRuntimeEnvInput,
 ): Record<string, string> {
   const env: Record<string, string> = {
-    T3CODE_PROJECT_ROOT: input.project.cwd,
+    DUME_PROJECT_ROOT: input.project.cwd,
   };
   if (input.worktreePath) {
-    env.T3CODE_WORKTREE_PATH = input.worktreePath;
+    env.DUME_WORKTREE_PATH = input.worktreePath;
   }
   if (input.extraEnv) {
     return { ...env, ...input.extraEnv };

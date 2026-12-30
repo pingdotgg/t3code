@@ -1,12 +1,12 @@
 import type {
   ApplicationProjectEvent,
   ApplicationStoredEvent,
-} from "@t3tools/contracts/applicationEvent";
-import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/applicationEvent";
+import { CommandId, ThreadId } from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -77,7 +77,7 @@ export interface EventStoreV2Shape {
 }
 
 export class EventStoreV2 extends Context.Service<EventStoreV2, EventStoreV2Shape>()(
-  "t3/orchestration-v2/EventStore/EventStoreV2",
+  "dume/orchestration-v2/EventStore/EventStoreV2",
 ) {}
 
 const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.OrchestrationEventStore> =

@@ -17,7 +17,7 @@ export class ElectronNotification extends Context.Service<
       listener: (details: Electron.ActivationArguments) => void,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t3tools/desktop/electron/ElectronNotification") {}
+>()("@dume/desktop/electron/ElectronNotification") {}
 
 export const layer = Layer.succeed(
   ElectronNotification,

@@ -5,11 +5,11 @@ import {
   ProjectId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@dume/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { RuntimeMode } from "@dume/contracts/providerPolicy";
 import {
   PullRequestOperationError,
   type PullRequestActionInput,
@@ -21,12 +21,12 @@ import {
   type PullRequestSubmitReviewInput,
   type PullRequestSummary,
   type PullRequestThreadComment,
-} from "@t3tools/contracts/pullRequest";
-import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+} from "@dume/contracts/pullRequest";
+import type { PullRequestReviewGuideResult } from "@dume/contracts/pullRequestReviewGuide";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -88,12 +88,12 @@ function makeProject(
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:T3Tools/T3Code.git",
+      remoteUrl: "git@github.com:DumeTools/Dume.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "T3Tools/T3Code",
-    owner: "T3Tools",
-    name: "T3Code",
+    displayName: "DumeTools/Dume",
+    owner: "DumeTools",
+    name: "Dume",
   },
 ): OrchestrationProjectShell {
   return {
@@ -175,7 +175,7 @@ const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, current
 const layerBaseSupport = WorkspaceFolders.layer.pipe(
   Layer.provideMerge(
     McpToolkitSupport.makeMcpTestBaseLayer({
-      prefix: "t3-mcp-prs-",
+      prefix: "dume-mcp-prs-",
       name: "mcp-pull-requests",
       environmentDescriptor: {
         environmentId: EnvironmentId.make("environment-1"),
@@ -383,13 +383,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           .call("pull_request_read", {}, ["pull-requests"], false)
           .pipe(Effect.flip);
         expect(direct.message).toBe(
-          "This tool requires a T3 thread: this MCP client is not running inside one.",
+          "This tool requires a Dum-E thread: this MCP client is not running inside one.",
         );
         const threaded = yield* harness
           .call("list_thread_pull_requests", {}, ["pull-requests"], false)
           .pipe(Effect.flip);
         expect(threaded.message).toBe(
-          "Pass threadId: this MCP client is not running inside a T3 thread.",
+          "Pass threadId: this MCP client is not running inside a Dum-E thread.",
         );
       }),
     );
@@ -398,13 +398,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_pull_request", {
-          url: "https://github.com/T3Tools/T3Code/pull/123/files",
+          url: "https://github.com/DumeTools/Dume/pull/123/files",
         });
         expect(result).toEqual({
           host: "github.com",
           repository: "t3tools/t3code",
           number: 123,
-          url: "https://github.com/T3Tools/T3Code/pull/123/files",
+          url: "https://github.com/DumeTools/Dume/pull/123/files",
           alreadyLinked: false,
         });
         expect(yield* Ref.get(harness.commands)).toMatchObject([
@@ -454,7 +454,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_pull_request", {
-          url: "https://github.com/T3Tools/T3Code/pull/123",
+          url: "https://github.com/DumeTools/Dume/pull/123",
           host: "vcs.example.com",
           repository: "team/project",
           number: 456,
@@ -1596,7 +1596,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     it.effect("opens a PR from a project folder that is a repository without a remote", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "dume-pr-root-" });
         yield* fs.makeDirectory(`${root}/.git`);
         const opened: Array<string> = [];
         const harness = yield* makeHarness({
@@ -1887,7 +1887,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
       describe("in a thread whose adapter shows the request to the person", () => {
         const UNCONFIRMED =
-          "T3 Code has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+          "Dum-E has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
         const QUESTION =
           "Push tools and run this repository's hook file .husky/pre-push (contents digest-1)?";
         /** The thread's requests, kept for an adapter that passes on what the person answered. */
@@ -2111,18 +2111,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             "0\t0\trun (mode 100644 => 100755)",
             "0\t0\told => new",
             "-\t-\tlogo (binary)",
-            "12\t3\told.csv => new.csv (not in the patch)",
+            "12\dume\told.csv => new.csv (not in the patch)",
             "7\t5\thuge.json (not in the patch)",
           ].join("\n"),
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
-        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+        expect(first.patchFile).toMatch(/t3tools-dume-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
-        expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
+        expect(second.patchFile).toMatch(/t3tools-dume-42-abc123-from-2\.patch$/);
         const third = (yield* harness.call("pull_request_read", { cursor: second.nextCursor! }))
           .diff!;
         expect(third.files).toBe("?\t?\tunknown (not in the patch)");

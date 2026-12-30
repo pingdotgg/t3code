@@ -1,9 +1,9 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
-import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/threadSearch";
+} from "@dume/contracts/orchestrationV2";
+import type { OrchestrationSearchThreadsResult } from "@dume/contracts/threadSearch";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -215,7 +215,7 @@ describe("searchThreadList", () => {
       },
     ];
     const result = searchThreadList(multiEnvThreads, "beebox auth", new Map(), now, {
-      projectTitleOf: () => "t3code",
+      projectTitleOf: () => "dume",
       environmentLabelOf: (thread) => (thread.environmentId === envB ? "BeeBox" : "MacBook"),
     });
     expect(result.results.map((thread) => thread.id)).toEqual(["thread-remote"]);

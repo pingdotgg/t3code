@@ -12,29 +12,29 @@ import {
   type NodeId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2Notification,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   type OrchestratorMcpEnvironmentLinkInput,
   type OrchestratorMcpEnvironmentLinkResult,
   OrchestratorMcpFailure,
-} from "@t3tools/contracts/orchestratorMcp";
+} from "@dume/contracts/orchestratorMcp";
 import {
   type PeerLink,
   type PeerLinkRequestAnswerInput,
   PeerLinkError,
   PeerLinkRequestError,
-} from "@t3tools/contracts/peerLink";
+} from "@dume/contracts/peerLink";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -85,7 +85,7 @@ export class PeerLinkRequests extends Context.Service<
       input: PeerLinkRequestAnswerInput,
     ) => Effect.Effect<void, PeerLinkRequestError>;
   }
->()("t3/peer/PeerLinkRequests") {}
+>()("dume/peer/PeerLinkRequests") {}
 
 const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -194,7 +194,7 @@ const make = Effect.gen(function* () {
       // The card is shown in, and answered from, the caller's own thread.
       const threadScope = yield* McpInvocationContext.requireThreadScope(
         scope,
-        "t3_environment_link",
+        "dume_environment_link",
       );
       const threadId = threadScope.thread.threadId;
       if (peerLinks.disabled !== undefined) {
@@ -468,7 +468,7 @@ const outcomeNotice = (
     case "linked": {
       const label = outcome.linkedLabel ?? target;
       return {
-        text: `The user linked ${label} with ${outcome.linkedAccess} access. Pass environmentId ${outcome.linkedEnvironmentId} to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId ${outcome.linkedEnvironmentId}. Use t3_thread_handoff only when the user asks to move this conversation there.`,
+        text: `The user linked ${label} with ${outcome.linkedAccess} access. Pass environmentId ${outcome.linkedEnvironmentId} to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId ${outcome.linkedEnvironmentId}. Use dume_thread_handoff only when the user asks to move this conversation there.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "completed",
@@ -478,7 +478,7 @@ const outcomeNotice = (
     }
     case "failed":
       return {
-        text: `Linking ${target} failed: ${outcome.failure ?? "the other environment refused"}. Call t3_environment_link again if the user still wants it.`,
+        text: `Linking ${target} failed: ${outcome.failure ?? "the other environment refused"}. Call dume_environment_link again if the user still wants it.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",

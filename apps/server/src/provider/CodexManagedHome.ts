@@ -1,5 +1,5 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { CodexSettings } from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { CodexSettings } from "@dume/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import { resolveCodexHomeLayout } from "./Drivers/CodexHomeLayout.ts";

@@ -1,9 +1,9 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
 import {
   OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts/orchestrationV2";
-import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+} from "@dume/contracts/orchestrationV2";
+import { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

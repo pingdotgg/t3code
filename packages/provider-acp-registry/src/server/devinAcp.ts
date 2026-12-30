@@ -1,7 +1,7 @@
 import type * as AcpSchema from "effect-acp/compat";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
-import type { AcpAdapterSubagentUpdate } from "@t3tools/provider-acp/server/adapter";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import type { AcpToolCallState } from "@dume/provider-acp/server/runtimeModel";
+import type { AcpAdapterSubagentUpdate } from "@dume/provider-acp/server/adapter";
+import { SKILL_MENTION_PATTERN } from "@dume/shared/composerInlineTokens";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -56,14 +56,14 @@ export function extractDevinSubagentUpdate(
   };
 }
 
-// Devin invokes skills as `/name`; T3 composers insert `$name`.
+// Devin invokes skills as `/name`; Dum-E composers insert `$name`.
 export function rewriteDevinSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
   return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
     skillNames.has(name) ? `${prefix}/${name}` : match,
   );
 }
 
-// Devin's plan exit offers several allow_once options in no promised order; T3 never answers with bypass.
+// Devin's plan exit offers several allow_once options in no promised order; Dum-E never answers with bypass.
 export function devinAnswerablePermissionOptions(
   request: AcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<AcpSchema.PermissionOption> {

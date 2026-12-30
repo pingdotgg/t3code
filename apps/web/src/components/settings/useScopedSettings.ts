@@ -1,13 +1,13 @@
-import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopedSettingsAreMixed } from "@dume/client-runtime/scoped-settings";
+import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   requiredScopesForServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type UnifiedSettings,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { readEnvironmentScope } from "../../state/session";
 import * as Cause from "effect/Cause";

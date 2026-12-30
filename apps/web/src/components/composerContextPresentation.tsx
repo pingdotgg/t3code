@@ -5,19 +5,19 @@ import {
   isFileReviewSectionId,
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
-} from "@t3tools/shared/reviewCommentFormat";
+} from "@dume/shared/reviewCommentFormat";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ChatAttachment } from "@dume/contracts/chatAttachment";
 import type {
   ComposerContextId,
   EnvironmentContextRecord,
   ThreadContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+} from "@dume/contracts/composerContext";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
+import { formatAttachmentSize } from "@dume/client-runtime/state/attachments";
 import { getFormattingLocale } from "~/i18n/runtime";
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@dume/shared/video";
 import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";

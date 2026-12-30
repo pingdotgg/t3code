@@ -1,4 +1,4 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 import { mSource, msg } from "gt-i18n";

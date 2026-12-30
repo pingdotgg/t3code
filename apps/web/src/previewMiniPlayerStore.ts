@@ -1,6 +1,6 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { scopedThreadKey, scopeThreadRef } from "@dume/client-runtime/environment";
+import type { ThreadId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { create } from "zustand";
 
 export interface PreviewMiniPlayerPosition {

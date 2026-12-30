@@ -1,4 +1,4 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -120,17 +120,17 @@ it("keeps the tool while typing a tool key in the comment", () => {
   comment.focus();
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  expect(document.documentElement.getAttribute("data-dume-annotation-tool")).toBe("select");
 });
 
 it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
   startAnnotation();
 
   window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  expect(document.documentElement.getAttribute("data-dume-annotation-tool")).toBe("select");
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
 
-  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+  expect(document.documentElement.getAttribute("data-dume-annotation-tool")).toBe("draw");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
@@ -148,7 +148,7 @@ it("ignores tool shortcuts and Escape that are modified or owned by the input me
   ]) {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ...guard }));
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", ...guard }));
-    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+    expect(document.documentElement.getAttribute("data-dume-annotation-tool")).toBe("select");
   }
   expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
 

@@ -1,5 +1,5 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2RunStatus } from "@dume/contracts/orchestrationV2";
 
 export interface RunFolds {
   readonly expandedRunIds: ReadonlySet<RunId>;

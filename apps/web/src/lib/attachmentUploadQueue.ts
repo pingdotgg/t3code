@@ -1,25 +1,25 @@
 import { mSource, getMessages, msg, type Msg } from "gt-react";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ChatAttachment,
-} from "@t3tools/contracts/chatAttachment";
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+} from "@dume/contracts/chatAttachment";
+import { parseScopedThreadKey } from "@dume/client-runtime/environment";
+import { translatableError, errorDisplayMessage } from "@dume/client-runtime/errors";
+import { resolveAssetUrl } from "@dume/client-runtime/state/assets";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   createAttachmentUploadRegistry,
-} from "@t3tools/client-runtime/state/attachment-uploads";
+} from "@dume/client-runtime/state/attachment-uploads";
 import {
   deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
   type PersistedAttachmentVerification,
-} from "@t3tools/client-runtime/state/attachments";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/attachments";
+import { runAtomCommand } from "@dume/client-runtime/state/runtime";
 import { create } from "zustand";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

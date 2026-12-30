@@ -1,5 +1,5 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 
 import { readHostEnvironmentId } from "~/state/primaryEnvironment";

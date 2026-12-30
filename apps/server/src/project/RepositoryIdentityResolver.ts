@@ -1,14 +1,14 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import type { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
-import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
-import { isScpLikeCloneUrl, withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
+import type { SourceControlProviderError } from "@dume/contracts/sourceControl";
+import { parseGitRemoteHost } from "@dume/source-control-core/shared/definition";
+import { repositoryPathFromRemoteUrl } from "@dume/source-control-core/server/SourceControlProvider";
+import { isScpLikeCloneUrl, withoutRemoteUrlCredentials } from "@dume/shared/cloneUrl";
 import {
   canonicalRepositoryPath,
   canonicalScpRepositoryPath,
   normalizeGitRemoteUrl,
-} from "@t3tools/shared/git";
-import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+} from "@dume/shared/git";
+import { isSshRemoteUrl } from "@dume/shared/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -26,7 +26,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
@@ -73,7 +73,7 @@ export class RepositoryIdentityResolver extends Context.Service<
       options?: { readonly refresh?: boolean },
     ) => Effect.Effect<RepositoryIdentity | null, RepositoryIdentityUnavailableError>;
   }
->()("t3/project/RepositoryIdentityResolver") {}
+>()("dume/project/RepositoryIdentityResolver") {}
 
 // Local paths such as GitButler's gb-local=. would give unrelated repos the same identity.
 function isLocalRemoteUrl(url: string): boolean {

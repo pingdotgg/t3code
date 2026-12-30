@@ -31,7 +31,7 @@ export interface AgentScopeShape {
   /**
    * Reaps processes left after the owning agent exits, including setsid
    * descendants outside its process group. `sigkill` says the agent died of a SIGKILL
-   * T3 did not send, which `oomKilled` reports if the kernel counted an OOM kill.
+   * Dum-E did not send, which `oomKilled` reports if the kernel counted an OOM kill.
    */
   readonly stop: (
     unit: string,
@@ -96,7 +96,7 @@ export function exitSignalFromCause(error: unknown): NodeJS.Signals | undefined 
 
 /**
  * Stops an agent's scope once, whether its exit or its session's close comes first.
- * Call `beginTeardown` before T3 kills the agent, so that SIGKILL is not taken for an OOM kill.
+ * Call `beginTeardown` before Dum-E kills the agent, so that SIGKILL is not taken for an OOM kill.
  */
 export function createScopeStopper(agentScope: AgentScopeShape, unit: string | undefined) {
   let stopped: Deferred.Deferred<void> | undefined;
@@ -122,7 +122,7 @@ export function createScopeStopper(agentScope: AgentScopeShape, unit: string | u
 }
 
 export interface AgentControlGroups {
-  /** Relative to the cgroup root, such as `/user.slice/.../app-t3code-agents.slice`. */
+  /** Relative to the cgroup root, such as `/user.slice/.../app-dume-agents.slice`. */
   readonly slice: string;
   readonly scopes: ReadonlyArray<{
     readonly path: string;
@@ -144,7 +144,7 @@ export interface AgentScopeCommand {
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
-export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
+export const AgentScope = Context.Reference<AgentScopeShape>("@dume/shared/AgentScope", {
   defaultValue: () => ({
     wrap: ({ command, args }) => Effect.succeed({ command, args }),
     oomKilled: () => Effect.succeed(false),
@@ -157,7 +157,7 @@ export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/Ag
 });
 
 export const AgentScopeThreadId = Context.Reference<string | undefined>(
-  "@t3tools/shared/AgentScope/ThreadId",
+  "@dume/shared/AgentScope/ThreadId",
   { defaultValue: () => undefined },
 );
 
@@ -208,14 +208,14 @@ export function agentScopeCommand(input: {
 }): AgentScopeCommand {
   const { command, args, scope, shell = DEFAULT_SHELL } = input;
   if (scope === undefined) {
-    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "t3-agent", command, ...args], shell };
+    return { command: shell, args: ["-c", LAUNCH_SCRIPT, "dume-agent", command, ...args], shell };
   }
   return {
     command: shell,
     args: [
       "-c",
       SCOPED_LAUNCH_SCRIPT,
-      "t3-agent",
+      "dume-agent",
       scope.runtimeDir,
       scope.systemdRun,
       "--user",

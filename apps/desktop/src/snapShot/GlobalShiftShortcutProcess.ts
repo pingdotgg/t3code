@@ -3,7 +3,7 @@
 
 import * as NodeChildProcess from "node:child_process";
 
-import type { SnapShotModifier } from "@t3tools/contracts/settings";
+import type { SnapShotModifier } from "@dume/contracts/settings";
 
 import { SHORTCUT_HELPER_READY_TIMEOUT_MS } from "./snapShot.ts";
 

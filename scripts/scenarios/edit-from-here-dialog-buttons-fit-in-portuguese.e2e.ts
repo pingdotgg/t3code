@@ -1,21 +1,21 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Edit from here keeps every dialog button inside the dialog in Portuguese (Brazil)",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Review work", messages: ["Start"] });
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    const thread = await dume.thread({ project, title: "Review work", messages: ["Start"] });
 
-    await t3.open("/settings/general");
+    await dume.open("/settings/general");
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("Português (Brasil)", { exact: true }).tap();
     await screen.getByLabel("Idioma", { exact: true }).waitFor();
 
-    await t3.open(thread);
+    await dume.open(thread);
     const composer = screen.getByRole("textbox");
     await composer.pressSequentially("Review the changes");
     await browser.keyboard.press("Enter");

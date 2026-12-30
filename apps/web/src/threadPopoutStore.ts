@@ -1,7 +1,7 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
+import type { AssistantCitation } from "@dume/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { isMacPlatform } from "@dume/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -317,7 +317,7 @@ export async function openThreadPopout(
   cancelPendingOpens.add(cancel);
   try {
     openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
+    const name = `dume-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");

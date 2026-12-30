@@ -1,10 +1,10 @@
-import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { chooseSeparateModel } from "@dume/client-runtime/provider-instance-settings";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   isProviderCheckoutInvestigationCapable,
   type ServerProvider,
-} from "@t3tools/contracts/server";
+} from "@dume/contracts/server";
 import {
   type ClientSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -12,7 +12,7 @@ import {
   type ServerSettingsPatch,
   textGeneratorForSelection,
   type UnifiedSettings,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 

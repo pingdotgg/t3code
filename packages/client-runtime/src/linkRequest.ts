@@ -1,15 +1,15 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { AuthMcpClientAccess } from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@dume/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@dume/contracts/orchestrationV2";
 import type {
   PeerLinkRequestAnswerInput,
   PeerLinkName,
   PeerLinkSummary,
-} from "@t3tools/contracts/peerLink";
-import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+} from "@dume/contracts/peerLink";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@dume/contracts/server";
+import { isLocalLoopbackHost } from "@dume/shared/hostClassification";
 
 import {
   connectionErrorText,
@@ -378,8 +378,8 @@ export function linkPairingNotice(
       };
     case "offline":
       return {
-        title: resolve(msg`${{ target }} is not online in T3 Code.`),
-        detail: resolve(msg("Start T3 Code there, then reconnect to link without a pairing code.")),
+        title: resolve(msg`${{ target }} is not online in Dum-E.`),
+        detail: resolve(msg("Start Dum-E there, then reconnect to link without a pairing code.")),
         reconnect: true,
       };
   }

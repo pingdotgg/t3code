@@ -5,31 +5,31 @@ import {
   trimAsciiWhitespace,
   type ProjectId,
   type ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { GitCommandError } from "@t3tools/contracts/git";
+} from "@dume/contracts/baseSchemas";
+import { GitCommandError } from "@dume/contracts/git";
 import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   StorageCleanupReportEntry,
   type ServerSettings,
   type ServerSettingsError,
   type WorktreeCleanupRules,
   type StorageCleanupReport,
-} from "@t3tools/contracts/settings";
-import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+} from "@dume/contracts/settings";
+import type { TaskFolder } from "@dume/contracts/workspaceFolders";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
-import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
-import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as IdAllocator from "@dume/provider-core/server/IdAllocator";
+import { usageLimitNoticeResetAt } from "@dume/shared/orchestrationV2ThreadError";
+import { writeFileStringAtomically } from "@dume/shared/atomicWrite";
+import { unquoteGitPatchPath } from "@dume/shared/gitPatchPath";
+import { resolveWorktreeCleanup } from "@dume/shared/projectSettings";
+import { resolveWorktreeDumeHome } from "@dume/shared/devHome";
+import { makeDrainableWorker } from "@dume/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -83,9 +83,9 @@ import {
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NodeSqliteClient from "@dume/shared/nodeSqliteClient";
+import { isNetworkPath, isWslSharePath } from "@dume/shared/path";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -349,7 +349,7 @@ export function storageCleanupPullRequestMerged(
     readonly defaultBranch: string;
     readonly headSha: string;
     readonly integrated: boolean;
-    /** T3 checked this pull request out onto the branch, under a fork-safe name. */
+    /** Dum-E checked this pull request out onto the branch, under a fork-safe name. */
     readonly checkedOut?: boolean;
   },
 ): boolean {
@@ -370,7 +370,7 @@ export class StorageCleanup extends Context.Service<
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
   }
->()("t3/storageCleanup") {}
+>()("dume/storageCleanup") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -1513,7 +1513,7 @@ const make = Effect.gen(function* () {
             "--max-count=1",
             "HEAD",
             // Checkpoint refs hold workspace snapshots, not commits a user could lose.
-            "--exclude=refs/t3/*",
+            "--exclude=refs/dume/*",
             "--all",
             "--reflog",
             "--not",
@@ -1710,7 +1710,7 @@ const make = Effect.gen(function* () {
     // A git worktree's dev home is seeded from real data, so its threads and any
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
-      (yield* resolveWorktreeT3Home(config.baseDir)) === path.resolve(config.baseDir);
+      (yield* resolveWorktreeDumeHome(config.baseDir)) === path.resolve(config.baseDir);
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
       : managedWorktreesDirectories(
@@ -2959,7 +2959,7 @@ const make = Effect.gen(function* () {
     const deletedThreadLogs = rotatedLogs ? yield* deletedThreadProviderLogs(root) : undefined;
     const expiredLogs: string[] = [];
     const logOwners = new Map<ThreadId, Owner>();
-    // A symlinked parent (a linked T3 home) is fine; a symlinked folder is not.
+    // A symlinked parent (a linked Dum-E home) is fine; a symlinked folder is not.
     const realRoot = yield* fs.realPath(root);
     const realParent = yield* fs.realPath(path.dirname(root));
     if (realRoot !== path.join(realParent, path.basename(root))) return removed;
@@ -3106,8 +3106,8 @@ const make = Effect.gen(function* () {
     const cleanedScopeIds = new Set<string>();
     for (const row of rows) {
       // Derive ownership from tombstones, never from absence in this database:
-      // another T3 home can own refs in the same Git repository.
-      const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
+      // another Dum-E home can own refs in the same Git repository.
+      const prefixes = [`refs/dume/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
         prefixes.push(
           (yield* checkpointRefForScopeOrdinal({
@@ -3195,7 +3195,7 @@ const make = Effect.gen(function* () {
       const patterns =
         prefixes.size <= 64
           ? [...prefixes].map((prefix) => prefix.slice(0, -1))
-          : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+          : ["refs/dume/checkpoints/", "refs/dume/orchestration-v2/checkpoints/"];
       // Live threads' refs can outgrow any output cap, so keep only owned refs as lines arrive.
       const ownedRefs: string[] = [];
       const result = yield* git

@@ -8,18 +8,18 @@ import {
   ProjectId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/baseSchemas";
+import { IssueTrackerKind } from "@dume/contracts/issue";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   type PullRequestComment,
   type PullRequestDetail,
   PullRequestOperationError,
-} from "@t3tools/contracts/pullRequest";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+} from "@dume/contracts/pullRequest";
+import { SourceControlProviderKind } from "@dume/contracts/sourceControl";
+import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
+import { fakePullRequestProvider } from "@dume/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

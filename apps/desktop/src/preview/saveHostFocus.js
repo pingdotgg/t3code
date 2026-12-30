@@ -1,5 +1,5 @@
 (async (guestId) => {
-  const composition = globalThis.__t3PreviewComposition;
+  const composition = globalThis.__dumePreviewComposition;
   if (composition) {
     const field = document.activeElement;
     let timer;
@@ -16,11 +16,11 @@
     } finally {
       clearTimeout(timer);
     }
-    if (document.activeElement !== field || globalThis.__t3PreviewComposition) {
+    if (document.activeElement !== field || globalThis.__dumePreviewComposition) {
       throw new Error("The active input changed. Retry the pointer action.");
     }
   }
-  const state = (globalThis.__t3PreviewFocus ??= { saved: null, presses: [] });
+  const state = (globalThis.__dumePreviewFocus ??= { saved: null, presses: [] });
   const active = document.activeElement;
   let pressed = false;
   try {

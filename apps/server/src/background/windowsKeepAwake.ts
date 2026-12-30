@@ -1,10 +1,10 @@
 import * as NodeModule from "node:module";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-const KERNEL32 = "t3-keep-awake-kernel32";
+const KERNEL32 = "dume-keep-awake-kernel32";
 
 export const ES_CONTINUOUS = 0x80000000;
 const ES_SYSTEM_REQUIRED = 0x00000001;
@@ -15,7 +15,7 @@ const requireForFfi = NodeModule.createRequire(import.meta.url);
 
 /** Lazily loads `ffi-rs` and opens kernel32 on first use; returns null if unavailable. */
 export const NativeBinding = Context.Reference<typeof import("ffi-rs") | null>(
-  "t3/background/windowsKeepAwake/NativeBinding",
+  "dume/background/windowsKeepAwake/NativeBinding",
   {
     defaultValue: () => {
       try {

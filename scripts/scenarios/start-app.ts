@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // The app command of e2e.config.ts: starts the dev stack of the checkout it runs in on a fresh
-// T3 home. e2e stops it with a signal, which ends the scope and the processes it started.
+// Dum-E home. e2e stops it with a signal, which ends the scope and the processes it started.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import { writeFakeCli } from "@dume/provider-testing/fakeCli";
+import * as HostProcess from "@dume/shared/HostProcess";
+import * as NetService from "@dume/shared/Net";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -46,9 +46,9 @@ const REAL_PROVIDERS = [
 export const SCENARIO_LINEAR_PORT = 13_997;
 
 export const SCENARIO_MACHINE_ENV = {
-  T3CODE_ENVIRONMENT_LABEL: "Scenario",
-  T3CODE_ENVIRONMENT_MACHINE_KIND: "laptop",
-  T3CODE_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
+  DUME_ENVIRONMENT_LABEL: "Scenario",
+  DUME_ENVIRONMENT_MACHINE_KIND: "laptop",
+  DUME_LINEAR_API_URL: `http://127.0.0.1:${SCENARIO_LINEAR_PORT}/graphql`,
 };
 
 const encodeSettings = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -96,7 +96,7 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
 
 /**
  * Removes all but `userdata`, kept for looking into a failed run. Scenarios put Git repositories
- * anywhere in the home, and T3's storage cleanup never deletes a worktree that holds one.
+ * anywhere in the home, and Dum-E's storage cleanup never deletes a worktree that holds one.
  */
 const removeDemoProjects = Effect.fn("startApp.removeDemoProjects")(function* (home: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -176,7 +176,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
     PATH: [path.join(input.home, "bin"), hostEnvironment.PATH ?? ""].join(
       (yield* HostProcess.Platform) === "win32" ? ";" : ":",
     ),
-    T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
+    DUME_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
     ...SCENARIO_MACHINE_ENV,
   };
   const devRunner = (mode: string, args: ReadonlyArray<string>) => [
@@ -200,15 +200,15 @@ const startApp = Effect.fn("startApp")(function* (input: {
     mode: 0o600,
   });
   const ports = ["--port", serverPort, "--dev-url", origin];
-  const webEnv = { ...env, T3CODE_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
+  const webEnv = { ...env, DUME_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
   const server = yield* start({
     cwd: checkout,
     command: node,
     args: devRunner("dev:server", ports),
     env: {
       ...webEnv,
-      T3CODE_DEV_ALLOWED_ORIGINS: origin,
-      T3CODE_DEV_AUTH_TOKEN: credential,
+      DUME_DEV_ALLOWED_ORIGINS: origin,
+      DUME_DEV_AUTH_TOKEN: credential,
     },
     onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
   });
@@ -232,7 +232,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
     );
     return 1;
   }).pipe(
-    // oxlint-disable-next-line t3code/no-unbounded-retry -- polls until the web server binds somewhere; raced against the server and web exit codes below
+    // oxlint-disable-next-line dume/no-unbounded-retry -- polls until the web server binds somewhere; raced against the server and web exit codes below
     Effect.retry({
       schedule: Schedule.spaced("1 second"),
       while: (error) => error._tag === "ScenarioError",
@@ -244,7 +244,7 @@ const startApp = Effect.fn("startApp")(function* (input: {
 const command = Command.make(
   "start-app",
   {
-    home: Argument.String("t3-home").pipe(Argument.withDescription("T3 home to recreate.")),
+    home: Argument.String("dume-home").pipe(Argument.withDescription("Dum-E home to recreate.")),
     ports: Argument.String("port").pipe(
       Argument.withDescription("<host> <web-port>."),
       Argument.variadic(),

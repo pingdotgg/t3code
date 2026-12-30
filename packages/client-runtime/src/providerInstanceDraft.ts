@@ -1,4 +1,4 @@
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceConfig } from "@dume/contracts/providerInstance";
 
 import { type ArgumentRow, commandArgumentsEqual } from "./argumentRows.ts";
 import {

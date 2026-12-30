@@ -1,4 +1,4 @@
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2DomainEvent } from "@dume/contracts/orchestrationV2";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

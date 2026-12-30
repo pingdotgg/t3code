@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -43,7 +43,7 @@ const useWorktreeRepositoryChoiceStore = create<WorktreeRepositoryChoiceStore>()
       },
     }),
     {
-      name: "t3code:worktree-repository-choices:v1",
+      name: "dume:worktree-repository-choices:v1",
       storage: choiceStorage,
       partialize: ({ chosenByProject, baseBranchByProject }) => ({
         chosenByProject,

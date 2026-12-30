@@ -1,5 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@dume/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 

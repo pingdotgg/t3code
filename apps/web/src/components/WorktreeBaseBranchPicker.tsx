@@ -1,4 +1,4 @@
-import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { trimAsciiWhitespace, type EnvironmentId } from "@dume/contracts/baseSchemas";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
@@ -59,7 +59,7 @@ export function WorktreeBaseBranchPicker({
   const reconcileRefs = useEffectEvent(() => {
     if (cwd !== null) void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- a fetch before the status stream's first snapshot becomes its baseline, so reconcile refs once that snapshot exists
   useEffect(() => {
     if (statusReady) reconcileRefs();
   }, [statusReady]);

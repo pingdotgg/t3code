@@ -8,7 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 
 import {
   makeAcpClientTerminals,
@@ -65,25 +65,25 @@ describe("AcpClientTerminals", () => {
           sessionId === "unknown"
             ? undefined
             : {
-                T3_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
-                T3CODE_THREAD_ID: sessionId,
+                DUME_ACP_MCP_AUTHORIZATION: sessionId === "session-a" ? "token-a" : "token-b",
+                DUME_THREAD_ID: sessionId,
               },
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
-      inheritedEnvironment.T3_TEST_INHERITED = "refreshed";
+      inheritedEnvironment.DUME_TEST_INHERITED = "refreshed";
 
       for (const [sessionId, expected] of [
         [
           "session-a",
-          "token-a||session-a|refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=request",
+          "token-a||session-a|refreshed|DUME_LISTENER_OWNER=provider%2Fsession|DUME_TEST_OVERRIDE=request",
         ],
         [
           "session-b",
-          "token-b||session-b|refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=request",
+          "token-b||session-b|refreshed|DUME_LISTENER_OWNER=provider%2Fsession|DUME_TEST_OVERRIDE=request",
         ],
         [
           "unknown",
-          "|||refreshed|T3CODE_LISTENER_OWNER=provider%2Fsession|T3_TEST_OVERRIDE=inherited",
+          "|||refreshed|DUME_LISTENER_OWNER=provider%2Fsession|DUME_TEST_OVERRIDE=inherited",
         ],
       ] as const) {
         const created = yield* terminals.create({
@@ -91,16 +91,16 @@ describe("AcpClientTerminals", () => {
           command: process.execPath,
           args: [
             "-e",
-            "const env = process.env; process.stdout.write([env.T3_ACP_MCP_AUTHORIZATION ?? '', env.t3_Acp_Mcp_Endpoint ?? '', env.T3CODE_THREAD_ID ?? '', env.T3_TEST_INHERITED, ...Object.keys(env).filter((name) => ['T3_TEST_OVERRIDE', 'T3CODE_LISTENER_OWNER'].includes(name.toUpperCase())).map((name) => name + '=' + env[name])].join('|'))",
+            "const env = process.env; process.stdout.write([env.DUME_ACP_MCP_AUTHORIZATION ?? '', env.dume_Acp_Mcp_Endpoint ?? '', env.DUME_THREAD_ID ?? '', env.DUME_TEST_INHERITED, ...Object.keys(env).filter((name) => ['DUME_TEST_OVERRIDE', 'DUME_LISTENER_OWNER'].includes(name.toUpperCase())).map((name) => name + '=' + env[name])].join('|'))",
           ],
           ...(sessionId === "unknown"
             ? {}
             : {
                 env: [
-                  { name: "T3Code_Listener_Owner", value: "request-owner" },
-                  { name: "T3_TEST_OVERRIDE", value: "first" },
-                  { name: "t3_Test_Override", value: "second" },
-                  { name: "T3_TEST_OVERRIDE", value: "request" },
+                  { name: "Dume_Listener_Owner", value: "request-owner" },
+                  { name: "DUME_TEST_OVERRIDE", value: "first" },
+                  { name: "dume_Test_Override", value: "second" },
+                  { name: "DUME_TEST_OVERRIDE", value: "request" },
                 ],
               }),
         });
@@ -111,12 +111,12 @@ describe("AcpClientTerminals", () => {
     }).pipe(
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
-        T3_ACP_MCP_AUTHORIZATION: "launching-thread-token",
-        t3_Acp_Mcp_Endpoint: "launching-thread-endpoint",
-        T3CODE_THREAD_ID: "launching-thread",
-        T3CODE_LISTENER_OWNER: "launching-session",
-        T3_TEST_INHERITED: "kept",
-        T3_TEST_OVERRIDE: "inherited",
+        DUME_ACP_MCP_AUTHORIZATION: "launching-thread-token",
+        dume_Acp_Mcp_Endpoint: "launching-thread-endpoint",
+        DUME_THREAD_ID: "launching-thread",
+        DUME_LISTENER_OWNER: "launching-session",
+        DUME_TEST_INHERITED: "kept",
+        DUME_TEST_OVERRIDE: "inherited",
       }),
       // Exercise Windows' case-insensitive variable names on every OS.
       Effect.provideService(HostProcess.Platform, "win32"),
@@ -130,12 +130,12 @@ describe("AcpClientTerminals", () => {
         defaultCwd: process.cwd(),
         providerSessionId: "provider/session",
         shellCommands: true,
-        environmentForSession: () => ({ T3_ACP_MCP_NODE: "mailbox-probe" }),
+        environmentForSession: () => ({ DUME_ACP_MCP_NODE: "mailbox-probe" }),
       });
       yield* Effect.addFinalizer(() => terminals.disposeAll);
       const terminal = yield* terminals.create({
         sessionId: "devin",
-        command: 'printf "%s\\n" "$T3_ACP_MCP_NODE" | tr a-z A-Z',
+        command: 'printf "%s\\n" "$DUME_ACP_MCP_NODE" | tr a-z A-Z',
       });
       const exit = yield* terminals.waitForExit({ sessionId: "devin", ...terminal });
       const output = yield* terminals.output({ sessionId: "devin", ...terminal });
@@ -381,14 +381,14 @@ describe("resolveEmbeddedTerminalContent", () => {
         toolCallId: "call-1",
         content: [
           { type: "content" as const, content: { type: "text" as const, text: "before" } },
-          { type: "terminal" as const, terminalId: "t3-term-1" },
-          { type: "terminal" as const, terminalId: "t3-term-unknown" },
+          { type: "terminal" as const, terminalId: "dume-term-1" },
+          { type: "terminal" as const, terminalId: "dume-term-unknown" },
         ],
       },
     };
 
     const resolved = resolveEmbeddedTerminalContent(notification, (sessionId, terminalId) =>
-      sessionId === "session" && terminalId === "t3-term-1"
+      sessionId === "session" && terminalId === "dume-term-1"
         ? { output: "compiled 3 files", truncated: false, exitStatus: undefined }
         : undefined,
     );
@@ -397,7 +397,7 @@ describe("resolveEmbeddedTerminalContent", () => {
       content: [
         { type: "content", content: { type: "text", text: "before" } },
         { type: "content", content: { type: "text", text: "compiled 3 files" } },
-        { type: "content", content: { type: "text", text: "[terminal t3-term-unknown]" } },
+        { type: "content", content: { type: "text", text: "[terminal dume-term-unknown]" } },
       ],
     });
   });

@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@dume/contracts/managedPolicy";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 

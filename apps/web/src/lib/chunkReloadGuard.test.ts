@@ -43,7 +43,7 @@ describe("reloadOnceForChunkLoadError", () => {
 
 describe("isChunkLoadError", () => {
   it.each([
-    ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
+    ["Failed to fetch dynamically imported module: dume://app/assets/a.js", true],
     ["Unable to preload CSS for /assets/route.css", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {

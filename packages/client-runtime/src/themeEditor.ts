@@ -5,7 +5,7 @@ import {
   isThemeColor,
   themeColorToHex,
   updateThemeColorFamily,
-} from "@t3tools/shared/themeColors";
+} from "@dume/shared/themeColors";
 import {
   getThemeModes,
   isReservedThemeId,
@@ -14,20 +14,20 @@ import {
   THEME_FILE_VERSION,
   themeIdFromName,
   withInstalledThemeId,
-} from "@t3tools/shared/themeFile";
+} from "@dume/shared/themeFile";
 import {
   getThemeColorsForAppearance,
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeColors,
   type ThemeDefinition,
-} from "@t3tools/shared/themePalettes";
+} from "@dume/shared/themePalettes";
 import {
   humanizeThemeName,
   numberedThemeName,
   parseThemeImport,
   truncateThemeName,
-} from "@t3tools/shared/vscodeThemeImport";
+} from "@dume/shared/vscodeThemeImport";
 import { mSource, msg, type M, type Msg } from "gt-i18n";
 
 import { translatableError } from "./errors/translatable.ts";
@@ -308,7 +308,7 @@ function mobileTheme(theme: ThemeDefinition): ThemeDefinition {
   };
 }
 
-/** Reads a T3 Code or VS Code theme file. `replaces` is set when that theme is already installed. */
+/** Reads a Dum-E or VS Code theme file. `replaces` is set when that theme is already installed. */
 export function readMobileThemeImport(
   source: string,
   installed: ReadonlyArray<ThemeDefinition>,

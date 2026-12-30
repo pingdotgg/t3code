@@ -3,9 +3,9 @@ import {
   ComposerContextId,
   type PullRequestContextMetadata,
   type ReviewCommentContextRecord,
-} from "@t3tools/contracts/composerContext";
-import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
-import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
+} from "@dume/contracts/composerContext";
+import type { PullRequestLinkedThreadsResult } from "@dume/contracts/pullRequest";
+import { sanitizeComposerContextLabel } from "@dume/shared/composerContextReferences";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
 
@@ -37,7 +37,7 @@ export function pullRequestAgentPrompt(
     case "conflicts":
       return `Resolve this ${singular}'s conflicts with its base branch. First confirm this thread is on the ${shortLabel}'s branch; if it isn't, prepare the ${shortLabel} in its own worktree. Bring it up to date using this repository's convention, preserve the intent of both sides, and run the relevant checks before pushing.`;
     case "watch":
-      return `Watch this ${singular} for check results, new feedback, and conflicts using T3's pull request watch. End the turn once the watch is armed. When it wakes you, assess what changed and report what needs attention.`;
+      return `Watch this ${singular} for check results, new feedback, and conflicts using Dum-E's pull request watch. End the turn once the watch is armed. When it wakes you, assess what changed and report what needs attention.`;
   }
 }
 

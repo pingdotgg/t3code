@@ -1,13 +1,13 @@
 import { ArrowDownIcon, ArrowUpIcon, MoreVertical, PlusIcon, StarIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProviderModel } from "@dume/contracts/server";
 import {
   customModelPlaceholder,
   customModelSlugProblem,
   supportsCustomModels,
-} from "@t3tools/client-runtime/custom-model-editor";
+} from "@dume/client-runtime/custom-model-editor";
 import {
   bulkHideModels,
   describeModelCapabilities,
@@ -16,8 +16,8 @@ import {
   listProviderModels,
   moveProviderModel,
   providerModelCounts,
-} from "@t3tools/client-runtime/provider-models";
-import type { CustomModelDefinition } from "@t3tools/shared/model";
+} from "@dume/client-runtime/provider-models";
+import type { CustomModelDefinition } from "@dume/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
@@ -117,7 +117,7 @@ export function ProviderModelsSection({
   const positions = new Map(rows.map((row, index) => [row, index]));
 
   // An added model lands in a later commit, so each commit looks for the pending row.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the pending model's DOM row into view once a later commit renders it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- scrolls the pending model's DOM row into view once a later commit renders it
   useEffect(() => {
     const slug = scrollToSlugRef.current;
     if (slug === null) return;

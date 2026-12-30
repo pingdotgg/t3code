@@ -1,6 +1,6 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { normalizeSearchText } from "@t3tools/shared/searchRanking";
-import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { normalizeSearchText } from "@dume/shared/searchRanking";
+import { normalizeThreadSearchQuery } from "@dume/shared/String";
 
 import { threadTitleMatchesQuery } from "./state/threadSearch.ts";
 

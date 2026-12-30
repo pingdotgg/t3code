@@ -3,7 +3,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
@@ -590,7 +590,7 @@ describe("threadHistoryMerge", () => {
     const t0 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const t1 = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
     const t2 = DateTime.makeUnsafe("2026-06-20T00:00:02.000Z");
-    const t3 = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
+    const dume = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
     const t4 = DateTime.makeUnsafe("2026-06-20T00:00:04.000Z");
     const t5 = DateTime.makeUnsafe("2026-06-20T00:00:05.000Z");
 
@@ -824,7 +824,7 @@ describe("threadHistoryMerge", () => {
     const olderPage = [
       bgCmdRow,
       delegatedRow,
-      earlyAssistantRow(3, early1Id, "Early step 1", t3),
+      earlyAssistantRow(3, early1Id, "Early step 1", dume),
       earlyAssistantRow(4, early2Id, "Early step 2", t4),
     ];
     const mergedItems = mergeOlderHistoryIntoProjection(withBgCmd, olderPage);
@@ -843,8 +843,8 @@ describe("threadHistoryMerge", () => {
       streaming: false,
       createdBy: "agent",
       creationSource: "provider",
-      createdAt: t3,
-      updatedAt: t3,
+      createdAt: dume,
+      updatedAt: dume,
     };
     const withReturnedRecords: OrchestrationV2ThreadProjection = {
       ...mergedItems,

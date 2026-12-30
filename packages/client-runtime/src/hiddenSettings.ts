@@ -1,4 +1,4 @@
-import { normalizeSearchText } from "@t3tools/shared/searchRanking";
+import { normalizeSearchText } from "@dume/shared/searchRanking";
 import { msg } from "gt-i18n";
 
 const HIDDEN_SETTINGS_PHRASE = "i love slop";

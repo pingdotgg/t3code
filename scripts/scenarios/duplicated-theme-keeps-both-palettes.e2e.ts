@@ -1,16 +1,16 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Duplicating a theme keeps its light and dark palettes",
   WEB,
-  async ({ t3, app, screen, browser }) => {
-    await t3.project("demo");
-    await t3.open("/settings/appearance");
+  async ({ dume, app, screen, browser }) => {
+    await dume.project("demo");
+    await dume.open("/settings/appearance");
 
     // The standard theme has no stored definition, so its copy takes its palettes another way.
-    for (const name of ["Grove", "T3 Code"]) {
+    for (const name of ["Grove", "Dum-E"]) {
       await screen.getByRole("button", `Duplicate ${name}`, { exact: true }).tap();
       await browser
         .locator("[data-theme-editor-panel]")

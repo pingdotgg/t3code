@@ -2,7 +2,7 @@ import "../../browserPolyfills";
 import { previewUnlock } from "./previewUnlock";
 import type { Database } from "sql.js";
 
-import { boundedZip } from "@t3tools/client-runtime/zip/bounded-zip";
+import { boundedZip } from "@dume/client-runtime/zip/bounded-zip";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_ENTRIES,

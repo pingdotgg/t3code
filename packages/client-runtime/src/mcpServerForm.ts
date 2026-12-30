@@ -4,11 +4,11 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
-} from "@t3tools/contracts/agentTools";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
-import { isWebUrl } from "@t3tools/shared/url";
+} from "@dume/contracts/agentTools";
+import type { ProjectId } from "@dume/contracts/baseSchemas";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { mcpServerStartsEagerly } from "@dume/shared/agentTools";
+import { isWebUrl } from "@dume/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -62,7 +62,7 @@ export interface McpServerDraft {
 }
 
 export interface McpOAuthDraft {
-  /** Manual registration: the user's own client. Off, T3 registers one itself. */
+  /** Manual registration: the user's own client. Off, Dum-E registers one itself. */
   readonly manual: boolean;
   readonly clientId: string;
   /** Typed here; empty keeps a saved one. */
@@ -195,7 +195,7 @@ export function draftProblemCopy(problem: McpServerDraftProblem): string {
   switch (problem.field) {
     case "name":
       return problem.reason === "taken"
-        ? msg("T3 Code already has a server with this name.")
+        ? msg("Dum-E already has a server with this name.")
         : msg("Use lowercase letters, digits, - and _, starting with a letter.");
     case "command":
       return msg("Enter the command that starts the server.");
@@ -294,7 +294,7 @@ function variableOf(serverName: string, variable: McpVariableDraft): McpServerVa
   };
 }
 
-/** The registered client, or none: T3 then registers one itself when the server allows it. */
+/** The registered client, or none: Dum-E then registers one itself when the server allows it. */
 function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "http" }>["oauth"] {
   const clientId = oauth.clientId.trim();
   if (!oauth.manual || clientId.length === 0) return undefined;
@@ -350,7 +350,7 @@ export function draftConfig(
 }
 
 /**
- * Saves a draft that `draftProblem` accepts. T3's sign-in belongs to the server's address: a new one
+ * Saves a draft that `draftProblem` accepts. Dum-E's sign-in belongs to the server's address: a new one
  * would strand the old grant, out of reach of Sign out and Remove, and moving back would revive it.
  * So it goes first. The result is null, with nothing saved, when the server is removed meanwhile:
  * saving would add it back.

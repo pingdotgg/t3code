@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
   type UsageBucket,
@@ -7,7 +7,7 @@ import {
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts/usage";
+} from "@dume/contracts/usage";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
@@ -344,13 +344,13 @@ export function isCompatibleUsageContractVersion(version: number, expected: numb
 
 interface ProviderSpend {
   readonly usd: number;
-  readonly t3Usd: number;
+  readonly dumeUsd: number;
 }
 
 /** What one computer's own history adds up to. Environments that read the same folder are one. */
 export interface ComputerUsage {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
-  /** Only providers whose history could be read, even if there was none, and the part T3 Code ran. */
+  /** Only providers whose history could be read, even if there was none, and the part Dum-E ran. */
   readonly spend: ReadonlyMap<UsageProviderKind, ProviderSpend>;
 }
 

@@ -1,6 +1,6 @@
 import type { Event, OpenCodeClient } from "@opencode/client/effect";
 import type { OpenCodeEvent } from "@opencode/protocol/groups/event";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProviderUsageLimits } from "@dume/contracts/providerUsageLimits";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Sse from "effect/encoding/Sse";
@@ -129,7 +129,7 @@ export class OpenCode2Client extends Context.Service<
       readonly password: string | Redacted.Redacted;
     }) => Effect.Effect<OpenCode2Api, OpenCodeRuntime.OpenCodeRuntimeError>;
   }
->()("@t3tools/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}
+>()("@dume/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}
 
 let loadedModule: typeof import("./OpenCode2Client.ts") | undefined;
 let pendingModule: Promise<typeof import("./OpenCode2Client.ts")> | undefined;

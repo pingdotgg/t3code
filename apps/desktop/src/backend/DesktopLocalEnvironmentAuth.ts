@@ -1,7 +1,7 @@
-import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import type { RemoteEnvironmentRequestError } from "@t3tools/client-runtime/rpc";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
-import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
+import { bootstrapRemoteBearerSession } from "@dume/client-runtime/authorization";
+import type { RemoteEnvironmentRequestError } from "@dume/client-runtime/rpc";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@dume/contracts/ipc";
+import { currentDesktopBootstrapToken } from "@dume/shared/desktopBootstrapToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -66,7 +66,7 @@ export class DesktopLocalEnvironmentAuth extends Context.Service<
     /** Drops a token the server refused, so the next `getBearerToken` signs in again. */
     readonly forgetBearerToken: (token: string) => Effect.Effect<void>;
   }
->()("@t3tools/desktop/backend/DesktopLocalEnvironmentAuth") {}
+>()("@dume/desktop/backend/DesktopLocalEnvironmentAuth") {}
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -116,7 +116,7 @@ export const make = Effect.gen(function* () {
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
             clientMetadata: {
-              label: "T3 Code Desktop",
+              label: "Dum-E Desktop",
               deviceType: "desktop",
             },
           }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));

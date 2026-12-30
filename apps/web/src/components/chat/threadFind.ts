@@ -1,6 +1,6 @@
-import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RunId, ThreadId } from "@dume/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadInput } from "@dume/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;

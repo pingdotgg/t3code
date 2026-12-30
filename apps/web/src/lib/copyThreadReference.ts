@@ -1,21 +1,21 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { scopeThreadRef } from "@dume/client-runtime/environment";
+import { formatFilePathForClipboard } from "@dume/client-runtime/media-actions";
+import { sourceControlClients } from "@dume/client-runtime/source-control-clients";
 import {
   resolveThreadReferenceCopyTarget,
   threadChipCopyTarget,
   type ThreadReferenceCopyTarget,
-} from "@t3tools/client-runtime/thread-reference";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+} from "@dume/client-runtime/thread-reference";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ComposerContextClipboardFragment } from "@dume/contracts/composerContextClipboard";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { ThreadPullRequestLink } from "@dume/contracts/threadPullRequest";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+} from "@dume/shared/composerContextClipboard";
+import { resolvePathLinkTarget } from "@dume/shared/fileLinks";
 import { mSource, getMessages, msg, select } from "gt-react";
 
 import { changeRequestTermKind } from "../components/pullRequest/changeRequestTerm";

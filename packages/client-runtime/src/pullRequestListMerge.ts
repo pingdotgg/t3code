@@ -1,5 +1,5 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
 import {
   PULL_REQUEST_LIST_PROJECT_LIMIT,
   type PullRequestListCursors,
@@ -7,8 +7,8 @@ import {
   type PullRequestListProjectError,
   type PullRequestListResult,
   type PullRequestProviderSummary,
-} from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";

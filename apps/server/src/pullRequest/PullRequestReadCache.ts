@@ -5,7 +5,7 @@ import * as Hash from "effect/Hash";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
-} from "@t3tools/contracts/pullRequest";
+} from "@dume/contracts/pullRequest";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
@@ -87,7 +87,7 @@ export class PullRequestReadCache extends Context.Service<
     ) => Effect.Effect<string, ReadError>;
     readonly invalidate: (scope: string) => Effect.Effect<void>;
   }
->()("t3/pullRequest/PullRequestReadCache") {}
+>()("dume/pullRequest/PullRequestReadCache") {}
 
 export const make = Effect.gen(function* () {
   const backing = yield* KeyValueStore.KeyValueStore;

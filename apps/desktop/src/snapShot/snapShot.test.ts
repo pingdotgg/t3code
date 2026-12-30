@@ -1,4 +1,4 @@
-import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { parseKeybindingShortcut } from "@dume/shared/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -69,7 +69,7 @@ describe("accessibleWindowElementTree", () => {
   });
 
   it("omits bounds for elements Chromium reports as a 1 point sliver at a scroll edge", async () => {
-    // Frames read from T3 Code's own Settings list on macOS: "Worktrees" is visible, the
+    // Frames read from Dum-E's own Settings list on macOS: "Worktrees" is visible, the
     // rows below it are scrolled out of view and Chromium clamps each to a 1 point
     // rect on the list's bottom edge instead of omitting it.
     const window = { x: 170, y: 30, width: 1_100, height: 780 };
@@ -85,7 +85,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "Dum-E (Dev)",
         bounds: window,
         children: async () => [
           row("Worktrees", { x: 219, y: 699, width: 223, height: 32 }),
@@ -119,7 +119,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "Dum-E (Dev)",
         bounds: window,
         children: async () => [
           wrapped("Upload one", { x: 230, y: 300, width: 200, height: 1 }),
@@ -160,7 +160,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "Dum-E (Dev)",
         bounds: window,
         children: async () => [row("Labs"), row("About")],
       },

@@ -2,28 +2,28 @@ import type {
   ProjectionRecordField,
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
-import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@dume/contracts/baseSchemas";
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts/orchestrationV2";
+} from "@dume/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   orchestratorMcpReadOnlySubagentSend,
-} from "@t3tools/contracts/orchestratorMcp";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestratorMcp";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   isRuntimeModeAbove,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+} from "@dume/contracts/providerPolicy";
 import {
   hasThreadLinks,
   parseThreadLinkHref,
   threadLinkCandidates,
   threadLinkRefs,
-} from "@t3tools/shared/threadLinks";
-import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+} from "@dume/shared/threadLinks";
+import { hasPendingBackgroundSubagent } from "@dume/shared/orchestrationV2PendingBackgroundWork";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -105,7 +105,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   if ((threadId as string) === (scope.environmentId as string)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
-      message: `\`${threadId}\` is this environment's id, not a thread id. In \`t3-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
+      message: `\`${threadId}\` is this environment's id, not a thread id. In \`dume-thread://v2/<environmentId>/<threadId>\`, pass the final segment as \`threadId\`.`,
     });
   }
   const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
@@ -116,7 +116,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
     if (Option.isSome(linked)) {
       return yield* new OrchestratorMcpFailure({
         code: "thread_not_found",
-        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`t3-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
+        message: `\`${threadId}\` is a linked environment's id, not a thread id. Pass it as \`environmentId\`, and pass the final segment of \`dume-thread://v2/<environmentId>/<threadId>\` as \`threadId\`.`,
       });
     }
   }
@@ -145,7 +145,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
     scope.client?.linked === true ||
     fencingLinkOrigin({ scope, caller: caller ?? undefined }) !== undefined
       ? ""
-      : " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+      : " Thread ids belong to one environment: for a thread on a linked one, find it with `dume_environment_links` and pass its `environmentId` to a tool that takes one.";
   return yield* new OrchestratorMcpFailure({
     code: "thread_not_found",
     message: `${message}${mcpHint}${linksHint}`,
@@ -342,7 +342,7 @@ export const targetRequired = (
     message:
       scope.client?.linked === true
         ? `Pass ${target} explicitly for calls to a linked environment.`
-        : `Pass ${target}: this MCP client is not running inside a T3 thread.`,
+        : `Pass ${target}: this MCP client is not running inside a Dum-E thread.`,
   });
 
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
@@ -403,7 +403,7 @@ export const validateThreadWaitTimeoutMs = (
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for t3_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+        message: `timeoutMs (${timeoutMs}) must be between 1 and ${MAX_WAIT_TIMEOUT_MS} ms for dume_thread_wait (default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
       }),
     );
   }
@@ -411,7 +411,7 @@ export const validateThreadWaitTimeoutMs = (
     return Effect.fail(
       new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for t3_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
+        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for dume_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
       }),
     );
   }

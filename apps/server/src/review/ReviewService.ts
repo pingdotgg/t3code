@@ -13,8 +13,8 @@ import type {
   ReviewDiffPreviewError,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
-} from "@t3tools/contracts/review";
-import { VcsRepositoryDetectionError, VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
+} from "@dume/contracts/review";
+import { VcsRepositoryDetectionError, VcsUnsupportedOperationError } from "@dume/contracts/vcs";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -40,7 +40,7 @@ export class ReviewService extends Context.Service<
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, ReviewDiffPreviewError>;
   }
->()("t3/review/ReviewService") {}
+>()("dume/review/ReviewService") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

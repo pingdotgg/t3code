@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../test/render";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ProjectScript } from "@t3tools/contracts/project";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ProjectScript } from "@dume/contracts/project";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

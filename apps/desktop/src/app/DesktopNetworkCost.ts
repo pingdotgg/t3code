@@ -1,5 +1,5 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { windowsPowerShellPath } from "@dume/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +12,7 @@ export class DesktopNetworkCost extends Context.Service<
     /** False when the OS cannot say, so background work runs as it did before. */
     readonly isMetered: () => Effect.Effect<boolean>;
   }
->()("@t3tools/desktop/app/DesktopNetworkCost") {}
+>()("@dume/desktop/app/DesktopNetworkCost") {}
 
 const commandOptions = { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" } as const;
 

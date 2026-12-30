@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
-import type { DesktopSnapShotState } from "@t3tools/contracts/ipc";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { DesktopSnapShotState } from "@dume/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS } from "@dume/contracts/settings";
 
 import {
   snapShotStatus,
@@ -23,7 +23,7 @@ it("hides macOS setup only while permissions and the shortcut are all in place",
   const revoked = {
     ...ready,
     macPermissions: { screenRecording: true, accessibility: false },
-    message: "Allow Accessibility in System Settings, then restart T3 Code.",
+    message: "Allow Accessibility in System Settings, then restart Dum-E.",
   };
   expect(snapShotSetupComplete(revoked, true)).toBe(false);
   expect(snapShotStatus(revoked, true)).toBe("Capture needs attention");

@@ -1,13 +1,13 @@
 {
-  "name": "@t3tools/tailscale",
+  "name": "@dume/tailscale",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@dume/contracts": "workspace:*",
+    "@dume/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -2,7 +2,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@dume/provider-core/server/promptSuggestion";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -52,7 +52,7 @@ const snapshot = Effect.fn("suggestions.snapshot")(function* (
       id: threadId,
       timestamp,
       cwd,
-      originator: "t3_eval",
+      originator: "dume_eval",
       cli_version: "0.0.0",
       source: "cli",
       model_provider: "openai",
@@ -108,7 +108,7 @@ const command = Command.make(
     const previous = baseline
       ? yield* fs.readFileString(baseline).pipe(Effect.flatMap(decodeBaseline))
       : [];
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-suggestion-eval-" });
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "dume-suggestion-eval-" });
     const { client } = yield* withCodexAppServerClient({ cwd, binaryPath: "codex" });
     const results = [];
     const summary = [];

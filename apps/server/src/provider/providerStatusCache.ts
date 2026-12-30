@@ -1,15 +1,15 @@
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
-} from "@t3tools/contracts/server";
-import { causeErrorTag } from "@t3tools/shared/observability";
+} from "@dume/contracts/server";
+import { causeErrorTag } from "@dume/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { writeFileStringAtomically } from "@dume/shared/atomicWrite";
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),

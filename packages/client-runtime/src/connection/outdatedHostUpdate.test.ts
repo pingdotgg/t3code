@@ -1,9 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
   ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts/environment";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/contracts/environment";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

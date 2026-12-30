@@ -1,6 +1,6 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import type { SourceControlDiscoveryResult } from "@t3tools/contracts/sourceControl";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@dume/contracts/settings";
+import type { SourceControlDiscoveryResult } from "@dume/contracts/sourceControl";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";

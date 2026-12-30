@@ -12,7 +12,7 @@ import {
   type VcsError,
   type VcsRepositoryIdentity,
   VcsUnsupportedOperationError,
-} from "@t3tools/contracts/vcs";
+} from "@dume/contracts/vcs";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -42,7 +42,7 @@ export class VcsDriverRegistry extends Context.Service<
     ) => Effect.Effect<VcsDriverHandle | null, VcsError>;
     readonly resolve: (input: VcsDriverResolveInput) => Effect.Effect<VcsDriverHandle, VcsError>;
   }
->()("t3/vcs/VcsDriverRegistry") {}
+>()("dume/vcs/VcsDriverRegistry") {}
 
 function normalizeDetectionKind(requestedKind: VcsDriverKind | "auto"): VcsDriverKind {
   return requestedKind === "auto" || requestedKind === "unknown" ? "git" : requestedKind;
@@ -135,7 +135,7 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // Dum-E unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
   // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
   const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
     function* (cwd: string) {

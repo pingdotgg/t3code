@@ -34,16 +34,16 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
   ],
   [
-    "See t3-thread://v2/env/thread:1 and `t3-thread://v1/example`",
-    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a> and <code data-inline-code="" dir="ltr">t3-thread://v1/example</code></p>',
+    "See dume-thread://v2/env/thread:1 and `dume-thread://v1/example`",
+    '<p dir="ltr">See <a href="dume-thread://v2/env/thread:1">dume-thread://v2/env/thread:1</a> and <code data-inline-code="" dir="ltr">dume-thread://v1/example</code></p>',
   ],
   [
-    "See t3-thread://v2/env/thread:_review_ for _details_.",
-    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:_review_">t3-thread://v2/env/thread:_review_</a> for <em>details</em>.</p>',
+    "See dume-thread://v2/env/thread:_review_ for _details_.",
+    '<p dir="ltr">See <a href="dume-thread://v2/env/thread:_review_">dume-thread://v2/env/thread:_review_</a> for <em>details</em>.</p>',
   ],
   [
-    "See t3-thread&#58;//v2/env/thread:1",
-    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a></p>',
+    "See dume-thread&#58;//v2/env/thread:1",
+    '<p dir="ltr">See <a href="dume-thread://v2/env/thread:1">dume-thread://v2/env/thread:1</a></p>',
   ],
   [
     "See www.example.com/a_(b), https://x.dev/path?q=1. and me@example.com!",
@@ -86,8 +86,8 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">Read <a href="src/a.ts#L3">a.ts</a> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="u">x :codex-file-citation[b]{path="b.ts"}</a>.</span></p>',
   ],
   [
-    "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
-    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
+    "[file](C:\\work\\a.ts) and C:\\Users\\me\\.dume\\shot.png and \\*kept\\*",
+    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.dume/shot.png" data-bare-drive-path="">C:\\Users\\me\\.dume\\shot.png</a> and *kept*</p>',
   ],
   [
     '```ts title="a.ts"\nconst a = 1;\n```',
@@ -348,8 +348,8 @@ describe("wordsHast", () => {
   });
 
   it("keeps emphasis local to the thread URI that contains it", () => {
-    const uri = "t3-thread://v2/env/thread:_review_";
-    const markdown = `\`${uri}\`\n\nSee t3-thread://v2/env/thread:*review*.\n\n${uri} [next](url)`;
+    const uri = "dume-thread://v2/env/thread:_review_";
+    const markdown = `\`${uri}\`\n\nSee dume-thread://v2/env/thread:*review*.\n\n${uri} [next](url)`;
     const tree = wordsHast(markdown, ASSISTANT);
     const html = toHtml(tree);
     expect(html).toContain("<em>review</em>");

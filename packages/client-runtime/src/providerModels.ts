@@ -1,14 +1,14 @@
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import { isManagedSettingPath, type ManagedPolicySummary } from "@dume/contracts/managedPolicy";
+import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@dume/contracts/server";
 import type {
   ModelPreferences,
   ServerSettings,
   ServerSettingsPatch,
-} from "@t3tools/contracts/settings";
-import type { CustomModelDefinition } from "@t3tools/shared/model";
-import { foldSearchText } from "@t3tools/shared/path";
-import { modelFavoriteChanges } from "@t3tools/shared/serverSettings";
+} from "@dume/contracts/settings";
+import type { CustomModelDefinition } from "@dume/shared/model";
+import { foldSearchText } from "@dume/shared/path";
+import { modelFavoriteChanges } from "@dume/shared/serverSettings";
 import { type M, msg, part, plural } from "gt-i18n";
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
 import { isReasoningControl } from "./modelTraits.ts";

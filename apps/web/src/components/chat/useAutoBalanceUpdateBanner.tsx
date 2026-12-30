@@ -1,6 +1,6 @@
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { refusedUpdateReason, type ServerUpdateState } from "@dume/client-runtime/state/server";
 import { useState } from "react";
 
 import { environmentIdsKey } from "~/state/environmentAtomList";

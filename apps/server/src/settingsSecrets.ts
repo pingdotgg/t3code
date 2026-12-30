@@ -1,7 +1,7 @@
 import type {
   ProviderInstanceConfig,
   ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/providerInstance";
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -10,15 +10,15 @@ import {
   UsageLimitSourceConfig,
   secretSettingsFields,
   type ServerSettings,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 import {
   type SettingsSecretValue,
   isSecretReference,
-} from "@t3tools/contracts/settingsSecretValue";
-import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+} from "@dume/contracts/settingsSecretValue";
+import type { UsageLimitSourceId } from "@dume/contracts/usageLimitSourceId";
 import * as Predicate from "effect/Predicate";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
+import { acpRegistryClient } from "@dume/provider-acp-registry/client";
+import { openCodeClient } from "@dume/provider-opencode/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,

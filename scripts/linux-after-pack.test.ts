@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Applies real file modes in a temporary app folder.
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,7 +9,7 @@ import { removeSharedWriteAccess } from "./linux-after-pack.ts";
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("removeSharedWriteAccess", () => {
   it("removes group and other write access from the packed app only", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-after-pack-"));
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "dume-after-pack-"));
     try {
       const appOutDir = NodePath.join(root, "app");
       const modes = {

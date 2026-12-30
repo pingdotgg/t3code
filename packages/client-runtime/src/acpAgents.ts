@@ -4,8 +4,8 @@ import {
   type AcpRegistrySearchAgent,
   type AcpRegistrySearchInput,
   resolveOfficialAcpRegistryIconUrl,
-} from "@t3tools/contracts/acpRegistry";
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/acpRegistry";
+import type { ProviderInstanceConfig } from "@dume/contracts/providerInstance";
 import { type Msg } from "gt-i18n";
 import { providerClients } from "./providerClients.ts";
 import { readProviderConfigText } from "./providerInstanceSettings.ts";
@@ -16,7 +16,7 @@ const FIRST_CLASS_AGENT_IDS: ReadonlySet<string> = new Set(
   providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
 );
 
-/** Whether T3 Code runs this registry agent as a provider of its own, so the search leaves it out. */
+/** Whether Dum-E runs this registry agent as a provider of its own, so the search leaves it out. */
 export const isFirstClassAcpAgent = ({ id }: Pick<AcpRegistrySearchAgent, "id">): boolean =>
   FIRST_CLASS_AGENT_IDS.has(id);
 

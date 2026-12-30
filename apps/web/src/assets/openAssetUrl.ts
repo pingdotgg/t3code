@@ -1,5 +1,5 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@dume/contracts/assets";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { useState } from "react";
 
 import { type AssetUrlState, useAssetUrlState, useShownImageAssetUrlState } from "./assetUrls";

@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/ssh",
+  "name": "@dume/ssh",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,8 +10,8 @@
     "./tunnel": "./src/tunnel.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@dume/contracts": "workspace:*",
+    "@dume/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

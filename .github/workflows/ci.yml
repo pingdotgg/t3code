@@ -26,7 +26,7 @@ jobs:
         run: vp run knip:check
       - name: Generated files
         run: |
-          vp run --filter @t3tools/source-control-github generate --check
+          vp run --filter @dume/source-control-github generate --check
           vp run html-render:generate --check
       - name: Install build libraries
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
@@ -63,13 +63,13 @@ jobs:
         if: matrix.dir == 'apps/desktop'
         run: |
           sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
-          vp run --filter @t3tools/desktop ensure:electron
+          vp run --filter @dume/desktop ensure:electron
       - name: Test
         env:
           DIR: ${{ matrix.dir }}
         run: |
           if [[ "$DIR" != packages ]]; then cd "$DIR" && vp test run ${{ matrix.args }}; exit; fi
-          vp run --parallel --concurrency-limit 4 --filter './packages/*' --filter @t3tools/scripts test
+          vp run --parallel --concurrency-limit 4 --filter './packages/*' --filter @dume/scripts test
 
   rust:
     name: Resource monitor

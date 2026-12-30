@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 const ARABIC = "مرحبا بالعالم.";
 const ENGLISH = "Hello world.";
@@ -12,10 +12,10 @@ const MESSAGE = ["Draft:", "", "```md", ARABIC, "**ملاحظة**: هذا سطر
 test(
   "Arabic lines in a markdown fence read right to left beside English ones",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Arabic fence", messages: [MESSAGE] });
-    await t3.open(thread);
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    const thread = await dume.thread({ project, title: "Arabic fence", messages: [MESSAGE] });
+    await dume.open(thread);
     // A message sent through the CLI shows collapsed under its sender.
     await screen.getByRole("button", /^Agent Draft/).tap();
     await screen.getByText(ENGLISH, { exact: false }).waitFor({ timeout: 120_000 });

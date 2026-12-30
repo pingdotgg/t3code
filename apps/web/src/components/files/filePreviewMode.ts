@@ -1,8 +1,8 @@
-import type { AssetResource } from "@t3tools/contracts/assets";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProjectReadFileError } from "@t3tools/contracts/project";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
-import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import type { AssetResource } from "@dume/contracts/assets";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { ProjectReadFileError } from "@dume/contracts/project";
+import { mediaFileReference } from "@dume/client-runtime/media-reference";
+import { isHostPath, workspaceRelativeFilePath } from "@dume/shared/path";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -12,8 +12,8 @@ export function resolveFilePreviewPath(path: string | null, cwd: string): string
   return path === "." || workspaceRelativeFilePath(path, cwd) === "." ? null : path;
 }
 
-export const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
-export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "t3code.renderMarkdownInDialog";
+export const RENDER_MARKDOWN_STORAGE_KEY = "dume.renderMarkdown";
+export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "dume.renderMarkdownInDialog";
 
 export const isMarkdownPreviewFile = (path: string): boolean =>
   /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);

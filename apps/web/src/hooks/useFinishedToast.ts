@@ -11,7 +11,7 @@ export function useFinishedToast(
   const announce = useEffectEvent(() => {
     toastManager.add({ type: "success", title });
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the environment ends the work, often after a step in another tab, so no handler here sees it finish
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- the environment ends the work, often after a step in another tab, so no handler here sees it finish
   useEffect(() => {
     if (wasRunning.current && !running && succeeded) announce();
     wasRunning.current = running;

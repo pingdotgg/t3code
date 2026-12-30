@@ -2,8 +2,8 @@ import {
   AuthAccessWriteScope,
   AuthRevokePairingLinkInput,
   AuthStandardClientScopes,
-} from "@t3tools/contracts/auth";
-import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/auth";
+import { AuthSessionId } from "@dume/contracts/baseSchemas";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,6 +1,6 @@
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { isMacPlatform } from "~/lib/utils";
@@ -1307,7 +1307,7 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await userEvent.keyboard("   ");
   expect(screen.container.querySelector('[role="status"]')).toBeNull();
   expect(marked()).toBeNull();
-  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  expect(CSS.highlights.get("dume-file-find")?.size ?? 0).toBe(0);
   await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
   // The first match starts in bold text and ends outside it.
   await find.fill("quartermaster");
@@ -1328,7 +1328,7 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await find.fill(" ");
   await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
   expect(marked()).toBeNull();
-  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  expect(CSS.highlights.get("dume-file-find")?.size ?? 0).toBe(0);
   await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
   await find.fill("quartermaster");
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");

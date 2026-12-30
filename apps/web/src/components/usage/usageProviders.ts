@@ -1,5 +1,5 @@
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { UsageProviderKind } from "@t3tools/contracts/usage";
+import { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { UsageProviderKind } from "@dume/contracts/usage";
 
 import type { UsageMetric } from "./usageShortcuts";
 

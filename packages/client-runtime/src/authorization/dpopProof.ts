@@ -1,7 +1,7 @@
 // RFC 9449 DPoP proofs. The platform supplies the key: web keeps a non-extractable WebCrypto key.
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
-import { normalizeDpopHtu, type DpopPublicJwk } from "@t3tools/shared/dpopCommon";
+import { normalizeDpopHtu, type DpopPublicJwk } from "@dume/shared/dpopCommon";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";

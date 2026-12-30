@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-acp",
+  "name": "@dume/provider-acp",
   "private": true,
   "type": "module",
   "exports": {
@@ -16,9 +16,9 @@
     "./testing": "./src/testing.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@dume/contracts": "workspace:*",
+    "@dume/provider-core": "workspace:*",
+    "@dume/shared": "workspace:*",
     "diff": "8.0.3",
     "effect": "catalog:"
   },

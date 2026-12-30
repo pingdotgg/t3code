@@ -1,7 +1,7 @@
 import { ServerConfig } from "../../config.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
-import type { CodexSettings } from "@t3tools/contracts/settings";
-import type { UsageTokenTotals } from "@t3tools/contracts/usage";
+import type { CodexSettings } from "@dume/contracts/settings";
+import type { UsageTokenTotals } from "@dume/contracts/usage";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -12,7 +12,7 @@ import {
   type TranscriptUsageFormat,
   type UsageRecord,
   type UsageSpeed,
-} from "@t3tools/provider-core/server/usage";
+} from "@dume/provider-core/server/usage";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";

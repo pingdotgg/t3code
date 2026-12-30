@@ -91,7 +91,7 @@ function NoticeText({
   const [detailsAtWidth, setDetailsAtWidth] = useState<number | null>(null);
   const showDetails = detailsAtWidth !== null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures text overflow in the DOM via ResizeObserver and MutationObserver to show the details button
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- measures text overflow in the DOM via ResizeObserver and MutationObserver to show the details button
   useLayoutEffect(() => {
     const text = textRef.current;
     if (!text) return;
@@ -223,7 +223,7 @@ function NoticeCard({
     }
     item.onDismiss();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape on the card's own document, which may be a pop-out window
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- listens for Escape on the card's own document, which may be a pop-out window
   useEffect(() => {
     const doc = rootRef.current?.ownerDocument;
     if (!closesOnEscape || !doc) return;

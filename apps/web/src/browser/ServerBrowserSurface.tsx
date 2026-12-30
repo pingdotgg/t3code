@@ -15,9 +15,9 @@ import {
   type PreviewStreamSelectMenu,
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
-} from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@t3tools/contracts/preview";
+} from "@dume/client-runtime/preview/server-browser-stream";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { PreviewStreamHostSetup, PreviewViewportSetting } from "@dume/contracts/preview";
 import {
   type ClipboardEvent,
   type FormEvent,
@@ -40,7 +40,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
@@ -463,7 +463,7 @@ export function ServerBrowserSurface(props: {
     [pdfUrl, send],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
     const view = element?.ownerDocument.defaultView;
@@ -525,14 +525,14 @@ export function ServerBrowserSurface(props: {
 
   // The bar has no button until the stream reports control, so its height before that is not final.
   const measuresControlBar = onControlBarHeight !== undefined && control !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the control bar's rendered height for an owner that sizes itself around the page
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- observes the control bar's rendered height for an owner that sizes itself around the page
   useEffect(() => {
     const bar = controlBarRef.current;
     if (!bar || !measuresControlBar) return;
     return observeResize(bar, () => controlBarResized(bar.getBoundingClientRect().height));
   }, [measuresControlBar]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
     const cap = capRef.current;
@@ -684,7 +684,7 @@ export function ServerBrowserSurface(props: {
     visible,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
   useEffect(() => {
     if (documentHidden) {
       releaseHeldInput();
@@ -694,7 +694,7 @@ export function ServerBrowserSurface(props: {
     syncNoFrameTimer(documentHidden);
   }, [clearInput, documentHidden, releaseHeldInput]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -715,7 +715,7 @@ export function ServerBrowserSurface(props: {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
     () => () => {
       if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);

@@ -2,10 +2,10 @@ import {
   AVAILABLE_CONNECTION_STATE,
   EnvironmentRegistry,
   type SupervisorConnectionState,
-} from "@t3tools/client-runtime/connection";
-import type { ClientActivityReportInput } from "@t3tools/contracts/background";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+} from "@dume/client-runtime/connection";
+import type { ClientActivityReportInput } from "@dume/contracts/background";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { WS_METHODS } from "@dume/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -20,10 +20,10 @@ import { vi } from "vite-plus/test";
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
 
-vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
+vi.mock("@dume/client-runtime/rpc", async (importOriginal) => {
   const { void: sent } = await import("effect/Effect");
   return {
-    ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
+    ...(await importOriginal<typeof import("@dume/client-runtime/rpc")>()),
     request: (_method: string, input: ClientActivityReportInput) => {
       reports.push(input);
       return sent;

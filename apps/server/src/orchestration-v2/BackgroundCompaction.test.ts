@@ -10,14 +10,14 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
+} from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+} from "@dume/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -349,7 +349,7 @@ describe("providerThreadUsageByRun", () => {
             turn("t2a", "attempt-2", usage(40_000, 2)),
             turn("t2b", "attempt-2", usage(45_000, 3)),
             turn("other", "attempt-2", usage(1_000, 4), ProviderThreadId.make("other")),
-            turn("t3", "attempt-3", usage(46_000, 5)),
+            turn("dume", "attempt-3", usage(46_000, 5)),
           ],
           turnItems: [],
         },

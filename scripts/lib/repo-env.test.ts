@@ -7,7 +7,7 @@ import { expect, it } from "vite-plus/test";
 import { loadRepoEnv } from "./repo-env.ts";
 
 it("prefers the process, then .env.local, then .env", () => {
-  const repoRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-repo-env-"));
+  const repoRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dume-repo-env-"));
   try {
     NodeFS.writeFileSync(NodePath.join(repoRoot, ".env"), "A=root\nB=root\nC=root\n");
     NodeFS.writeFileSync(NodePath.join(repoRoot, ".env.local"), "A=local\nB=local\n");

@@ -1,5 +1,5 @@
-import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { parseUrl } from "@t3tools/shared/url";
+import type { MessageId, ThreadId } from "@dume/contracts/baseSchemas";
+import { parseUrl } from "@dume/shared/url";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

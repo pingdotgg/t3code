@@ -96,7 +96,7 @@ function mountTimeline(html: string) {
   return { container, [Symbol.dispose]: () => container.remove() };
 }
 
-const painted = () => [...(CSS.highlights.get("t3-thread-find") ?? [])] as Range[];
+const painted = () => [...(CSS.highlights.get("dume-thread-find") ?? [])] as Range[];
 const paintedIn = (element: Element) =>
   painted().filter((range) => element.contains(range.startContainer)).length;
 
@@ -122,7 +122,7 @@ it("registers a row's matches only while it is near the viewport, and again afte
     />,
   );
   expect([paintedIn(near!), paintedIn(far!)]).toEqual([3, 0]);
-  expect(CSS.highlights.get("t3-thread-find-active")?.size).toBe(1);
+  expect(CSS.highlights.get("dume-thread-find-active")?.size).toBe(1);
   expect(far!.contains(onActiveRange.mock.lastCall?.[0]?.startContainer ?? null)).toBe(true);
 
   near!.append(" e");

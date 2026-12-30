@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@dume/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
@@ -9,7 +9,7 @@ import { safariPermissionCheck } from "./SafariPermission.ts";
 it.effect("detects Safari access becoming available without reading or importing cookies", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-safari-access-" });
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "dume-safari-access-" });
     const directory = `${home}/Library/Containers/com.apple.Safari/Data/Library/Cookies`;
     yield* fs.makeDirectory(directory, { recursive: true });
     const jar = `${directory}/Cookies.binarycookies`;

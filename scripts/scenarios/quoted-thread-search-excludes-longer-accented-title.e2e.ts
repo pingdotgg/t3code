@@ -1,18 +1,18 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 test(
   "Quoted thread search excludes longer words after an accent",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    await t3.open("/");
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    await dume.open("/");
     await screen.getByRole("button", "New thread in demo", { exact: true }).first().waitFor();
-    const match = await t3.thread({ project, title: "Open Cafe today", messages: ["Start"] });
+    const match = await dume.thread({ project, title: "Open Cafe today", messages: ["Start"] });
     const longer = "Open Cafe\u0301teria";
-    await t3.thread({ project, title: longer, messages: ["Start"] });
-    await t3.open(match);
+    await dume.thread({ project, title: longer, messages: ["Start"] });
+    await dume.open(match);
     await screen.getByText("first fixture turn complete").waitFor();
 
     await browser.keyboard.press("Control+k");

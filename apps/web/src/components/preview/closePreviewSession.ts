@@ -1,7 +1,7 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewCloseInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { AtomCommandResult } from "@dume/client-runtime/state/runtime";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { PreviewCloseInput, PreviewSessionSnapshot } from "@dume/contracts/preview";
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";

@@ -1,11 +1,11 @@
-import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
+import type { UsageModelPriceOverride } from "@dume/contracts/settings";
 import type {
   UsageCategoryCost,
   UsageCostSource,
   UsageTokenTotals,
-} from "@t3tools/contracts/usage";
+} from "@dume/contracts/usage";
 
-import type { UsageRecord, UsageSpeed } from "@t3tools/provider-core/server/usage";
+import type { UsageRecord, UsageSpeed } from "@dume/provider-core/server/usage";
 
 export interface TokenRates {
   readonly inputCostPerToken: number;

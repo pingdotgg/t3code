@@ -1,7 +1,7 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettings } from "@t3tools/contracts/settings";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { scopeProjectRef } from "@dume/client-runtime/environment";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ServerSettings } from "@dume/contracts/settings";
+import { resolveProjectSettings } from "@dume/shared/projectSettings";
 
 import { DraftId, type DraftThreadState, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";

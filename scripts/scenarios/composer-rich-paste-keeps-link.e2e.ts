@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./dume.ts";
 
 const LABEL = "Setup guide";
 const URL = "https://example.com/setup";
@@ -10,10 +10,10 @@ const PREFIX = "See the ";
 test(
   "A hyperlink pasted into the composer keeps its destination",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Rich text paste", messages: ["first"] });
-    await t3.open(thread);
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo");
+    const thread = await dume.thread({ project, title: "Rich text paste", messages: ["first"] });
+    await dume.open(thread);
     await screen.getByRole("textbox").tap();
 
     await browser.evaluate(

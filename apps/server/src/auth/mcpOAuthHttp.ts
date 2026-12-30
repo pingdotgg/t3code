@@ -5,8 +5,8 @@ import {
   AuthMcpClientRegistration,
   AuthMcpRegistrationError,
   mcpClientScopes,
-} from "@t3tools/contracts/auth";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/auth";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";

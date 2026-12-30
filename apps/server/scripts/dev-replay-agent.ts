@@ -109,8 +109,8 @@ const REPLAYED_REQUESTS = new Set(["session/request_permission", "elicitation/cr
 
 const CHUNK_DELAY_MS = 30;
 const FRAME_DELAY_MS = 250;
-// Tests shorten every wait with T3_DEV_REPLAY_MAX_DELAY_MS.
-const delayCapSetting = Number(process.env.T3_DEV_REPLAY_MAX_DELAY_MS);
+// Tests shorten every wait with DUME_DEV_REPLAY_MAX_DELAY_MS.
+const delayCapSetting = Number(process.env.DUME_DEV_REPLAY_MAX_DELAY_MS);
 const DELAY_CAP_MS = delayCapSetting >= 0 ? delayCapSetting : Infinity;
 const MAX_RECORDED_DELAY_MS = Math.min(2_000, DELAY_CAP_MS);
 const MAX_BACKGROUND_DELAY_MS = Math.min(60_000, DELAY_CAP_MS);
@@ -370,7 +370,7 @@ function runAgent(): void {
         return PROTOCOL_V2
           ? {
               protocolVersion: 2,
-              info: { name: "t3-dev-replay", version: "1" },
+              info: { name: "dume-dev-replay", version: "1" },
               capabilities: { session: { prompt: { audio: {}, embeddedContext: {} } } },
             }
           : {
@@ -381,13 +381,13 @@ function runAgent(): void {
                 promptCapabilities: { image: false, audio: true, embeddedContext: true },
               },
               authMethods: [],
-              agentInfo: { name: "t3-dev-replay", version: "1" },
+              agentInfo: { name: "dume-dev-replay", version: "1" },
             };
       case "session/new":
       case "session/load":
       case "session/resume": {
-        // T3 starts one agent process per thread, so ids must be unique across processes.
-        // Loading after a restart keeps the thread usable; T3 already holds its history.
+        // Dum-E starts one agent process per thread, so ids must be unique across processes.
+        // Loading after a restart keeps the thread usable; Dum-E already holds its history.
         const sessionId =
           message.method === "session/new" ? NodeCrypto.randomUUID() : String(params.sessionId);
         openSession(sessionId, params.cwd);

@@ -1,4 +1,4 @@
-import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
+import type { DpopFailureReason } from "@dume/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 
 import type { MarkedText } from "../errors/translatable.ts";

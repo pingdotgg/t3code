@@ -1,10 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; a sync hash keeps agentMessageId a plain function.
 import * as NodeCrypto from "node:crypto";
 
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
-import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { isWindowsDrivePath } from "@t3tools/shared/path";
+import type { ModelSelection } from "@dume/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@dume/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@dume/contracts/providerPolicy";
+import { isWindowsDrivePath } from "@dume/shared/path";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
@@ -33,7 +33,7 @@ export interface AgentModel {
   readonly options?: ModelSelection["options"];
 }
 
-/** How a new thread starts, as `t3_thread_launch` takes it. Unset fields follow the project. */
+/** How a new thread starts, as `dume_thread_launch` takes it. Unset fields follow the project. */
 export interface AgentLaunch {
   /** Where its files are: the project's checkout by default, or a worktree of its own. */
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
@@ -136,4 +136,4 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly once?: boolean; readonly reason?: string },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
->()("t3/workflows/WorkflowAgents") {}
+>()("dume/workflows/WorkflowAgents") {}

@@ -1,8 +1,8 @@
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ServerProvider } from "@dume/contracts/server";
 
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import type { ProviderInstance } from "@dume/provider-core/server/driver";
+import type { ServerProviderDraft } from "@dume/provider-core/server/snapshotProbe";
 
 export const withInstanceIdentity =
   (input: {

@@ -94,7 +94,7 @@ function CloseOpenPopups({
   ownerDocument: Document;
   triggerRef: React.RefObject<HTMLElement | null>;
 }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
   useLayoutEffect(() => {
     const byId = (el: Element) =>
       ownerDocument.getElementById(el.getAttribute("aria-controls") ?? "");
@@ -103,7 +103,7 @@ function CloseOpenPopups({
     ];
     triggerRef.current = open.find((el) => !el.closest(POPUP) && byId(el)?.closest(POPUP)) ?? null;
   }, [ownerDocument, triggerRef]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
   return null;
 }

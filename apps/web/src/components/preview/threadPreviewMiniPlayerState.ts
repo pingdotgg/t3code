@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
+import type { PreviewStreamViewport } from "@dume/client-runtime/preview/server-browser-stream";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import { FILL_PREVIEW_VIEWPORT } from "@dume/contracts/preview";
 import { create } from "zustand";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";

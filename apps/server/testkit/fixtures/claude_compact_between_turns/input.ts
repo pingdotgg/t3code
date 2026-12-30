@@ -4,7 +4,7 @@ import {
 } from "../claude_compact_after_peer_turn/input.ts";
 import type { OrchestratorFixtureInput } from "../shared.ts";
 
-// A plugin runs /compact once the turn has ended, with no prompt from T3.
+// A plugin runs /compact once the turn has ended, with no prompt from Dum-E.
 export function claudeCompactBetweenTurnsInput(): OrchestratorFixtureInput {
   return {
     steps: [

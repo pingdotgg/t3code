@@ -1,7 +1,7 @@
-import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@dume/contracts/orchestrationV2";
+import type { PullRequestRef, PullRequestSummary } from "@dume/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@dume/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

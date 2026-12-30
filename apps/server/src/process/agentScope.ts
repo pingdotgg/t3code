@@ -8,9 +8,9 @@ import {
   agentScopeCommand,
   type AgentScopeShape,
   type AgentSystemdScope,
-} from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+} from "@dume/shared/AgentScope";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { resolveCommandPath } from "@dume/shared/shell";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -26,9 +26,9 @@ import * as MacProcessEnvironment from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
-const AGENT_SLICE = "app-t3code-agents.slice";
+const AGENT_SLICE = "app-dume-agents.slice";
 // Owns every agent slice and competes with the server's unit or scope under app.slice.
-const AGENTS_PARENT_SLICE = "app-t3code.slice";
+const AGENTS_PARENT_SLICE = "app-dume.slice";
 // Low weights yield CPU and disk to the server under contention, where the user manager
 // has those controllers: current systemd delegates cpu, rarely io. TasksMax keeps agents
 // below logind's 33% per-user task limit, leaving forks for the server.
@@ -36,7 +36,7 @@ const AGENTS_PARENT_PROPERTIES = ["CPUWeight=10", "IOWeight=10", "TasksMax=25%"]
 
 export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
-  return `app-t3code-agents-${hash}.slice`;
+  return `app-dume-agents-${hash}.slice`;
 }
 
 const GiB = 1024 ** 3;
@@ -126,7 +126,7 @@ const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
 
 const unitName = (name: string, suffix: string) =>
-  `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
+  `dume-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
 function makeWindows(): AgentScopeShape {
@@ -159,7 +159,7 @@ function makeWindows(): AgentScopeShape {
 
 // macOS has no scope or job to hold a process tree. A launch is marked with this variable
 // instead: its descendants inherit it, and keep it once launchd adopts them.
-const MAC_UNIT_VARIABLE = "T3CODE_AGENT_SCOPE_UNIT";
+const MAC_UNIT_VARIABLE = "DUME_AGENT_SCOPE_UNIT";
 // One pass serves every agent that ended meanwhile, after their jobs had time to end themselves.
 const MAC_REAP_DELAY = "2 seconds";
 const MAC_TERMINATE_GRACE = "2 seconds";
@@ -331,7 +331,7 @@ const makeMac = Effect.gen(function* () {
       Effect.sync(() => {
         // Only the ACP runtime launches with `env`; nothing else would carry the marker.
         if (name !== "acp") return { command, args };
-        const unit = `t3code-${name}-${NodeCrypto.randomUUID()}.launch`;
+        const unit = `dume-${name}-${NodeCrypto.randomUUID()}.launch`;
         launched.set(unit, clock.currentTimeMillisUnsafe());
         return { command, args, unit, env: { [MAC_UNIT_VARIABLE]: unit } };
       }),
@@ -788,7 +788,7 @@ export const make = Effect.gen(function* () {
   });
 
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
-    if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
+    if (!unit.startsWith("dume-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
     const forgetLaunched = Effect.sync(() => launchedUnits.delete(unit)).pipe(
@@ -877,7 +877,7 @@ export const make = Effect.gen(function* () {
     return {
       slice: sliceControlGroup,
       scopes: entries.flatMap((unit) => {
-        const agent = /^t3code-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
+        const agent = /^dume-(.+)-[0-9a-f]{8}\.scope$/.exec(unit)?.[1];
         return agent === undefined
           ? []
           : [{ path: path.join(ownedControlGroup, unit), threadId: threadByUnit.get(unit), agent }];
@@ -933,7 +933,7 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({
           ...(owned && continuing
-            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
+            ? { command: shell, args: ["-c", HOLD_SCRIPT, "dume-agent", anchor(resolved), ...args] }
             : { command: anchor(resolved), args }),
           scope: systemdScope,
           shell,

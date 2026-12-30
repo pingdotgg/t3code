@@ -11,13 +11,13 @@ import {
   selectPairingEndpoint,
   selectPairingShareOption,
   togglePairingScopeSelection,
-} from "@t3tools/client-runtime/environment-access";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+} from "@dume/client-runtime/environment-access";
+import { toServerClock } from "@dume/client-runtime/clock";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
+import { formatExpiresInLabel } from "@dume/client-runtime/relative-time";
 
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import { managedCapabilityDenial } from "@dume/client-runtime/contract-labels";
+import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@dume/shared/authScopeOptions";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -27,13 +27,13 @@ import {
   type AuthEnvironmentScope,
   type AuthGrantScope,
   type AuthPairingCredentialResult,
-} from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
+} from "@dume/contracts/auth";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { AdvertisedEndpoint } from "@dume/contracts/remoteAccess";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@dume/client-runtime/state/runtime";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -288,7 +288,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
               {canEnableNetworkAccess ? (
                 <T>
                   Network access is off, so this link has no QR code. To pair over your local
-                  network, turn on Network access in Sharing &amp; access. After <Var>T3 Code</Var>{" "}
+                  network, turn on Network access in Sharing &amp; access. After <Var>Dum-E</Var>{" "}
                   restarts, create a new link.
                 </T>
               ) : (

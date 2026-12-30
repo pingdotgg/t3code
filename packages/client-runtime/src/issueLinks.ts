@@ -1,5 +1,5 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { IssueTrackerKind, type IssueRef } from "@t3tools/contracts/issue";
+import type { RepositoryIdentity } from "@dume/contracts/environment";
+import { IssueTrackerKind, type IssueRef } from "@dume/contracts/issue";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";

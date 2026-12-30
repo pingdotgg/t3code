@@ -59,7 +59,7 @@ const runJsign = Effect.fn("runJsign")(function* (jsign: string, args: ReadonlyA
 /** Signs every file with one jsign process, so they share its startup and Azure login. */
 export const signWithJsign = Effect.fn("signWithJsign")(function* (files: ReadonlyArray<string>) {
   const { jsign, endpoint, account, profile } = yield* Config.all({
-    jsign: Config.String("T3CODE_JSIGN").pipe(Config.withDefault("jsign")),
+    jsign: Config.String("DUME_JSIGN").pipe(Config.withDefault("jsign")),
     endpoint: Config.String("AZURE_TRUSTED_SIGNING_ENDPOINT"),
     account: Config.String("AZURE_TRUSTED_SIGNING_ACCOUNT_NAME"),
     profile: Config.String("AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME"),

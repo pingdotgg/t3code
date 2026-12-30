@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Hands a real file on disk to a real desktop browser; a fake timer holds a profile removal open.
 import * as NodeEvents from "node:events";
 
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@dume/contracts/browserProfile";
 import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -223,7 +223,7 @@ describe("ServerBrowserContexts", () => {
       await pool.contextFor("work-team");
       const order: string[] = [];
       launches.rm.mockImplementationOnce(async () => {
-        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
+        // oxlint-disable-next-line dume/no-real-time-wait-in-tests -- fake timer, advanced below; lets close() settle first if it does not wait for the clear
         await new Promise((resolve) => setTimeout(resolve, 10));
         order.push("removed");
       });

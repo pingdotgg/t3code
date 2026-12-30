@@ -1,12 +1,12 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { sourceControlClients } from "@dume/client-runtime/source-control-clients";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
 vi.mock(import("~/state/use-atom-command"), async () => {
-  const { PullRequestOperationError } = await import("@t3tools/contracts/pullRequest");
+  const { PullRequestOperationError } = await import("@dume/contracts/pullRequest");
   const { Cause } = await import("effect");
   const { AsyncResult } = await import("effect/reactivity");
   return {

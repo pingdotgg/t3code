@@ -1,16 +1,16 @@
 import { useGT } from "gt-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { EditorId } from "@t3tools/contracts/editor";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
-import type { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import type { ProjectScript } from "@t3tools/contracts/project";
+import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
+import type { EditorId } from "@dume/contracts/editor";
+import type { ScopedThreadRef } from "@dume/contracts/environment";
+import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
+import type { IssueTrackerKind } from "@dume/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@dume/contracts/keybindings";
+import type { ProjectScript } from "@dume/contracts/project";
 import type {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts/threadPullRequest";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+} from "@dume/contracts/threadPullRequest";
+import { scopedThreadKey } from "@dume/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
@@ -292,7 +292,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt`Pull requests unavailable`}
-            error={gt`Update this environment's T3 Code server to browse pull requests.`}
+            error={gt`Update this environment's Dum-E server to browse pull requests.`}
           />
         );
       }
@@ -355,7 +355,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <PullRequestsUnavailableState
             icon={<IssueGlyph.issue />}
             title={gt`Issues unavailable`}
-            error={gt`Update this environment's T3 Code server to browse issues.`}
+            error={gt`Update this environment's Dum-E server to browse issues.`}
           />
         );
       }

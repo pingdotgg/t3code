@@ -90,7 +90,7 @@ function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
   const tracker = useTooltipScrollTracker();
   const localActionsRef = useRef<TooltipPrimitive.Root.Actions | null>(null);
   const actionsRef = props.actionsRef ?? localActionsRef;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases this tooltip from the scroll tracker on unmount
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- releases this tooltip from the scroll tracker on unmount
   useEffect(() => () => tracker?.release(actionsRef), [actionsRef, tracker]);
 
   const [describedTrigger, setDescribedTrigger] = useState<Element | null>(null);
@@ -141,7 +141,7 @@ function TooltipPositioner({
   descriptionId: string | null;
 }) {
   const describedTrigger = use(TooltipDescribedTriggerContext);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the trigger DOM element to its mounted popup via aria-describedby
+  // oxlint-disable-next-line dume/no-unreasoned-state-sync -- links the trigger DOM element to its mounted popup via aria-describedby
   useEffect(() => {
     if (!describedTrigger || descriptionId === null) return;
     setAriaDescribedBy(describedTrigger, descriptionId, true);

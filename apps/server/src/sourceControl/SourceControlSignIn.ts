@@ -5,7 +5,7 @@ import {
   type SourceControlSignInPrompt,
   type SourceControlSignInResult,
   SourceControlSignInError,
-} from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/sourceControl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,7 +27,7 @@ export class SourceControlSignIn extends Context.Service<
     ) => Effect.Effect<void, SourceControlSignInError>;
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
   }
->()("t3/sourceControl/SourceControlSignIn") {}
+>()("dume/sourceControl/SourceControlSignIn") {}
 
 const make = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;

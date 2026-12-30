@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { resolveSymlinkTarget } from "@dume/shared/symlink";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -48,7 +48,7 @@ const defaultRealPath = (entry: string) =>
   });
 
 export const DirectoryWatchBackend = Context.Reference<DirectoryWatchBackendService>(
-  "t3/watchDirectoryReplacements/DirectoryWatchBackend",
+  "dume/watchDirectoryReplacements/DirectoryWatchBackend",
   {
     defaultValue: () => ({
       watch: (directory, listener) => NodeFS.watch(directory, listener),

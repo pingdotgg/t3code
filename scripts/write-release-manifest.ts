@@ -9,8 +9,8 @@ import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
-import { CLI_RELEASE_MANIFEST_FILE } from "@t3tools/shared/cliRelease";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { CLI_RELEASE_MANIFEST_FILE } from "@dume/shared/cliRelease";
+import { fromJsonStringPretty } from "@dume/shared/schemaJson";
 
 const encodeManifest = Schema.encodeEffect(
   fromJsonStringPretty(Schema.Struct({ version: Schema.String, databaseMigration: Schema.Int })),

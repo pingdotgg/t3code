@@ -2,14 +2,14 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./dume.ts";
 
 test(
   "An open branch picker can find a branch the background fetch downloaded",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", {
-      "t3.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
+  async ({ dume, app, browser, screen }) => {
+    const project = await dume.project("demo", {
+      "dume.json": JSON.stringify({ defaultThreadEnvMode: "local" }),
     });
     const upstream = `${project}-upstream.git`;
     const updater = `${project}-updater`;
@@ -57,7 +57,7 @@ test(
       };
     });
 
-    await t3.open();
+    await dume.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).first().tap();
     await browser.locator('html[data-behind="0"]').waitFor({ state: "attached" });
     await browser

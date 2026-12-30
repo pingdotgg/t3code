@@ -9,8 +9,8 @@ import unavailableTemplate from "./frontendUnavailable.html?raw";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
 export const GUIDE =
-  "https://github.com/prnvtripathi/navcode/blob/main/docs/user/custom-frontends.md";
-export const TERMS = "https://github.com/prnvtripathi/navcode/blob/main/LICENSE";
+  "https://github.com/prnvtripathi/dum-e/blob/main/docs/user/custom-frontends.md";
+export const TERMS = "https://github.com/prnvtripathi/dum-e/blob/main/LICENSE";
 
 export function pickerHtml(source: string, error?: string) {
   return renderHtml(pickerTemplate, {
@@ -25,7 +25,7 @@ export function pickerHtml(source: string, error?: string) {
     guide: GUIDE,
     title: escapeHtml(m(msg("Custom frontend"))),
     description: escapeHtml(
-      m(msg("T3 Code will load this frontend at startup. Switch back anytime from View.")),
+      m(msg("Dum-E will load this frontend at startup. Switch back anytime from View.")),
     ),
     label: escapeHtml(m(msg("Development server URL or build folder"))),
     browse: escapeHtml(m(msg("Browse…"))),

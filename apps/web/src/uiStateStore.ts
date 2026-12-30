@@ -1,20 +1,20 @@
 import { Debouncer } from "@tanstack/react-pacer";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { PullRequestMergeMethod } from "@dume/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
-import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
+import { normalizeProjectPathForComparison } from "@dume/client-runtime/state/projects";
 
-export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
-const TAB_PROJECT_SCOPE_KEY = "t3code:sidebar-project-scope:v1";
+export const PERSISTED_STATE_KEY = "dume:ui-state:v1";
+const TAB_PROJECT_SCOPE_KEY = "dume:sidebar-project-scope:v1";
 const isEnvironmentId = Schema.is(EnvironmentId);
 const LEGACY_PERSISTED_STATE_KEYS = [
-  "t3code:renderer-state:v8",
-  "t3code:renderer-state:v7",
-  "t3code:renderer-state:v6",
-  "t3code:renderer-state:v5",
-  "t3code:renderer-state:v4",
-  "t3code:renderer-state:v3",
+  "dume:renderer-state:v8",
+  "dume:renderer-state:v7",
+  "dume:renderer-state:v6",
+  "dume:renderer-state:v5",
+  "dume:renderer-state:v4",
+  "dume:renderer-state:v3",
   "codething:renderer-state:v4",
   "codething:renderer-state:v3",
   "codething:renderer-state:v2",

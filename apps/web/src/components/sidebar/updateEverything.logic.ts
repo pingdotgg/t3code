@@ -4,17 +4,17 @@ import {
   serverUpdateSkipReason,
   UPDATE_ON_THAT_MACHINE,
   type UpdatableMachine,
-} from "@t3tools/client-runtime/update-servers";
-import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
-import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+} from "@dume/client-runtime/update-servers";
+import { refusedUpdateReason, type ServerUpdateState } from "@dume/client-runtime/state/server";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ServerSelfUpdateCapability } from "@dume/contracts/environment";
+import type { DesktopUpdateChannel } from "@dume/contracts/ipc";
+import { PROVIDER_DISPLAY_NAMES } from "@dume/contracts/model";
+import type { ProviderDriverKind } from "@dume/contracts/providerInstance";
+import type { ServerConfig } from "@dume/contracts/server";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@dume/shared/cliRelease";
+import { compareSemverVersions } from "@dume/shared/semver";
+import { formatConjunctionList } from "@dume/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -26,7 +26,7 @@ import {
 import {
   countUpdatedProviders,
   type ProviderUpdateRunOutcome,
-} from "@t3tools/client-runtime/provider-update-all";
+} from "@dume/client-runtime/provider-update-all";
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
 
 export interface UpdateEverythingMachine extends UpdatableMachine {
@@ -348,7 +348,7 @@ export function collectChannelSwitchTargets(
     ) {
       skip(
         resolve(
-          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
+          msg`run \`${{ command: `dume update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
         ),
       );
       continue;

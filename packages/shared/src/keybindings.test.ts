@@ -1,9 +1,9 @@
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import { canonicalJsonDigest } from "@dume/contracts/canonicalDigest";
 import {
   MAX_KEYBINDINGS_COUNT,
   type KeybindingRule,
   type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts/keybindings";
+} from "@dume/contracts/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

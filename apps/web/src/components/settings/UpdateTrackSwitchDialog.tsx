@@ -1,10 +1,10 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
-import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { settlePromise, squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
+import type { DesktopUpdateChannel } from "@dume/contracts/ipc";
+import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@dume/shared/cliRelease";
+import { isMacPlatform } from "@dume/shared/keybindings";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -206,7 +206,7 @@ function SwitchPlan({
           ? [gt`This app's updates are off here, so reinstall it yourself to switch.`]
           : []),
         ...(switchesLocal && isMacPlatform(navigator.platform)
-          ? [gt`If T3 Code does not reopen after it restarts, open it again.`]
+          ? [gt`If Dum-E does not reopen after it restarts, open it again.`]
           : []),
       ]}
       restarts={everything.restarts}

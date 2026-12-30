@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
 import {
   type SourceControlDiscoveryResult,
   SourceControlProviderKind,
-} from "@t3tools/contracts/sourceControl";
+} from "@dume/contracts/sourceControl";
 import * as Option from "effect/Option";
 
 import {
@@ -71,8 +71,8 @@ describe("add project shared logic", () => {
 
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
-      ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "t3code"],
-      ["https://github.com/pingdotgg/t3code/tree/release.git", "/tree/", "t3code"],
+      ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "dume"],
+      ["https://github.com/pingdotgg/t3code/tree/release.git", "/tree/", "dume"],
       ["https://github.com/pingdotgg/pull/pull/3/files", "/pull/pull", "pull"],
     ] as const) {
       const cloneUrl = normalizePastedCloneUrl(pageUrl);

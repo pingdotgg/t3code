@@ -1,8 +1,8 @@
-import type { ToolActivityIcon, ToolActivitySource } from "@t3tools/contracts/providerRuntime";
+import type { ToolActivityIcon, ToolActivitySource } from "@dume/contracts/providerRuntime";
 import {
-  isT3McpServerName,
-  resolveT3McpToolDefinition,
-} from "@t3tools/shared/t3McpToolPresentation";
+  isDumeMcpServerName,
+  resolveDumeMcpToolDefinition,
+} from "@dume/shared/dumeMcpToolPresentation";
 
 export function normalizeMcpText(value: unknown, maxLength = 160): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -41,12 +41,12 @@ export function mcpToolPresentation(input: {
     typeof input.toolName === "string" ? /^mcp__(.+?)__(.+)$/i.exec(input.toolName) : null;
   const server = normalizeMcpText(input.serverName ?? qualified?.[1] ?? input.serverDisplayName);
   const tool = normalizeMcpText(qualified?.[2] ?? input.toolName);
-  if (server && tool && resolveT3McpToolDefinition(`${server}.${tool}`)) return {};
+  if (server && tool && resolveDumeMcpToolDefinition(`${server}.${tool}`)) return {};
   const title =
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);
-  // T3's own tools are never a third-party integration, even ones the summary registry lacks.
-  if (!server || isT3McpServerName(server)) return title ? { title } : {};
+  // Dum-E's own tools are never a third-party integration, even ones the summary registry lacks.
+  if (!server || isDumeMcpServerName(server)) return title ? { title } : {};
   const name =
     normalizeMcpText(input.serverDisplayName) ??
     normalizeMcpText(source && Reflect.get(source, "name")) ??

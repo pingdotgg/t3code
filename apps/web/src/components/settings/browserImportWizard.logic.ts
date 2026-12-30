@@ -4,7 +4,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import type {
   BrowserImportFailureReason,
   BrowserImportSource,
-} from "@t3tools/contracts/browserImport";
+} from "@dume/contracts/browserImport";
 
 export interface WizardTargetProfile {
   readonly id: string;

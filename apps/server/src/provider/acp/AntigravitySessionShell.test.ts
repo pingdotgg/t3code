@@ -7,7 +7,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeAntigravitySessionShell } from "./AntigravitySessionShell.ts";
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- The shim only exists on POSIX hosts.
+// oxlint-disable-next-line dume/no-global-process-runtime -- The shim only exists on POSIX hosts.
 const windowsHost = process.platform === "win32";
 
 layer(NodeServices.layer)("makeAntigravitySessionShell", (it) => {
@@ -18,14 +18,14 @@ layer(NodeServices.layer)("makeAntigravitySessionShell", (it) => {
       const directory = `${yield* fs.makeTempDirectoryScoped()}/it's here`;
       const PATH = "/usr/local/bin:/usr/bin:/bin";
       const shell = yield* makeAntigravitySessionShell({ directory, environment: { PATH } });
-      yield* shell.setSessionEnvironment("one", { T3CODE_THREAD_ID: "it's $(one)" });
-      yield* shell.setSessionEnvironment("two", { T3CODE_THREAD_ID: "two" });
+      yield* shell.setSessionEnvironment("one", { DUME_THREAD_ID: "it's $(one)" });
+      yield* shell.setSessionEnvironment("two", { DUME_THREAD_ID: "two" });
       // As agy runs a command: it finds a shell on its own PATH, which can start with its own folder.
       const run = (session: string | undefined) =>
         spawner.string(
           ChildProcess.make(
             "/usr/bin/env",
-            ["sh", "-c", 'printf %s "${T3CODE_THREAD_ID-unset}|$PATH|$1"', "sh", "an arg"],
+            ["sh", "-c", 'printf %s "${DUME_THREAD_ID-unset}|$PATH|$1"', "sh", "an arg"],
             {
               env: {
                 PATH: `/agy/bin:${shell.environment.PATH}`,

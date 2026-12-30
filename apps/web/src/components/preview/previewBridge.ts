@@ -1,7 +1,7 @@
 import {
   PreviewCaptureFailure,
   type PreviewCaptureFailureEncoded,
-} from "@t3tools/contracts/previewCapture";
+} from "@dume/contracts/previewCapture";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
-import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { ThreadId } from "@dume/contracts/baseSchemas";
+import { DEFAULT_TERMINAL_ID } from "@dume/contracts/terminal";
+import type { PtyExitEvent } from "@dume/shared/PtyAdapter";
+import { SpawnExecutableResolution } from "@dume/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

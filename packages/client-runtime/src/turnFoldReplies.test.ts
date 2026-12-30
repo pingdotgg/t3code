@@ -98,7 +98,7 @@ describe("turnFoldReplies", () => {
       id: "answer",
       text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
     } as const;
-    const watch = { kind: "work", toolName: "mcp__t3-code__watch_pull_request" } as const;
+    const watch = { kind: "work", toolName: "mcp__dume__watch_pull_request" } as const;
     const retained = (...entries: TurnFoldReplyEntry[]) => [
       ...selectRetainedTurnFoldAssistantIds([
         ...entries,

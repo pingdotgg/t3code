@@ -1,5 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import type { EnvironmentId } from "@dume/contracts/baseSchemas";
+import { formatAttachmentSize } from "@dume/client-runtime/state/attachments";
 import { getFormattingLocale } from "~/i18n/runtime";
 import { useMessages } from "gt-react";
 

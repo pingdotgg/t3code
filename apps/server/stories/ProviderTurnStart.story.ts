@@ -3,9 +3,9 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderSessionId, type ThreadId } from "@dume/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
+import * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -46,7 +46,7 @@ describe("Spec: Provider turn startup", () => {
   it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-moved-" });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "dume-turn-start-moved-" });
       const thread = Thread.ref("missing-workspace");
       yield* story(
         Story.when(Thread.create(thread, { worktreePath: `${cwd}/removed` })),
@@ -238,7 +238,7 @@ describe("Spec: Provider turn startup", () => {
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-shared-" });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "dume-turn-start-shared-" });
         const concurrent = Story.make({
           name: "shared-checkout-start",
           providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
@@ -665,7 +665,7 @@ describe("Regressions: Provider turn startup", () => {
       // Codex keeps every user message verbatim across compactions, so the body must not be one.
       Story.turnStarts(
         thread,
-        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*dume_thread_read .*"itemId":"turn-item:message:/,
       ),
     );
   });

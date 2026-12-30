@@ -7,7 +7,7 @@ import {
   SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
   SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
   type SnapShotAccessibilityNode,
-} from "@t3tools/contracts/chatAttachment";
+} from "@dume/contracts/chatAttachment";
 import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
@@ -15,7 +15,7 @@ import {
   type SnapShotKeyChord,
   type SnapShotModifier,
   type SnapShotShortcut,
-} from "@t3tools/contracts/settings";
+} from "@dume/contracts/settings";
 
 interface AccessibilityTreeNode {
   readonly name?: string;

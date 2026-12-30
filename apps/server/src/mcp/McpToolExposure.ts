@@ -1,4 +1,4 @@
-import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import type { McpToolExposureMode } from "@dume/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -17,7 +17,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...DIRECT_TOOLS,
   TOOL_CALL,
-  "t3_submit_output",
+  "dume_submit_output",
 ]);
 
 const MAX_RESULTS = 10;
@@ -60,7 +60,7 @@ export class McpToolExposure extends Context.Service<
       mode?: McpToolExposureMode,
     ) => boolean;
   }
->()("t3/mcp/McpToolExposure") {}
+>()("dume/mcp/McpToolExposure") {}
 
 const score = (
   tool: Pick<SearchableTool, "name" | "description">,

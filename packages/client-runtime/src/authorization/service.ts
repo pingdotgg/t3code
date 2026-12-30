@@ -1,9 +1,9 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { AuthAccessTokenType } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { AuthAccessTokenType } from "@dume/contracts/auth";
+import { EnvironmentId } from "@dume/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@dume/contracts/environment";
+import * as KeyedLock from "@dume/shared/KeyedLock";
 import {
   exchangeRemoteDpopAccessToken,
   rpcSocketUrl,
@@ -100,7 +100,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly directConnection: DirectDpopConnection;
     }) => Effect.Effect<void, ConnectionAttemptError>;
   }
->()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
+>()("@dume/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.

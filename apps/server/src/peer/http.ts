@@ -2,8 +2,8 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts/environmentHttp";
-import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+} from "@dume/contracts/environmentHttp";
+import { EnvironmentHttpApi } from "@dume/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";

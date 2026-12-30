@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/secret-provider-core",
+  "name": "@dume/secret-provider-core",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,7 +8,7 @@
     "./server/SecretResolver": "./src/server/SecretResolver.ts"
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
+    "@dume/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

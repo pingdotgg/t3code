@@ -1,18 +1,18 @@
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId } from "@dume/contracts/baseSchemas";
 import {
   CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS,
   PREVIEW_URL_MAX_LENGTH,
   PreviewStopLocalServerError,
   type DiscoveredLocalServer,
   type PreviewStopLocalServerInput,
-} from "@t3tools/contracts/preview";
-import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
-import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
-import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
+} from "@dume/contracts/preview";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@dume/provider-core/server/listenerOwner";
+import { signalProcessGroup } from "@dume/provider-core/server/processGroup";
+import * as HostProcess from "@dume/shared/HostProcess";
+import { windowsSystem32Path } from "@dume/shared/windowsSystem";
+import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@dume/shared/preview";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -44,7 +44,7 @@ import { withoutParentSpan } from "../serverActivation.ts";
 
 export const ProcessGroupSignaler = Context.Reference<
   (pgid: number, signal: "SIGTERM" | "SIGKILL") => void
->("t3/preview/PortScanner/ProcessGroupSignaler", {
+>("dume/preview/PortScanner/ProcessGroupSignaler", {
   defaultValue: () => signalProcessGroup,
 });
 
@@ -96,13 +96,13 @@ export class PortDiscovery extends Context.Service<
       scope?: ListenerScope,
     ) => Effect.Effect<boolean>;
   }
->()("t3/preview/PortScanner/PortDiscovery") {}
+>()("dume/preview/PortScanner/PortDiscovery") {}
 
 /**
  * Agents launch with this set to their thread, and every job they start inherits it, so a
  * server stays attributed after its launching shell exits or the agent settles.
  */
-export const AGENT_THREAD_ENV = "T3CODE_THREAD_ID";
+export const AGENT_THREAD_ENV = "DUME_THREAD_ID";
 
 // Session ownership narrows idle cleanup only. Preview and stop still use the app thread.
 interface ListenerScope {
@@ -125,7 +125,7 @@ const ownsListener = (scope: ListenerScope, marker: string | null | undefined) =
  * Whatever the server launches inherits it, in its group or not, so only a group leader the CLI
  * started is the server itself. Windows has no groups: there it is what an unmarked CLI started.
  */
-export const AGENT_MCP_SERVER_ENV = "T3CODE_MCP_SERVER";
+export const AGENT_MCP_SERVER_ENV = "DUME_MCP_SERVER";
 
 export interface AgentCommandStopWatcher {
   /** The variable the CLI sets on each command it starts, naming that command. */
@@ -136,7 +136,7 @@ export interface AgentCommandStopWatcher {
 }
 
 /** `0` turns off listener discovery; configured preview URLs are still probed. */
-const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
+const PORT_DISCOVERY_ENV = "DUME_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
 const LSOF_TIMEOUT_MS = 5_000;
@@ -484,7 +484,7 @@ const hasEnvironMcpServer = (raw: string): boolean =>
 /**
  * A listener with an agent thread in its environment. The CLI itself, a child of this server or
  * its launcher, has that too, and so has what it leaves in its group: agents give each command a
- * group of its own. An MCP server T3 starts is marked, and what it leaves in its group is its work.
+ * group of its own. An MCP server Dum-E starts is marked, and what it leaves in its group is its work.
  */
 interface AgentListener {
   readonly owner?: string | undefined;
