@@ -261,6 +261,7 @@ export const make = Effect.gen(function* () {
         ...recent,
         screen: yield* screenLine.summary,
         thread: yield* thread.talk(fresh, shown),
+        replied: yield* replies.lastSince(Math.max(stopNow.at, now - TandemTranscript.WINDOW_MS)),
         changed: stopNow.at > toldStop ? [STOPPED, ...changed] : changed,
       },
     };
@@ -434,8 +435,10 @@ export const make = Effect.gen(function* () {
     { words, changedFrom }: Pick<TandemReading.Basis, "words" | "changedFrom">,
     knew?: TandemReplies.Knows,
   ) {
-    if (!effects.some(({ kind }) => kind === "reply")) return effects;
+    const reply = effects.findLast((effect) => effect.kind === "reply");
+    if (reply === undefined) return effects;
     const verdict = yield* replies.judge(
+      reply.text,
       Math.min(words, changedFrom ?? words),
       knew ?? (yield* replies.knows),
     );
