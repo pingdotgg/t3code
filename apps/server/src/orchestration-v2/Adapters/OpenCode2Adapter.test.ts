@@ -2705,7 +2705,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["report", "stop"] as const)(
+  it.effect.each(["report", "stop", "failure during stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
       Effect.gen(function* () {
@@ -2713,7 +2713,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const gate = makeProviderReplayGate(["script-result"]);
         const offer =
           yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-        const { thread, session } = yield* openResumed(
+        const { harness, thread, session } = yield* openResumed(
           [
             ...promptSeq(),
             execStart(),
@@ -2727,28 +2727,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...(end === "stop"
               ? req("job.cancel", { id: jobID })
-              : [
-                  ev(
-                    "session.inbox.enqueued",
-                    {
+              : end === "failure during stop"
+                ? [
+                    // OpenCode also accepts a cancel for a script that already ended; its report follows.
+                    ...req("job.cancel", { id: jobID }),
+                    ev("session.inbox.enqueued", {
                       sessionID: SESSION,
                       inboxID: "msg_script",
                       item: {
                         type: "synthetic",
                         delivery: "steer",
                         payload: {
-                          text: "Script done",
-                          metadata: { source: "codemode", jobID, state: "completed" },
+                          text: "boom",
+                          metadata: { source: "codemode", jobID, state: "error" },
                         },
                       },
-                    },
-                    "script-result",
-                  ),
-                  execStart(),
-                  delivered("msg_script"),
-                  textEnded("msg_reply", "All done"),
-                  execOk(),
-                ]),
+                    }),
+                  ]
+                : [
+                    ev(
+                      "session.inbox.enqueued",
+                      {
+                        sessionID: SESSION,
+                        inboxID: "msg_script",
+                        item: {
+                          type: "synthetic",
+                          delivery: "steer",
+                          payload: {
+                            text: "Script done",
+                            metadata: { source: "codemode", jobID, state: "completed" },
+                          },
+                        },
+                      },
+                      "script-result",
+                    ),
+                    execStart(),
+                    delivered("msg_script"),
+                    textEnded("msg_reply", "All done"),
+                    execOk(),
+                  ]),
           ],
           { replayGate: gate },
         ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
@@ -2760,14 +2777,124 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           providerThread.pendingBackgroundTasks?.map((task) => task.taskId),
           [jobID],
         );
-        if (end === "stop") yield* turn.interrupt({ requestRuntimeRestart: true });
+        const scriptRow = () =>
+          harness
+            .eventsOf("turn_item.updated")
+            .map((event) => event.turnItem)
+            .findLast((item) => item.type === "dynamic_tool" && item.toolName === "execute");
+        assert.equal(scriptRow()?.status, "running");
+        assert.equal(scriptRow()?.nativeItemRef?.nativeId, jobID);
+        if (end !== "report") yield* turn.interrupt({ requestRuntimeRestart: true });
         else {
           gate.release("script-result");
           const continuation = yield* startContinuation(thread, yield* Deferred.await(offer));
           assert.equal((yield* continuation.awaitTerminal()).status, "completed");
         }
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        const settled = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.nativeItemRef?.nativeId === jobID &&
+            event.turnItem.status ===
+              (end === "report" ? "completed" : end === "stop" ? "interrupted" : "failed"),
+        );
+        // The run stopped listening when Stop settled the row, so a correction needs its own route.
+        assert.equal(settled.sessionScoped === true, end === "failure during stop");
       }),
+  );
+
+  it.effect(
+    "settles background scripts the agent cancelled or that failed before their launch returned",
+    () =>
+      Effect.gen(function* () {
+        const launch = (id: string, jobID: string) =>
+          toolOk(id, "execute", { code: "work()" }, [{ type: "text", text: "Running" }], { jobID });
+        const failed = launch("call-failed", "cm_failed");
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq(),
+          execStart(),
+          ...failed.slice(0, -1),
+          ev("session.inbox.enqueued", {
+            sessionID: SESSION,
+            inboxID: "msg_failed",
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: "boom",
+                metadata: { source: "codemode", jobID: "cm_failed", state: "error" },
+              },
+            },
+          }),
+          ...failed.slice(-1),
+          delivered("msg_failed"),
+          ...launch("call-stopped", "cm_stopped"),
+          ...launch("call-finished", "cm_finished"),
+          ...toolOk("call-cancel", "cancel", { ids: ["cm_stopped", "cm_finished"] }, [
+            { type: "text", text: "Cancelled cm_stopped.\ncm_finished had already finished." },
+          ]),
+          execOk(),
+        ]);
+        yield* thread.turn("hi");
+        const status = (jobID: string) =>
+          harness
+            .eventsOf("turn_item.updated")
+            .findLast((event) => event.turnItem.nativeItemRef?.nativeId === jobID)?.turnItem.status;
+        // A finished script's own report still follows.
+        assert.deepEqual(
+          thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId),
+          ["cm_finished"],
+        );
+        assert.equal(status("cm_stopped"), "interrupted");
+        assert.equal(status("cm_finished"), "running");
+        assert.equal(status("cm_failed"), "failed");
+      }),
+  );
+
+  it.effect("keeps a failed background script's outcome when a reconnect replays its launch", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_script";
+      const input = { code: "work()" };
+      const content = [{ type: "text", text: "Running" }];
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...toolOk("call-script", "execute", input, content, { jobID }),
+        ev("session.inbox.enqueued", {
+          sessionID: SESSION,
+          inboxID: "msg_script",
+          item: {
+            type: "synthetic",
+            delivery: "steer",
+            payload: { text: "boom", metadata: { source: "codemode", jobID, state: "error" } },
+          },
+        }),
+        delivered("msg_script"),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [
+            {
+              type: "tool",
+              id: "call-script",
+              name: "execute",
+              executed: false,
+              state: { status: "completed", input, content, metadata: { jobID } },
+              time: { created: 2, ran: 2, completed: 2 },
+            },
+          ],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        execOk(),
+      ]);
+      yield* thread.turn("hi");
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .filter((event) => event.turnItem.nativeItemRef?.nativeId === jobID)
+          .map((event) => event.turnItem.status),
+        ["running", "failed"],
+      );
+    }),
   );
 
   it.effect("retains a thread across failed script discovery on resume and reconnect", () =>
