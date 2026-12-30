@@ -6,7 +6,7 @@ The three Icon Composer projects are the source of truth for full application ic
 - `nightly/app-icon.icon`
 - `prod/app-icon.icon`
 
-Each project uses `text.svg` for the T3 mark and `background.svg` when the background is a vector layer. Additional layers use semantic names that describe their role and placement.
+Each project uses `text.svg` for the AK mark and `background.svg` when the background is a vector layer. Additional layers use semantic names that describe their role and placement.
 
 Run `vp run icons:export` from the repository root to regenerate the tracked iOS, Linux, Windows, and web assets. The development web exports are also copied to `apps/web/public` for the browser favicon, web app manifest icons, and splash screen. Run `vp run icons:check` to verify that the generated assets and public copies match their sources without changing files.
 
@@ -49,14 +49,7 @@ Verify every result is 1024×1024 and has the classic macOS safe area: an 824×8
 
 Do not edit the generated PNG or ICO files directly.
 
-The desktop app also ships `nightly/Assets.car` or `prod/Assets.car`, which macOS 26 and newer use instead of the `.icns`. After changing an Icon Composer project, recompile its catalog with Xcode 26 or newer (shown for `nightly`):
-
-```sh
-xcrun actool assets/nightly/app-icon.icon --compile assets/nightly --app-icon app-icon \
-  --output-partial-info-plist /dev/null --target-device mac --platform macosx \
-  --minimum-deployment-target 26.0
-rm assets/nightly/app-icon.icns
-```
+AK Code packages the channel’s macOS PNG as `icon.icns` for the app and disk image. Keep the upstream `Assets.car` files out of the bundle. They contain the T3 mark, and macOS 26 and newer prefer a named catalog icon over `icon.icns`. Run `node scripts/fork/rebrand-akcode.ts --check` after merging upstream to check the AK artwork and installer text.
 
 ## Android launcher artwork
 

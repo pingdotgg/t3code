@@ -104,6 +104,14 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
     file: "assets/prod/logo.svg",
     apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
   },
+  ...["latest", "nightly"].map((channel) => ({
+    file: `apps/desktop/resources/dmg/dmg-background-${channel}.svg`,
+    apply: (c: string) =>
+      replaceAllExact(c, [
+        [T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH],
+        ["Drag T3 Code into Applications.", "Drag AK Code into Applications."],
+      ]),
+  })),
 
   // 2. Web display name & manifest (keep localStorage keys untouched for backwards compatibility)
   {

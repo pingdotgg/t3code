@@ -317,6 +317,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
+  it.effect("keeps the AK Code icon authoritative on macOS 26 and later", () =>
+    Effect.gen(function* () {
+      for (const [target, version] of [
+        ["dir", "1.0.9"],
+        ["dmg", "1.0.9-nightly.20261230.1"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          "mac",
+          target,
+          version,
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.nestedPropertyVal(config, "mac.icon", "icon.icns");
+        assert.notNestedProperty(config, "mac.extendInfo.CFBundleIconName");
+        assert.notInclude(JSON.stringify(config.mac), "Assets.car");
+      }
+    }),
+  );
+
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
