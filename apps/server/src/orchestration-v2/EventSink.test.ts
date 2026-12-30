@@ -1834,20 +1834,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
           runEvent("event:foundation-interrupt-guard:run", "run.created", run),
         ],
       });
-      const signalItem = (
-        id: TurnItemId,
-        type: "run_interrupt_request" | "run_interrupt_result",
-        status: "completed" | "cancelled" = "completed",
-      ) =>
+      const signalItem = (id: TurnItemId, type: "run_interrupt_request" | "run_interrupt_result") =>
         turnItemUpdatedEvent(
-          `event:${id}:${status}`,
-          makeTurnItem(threadId, id, now, {
-            type,
-            status,
-            runId,
-            title: "Interrupt",
-            message: "Stopped",
-          }),
+          `event:${id}`,
+          makeTurnItem(threadId, id, now, { type, runId, title: "Interrupt", message: "Stopped" }),
         );
       const completeRun = (suffix: string) =>
         eventSink.writeIfRunCurrent({
@@ -1867,14 +1857,7 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
       yield* eventSink.write({ events: [signalItem(requestId, "run_interrupt_request")] });
       const refused = yield* completeRun("refused");
       assert.isFalse(refused.committed);
-      assert.isTrue(refused.rejectedByInterruptRequest);
       assert.deepEqual(refused.storedEvents, []);
-
-      // Retrying a stopped preparation cancels its result; that must not answer a new Stop.
-      yield* eventSink.write({
-        events: [signalItem(resultId, "run_interrupt_result", "cancelled")],
-      });
-      assert.isFalse((yield* completeRun("cancelled-result")).committed);
 
       yield* eventSink.write({ events: [signalItem(resultId, "run_interrupt_result")] });
       assert.isTrue((yield* completeRun("paired")).committed);

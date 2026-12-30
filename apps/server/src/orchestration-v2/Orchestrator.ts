@@ -17054,6 +17054,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /** A run that failed before its Stop was confirmed stays failed; only the Stop still needs its result. */
+  const answerFailedRunStop = Effect.fn("Orchestrator.answerFailedRunStop")(function* (input: {
+    readonly command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "thread.background-work.settle" }
+    >;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly projection: Pick<OrchestrationV2ThreadProjection, "turnItems" | "providerThreads">;
+    readonly run: OrchestrationV2Run;
+    readonly now: DateTime.Utc;
+  }) {
+    const { command, run, now } = input;
+    const written = yield* Ref.get(input.events);
+    const turnItems = new Map(input.projection.turnItems.map((item) => [item.id, item]));
+    const providerThreads = new Map(
+      input.projection.providerThreads.map((thread) => [thread.id, thread]),
+    );
+    for (const event of written) {
+      if (event.type === "turn-item.updated") turnItems.set(event.payload.id, event.payload);
+      if (event.type === "provider-thread.updated")
+        providerThreads.set(event.payload.id, event.payload);
+    }
+    // A result hides Force stop, which work that outlived this Stop may still need.
+    const remaining = derivePendingBackgroundWork({
+      latestRun: run,
+      providerThreads: [...providerThreads.values()],
+      turnItems: [...turnItems.values()].filter(
+        (item) =>
+          command.keepDelegatedTasks !== true ||
+          item.type !== "subagent" ||
+          item.origin !== "app_owned",
+      ),
+    });
+    if (remaining.length > 0) return;
+    const signals = yield* loadProjectionForCommand(command, ["turnItems", "nodes"], {
+      turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+      turnItemStatuses: ["completed", "interrupted"],
+      turnItemRunIds: [run.id],
+      nodeIds: run.rootNodeId === null ? [] : [run.rootNodeId],
+    });
+    const request = signals.turnItems.find((item) => item.type === "run_interrupt_request");
+    const rootNode = signals.nodes.find((node) => node.id === run.rootNodeId);
+    const providerThread = providerThreads.get(command.providerThreadId);
+    if (
+      request?.type !== "run_interrupt_request" ||
+      signals.turnItems.some((item) => item.type === "run_interrupt_result") ||
+      rootNode === undefined ||
+      providerThread === undefined
+    )
+      return;
+    yield* emit(
+      input.events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: command.threadId,
+      runId: run.id,
+      nodeId: rootNode.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: makeInterruptResultTurnItem({
+        idAllocator,
+        run,
+        rootNode,
+        providerThread,
+        reason: request.message,
+        completedAt: now,
+      }),
+    });
+  });
+
   const dispatchBackgroundWorkSettle = Effect.fn("Orchestrator.dispatchBackgroundWorkSettle")(
     function* (
       command: Extract<
@@ -17201,6 +17272,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         keepDelegatedTasks: command.keepDelegatedTasks === true,
         now,
       });
+      if (stoppedRun.status === "failed" && stoppedRun.activeAttemptId === attempt.id) {
+        yield* answerFailedRunStop({ command, events, projection, run: stoppedRun, now });
+      }
       return cancellation;
     },
   );

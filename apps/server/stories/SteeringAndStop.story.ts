@@ -1447,21 +1447,8 @@ describe("Regressions: Steering & Stop Safety", () => {
               Story.succeed(ingestionInterrupt),
             ]
           : [Story.emit(Provider.turnFailed(thread, { message: "provider turn failed" }))]),
-        // Assert failure and pairing before releasing Stop's interrupt effect.
         Story.runs(thread, ["failed"]),
-        Story.projection(thread, (p) => {
-          const runId = p.runs[0]?.id;
-          const request = p.turnItems.find(
-            (item) => item.runId === runId && item.type === "run_interrupt_request",
-          );
-          const result = p.turnItems.find(
-            (item) => item.runId === runId && item.type === "run_interrupt_result",
-          );
-          assert.isDefined(request);
-          assert.isDefined(result);
-          assert.equal(result?.parentItemId, request?.id);
-        }),
-        // Stop's original interrupt effect finishes after the failed terminal settled the run.
+        // The provider has nothing left to stop once its turn failed.
         Story.fail(
           stopInterrupt,
           (call) =>
@@ -1473,6 +1460,49 @@ describe("Regressions: Steering & Stop Safety", () => {
             }),
         ),
         Story.runs(thread, ["failed"]),
+        Story.projection(thread, (p) => {
+          const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+          const result = p.turnItems.find((item) => item.type === "run_interrupt_result");
+          assert.isDefined(request);
+          assert.equal(result?.parentItemId, request?.id);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66245] keeps Force stop when a failed turn's child ignores the Stop until it times out",
+    () => {
+      const parent = Thread.ref("stop-failed-surviving-parent");
+      const child = Thread.ref("stop-failed-surviving-child");
+      return story(
+        Story.runningTurn(parent, "spawn a child"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.backgroundTasks(parent, [{ taskId: "child", kind: "subagent" }])),
+        Story.when(Thread.stop(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.emit(
+          Provider.turnFailed(parent, {
+            message: "provider turn failed",
+            childTurnsContinue: true,
+          }),
+        ),
+        Story.runs(parent, ["failed"]),
+        Story.fail(
+          Provider.interruptTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              timeoutMs: 10_000,
+            }),
+        ),
+        Story.projection(parent, (p) => {
+          const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+          assert.isDefined(request?.unresponsiveAt);
+          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
+        }),
       );
     },
   );

@@ -354,12 +354,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
   );
 
-  // Stop can be accepted while the provider's terminal is being written: the run then has a
-  // stored request and no result, and capture is what pairs them.
-  it.effect.each([
-    { status: "waiting", settled: "interrupted" },
-    { status: "failed", settled: "failed" },
-  ] as const)("settles a $status run with a late Stop as $settled", ({ status, settled }) =>
+  // Stop can be accepted while the provider's successful terminal is being written: the run is
+  // then `waiting` with a stored request and no result, and capture is what settles it.
+  it.effect("ends a waiting run as interrupted when Stop was accepted before capture", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
@@ -381,13 +378,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         run: makeRun(stopThreadId, stopRunId, now, {
           providerThreadId: stopProviderThreadId,
           rootNodeId: stopRootNodeId,
-          status,
+          status: "waiting",
         }),
         rootNodeId: stopRootNodeId,
         scopeId: stopScopeId,
         providerThreadId: stopProviderThreadId,
         now,
-        nodeStatus: status,
+        nodeStatus: "waiting",
         readyBaseline: baseline,
       });
       yield* projectionStore.apply(
@@ -444,7 +441,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const runUpdated = events.find((event) => event.type === "run.updated");
       assert.equal(
         runUpdated?.type === "run.updated" ? runUpdated.payload.status : undefined,
-        settled,
+        "interrupted",
       );
       assert.isTrue(
         events.some(
@@ -453,7 +450,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         ),
         "the accepted Stop request must be paired with a result",
       );
-    }).pipe(Effect.provide([IdAllocator.layer, Layer.fresh(layerProjectionStoreTest)])),
+    }).pipe(Effect.provide(IdAllocator.layer)),
   );
 
   // A stopped run is captured after it ends; by then the next root run, dispatched or queued, may
