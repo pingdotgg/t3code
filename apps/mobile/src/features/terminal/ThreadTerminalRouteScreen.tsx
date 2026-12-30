@@ -502,6 +502,7 @@ function ThreadTerminal(props: {
       },
       gridSize: initialAttachGridSize,
       initialInput: pendingLaunch?.initialInput,
+      onInitialInputDone: pendingLaunch?.onInitialInputDone,
       canOperate: () =>
         readEnvironmentScope(selectedThread.environmentId, AuthTerminalOperateScope),
       onExit: exitNavigation.exited,
@@ -514,6 +515,7 @@ function ThreadTerminal(props: {
   const surfaceRef = useRef<TerminalSurfaceHandle>(null);
   const [keyboardFocusRequest, setKeyboardFocusRequest] = useState(0);
   const [pendingModifier, setPendingModifier] = useState<PendingModifier | null>(null);
+  useAtomMount(terminalSessionDriver.owner);
   const launchLocation = useInitialTerminalLaunchLocation({
     targetKey: terminalKey,
     pendingLaunch,

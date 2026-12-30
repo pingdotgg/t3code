@@ -295,6 +295,7 @@ function ThreadTerminal(props: {
       target: { environmentId, threadId, terminalId },
       gridSize: initialAttachGridSize,
       initialInput: pendingLaunch?.initialInput,
+      onInitialInputDone: pendingLaunch?.onInitialInputDone,
       canOperate: () => readEnvironmentScope(environmentId, AuthTerminalOperateScope),
       onExit: exitNavigation.exited,
       onLiveChange: (live) => {
@@ -303,6 +304,7 @@ function ThreadTerminal(props: {
       },
     }),
   );
+  useAtomMount(terminalSessionDriver.owner);
   const launchLocation = useInitialTerminalLaunchLocation({
     targetKey: terminalKey,
     pendingLaunch,

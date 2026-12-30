@@ -145,6 +145,7 @@ function setup(
   };
   const exits: Array<true> = [];
   const live: Array<boolean> = [];
+  const initialInputDone: Array<true> = [];
   const session = createTerminalSession(
     {
       attach: () => attachment,
@@ -158,6 +159,7 @@ function setup(
       target: { environmentId, threadId, terminalId: "term-1" },
       gridSize: { cols: 120, rows: 40 },
       initialInput: options.initialInput,
+      onInitialInputDone: () => initialInputDone.push(true),
       canOperate: () => access.canOperate,
       onExit: () => exits.push(true),
       onLiveChange: (value) => live.push(value),
@@ -196,6 +198,8 @@ function setup(
     of,
     exits,
     live,
+    initialInputDone,
+    registry,
     completeCommands,
   };
 }
@@ -289,7 +293,7 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
   async (scenario) => {
     let failResize = scenario === "failed resize";
     const written = Promise.withResolvers<void>();
-    const { session, attached, emit, mount, of, completeCommands } = setup({
+    const { session, attached, emit, mount, of, completeCommands, initialInputDone } = setup({
       initialInput: "pnpm dev\r",
       resizeFailure: () => failResize,
       beforeCommand: async (name, input) => {
@@ -306,6 +310,7 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
     expect(of("resize")).toHaveLength(
       { "failed resize": 2, "starting snapshot": 0, "unmeasured grid": 1 }[scenario],
     );
+    expect(initialInputDone).toHaveLength(0);
 
     failResize = false;
     session.reportGridSize(
@@ -320,8 +325,60 @@ it.each(["failed resize", "starting snapshot", "unmeasured grid"] as const)(
       { threadId, terminalId: "term-1", data: "pnpm dev\r" },
       { threadId, terminalId: "term-1", data: "typed" },
     ]);
+    expect(initialInputDone).toHaveLength(1);
   },
 );
+
+it("finishes launch input when its write settles, even after the screen is gone", async () => {
+  const writing = Promise.withResolvers<void>();
+  const acknowledged = Promise.withResolvers<void>();
+  const { session, attached, emit, mount, flush, registry, completeCommands, initialInputDone } =
+    setup({
+      initialInput: "pnpm dev\r",
+      beforeCommand: async (name, input) => {
+        if (name !== "write" || !("data" in input) || input.data === "typed") return;
+        writing.resolve();
+        await acknowledged.promise;
+      },
+    });
+  session.reportGridSize({ cols: 120, rows: 40 });
+  const leaveOwner = registry.mount(session.owner);
+  const leave = mount(attached);
+  emit({ status: "running", version: 1 });
+  await writing.promise;
+  leave();
+  leaveOwner();
+  flush();
+  expect(initialInputDone).toHaveLength(0);
+  acknowledged.resolve();
+  await completeCommands();
+  expect(initialInputDone).toHaveLength(1);
+});
+
+it("drops launch input that has not started when the screen goes away", async () => {
+  const {
+    session,
+    attached,
+    emit,
+    mount,
+    flush,
+    registry,
+    of,
+    completeCommands,
+    initialInputDone,
+  } = setup({ initialInput: "pnpm dev\r" });
+  const leaveOwner = registry.mount(session.owner);
+  mount(attached);
+  leaveOwner();
+  flush();
+  expect(initialInputDone).toHaveLength(1);
+
+  session.reportGridSize({ cols: 120, rows: 40 });
+  emit({ status: "running", version: 1 });
+  await completeCommands();
+  expect(of("write")).toEqual([{ threadId, terminalId: "term-1", data: "typed" }]);
+  expect(initialInputDone).toHaveLength(1);
+});
 
 it("closes and reports a shell that exits while attached", () => {
   const { attached, emit, mount, of, exits, live } = setup();

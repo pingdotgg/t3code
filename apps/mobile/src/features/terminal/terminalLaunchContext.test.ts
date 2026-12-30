@@ -1,6 +1,43 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTerminalOpenLocation } from "./terminalLaunchContext";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+
+import {
+  claimStagedProjectScriptLaunch,
+  resolveTerminalOpenLocation,
+  stagePendingTerminalLaunch,
+  takePendingTerminalLaunch,
+} from "./terminalLaunchContext";
+
+it("runs a project script once while its launch is open, and again if it was never opened", () => {
+  const target = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+    terminalId: "term-1",
+  };
+  const request = () => {
+    const onInitialInputDone = claimStagedProjectScriptLaunch({
+      ...target,
+      script: { id: "dev", command: "pnpm dev" },
+    });
+    if (!onInitialInputDone) return false;
+    stagePendingTerminalLaunch({
+      target,
+      launch: { cwd: "/repo", worktreePath: null, initialInput: "pnpm dev\r", onInitialInputDone },
+    });
+    return true;
+  };
+
+  // No terminal screen took the first launch, so it does not hold the script.
+  expect(request()).toBe(true);
+  expect(request()).toBe(true);
+
+  const opened = takePendingTerminalLaunch(target);
+  expect(request()).toBe(false);
+  opened?.onInitialInputDone?.();
+  expect(request()).toBe(true);
+  takePendingTerminalLaunch(target)?.onInitialInputDone?.();
+});
 
 describe("resolveTerminalOpenLocation", () => {
   it("preserves the running terminal snapshot cwd when attaching to an existing session", () => {

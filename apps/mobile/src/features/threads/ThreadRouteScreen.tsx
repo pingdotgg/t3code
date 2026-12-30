@@ -104,6 +104,7 @@ import {
 } from "../terminal/terminalMenu";
 import {
   resolvePreferredThreadWorktreePath,
+  claimStagedProjectScriptLaunch,
   stagePendingTerminalLaunch,
 } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
@@ -1230,6 +1231,13 @@ function ThreadRouteContent(
       return;
     }
 
+    const onInitialInputDone = claimStagedProjectScriptLaunch({
+      environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
+      script,
+    });
+    if (!onInitialInputDone) return;
+
     const targetTerminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
       ...(knownTerminalSessions === null ||
@@ -1263,6 +1271,7 @@ function ThreadRouteContent(
         worktreePath: preferredWorktreePath,
         env,
         initialInput: projectScriptTerminalInput(script.command),
+        onInitialInputDone,
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });

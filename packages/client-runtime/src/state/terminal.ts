@@ -427,6 +427,11 @@ export interface TerminalSessionOptions {
   readonly gridSize: TerminalGridSize;
   /** Written once, after the first attachment snapshot lands and the shell has the measured grid. */
   readonly initialInput?: string | undefined;
+  /**
+   * Called once when the initial input is finished with: its write settled, or the session's
+   * `owner` unmounted before the write started. A failed resize does not finish it.
+   */
+  readonly onInitialInputDone?: (() => void) | undefined;
   /** Read right before every command, so revoking operate stops them at once. */
   readonly canOperate: () => boolean;
   /** The shell ended while attached; the store has already closed it. */
@@ -443,6 +448,11 @@ export interface TerminalSession {
    * attach input it is given; a different input needs a new session.
    */
   readonly driver: (mode: TerminalSessionMode | null) => Atom.Atom<void>;
+  /**
+   * Mount for as long as the screen that made the session exists. When it unmounts, initial
+   * input that has not started is dropped; a write already in flight still runs to its end.
+   */
+  readonly owner: Atom.Atom<void>;
   /** The surface measured a new grid; the shell is resized while it runs. */
   readonly reportGridSize: (size: TerminalGridSize) => void;
 }
@@ -523,7 +533,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void writeInitialInput(registry, data);
+      void writeInitialInput(registry, data).finally(() => options.onInitialInputDone?.());
     });
   };
 
@@ -656,8 +666,16 @@ export function createTerminalSession(
       );
     }).pipe(Atom.withLabel(`${label}:attached`));
   let attached: Atom.Atom<void> | null = null;
+  const owner = Atom.make((get) => {
+    get.addFinalizer(() => {
+      if (!initialInputPending) return;
+      initialInputPending = false;
+      options.onInitialInputDone?.();
+    });
+  }).pipe(Atom.withLabel(`${label}:owner`));
 
   return {
+    owner,
     driver: (mode) => {
       if (mode === null) return idle;
       if (mode.kind === "observing") return observing;

@@ -47,6 +47,7 @@ import type { MenuItem } from "../../ui/NavigationBar.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import {
   resolvePreferredThreadWorktreePath,
+  claimStagedProjectScriptLaunch,
   stagePendingTerminalLaunch,
 } from "./terminalLaunchContext.ts";
 import {
@@ -149,6 +150,8 @@ export function useThreadTerminalMenu(input: {
 
   const runScript = (script: ProjectScript) => {
     if (!readEnvironmentScope(environmentId, AuthTerminalOperateScope)) return;
+    const onInitialInputDone = claimStagedProjectScriptLaunch({ environmentId, threadId, script });
+    if (!onInitialInputDone) return;
     const terminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: listedIds,
       ...uniqueSuffix(),
@@ -167,6 +170,7 @@ export function useThreadTerminalMenu(input: {
         worktreePath,
         env: projectScriptRuntimeEnv({ project: { cwd: workspaceRoot }, worktreePath }),
         initialInput: projectScriptTerminalInput(script.command),
+        onInitialInputDone,
         stopOnSettle: script.stopOnSettle ?? false,
       },
     });

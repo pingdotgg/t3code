@@ -1,3 +1,4 @@
+import { claimProjectScriptLaunch } from "@t3tools/client-runtime/state/project-script-launch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
@@ -17,6 +18,8 @@ export interface PendingTerminalLaunch {
   readonly worktreePath: string | null;
   readonly env?: Record<string, string>;
   readonly initialInput?: string;
+  /** Ends the launch's claim on its project script once the initial input is finished with. */
+  readonly onInitialInputDone?: () => void;
   readonly stopOnSettle?: boolean;
 }
 
@@ -35,8 +38,22 @@ export function stagePendingTerminalLaunch(input: {
     worktreePath: input.launch.worktreePath,
     env: input.launch.env ? { ...input.launch.env } : undefined,
     initialInput: input.launch.initialInput,
+    onInitialInputDone: input.launch.onInitialInputDone,
     stopOnSettle: input.launch.stopOnSettle,
   });
+}
+
+/**
+ * Claims a project script's launch in a thread, or returns null while the same script is still
+ * launching there. Pass the release to the staged launch as `onInitialInputDone`.
+ */
+export function claimStagedProjectScriptLaunch(
+  launch: Parameters<typeof claimProjectScriptLaunch>[0],
+) {
+  // A terminal screen takes its launch as it mounts, before another request can be made. One
+  // still staged was never opened, so it must not keep its script from running again.
+  for (const staged of pendingTerminalLaunches.values()) staged.onInitialInputDone?.();
+  return claimProjectScriptLaunch(launch);
 }
 
 export function takePendingTerminalLaunch(
