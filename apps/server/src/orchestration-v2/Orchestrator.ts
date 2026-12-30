@@ -496,6 +496,18 @@ function runtimePolicyCeilingCause(error: unknown) {
   return isRuntimePolicyAboveCeilingError(current) ? current : undefined;
 }
 
+const VOICE_THREAD_TITLE_PREFIX = "command:voice-thread-title:";
+const VOICE_THREAD_TITLE_REPLY_SUFFIX = ":reply";
+
+const isVoiceTitleCompletionRetry = (
+  command: DispatchCommand,
+): command is Extract<DispatchCommand, { readonly type: "thread.title.regeneration.complete" }> =>
+  command.type === "thread.title.regeneration.complete" &&
+  command.outcome !== undefined &&
+  command.outcome.status !== "renamed" &&
+  command.requestId.startsWith(VOICE_THREAD_TITLE_PREFIX) &&
+  command.requestId.endsWith(VOICE_THREAD_TITLE_REPLY_SUFFIX);
+
 const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 const isProjectStoreError = Schema.is(ProjectStore.ProjectStoreV2Error);
@@ -503,6 +515,7 @@ const isProviderAdapterLookupError = Schema.is(ProviderAdapterRegistryLookupErro
 const isRuntimePolicyResolveError = Schema.is(RuntimePolicyResolveError);
 const isOrchestratorProviderAdapterError = Schema.is(OrchestratorProviderAdapterError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
+const isEffectOutboxError = Schema.is(EffectOutbox.EffectOutboxError);
 
 /** Planning could not read its state, which says nothing about the command itself. */
 function isPlanningReadFailure(error: unknown) {
@@ -510,7 +523,8 @@ function isPlanningReadFailure(error: unknown) {
   while (isOrchestratorDispatchError(current)) current = current.cause;
   return isOrchestratorProjectionError(current)
     ? !isProjectionStoreThreadNotFoundError(current.cause)
-    : isProjectionStoreReadError(current);
+    : isProjectionStoreReadError(current) ||
+        (isEffectOutboxError(current) && current.operation === "get");
 }
 
 /** A due usage-limit resume retries under one ID, so only a lasting refusal may consume it. */
@@ -4510,9 +4524,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const VOICE_THREAD_TITLE_PREFIX = "command:voice-thread-title:";
-  const VOICE_THREAD_TITLE_REPLY_SUFFIX = ":reply";
-
   const onlyRecordings = (files: ReadonlyArray<ChatAttachment>) =>
     files.length > 0 && files.every((file) => voiceMessageDuration(file) !== null);
 
@@ -4550,6 +4561,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return undefined;
     const completionId = CommandId.make(`${VOICE_THREAD_TITLE_PREFIX}${run.id}`);
     const replyId = CommandId.make(`${completionId}${VOICE_THREAD_TITLE_REPLY_SUFFIX}`);
+    const pending = thread.titleRegeneration;
+    if (pending != null && pending.requestId !== replyId && pending.requestId !== completionId) {
+      const pendingEffect = yield* effectOutbox.get(
+        `effect:${pending.requestId}:thread-title.generate`,
+      );
+      if (
+        Option.isNone(pendingEffect) ||
+        pendingEffect.value.request.type !== "thread-title.generate" ||
+        pendingEffect.value.request.kind.type !== "initial" ||
+        pendingEffect.value.request.kind.messageId !== run.userMessageId
+      ) {
+        return undefined;
+      }
+    }
     const last = thread.lastTitleRegeneration;
     // Outbox rows are pruned after 7 days; any regeneration other than an unsuccessful early
     // reply already handled this thread's title.
@@ -7462,14 +7487,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     })();
     let retryVoiceTitle: Effect.Success<ReturnType<typeof planVoiceThreadTitle>>;
-    if (
-      command.type === "thread.title.regeneration.complete" &&
-      updatedThread !== thread &&
-      command.outcome !== undefined &&
-      command.outcome.status !== "renamed" &&
-      command.requestId.startsWith(VOICE_THREAD_TITLE_PREFIX) &&
-      command.requestId.endsWith(VOICE_THREAD_TITLE_REPLY_SUFFIX)
-    ) {
+    if (updatedThread !== thread && isVoiceTitleCompletionRetry(command)) {
       const runId = RunId.make(
         command.requestId.slice(
           VOICE_THREAD_TITLE_PREFIX.length,
@@ -20984,12 +21002,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
           // LaunchNotices retries a notice under the same ID after a failed read.
+          // Early voice title completion retries under the same ID after a failed read.
           if (
-            command.type === "message.dispatch" &&
-            (command.steerFollowUpOfRunId !== undefined ||
-              (isLaunchCompletion(command) && isPlanningReadFailure(cause)) ||
-              (command.usageLimitContinuationOfRunId !== undefined &&
-                isTemporaryResumeFailure(cause)))
+            (command.type === "message.dispatch" &&
+              (command.steerFollowUpOfRunId !== undefined ||
+                (isLaunchCompletion(command) && isPlanningReadFailure(cause)) ||
+                (command.usageLimitContinuationOfRunId !== undefined &&
+                  isTemporaryResumeFailure(cause)))) ||
+            (isVoiceTitleCompletionRetry(command) && isPlanningReadFailure(cause))
           ) {
             return yield* cause;
           }
