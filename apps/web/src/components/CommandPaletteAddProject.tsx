@@ -18,7 +18,6 @@ import { Kbd, KbdGroup } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { textDirection } from "~/textDirection";
 
 export function remoteProjectSourceIcon(
   source: AddProjectRemoteSource,
@@ -40,6 +39,7 @@ export function sourceControlHostIcon(
 /** The input's trailing submit button for the add-project, clone, and new-project flows. */
 export function CommandPaletteSubmitButton(props: {
   readonly id: string;
+  readonly standalone?: boolean;
   readonly label: ReactNode;
   readonly shortcutLabel: string;
   readonly ariaLabel: string;
@@ -47,14 +47,15 @@ export function CommandPaletteSubmitButton(props: {
   readonly disabled: boolean;
   readonly onSubmit: () => void;
 }) {
+  const primary = props.standalone && !props.disabled;
   return (
     <SharedTooltipTrigger
       render={
         <Button
           id={props.id}
-          variant="outline"
-          size="xs"
-          className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
+          variant={primary ? "default" : "outline"}
+          size={props.standalone ? "lg" : "xs"}
+          className={props.standalone ? undefined : "absolute inset-e-2.5 top-1/2 -translate-y-1/2"}
           aria-label={props.ariaLabel}
           disabled={props.disabled}
           onMouseDown={(event) => {
@@ -66,8 +67,8 @@ export function CommandPaletteSubmitButton(props: {
       label={props.tooltip}
     >
       <span>{props.label}</span>
-      <KbdGroup className="pointer-events-none -me-0.5">
-        <Kbd>{props.shortcutLabel}</Kbd>
+      <KbdGroup className={props.standalone ? "max-sm:hidden" : "pointer-events-none -me-0.5"}>
+        <Kbd variant={primary ? "on-primary" : "default"}>{props.shortcutLabel}</Kbd>
       </KbdGroup>
     </SharedTooltipTrigger>
   );
@@ -135,29 +136,17 @@ export function NewProjectSummary(props: {
   const gt = useGT();
   const environment = props.environmentLabel;
   return (
-    <div className="p-2 pb-0">
-      <div className="flex min-h-8 items-center rounded-sm px-2 py-1.5">
-        <PickerRowContent
-          variant="palette"
-          icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
-          title={
-            <span className="truncate" dir={textDirection(props.name)}>
-              {props.name.length > 0 ? props.name : gt`New project`}
-            </span>
-          }
-          description={
-            <span className="truncate text-muted-foreground/85 text-xs">
-              {props.name.length > 0
-                ? environment === null
-                  ? gt`Creates ${{ path: props.pathPreview }}`
-                  : gt`Creates ${{ path: props.pathPreview }} on ${{ environment }}`
-                : environment === null
-                  ? gt`Goes in ${{ root: String(props.projectsRoot) }}`
-                  : gt`Goes in ${{ root: String(props.projectsRoot) }} on ${{ environment }}`}
-            </span>
-          }
-        />
-      </div>
+    <div className="flex shrink-0 items-start gap-2 px-4 pt-2 text-muted-foreground text-xs">
+      <FolderGit2Icon className="size-4 shrink-0" />
+      <span className="line-clamp-2 wrap-anywhere" dir="ltr">
+        {props.name.length > 0
+          ? environment === null
+            ? gt`Creates ${{ path: props.pathPreview }}`
+            : gt`Creates ${{ path: props.pathPreview }} on ${{ environment }}`
+          : environment === null
+            ? gt`Goes in ${{ root: String(props.projectsRoot) }}`
+            : gt`Goes in ${{ root: String(props.projectsRoot) }} on ${{ environment }}`}
+      </span>
     </div>
   );
 }
