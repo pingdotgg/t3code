@@ -1319,6 +1319,10 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3/3");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
   // The match styles in index.css apply only under this marker.
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
   // Literal leading/trailing spaces on meaningful queries exclude the standalone "Quartermaster." match.
