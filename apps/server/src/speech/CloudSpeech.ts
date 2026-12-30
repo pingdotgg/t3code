@@ -30,6 +30,7 @@ import {
 import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as Sse from "effect/encoding/Sse";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
@@ -46,7 +47,12 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
-import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
+import {
+  MP3_ENCODER_DELAY_SAMPLES,
+  alignedWords,
+  mp3Duration,
+  type CharacterAlignment,
+} from "./synthesisTimings.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
 
@@ -214,6 +220,73 @@ export type SpeechSynthesisPart =
       /** The request text this audio speaks, which word timing aligns it to. */
       readonly span: { readonly start: number; readonly end: number };
     };
+
+// These models stream mono 24 kHz PCM. SSE only reports the sample rate in the
+// final event, too late to choose the encoder for an arbitrary OpenRouter model.
+const OPENROUTER_TIMED_PCM = new Set([
+  "bytedance-seed/seed-tts-3-0",
+  "assemblyai/assemblyai-tts-1",
+  "assemblyai/assemblyai-tts-1-1",
+]);
+const OPENROUTER_TIMED_RATE = 24_000;
+const decodeSpeechEvent = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({
+        type: Schema.Literal("speech.audio.delta"),
+        audio: Schema.Uint8ArrayFromBase64,
+      }),
+      Schema.Struct({
+        type: Schema.Literal("speech.timestamps.delta"),
+        words: Schema.Array(
+          Schema.Struct({ text: Schema.String, start: Schema.Finite, end: Schema.Finite }),
+        ),
+      }),
+      Schema.Struct({ type: Schema.Literal("speech.audio.done") }),
+    ]),
+  ),
+);
+
+function timedOpenRouterAudio<E>(bytes: Stream.Stream<Uint8Array, E>, text: string) {
+  const delay = MP3_ENCODER_DELAY_SAMPLES / OPENROUTER_TIMED_RATE;
+  let offset = 0;
+  let done = false;
+  return bytes.pipe(
+    Stream.decodeText,
+    Stream.pipeThroughChannel(Sse.decode()),
+    Stream.mapEffect((event) => decodeSpeechEvent(event.data)),
+    Stream.takeUntil((event) => event.type === "speech.audio.done"),
+    Stream.flatMap((event): Stream.Stream<Uint8Array | { words: SpeechSynthesisWord[] }> => {
+      if (event.type === "speech.audio.done") {
+        done = true;
+        return Stream.empty;
+      }
+      if (event.type === "speech.audio.delta") return Stream.succeed(event.audio);
+      const words: SpeechSynthesisWord[] = [];
+      for (const word of event.words) {
+        const token = word.text.trim();
+        if (!token || word.end <= word.start) continue;
+        // Match against the original UTF-16 text, not the length of the spoken
+        // tokens: providers can skip whitespace or expand a number into words.
+        const start = text.indexOf(token, offset);
+        if (start < 0) continue;
+        offset = start + token.length;
+        words.push({
+          start,
+          end: offset,
+          startSeconds: word.start + delay,
+          endSeconds: word.end + delay,
+        });
+      }
+      return Stream.succeed({ words });
+    }),
+    Stream.concat(
+      Stream.suspend(() =>
+        done ? Stream.empty : Stream.fail(new Error("Incomplete speech stream")),
+      ),
+    ),
+  );
+}
 
 // gpt-4o-mini-tts accepts 2,000 tokens, which Chinese or Japanese reaches near 2,000 characters,
 // and OpenRouter's Seed Audio accepts 3,000 characters. Pieces stream back to back, so small is cheap.
@@ -535,8 +608,9 @@ export const layer = Layer.effect(
               input: input.text,
               model: input.model,
               ...(voice ? { voice } : {}),
-              // Raw audio for every model, so the environment can time each word; the
-              // response's content type names its rate.
+              ...(OPENROUTER_TIMED_PCM.has(input.model)
+                ? { stream_format: "sse", timestamp_granularities: ["word"] }
+                : {}),
               response_format: "pcm",
             }),
           );
@@ -638,7 +712,12 @@ export const layer = Layer.effect(
             provider,
             reason: backend.errorReason(response.status),
           });
-        const format = backend.pcmFormat?.(response, input);
+        const timed =
+          provider === "openrouter" &&
+          response.headers["content-type"]?.startsWith("text/event-stream");
+        const format = timed
+          ? { rate: OPENROUTER_TIMED_RATE, channels: 1 }
+          : backend.pcmFormat?.(response, input);
         let size = 0;
         const limited = <A extends Uint8Array>(chunks: Stream.Stream<A, unknown>) =>
           chunks.pipe(
@@ -661,11 +740,16 @@ export const layer = Layer.effect(
             streamingMp3Encoder(format.rate, format.channels),
           );
           let seconds = 0;
-          return limited(response.stream).pipe(
+          const bytes = limited(response.stream);
+          const chunks = timed
+            ? timedOpenRouterAudio(bytes, input.text).pipe(Stream.mapError(unavailable))
+            : bytes;
+          return chunks.pipe(
             Stream.flatMap((chunk) => {
+              if (!(chunk instanceof Uint8Array)) return Stream.succeed<SpeechSynthesisPart>(chunk);
               const { pcm, mp3 } = encoder.push(chunk);
               const parts: SpeechSynthesisPart[] = [];
-              if (pcm.length) {
+              if (!timed && pcm.length) {
                 parts.push({
                   pcm,
                   rate: format.rate,

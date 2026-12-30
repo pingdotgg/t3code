@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import { MP3_ENCODER_DELAY_SAMPLES } from "./synthesisTimings.ts";
 import { localSynthesisLanguage, localSynthesisRuntime } from "./LocalSpeechSynthesis.ts";
 import {
   encodeMp3,
@@ -524,7 +525,57 @@ it.effect.each(["xai", "openrouter"] as const)(
           });
           yield* synthesize(provider, { ...request, voice: "" });
           expect(JSON.parse(String(upstream.mock.calls.at(-1)?.[1]?.body)).voice).toBe("reader");
-          // Every model is asked for PCM, and its content type names the rate.
+          expect(JSON.parse(String(upstream.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty(
+            "stream_format",
+          );
+          const audio = {
+            type: "speech.audio.delta",
+            audio: Buffer.alloc(8000).toString("base64"),
+          };
+          const timestamps = (text: string, start: number) => ({
+            type: "speech.timestamps.delta",
+            words: [{ text, start, end: start + 0.1 }],
+          });
+          const events = (...parts: unknown[]) =>
+            parts.map((part) => `data: ${JSON.stringify(part)}\n\n`).join("");
+          const headers = { "content-type": "text/event-stream; charset=utf-8" };
+          const timed = { ...request, model: "bytedance-seed/seed-tts-3-0", text: "Go  🐈 Go!" };
+          const body = events(audio, timestamps("Go", 0), audio, timestamps("Go!", 0.2), {
+            type: "speech.audio.done",
+          });
+          upstream.mockResolvedValueOnce(
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  const bytes = new TextEncoder().encode(body);
+                  controller.enqueue(bytes.slice(0, 27));
+                  controller.enqueue(bytes.slice(27));
+                  controller.close();
+                },
+              }),
+              { headers },
+            ),
+          );
+          const parts = yield* service.stream(provider, timed).pipe(Stream.runCollect);
+          expect(JSON.parse(String(upstream.mock.calls.at(-1)?.[1]?.body))).toMatchObject({
+            response_format: "pcm",
+            stream_format: "sse",
+            timestamp_granularities: ["word"],
+          });
+          expect(parts.some((part) => "pcm" in part)).toBe(false);
+          expect(parts.some((part) => part instanceof Uint8Array && part.length > 0)).toBe(true);
+          const delay = MP3_ENCODER_DELAY_SAMPLES / 24000;
+          expect(parts.flatMap((part) => ("words" in part ? part.words : []))).toEqual([
+            { start: 0, end: 2, startSeconds: delay, endSeconds: 0.1 + delay },
+            { start: 7, end: 10, startSeconds: 0.2 + delay, endSeconds: 0.2 + 0.1 + delay },
+          ]);
+          for (const bad of [events(audio), events({ type: "error" })]) {
+            upstream.mockResolvedValueOnce(new Response(bad, { headers }));
+            expect(yield* Effect.flip(synthesize(provider, timed))).toMatchObject({
+              reason: "unavailable",
+            });
+          }
+          // Raw PCM's content type names the rate.
           for (const [contentType, expectedRate] of [
             ["audio/pcm", 24000],
             ["audio/pcm;rate=44100;channels=1", 44100],
