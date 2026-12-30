@@ -15,6 +15,7 @@ import type {
   PreviewAutomationSelectResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationSnapshotStage,
   PreviewAutomationTypeInput,
   PreviewAutomationUploadInput,
@@ -51,7 +52,7 @@ export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowse
   },
 ) {}
 
-const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
+export const isServerBrowserOperationError = Schema.is(ServerBrowserOperationError);
 
 export const toOperationError = (
   cause: unknown,
@@ -211,6 +212,14 @@ const targetPoint = async (
 };
 
 const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
+const RESOURCE_TIMINGS_SCRIPT = `[...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")].map(
+  (timing) => ({
+    url: timing.name,
+    initiator: timing.initiatorType,
+    status: timing.responseStatus,
+    endedAt: performance.timeOrigin + timing.startTime + timing.duration,
+  }),
+)`;
 
 const MASKED_VALUE = "••••••••";
 
@@ -317,6 +326,59 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
     timer = setTimeout(() => resolve(undefined), limitMs);
   });
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * What the page requested before Playwright listened, which CDP does not replay: its resource
+ * timings minus the `recorded` requests. A request under way at that moment appears once it ends.
+ */
+export const earlierRequests = async (
+  page: Page,
+  recorded: ReadonlyArray<PreviewAutomationNetworkEntry>,
+): Promise<ReadonlyArray<PreviewAutomationNetworkEntry> | undefined> => {
+  const timings = await answered(
+    page.evaluate(RESOURCE_TIMINGS_SCRIPT) as Promise<
+      ReadonlyArray<{ url: string; initiator: string; status: number; endedAt: number }>
+    >,
+  );
+  const messages = timings && (await answered(page.consoleMessages({ filter: "all" })));
+  if (!messages) return undefined;
+  const withoutHash = (url: string) => url.replace(/#.*/s, "");
+  const seen = new Map<string, number>();
+  for (const { url } of recorded) seen.set(withoutHash(url), (seen.get(withoutHash(url)) ?? 0) + 1);
+  // A timing hides why a request failed and the status of a cross-origin one; Chromium logs both.
+  const failures = new Map<string, { status: number | null; errorText?: string }>();
+  for (const message of messages) {
+    const [, errorText, status] =
+      /^Failed to load resource: (?:(net::\w+)|the server responded with a status of (\d+))/.exec(
+        message.text(),
+      ) ?? [];
+    const url = withoutHash(message.location().url);
+    if (errorText) failures.set(url, { status: null, errorText });
+    else if (status) failures.set(url, { status: Number(status) });
+  }
+  const earlier: Array<PreviewAutomationNetworkEntry> = [];
+  // Newest first, so the recorded requests for a URL stand for its latest timings.
+  for (const { url, initiator, status, endedAt } of timings.toReversed()) {
+    if (!/^https?:/.test(url)) continue;
+    const key = withoutHash(url);
+    const count = seen.get(key) ?? 0;
+    if (count > 0) {
+      seen.set(key, count - 1);
+      continue;
+    }
+    const failure = status === 0 ? failures.get(key) : undefined;
+    earlier.push({
+      url,
+      // A timing does not tell the method of a request a script made.
+      method: /^(?:fetch|xmlhttprequest|beacon)$/.test(initiator) ? "unknown" : "GET",
+      status: failure?.status ?? (status || null),
+      failed: failure?.errorText !== undefined,
+      ...(failure?.errorText === undefined ? {} : { errorText: failure.errorText }),
+      timestamp: new Date(endedAt).toISOString(),
+    });
+  }
+  return earlier.reverse();
 };
 
 /** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
@@ -824,12 +886,15 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+type SnapshotParts = "all" | "metadata" | "pixels";
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-  metadataOnly: boolean,
+  parts: SnapshotParts,
 ) => {
+  const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -846,6 +911,20 @@ const capture = async (
       else running.set(stage, count);
     }
   };
+  if (parts === "pixels") {
+    // Returns no refs, so the ones the agent already holds stay valid.
+    const state = refsFor(input.page);
+    const { generation } = state;
+    const [url, data] = await Promise.all([
+      track("page state", () => input.page.evaluate("location.href") as Promise<string>),
+      track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
+    ]);
+    if (state.generation !== generation) throw pageChanged();
+    return {
+      url: withoutDataPayload(url),
+      screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
+    };
+  }
   const { renderScale, viewport } = await track("metrics", () => renderingOf(input));
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
@@ -943,7 +1022,7 @@ const capture = async (
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
+const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -953,11 +1032,11 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, parts).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, parts)
       : Promise.reject(cause),
   );
   try {
@@ -970,10 +1049,14 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
 };
 
 export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+  runSnapshot(input, "all") as Promise<PreviewAutomationSnapshot>;
 
 export const snapshotMetadata = (input: SnapshotInput) =>
-  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+  runSnapshot(input, "metadata") as Promise<PreviewAutomationSnapshotMetadata>;
+
+/** The page's URL and uncapped PNG; costs the same however large the document is. */
+export const snapshotPixels = (input: SnapshotInput) =>
+  runSnapshot(input, "pixels") as Promise<PreviewAutomationSnapshotPixels>;
 
 /** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
 export const orDialog = async <A, B>(
@@ -991,6 +1074,21 @@ export const orDialog = async <A, B>(
   }
 };
 
+const interruptedPresses = new WeakMap<Page, Promise<void>>();
+
+/** A press a dialog interrupted holds its modifiers until the page resumes; later input would inherit them. */
+const interruptedPressReleased = async (page: Page, remaining: () => number) => {
+  const released = interruptedPresses.get(page);
+  if (released === undefined) return;
+  await orDialog(page, pageAnswer(released, remaining()), () => {
+    throw new BrowserControlInterrupted({
+      message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+      reason: "dialogPending",
+    });
+  });
+  interruptedPresses.delete(page);
+};
+
 export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
@@ -999,6 +1097,7 @@ export const click = async (
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
@@ -1331,6 +1430,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   const timeout = remaining();
   await using field =
@@ -1445,6 +1545,7 @@ export const hover = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const locator = targetLocator(page, input);
   try {
     await pointer(await targetPoint(page, locator, input, remaining), "move");
@@ -1510,6 +1611,7 @@ export const drag = async (
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
   await pointer(await targetPoint(page, source, {}, remaining), "move");
@@ -1539,6 +1641,7 @@ export const press = async (
 ) => {
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  await interruptedPressReleased(page, remaining);
   if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
     const frame = await focusedChildFrame(page, remaining);
     if (frame !== null) await focusFrameChain(page, frame, remaining);
@@ -1551,7 +1654,10 @@ export const press = async (
       detail: { reason },
     });
   }
-  await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  const pressed = page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
+  await orDialog(page, pressed, () => {
+    interruptedPresses.set(page, pressed.then(Function.constVoid, Function.constVoid));
+  });
 };
 
 export const scroll = async (page: Page, input: PreviewAutomationScrollInput, timeout: number) => {
