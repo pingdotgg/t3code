@@ -701,6 +701,7 @@ export class GhosttyTerminalSurface {
   private readonly stopObservingResize: () => void;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
+  private committedAnchorBottom = false;
   // Scrollback search reads the entire terminal. Selection and scrolling do
   // not change screen coordinates, but output and reflow do.
   private findCache: {
@@ -2625,6 +2626,7 @@ export class GhosttyTerminalSurface {
     // Move the origin only on full repaint; dirty-row updates cannot mix origins.
     const scrollState = this.readScrollbarState();
     const anchorBottom = scrollState !== null && scrollState.total > scrollState.len;
+    this.committedAnchorBottom = anchorBottom;
     const nextOriginY = terminalContentOriginY(
       this.mountHeight,
       CONTENT_PADDING,
@@ -2689,19 +2691,19 @@ export class GhosttyTerminalSurface {
     return configuration;
   }
 
-  /** Paints the last committed snapshot, without reading rows from an open synchronized group. */
+  /** Paints the last committed snapshot, without reading rows or scroll state from an open synchronized group. */
   private repaintCommittedFrame(mountHeight: number): void {
     const snapshot = this.snapshot;
     if (!snapshot) return;
-    const scrollState = this.readScrollbarState();
-    const anchorBottom = scrollState !== null && scrollState.total > scrollState.len;
-    this.originY = terminalContentOriginY(
+    const nextOriginY = terminalContentOriginY(
       mountHeight,
       CONTENT_PADDING,
       snapshot.rows,
       this.metrics.height,
-      anchorBottom,
+      this.committedAnchorBottom,
     );
+    const originMoved = nextOriginY !== this.originY;
+    this.originY = nextOriginY;
     renderGhosttySnapshot({
       context: this.context,
       snapshot,
@@ -2719,6 +2721,7 @@ export class GhosttyTerminalSurface {
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),
     });
+    if (originMoved) this.positionInput();
     this.renderedCursorY =
       this.cursorOn && snapshot.cursorVisible && snapshot.cursorY >= 0 ? snapshot.cursorY : null;
   }

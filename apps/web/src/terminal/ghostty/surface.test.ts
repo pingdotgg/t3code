@@ -507,6 +507,45 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(paintedText).toContain("partial");
   });
 
+  it("keeps the committed prompt position when an open synchronized group adds scrollback", async () => {
+    const harness = createHarness();
+    Object.defineProperty(harness.mount, "clientHeight", { get: () => 300 });
+    const surface = await harness.create();
+    surface.setSharedGrid({ cols: 20, rows: 4 });
+    harness.paint.mockClear();
+    surface.write("prompt");
+    harness.flushFrame();
+    const promptY = () =>
+      harness.paint.mock.calls.find(
+        ([operation, args]) => operation === "fillText" && String(args[0]).includes("prompt"),
+      )?.[1]?.[2];
+    const committedY = promptY();
+    const committedInputTop = surface.input.style.top;
+    expect(committedY).toBeTypeOf("number");
+
+    surface.setVisible(false);
+    // An unfinished synchronized update that overflows into scrollback must not shift the
+    // committed frame's origin relative to the input element on show.
+    surface.write(`\x1b[?2026h${"line\r\n".repeat(40)}tail`);
+    harness.paint.mockClear();
+
+    surface.setVisible(true);
+    expect(promptY()).toBe(committedY);
+    expect(surface.input.style.top).toBe(committedInputTop);
+
+    harness.paint.mockClear();
+    surface.write("\x1b[?2026l");
+    harness.flushFrame();
+    const tailY = harness.paint.mock.calls.find(
+      ([operation, args]) => operation === "fillText" && String(args[0]).includes("tail"),
+    )?.[1]?.[2];
+    expect(tailY).toBeTypeOf("number");
+    // Once committed, scrollback anchors the 4-row shared grid to the bottom of the 300px mount.
+    expect(Number.parseFloat(surface.input.style.top)).toBeGreaterThan(
+      Number.parseFloat(committedInputTop) + 150,
+    );
+  });
+
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
