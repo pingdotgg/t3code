@@ -568,6 +568,8 @@ function ScaledRows(
   const onWheel = useEffectEvent((event: WheelEvent) => {
     const node = ref.current;
     if (!node || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (event.shiftKey && (props.hasHorizontalOverflow || node.scrollWidth > node.clientWidth))
+      return;
     const delta =
       event.deltaY * (event.deltaMode === 1 ? 29 : event.deltaMode === 2 ? node.clientHeight : 1);
     if (!delta) return;
