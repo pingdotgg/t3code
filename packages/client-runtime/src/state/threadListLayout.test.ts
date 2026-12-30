@@ -216,6 +216,11 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const remove = () =>
     routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
   expect(remove()).toEqual([]);
+  registry.set(
+    threads,
+    rows.filter((row) => row.id !== side),
+  );
+  expect(remove()).toEqual([]);
   registry.set(tasks, [{ ...task, threadId: ThreadId.make("sibling") }]);
   expect(remove()).toEqual([nested]);
   const releaseWorker = registry.mount(detail(worker));

@@ -302,12 +302,24 @@ export function routesAfterThreadRemoval<
   const cachedDescendants = () => {
     // A provider can report a child before its parent has a task record.
     const children = new Map<ThreadId, ThreadId[]>();
-    for (const { id, lineage } of lookup(thread.threadId)?.environmentThreads?.() ?? []) {
-      const parent = lineage.parentThreadId;
-      if (!parent || !deletedWithParent(lineage)) continue;
+    const addChild = (id: ThreadId, lineage: RemovalTarget["lineage"] | undefined) => {
+      const parent = lineage?.parentThreadId;
+      if (!parent || !deletedWithParent(lineage)) return;
       const siblings = children.get(parent);
       if (siblings) siblings.push(id);
       else children.set(parent, [id]);
+    };
+    for (const { id, lineage } of lookup(thread.threadId)?.environmentThreads?.() ?? []) {
+      addChild(id, lineage);
+    }
+    // An archived side chat can still own tasks after its row leaves the list.
+    for (const route of routes) {
+      const page = route.params as PageParams | undefined;
+      for (const ref of [page, page?.inspector]) {
+        if (ref?.environmentId === thread.environmentId && ref.threadId) {
+          addChild(ref.threadId, lookup(ref.threadId)?.lineage);
+        }
+      }
     }
     const ids = new Set([thread.threadId]);
     for (const owner of ids) {
