@@ -4672,12 +4672,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.map(({ mtime }) => Option.getOrUndefined(mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
-      if (
-        startedAt !== undefined &&
-        startedAt >= (yield* readCapturedAt(operation, input.cwd, input.checkpointRef))
-      ) {
-        // Unlike `--abort`, leaves the files alone and keeps an autostash in the stash list.
-        yield* execute({ operation, cwd: input.cwd, args: ["merge", "--quit"] });
+      if (startedAt !== undefined) {
+        const capturedAt = yield* readCapturedAt(operation, input.cwd, input.checkpointRef);
+        // A clean folder's checkpoint has whole seconds: a merge from that same second may be older.
+        if (startedAt >= capturedAt + (capturedAt % 1000 === 0 ? 1000 : 0)) {
+          // Unlike `--abort`, leaves the files alone and keeps an autostash in the stash list.
+          yield* execute({ operation, cwd: input.cwd, args: ["merge", "--quit"] });
+        }
       }
       if (!(yield* hasGitlinks(input.cwd))) return;
       // Submodules restore on a best-effort basis, and one without this ref was not restored.
