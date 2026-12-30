@@ -115,9 +115,9 @@ export function sourceControlRefFromInput(input: {
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
   const remote = url?.trim() ?? "";
-  const trimmed = /^ssh:\/\//iu.test(remote)
+  const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
     ? remote.split("?", 1)[0]!
-    : /^(?:https?|git):\/\//iu.test(remote)
+    : /^https?:\/\//iu.test(remote)
       ? remote.split(/[?#]/u, 1)[0]!
       : remote;
   if (trimmed.length === 0) {
@@ -136,6 +136,15 @@ export interface CreatedChangeRequest extends ChangeRequest {
   /** Whether the base is the repository's default branch; absent when the reply does not say. */
   readonly intoDefaultBranch?: boolean;
 }
+
+/**
+ * Identifies one branch lookup. A provider may hand what `createsChangeRequestsIn` read from git to
+ * the listing that follows in the same lookup; null means every call reads git itself.
+ */
+export const BranchLookup = Context.Reference<object | null>(
+  "@t3tools/source-control-core/server/SourceControlProvider/BranchLookup",
+  { defaultValue: () => null },
+);
 
 export class SourceControlProvider extends Context.Service<
   SourceControlProvider,
