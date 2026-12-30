@@ -732,7 +732,6 @@ export function ValueRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
-        ellipsizeMode="tail"
         iosRenderer="label"
         textAlign="end"
         layout={props.line === undefined ? { flex: 1 } : { maxWidth: "40%", flexShrink: 1 }}
