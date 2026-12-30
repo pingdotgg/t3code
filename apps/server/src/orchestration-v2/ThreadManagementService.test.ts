@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2ProviderCapabilities,
   OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
@@ -87,10 +88,15 @@ const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
 
 const makeStubAdapter = (
   instanceId: ProviderInstanceId,
+  turns: Partial<OrchestrationV2ProviderCapabilities["turns"]> = {},
 ): ProviderAdapter.ProviderAdapter["Service"] => ({
   instanceId,
   driver,
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  getCapabilities: () =>
+    Effect.succeed({
+      ...CodexProviderCapabilities,
+      turns: { ...CodexProviderCapabilities.turns, ...turns },
+    }),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("ThreadManagementService test does not execute provider turns"),
 });
@@ -392,18 +398,22 @@ it.effect.each([
 
 it.effect("sendToThread steer starts one turn when no turn is running", () => {
   const projectId = ProjectId.make("project:steer-idle");
+  const noSteer = makeStubAdapter(ProviderInstanceId.make("claudeAgent"), {
+    supportsActiveSteering: false,
+    supportsSteeringByInterruptRestart: false,
+  });
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const threads = yield* ThreadManagementService.ThreadManagementService;
-    const create = (threadId: ThreadId) =>
+    const create = (threadId: ThreadId, instanceId = codexInstanceId) =>
       orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`${threadId}:create`),
         threadId,
         projectId,
         title: "Steer",
-        modelSelection,
+        modelSelection: { ...modelSelection, instanceId },
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
@@ -434,10 +444,20 @@ it.effect("sendToThread steer starts one turn when no turn is running", () => {
     const retried = yield* send(idle, "steer", "steer");
     expect(retried).toMatchObject({ delivery: "started", dispatch: { replayed: true } });
     expect(retried.run.id).toBe(started.run.id);
-    // The new turn has not reached its provider, so the next steer waits behind it.
-    expect((yield* send(idle, "steer", "second")).delivery).toBe("queued");
+    // The new turn has not reached its provider, so the next steer waits to join it.
+    const waiting = yield* send(idle, "steer", "second");
+    expect(waiting.delivery).toBe("queued");
+    expect(waiting.run.steerWhenReadyRunId).toBe(started.run.id);
     const projection = yield* orchestrator.getThreadProjection(idle);
     expect(projection.messages.map((message) => message.text)).toEqual(["steer", "second"]);
+
+    // A provider that cannot steer runs it as the next turn.
+    const unsteerable = ThreadId.make("thread:steer-unsupported");
+    yield* create(unsteerable, noSteer.instanceId);
+    yield* send(unsteerable, "steer", "steer");
+    const next = yield* send(unsteerable, "steer", "second");
+    expect(next.delivery).toBe("queued");
+    expect(next.run.steerWhenReadyRunId).toBeUndefined();
 
     // The turn is stopped after the send picks it and before the dispatch takes the thread lock.
     const ending = ThreadId.make("thread:steer-ending");
@@ -467,7 +487,7 @@ it.effect("sendToThread steer starts one turn when no turn is running", () => {
     const late = yield* send(ending, "steer", "late");
     expect(late.delivery).toBe("started");
     expect(late.run.id).not.toBe(run.id);
-  }).pipe(Effect.provide(makeLayer()));
+  }).pipe(Effect.provide(makeLayer({ adapters: [makeStubAdapter(codexInstanceId), noSteer] })));
 });
 
 it.effect(

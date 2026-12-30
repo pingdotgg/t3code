@@ -1119,9 +1119,6 @@ const make = Effect.gen(function* () {
     if (mode === "restart" && steerableRun === undefined && !replaysWithoutTarget) {
       return yield* new ThreadManagementNoSteerableRunError({ threadId: input.threadId });
     }
-    // With nothing to steer, a steer starts or queues a turn as `auto` does. The intent lets
-    // dispatch do the same under the thread lock when the turn ends after this check.
-    const deliveryIntent = mode === "steer" && steerableRun === undefined ? "auto" : mode;
 
     let dispatchMode: Extract<
       OrchestrationV2Command,
@@ -1183,7 +1180,7 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       dispatchMode,
-      ...(deliveryIntent === "auto" || deliveryIntent === "steer" ? { deliveryIntent } : {}),
+      ...(mode === "auto" || mode === "steer" ? { deliveryIntent: mode } : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
