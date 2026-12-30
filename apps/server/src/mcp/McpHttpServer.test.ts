@@ -837,10 +837,12 @@ it.effect(
             name: "ask",
             arguments: {},
           },
+          headers: Record<string, string> = {},
         ) =>
           httpClient
             .post("/mcp", {
               headers: {
+                ...headers,
                 accept: "application/json, text/event-stream",
                 "mcp-method": "tools/call",
                 "mcp-name": target.name,
@@ -901,10 +903,15 @@ it.effect(
           structuredContent: { answer: "unavailable" },
         });
         // tool_call cannot carry the question back, which is not the person declining it.
+        const proxied = { name: "tool_call", arguments: { name: "ask", arguments: {} } };
         expect(
-          yield* call(canAsk, {}, { name: "tool_call", arguments: { name: "ask", arguments: {} } }),
+          yield* call(canAsk, {}, proxied, { "t3-tool-exposure": "deferred-proxy" }),
         ).toMatchObject({ structuredContent: { answer: "unavailable" } });
-        expect(runs).toBe(7);
+        // A client that is not given tool_call cannot use it to get around the question.
+        expect(yield* call(canAsk, {}, proxied)).toMatchObject({
+          structuredContent: { answer: "declined" },
+        });
+        expect(runs).toBe(8);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

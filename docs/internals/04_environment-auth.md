@@ -46,7 +46,8 @@ login nor a socket handshake authorizes an RPC. Check each method in
   Consume the reply before side effects. Decline or cancellation always stops the push.
   Where the app asks the person, require their recorded one-use answer for that exact request
   and state. Never accept an adapter's substitute. Without elicitation keep hooks off.
-  This includes sessionless calls through `tool_call`, which cannot relay the question or reply.
+  This includes sessionless `deferred-proxy` calls through `tool_call`, which cannot relay the
+  question or reply. Other clients must be asked directly.
 
 ### Desktop frontend selection
 

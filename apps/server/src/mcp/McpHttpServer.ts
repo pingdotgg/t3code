@@ -2037,8 +2037,12 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
         // A sessionless client is asked by answering its call, and `callTool` carries neither that
         // answer nor the reply. Claiming elicitation would turn the lost question into a decline.
-        const { elicitation: _elicitation, ...clientCapabilities } =
-          requestContext?.clientCapabilities ?? {};
+        // Any other client can be asked by a direct call, so going through here gets it no push.
+        const { elicitation, ...withoutElicitation } = requestContext?.clientCapabilities ?? {};
+        const clientCapabilities =
+          elicitation === undefined || invocation.toolExposure === "deferred-proxy"
+            ? withoutElicitation
+            : { ...withoutElicitation, elicitation };
         const client =
           Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
           McpSchema.McpServerClient.of({
