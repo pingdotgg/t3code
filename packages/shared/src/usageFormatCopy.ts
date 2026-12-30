@@ -26,7 +26,7 @@ export function formatUsageCost(
       : usage.records === 0
         ? 0
         : usage.unpricedRecords / usage.records;
-  if (missing === 1) return null;
+  if (missing >= 1) return null;
   const amount = formatUsd(usage.costUsd, locale);
   return missing > 0 ? resolve(msg`${{ amount }} (partial)`) : amount;
 }

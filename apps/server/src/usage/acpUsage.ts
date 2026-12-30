@@ -65,32 +65,24 @@ function asRecord(turn: AcpTurn): UsageRecord | undefined {
 export const acpUsage = {
   kind: "scan",
   provider: "acpRegistry",
-  scan: Effect.fn("acpUsage.scan")(function* ({
-    instances,
-    windowStartMs,
-    retentionCutoffMs,
-    stateDir,
-    fromMemory,
-  }) {
+  scan: Effect.fn("acpUsage.scan")(function* ({ instances, windowStartMs, stateDir, fromMemory }) {
     if (instances.length === 0) return [];
     const ids = instances.map(({ instanceId }) => instanceId);
     if (fromMemory)
       return ids.map((dir) => ({ dir, volumeId: "", files: [], refreshing: true as const }));
     const sql = yield* SqlClient.SqlClient;
-    const since = DateTime.formatIso(
-      DateTime.makeUnsafe(Math.max(windowStartMs, retentionCutoffMs)),
-    );
+    const since = DateTime.formatIso(DateTime.makeUnsafe(windowStartMs));
     const volumeId =
       stateDir === undefined ? "" : yield* Effect.promise(() => readDirectoryVolumeId(stateDir));
     // ACP agents can also be used through a native driver. Keep the agent's session ID
     // so Usage can prefer a transcript it already counted. Context snapshots are cumulative.
     const recorded = sql`
       SELECT t.thread_id, a.run_id, a.attempt_id, p.provider_instance_id AS instanceId,
-             COALESCE(json_extract(t.payload_json, '$.nativeThreadRef.nativeId'),
-                      json_extract(a.payload_json, '$.nativeThreadId'),
-                      json_extract(p.payload_json, '$.nativeThreadRef.nativeId'),
+             COALESCE(NULLIF(trim(json_extract(t.payload_json, '$.nativeThreadRef.nativeId')), ''),
+                      NULLIF(trim(json_extract(a.payload_json, '$.nativeThreadId')), ''),
+                      NULLIF(trim(json_extract(p.payload_json, '$.nativeThreadRef.nativeId')), ''),
                       t.provider_thread_id) AS sessionId,
-             t.completed_at AS completedAt, json_extract(t.payload_json, '$.model') AS turnModel,
+             t.completed_at AS completedAt, NULLIF(trim(json_extract(t.payload_json, '$.model')), '') AS turnModel,
              json_extract(t.payload_json, '$.turnTokenUsage') AS usage
       FROM orchestration_v2_projection_provider_threads p
       JOIN orchestration_v2_projection_provider_turns t ON t.provider_thread_id = p.provider_thread_id
@@ -108,7 +100,8 @@ export const acpUsage = {
       SELECT m.instanceId, m.sessionId, m.completedAt, m.usage,
              COALESCE(m.turnModel, CASE
                WHEN s.attempt_id IS NULL THEN json_extract(r.payload_json, '$.modelSelection.model')
-               WHEN json_extract(s.selection_json, '$.instanceId') = m.instanceId
+               WHEN COALESCE(json_extract(s.selection_json, '$.instanceId'),
+                             json_extract(s.selection_json, '$.provider')) = m.instanceId
                  THEN json_extract(s.selection_json, '$.model')
              END) AS model
       FROM matched m

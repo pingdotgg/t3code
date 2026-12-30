@@ -575,7 +575,8 @@ describe("UsageService", () => {
         const driver = ProviderDriverKind.make("acpRegistry");
         const instance = ProviderInstanceId.make("agent");
         const time = "2026-08-01T10:00:00.000Z";
-        yield* TestClock.setTime(Date.parse(time));
+        // The cache can expire while older turns are still present in the database.
+        yield* TestClock.setTime(Date.parse("2026-08-11T10:00:00.000Z"));
         // The fork's only request is a copy. Both native session IDs represent that request.
         yield* Effect.promise(async () => {
           await NodeFSP.writeFile(transcript, claudeLine(1, 5, "native", "shared"));
@@ -618,7 +619,10 @@ describe("UsageService", () => {
                     id,
                     status: "running",
                     activeAttemptId: id,
-                    modelSelection: { instanceId: selectionOwner, model },
+                    modelSelection:
+                      id === "retained"
+                        ? { provider: selectionOwner, model }
+                        : { instanceId: selectionOwner, model },
                   }),
                 })}`;
               }
@@ -656,6 +660,15 @@ describe("UsageService", () => {
           yield* turn("partial", { ...complete, usageStatus: "partial" });
           yield* turn("local", { ...complete, localCommand: true });
           yield* turn("invalid", { ...complete, cachedInputTokens: 3072 });
+          yield* turn("invalid-reasoning", { ...complete, reasoningTokens: 513 });
+          yield* turn("empty", {
+            ...complete,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            reasoningTokens: 0,
+          });
           yield* turn("unasked", complete, "unasked");
           yield* turn("denied", complete, "denied");
           yield* turn("disabled", complete, "disabled");
@@ -707,18 +720,36 @@ describe("UsageService", () => {
               assert.strictEqual(bucket.t3CostUsd, 1);
             }
           }
+          // An excluded native model must not reappear under a different ACP model.
+          for (const input of [WINDOW, HOURLY]) {
+            const filtered = yield* service.readSummary({
+              ...input,
+              modelFilter: { exclude: [{ provider: "claude", model: "native" }] },
+            });
+            assert.strictEqual(
+              filtered.buckets.reduce((count, b) => count + b.records, 0),
+              4,
+            );
+          }
           // A failed scan must surface a warning and stay eligible for a retry.
-          yield* sql`DROP INDEX orchestration_events_v2_run_updated_idx`;
-          const failed = yield* service.readSummary(WINDOW);
+          yield* sql`ALTER TABLE orchestration_v2_projection_provider_turns RENAME TO unavailable_turns`;
+          const failed = yield* service.readSummary(HOURLY);
           const source = failed.sources.find((s) => s.fingerprint.provider === "acpRegistry");
           assert.strictEqual(source?.status, "failed");
           assert.include(usageSourceMessages(failed.sources), "Could not read recorded ACP usage.");
+          yield* sql`ALTER TABLE unavailable_turns RENAME TO orchestration_v2_projection_provider_turns`;
+          const recovered = yield* service.readSummary({ ...HOURLY, maxStaleMs: 60_000 });
+          assert.strictEqual(
+            recovered.buckets.filter((b) => b.provider === "acpRegistry").length,
+            4,
+          );
         }).pipe(
           Effect.provide(
             layerService({
               home,
               prefix: "recorded-acp",
               settings: {
+                usageHistoryRetentionDays: 1,
                 providerInstances: {
                   ...settings.providerInstances,
                   [instance]: { driver, displayName: "Example agent", usageAccess: "allowed" },

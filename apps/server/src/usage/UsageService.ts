@@ -2471,8 +2471,16 @@ export const make = Effect.gen(function* () {
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
+        // Rollups discard excluded models. Check overlapping sessions before filtering
+        // so an excluded native request cannot return under the agent's model name.
+        const checkNativeSessions =
+          input.modelFilter !== undefined &&
+          provider !== "acpRegistry" &&
+          acpSessions.size > 0 &&
+          (!cached || getFileMeta(cached).sessionIds.some((id) => acpSessions.has(id)));
         const canUseRollup =
           isDaily &&
+          !checkNativeSessions &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
@@ -2530,10 +2538,17 @@ export const make = Effect.gen(function* () {
         const eventOccurrences = new Map<string, number>();
         for (let i = 0; i < records.length; i++) {
           const rawRecord = records[i]!;
+          const sessionId = file.cached?.sessionId ?? rawRecord.sessionId;
+          if (
+            checkNativeSessions &&
+            acpSessions.has(sessionId) &&
+            inWindow(rawRecord.timestampMs)
+          ) {
+            acpSessions.delete(sessionId);
+          }
           // A shared request at the same position in the previous fork has
           // already been merged. A partial or different copy has its own object.
           if (rawRecord === previousClaude[i] && rawRecord.dedupeKey !== null) {
-            const sessionId = file.cached?.sessionId ?? rawRecord.sessionId;
             if (aggregator.addCopy(rawRecord.dedupeKey, sessionId) === "copy") {
               acpSessions.delete(sessionId);
             }
@@ -2557,7 +2572,6 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          const sessionId = file.cached?.sessionId ?? record.sessionId;
           if (provider === "acpRegistry" && !acpSessions.has(sessionId)) continue;
           const contribution = aggregator.add(usageRecord, dir, sessionId);
           if (contribution === "added") {

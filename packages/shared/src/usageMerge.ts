@@ -50,9 +50,11 @@ export function usageModelKey(
     : `${row.provider}:${row.model}`;
 }
 
-export function usageModelLabel(row: ModelTotals): string {
+export function usageModelLabel(row: Pick<ModelTotals, "agentName" | "model">): string {
   if (!row.agentName) return row.model;
-  return `${textDirectionIsolate(row.agentName)}${row.agentName}${POP_DIRECTIONAL_ISOLATE} · ${row.model}`;
+  const isolate = (text: string) =>
+    `${textDirectionIsolate(text)}${text}${POP_DIRECTIONAL_ISOLATE}`;
+  return `${isolate(row.agentName)} · ${isolate(row.model)}`;
 }
 
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */

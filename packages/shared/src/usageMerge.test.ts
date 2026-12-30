@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";
 
 import { formatUsageCost } from "./usageFormatCopy.ts";
-import { mergeUsage, usageModelKey, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageModelKey, usageModelLabel, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -84,6 +84,13 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("isolates the agent and model independently in native labels", () => {
+    expect(usageModelLabel({ agentName: "وكيل 2", model: "2.5-pro" })).toBe(
+      "\u2067وكيل 2\u2069 · \u20662.5-pro\u2069",
+    );
+    expect(usageModelLabel({ model: "2.5-pro" })).toBe("2.5-pro");
+  });
+
   it("keeps ACP instances' default models distinct without counting the same database twice", () => {
     const provider = "acpRegistry" as const;
     const ids = ["first", "second"];
@@ -144,6 +151,8 @@ describe("mergeUsage", () => {
       ["$2.00", "$2.00"],
       ["$2.00 (partial)", "$2.00 (partial)"],
     ]);
+    expect(formatUsageCost(result.providers[0], mSource, "en-US")).toBe("$2.00 (partial)");
+    expect(formatUsageCost(result, mSource, "en-US")).toBe("$2.00 (partial)");
   });
 
   it("distinguishes missing rates from zero savings across servers", () => {

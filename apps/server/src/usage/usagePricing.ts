@@ -452,10 +452,11 @@ function stripVariantSuffix(key: string): string {
   return bracket === -1 ? key : key.slice(0, bracket);
 }
 
-// Synthetic messages are unbilled; bare family names are generation-ambiguous and remain unpriced.
+// Neither placeholders nor bare family names identify a model with a public rate.
 const UNPRICEABLE_MODELS = new Set([
   "<synthetic>",
   "synthetic",
+  "unknown",
   "opus",
   "sonnet",
   "haiku",
