@@ -1873,6 +1873,46 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Area and π");
   });
 
+  it("keeps the HTML labels Mermaid and draw.io put in an SVG in EPUB pages and pictures", async () => {
+    const label = (html: string) =>
+      `<foreignObject width="120" height="42"><div xmlns="http://www.w3.org/1999/xhtml">${html}</div></foreignObject>`;
+    const flowchart = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 42">${label('<p style="margin: 0">Show <br/>an error</p><script>alert(1)</script>')}${label('<input value="Field"/>')}<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"/><text>Artwork</text></switch></svg>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="flow.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file("flow.svg", flowchart)
+      .file(
+        "a.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="flow.svg" alt="Flow"/>${flowchart}</body></html>`,
+      );
+    const book = await openEpub(archive);
+    const { html, assets } = await book.page(0);
+    const picture = await (await fetch(assets[0]!)).text();
+    for (const url of assets) URL.revokeObjectURL(url);
+    expect(html).toContain('<div><p style="margin: 0">Show <br>an error</p></div></foreignObject>');
+    // The picture is its own XML document, so its HTML needs a namespace and closed tags.
+    const xhtml = 'xmlns="http://www.w3.org/1999/xhtml"';
+    expect(picture).toContain(
+      `<div ${xhtml}><p style="margin: 0" ${xhtml}>Show <br ${xhtml}/>an error</p></div></foreignObject>`,
+    );
+    // The preview writes a bare "disabled" on form controls, which would break the whole picture.
+    expect(html).toContain('<input value="Field" disabled>');
+    expect(picture).not.toContain("<input");
+    // Illustrator's private data comes before the artwork in a <switch>. Browsers must still skip it.
+    for (const markup of [html, picture]) {
+      expect(markup).toContain(
+        '<switch><foreignObject requiredExtensions="http://ns.adobe.com/AdobeIllustrator/10.0/"></foreignObject><text>Artwork</text></switch>',
+      );
+      expect(markup).not.toContain("alert");
+    }
+  });
+
   it("leaves the metadata, description and style sheet of an inline SVG out of EPUB chapter titles", async () => {
     // Inkscape saves RDF metadata in every SVG, Sketch a description and Illustrator a style sheet;
     // the page shows none of them.

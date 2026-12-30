@@ -536,6 +536,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /** Automatic resumes of this run that a server crash cut before the provider accepted them. */
+  crashedResumes: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
