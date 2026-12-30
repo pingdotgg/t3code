@@ -30,3 +30,9 @@ it("shows OpenDocument all-caps text in capitals, as apps/web (#68345)", () => {
   const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
   expect(style).toContain("[data-rtf-caps],[data-odf-caps]{text-transform:uppercase}");
 });
+
+it("shows RTF small caps, as apps/web (#68837)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-rtf-small-caps");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain("[data-rtf-small-caps]{font-variant-caps:small-caps}");
+});
