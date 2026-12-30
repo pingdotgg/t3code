@@ -10739,7 +10739,7 @@
   "d982aa7a55f924d6": [["minutes"], "m"],
   "288031dec53431e0": [["hours"], " godz."],
   "26f6de51334196e1": ["Podejrzyj ", ["label"]],
-  "d9d94f6262580527": [["actionRequired"], " z ", ["total"], " oczekuje na działania"],
+  "d9d94f6262580527": [["actionRequired"], " z ", ["total"], " ", ["actionRequired", "plural", { "few": "oczekują", "other": "oczekuje" }], " na działania"],
   "e9b143ff56fcc911": [["failed"], " nieudanych"],
   "fbc83ede195c538b": ["Konflikty scalania z ", ["baseBranch"]],
   "4d911e24475cfdc2": "Otwórz w panelu",
