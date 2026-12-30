@@ -303,12 +303,13 @@ describe("remote environment authorization", () => {
   it.effect("hedges a hung descriptor request and keeps waiting for a success", () =>
     Effect.gen(function* () {
       const attempts: Array<{
+        readonly cache: RequestCache | undefined;
         readonly resolve: (response: Response) => void;
         readonly reject: (error: unknown) => void;
       }> = [];
-      const fetchFn = (() =>
+      const fetchFn = ((_input, init) =>
         new Promise<Response>((resolve, reject) => {
-          attempts.push({ resolve, reject });
+          attempts.push({ cache: init?.cache, resolve, reject });
         })) satisfies typeof fetch;
       const fiber = yield* fetchRemoteEnvironmentDescriptor({
         httpBaseUrl: "http://remote.example.com/",
@@ -318,6 +319,8 @@ describe("remote environment authorization", () => {
       expect(attempts).toHaveLength(1);
       yield* TestClock.adjust(Duration.millis(1));
       expect(attempts).toHaveLength(2);
+      // Without this, Chrome holds the second GET until the first one settles.
+      expect(attempts.map(({ cache }) => cache)).toEqual(["no-store", "no-store"]);
 
       // A failure after the hedge starts must not cancel the attempt that is about to succeed.
       attempts[0]?.reject(new TypeError("Network request failed"));
