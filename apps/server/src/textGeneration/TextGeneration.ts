@@ -178,7 +178,7 @@ export const make = Effect.gen(function* () {
         return yield* invoke(instance.textGeneration, {
           instanceId: target.instanceId,
           model: target.model,
-        });
+        }).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
       });
       return yield* installationGate.execute(target.instanceId, backup).pipe(
         Effect.timeout(remaining),
