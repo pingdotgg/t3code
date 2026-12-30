@@ -187,6 +187,7 @@ const setup = (options: {
   const replies: Array<string> = [];
   const answered: Array<string> = [];
   const spoken: Array<string> = [];
+  const told: Array<{ text: string; aloud: boolean }> = [];
   const played: Array<{ samples: number; first: boolean }> = [];
   /** The thread's context epoch, which a compaction or a new provider session changes. */
   const context = { epoch: "provider-thread:0" };
@@ -353,7 +354,10 @@ const setup = (options: {
     Layer.provide(
       options.sessionCards === undefined
         ? Layer.empty
-        : Layer.succeed(TandemSession.TandemSession, idleSession),
+        : Layer.succeed(TandemSession.TandemSession, {
+            ...idleSession,
+            told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
+          }),
     ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
@@ -403,6 +407,7 @@ const setup = (options: {
     replies,
     answered,
     spoken,
+    told,
     played,
     context,
     mic,
@@ -427,6 +432,7 @@ const idleSession = TandemSession.TandemSession.of({
   opened: Effect.void,
   screen: () => Effect.void,
   reported: () => Effect.void,
+  told: () => Effect.void,
   taskNews: () => Effect.void,
   noted: () => Effect.void,
   pop: () => Effect.void,
@@ -1952,7 +1958,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     Effect.gen(function* () {
       const reply = Effect.fnUntraced(function* (replies: boolean) {
         const sessionCards = yield* Queue.unbounded<string>();
-        const { spoken, layer } = setup({ sessionCards, voice: { replies } });
+        const { spoken, told, layer } = setup({ sessionCards, voice: { replies } });
         const written = yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
           expect(yield* desktop.speakReply({ text: "Three are open." }, thread)).toEqual({
@@ -1961,10 +1967,18 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           });
           return replies ? yield* Queue.size(sessionCards) : yield* Queue.take(sessionCards);
         }).pipe(Effect.provide(layer));
-        return { spoken, written };
+        return { spoken, told, written };
       });
-      expect(yield* reply(true)).toEqual({ spoken: ["Three are open."], written: 0 });
-      expect(yield* reply(false)).toEqual({ spoken: [], written: "Three are open." });
+      expect(yield* reply(true)).toEqual({
+        spoken: ["Three are open."],
+        told: [{ text: "Three are open.", aloud: true }],
+        written: 0,
+      });
+      expect(yield* reply(false)).toEqual({
+        spoken: [],
+        told: [{ text: "Three are open.", aloud: false }],
+        written: "Three are open.",
+      });
     }),
   );
 

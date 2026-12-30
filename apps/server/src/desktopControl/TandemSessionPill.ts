@@ -123,7 +123,8 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           // A draft is an early part of the transcript, which the session already has.
           const taken = event.final
             ? yield* session.hear({ id: event.id, text: event.text, final: true, typed: false })
-            : (yield* session.board).path !== "thread";
+            : (yield* session.board).path !== "thread" ||
+              (yield* session.hear({ id: event.id, text: event.text, final: false, typed: false }));
           if (taken) yield* pill.reached(event);
           return taken;
         }

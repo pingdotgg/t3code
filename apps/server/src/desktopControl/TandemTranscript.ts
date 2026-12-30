@@ -27,13 +27,17 @@ export interface Heard {
   readonly transcript: Transcript;
   /** The first word that changed or arrived, or null when nothing did. */
   readonly changedFrom: number | null;
+  /** The words from `changedFrom` to the end of the utterance. */
+  readonly fresh: ReadonlyArray<string>;
   /** The new words hold one that says the last ones were wrong. */
   readonly correction: boolean;
 }
 
 const CORRECTION = new Set(["no", "nope", "not", "wait", "actually", "instead", "sorry", "stop"]);
 const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "");
-const split = (text: string) => text.split(/\s+/).filter((word) => word !== "");
+/** A word without case or punctuation, which a later update may change freely. */
+export const wordKey = (word: string) => bare(word) || word;
+export const split = (text: string) => text.split(/\s+/).filter((word) => word !== "");
 
 /** Takes the whole text of one utterance as it stands now; later calls rewrite it. */
 export const hear = (
@@ -70,7 +74,7 @@ export const hear = (
   if (!changed && !input.final) {
     // An update with the same words still counts towards settling them.
     if (old.every((word) => word.unchanged >= SETTLED_AFTER)) {
-      return { transcript, changedFrom: null, correction: false };
+      return { transcript, changedFrom: null, fresh: [], correction: false };
     }
   }
   const next = texts.map((text, index): Word => ({
@@ -91,6 +95,7 @@ export const hear = (
       words: all.slice(drop),
     },
     changedFrom: changed ? transcript.dropped + begin + kept : null,
+    fresh: newWords,
     correction: newWords.some((word) => CORRECTION.has(bare(word))),
   };
 };

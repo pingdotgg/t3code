@@ -1636,9 +1636,18 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Speaking
 
   private let speaker = AVSpeechSynthesizer()
+  /// Which reply Apple's voice is on; audio still being made for an older one is dropped.
+  private var speechTurn = 0
+  /// Replies are read aloud in the live session, so its microphone has to leave them out.
+  var cancelsEcho = false {
+    didSet {
+      if cancelsEcho != oldValue, !liveListening, listening || talk == .armed { openMicrophone() }
+    }
+  }
 
   /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
   func hush() {
+    speechTurn += 1
     speaker.stopSpeaking(at: .immediate)
     replyPlayer.stop()
   }
@@ -1647,7 +1656,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   func speak(_ text: String) {
     hush()
     if liveListening, live.isActive { return live.speak(text) }
-    if !text.isEmpty { speaker.speak(AVSpeechUtterance(string: text)) }
+    if text.isEmpty { return }
+    guard cancelsEcho else { return speaker.speak(AVSpeechUtterance(string: text)) }
+    // Spoken directly, it would play outside the microphone's engine and be heard.
+    let turn = speechTurn
+    var first = true
+    speaker.write(AVSpeechUtterance(string: text)) { [weak self] audio in
+      guard let audio = (audio as? AVAudioPCMBuffer).flatMap(floatMono) else { return }
+      DispatchQueue.main.async {
+        guard let self, self.speechTurn == turn else { return }
+        replyPlayer.play(audio, first: first)
+        first = false
+      }
+    }
   }
 
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
@@ -1734,7 +1755,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self?.restoreComposer()
           self?.problem(message)
         }
-      })
+      },
+      onTalkOver: cancelsEcho
+        ? { [weak self] in
+          DispatchQueue.main.async {
+            // Asleep, the talk in the room is not for Tandem.
+            if self?.asleep == false { replyPlayer.talkedOver() }
+          }
+        } : nil)
   }
 
   private func sessionHears(_ level: Double, at now: TimeInterval) {
@@ -2223,7 +2251,7 @@ final class Listener {
   private static let rebuildDebounceSeconds: TimeInterval = 0.15
   private static let rebuildRetryDelays: [TimeInterval] = [0.2, 0.4, 0.8, 1.2]
 
-  private let audioQueue = DispatchQueue(label: "tandem.listener.audio")
+  private let audioQueue = voiceAudioQueue
   private var engine: AVAudioEngine?
   private var configObserver: NSObjectProtocol?
   private var defaultInputListener: AudioObjectPropertyListenerBlock?
@@ -2231,6 +2259,7 @@ final class Listener {
   private var targetFormat: AVAudioFormat?
   private var onLevelCallback: ((CGFloat) -> Void)?
   private var onFailureCallback: ((String) -> Void)?
+  private var onTalkOver: (() -> Void)?
   private var continuation: AsyncStream<AnalyzerInput>.Continuation?
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
@@ -2240,9 +2269,10 @@ final class Listener {
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
 
+  /// `onTalkOver` asks for echo cancellation, and hears the user speak up in what is left.
   func start(
     fast: Bool, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
-    onFailure: @escaping (String) -> Void
+    onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
     let currentSession: Int = stateLock.withLock {
@@ -2279,6 +2309,7 @@ final class Listener {
           self.targetFormat = format
           self.onLevelCallback = onLevel
           self.onFailureCallback = onFailure
+          self.onTalkOver = onTalkOver
           self.continuation = continuation
           self.analyzer = analyzer
           self.installDefaultInputListener(for: currentSession)
@@ -2344,6 +2375,7 @@ final class Listener {
       NotificationCenter.default.removeObserver(observer)
       configObserver = nil
     }
+    replyPlayer.move(to: nil)
     engine?.inputNode.removeTap(onBus: 0)
     engine?.stop()
     engine = nil
@@ -2352,6 +2384,13 @@ final class Listener {
   /// Creates a fresh AVAudioEngine bound to the current default input device so channel count and
   /// sample rate always match hardware (an existing engine caches its old inputNode outputFormat).
   private func openEngineOnAudioQueue(for session: Int) throws {
+    // macOS refuses echo cancellation for some pairs of devices, such as AirPods' microphone with
+    // the Mac's speakers. The server still leaves out words Tandem just said.
+    if let onTalkOver, (try? openEngine(for: session, onTalkOver: onTalkOver)) != nil { return }
+    try openEngine(for: session, onTalkOver: nil)
+  }
+
+  private func openEngine(for session: Int, onTalkOver: (() -> Void)?) throws {
     guard let format = targetFormat, let continuation, let onLevel = onLevelCallback else {
       throw CancellationError()
     }
@@ -2360,16 +2399,30 @@ final class Listener {
 
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    let cancelsEcho = onTalkOver != nil
+    if cancelsEcho {
+      try input.setVoiceProcessingEnabled(true)
+      // Other apps' sound is turned down as little as macOS allows, and only while someone speaks.
+      input.voiceProcessingOtherAudioDuckingConfiguration = .init(
+        enableAdvancedDucking: true, duckingLevel: .min)
+      _ = engine.mainMixerNode
+    }
     let inputFormat = input.outputFormat(forBus: 0)
     guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
       let converter = AVAudioConverter(from: inputFormat, to: format)
     else {
       throw ListenFailure("Can't read the microphone")
     }
+    // Voice processing can report several channels; the first is the cleaned-up voice.
+    if cancelsEcho { converter.channelMap = [0] }
+    var talkOver = TalkOver()
     input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
       guard let self, self.isActive(session), buffer.format == converter.inputFormat else { return }
       let level = self.envelope.process(buffer)
       onLevel(level)
+      if let onTalkOver, talkOver.hears(loudness(of: buffer), for: seconds(of: buffer)) {
+        onTalkOver()
+      }
       let ratio = format.sampleRate / inputFormat.sampleRate
       let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
       guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
@@ -2396,11 +2449,17 @@ final class Listener {
       }
     }
     engine.prepare()
-    try engine.start()
+    do { try engine.start() } catch {
+      input.removeTap(onBus: 0)
+      throw error
+    }
+    if cancelsEcho { replyPlayer.move(to: engine) }
     configObserver = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
     ) { [weak self] _ in
       self?.audioQueue.async {
+        // Voice processing also reports the changes it makes itself, with the engine running.
+        if cancelsEcho, self?.engine?.isRunning == true { return }
         self?.scheduleRebuildOnAudioQueue(for: session, delay: Self.rebuildDebounceSeconds, attempt: 0)
       }
     }
@@ -2446,6 +2505,7 @@ final class Listener {
     targetFormat = nil
     onLevelCallback = nil
     onFailureCallback = nil
+    onTalkOver = nil
     continuation?.finish()
     continuation = nil
     if let analyzer { Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() } }
