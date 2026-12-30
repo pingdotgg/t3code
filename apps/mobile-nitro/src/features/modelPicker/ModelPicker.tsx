@@ -60,7 +60,6 @@ import { useViewControllerSize } from "../../navigation/createSheetStackNavigato
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences } from "../../state/preferences.ts";
 import {
-  accountUsageBars,
   modelPickerUsage,
   type ModelPickerUsage,
 } from "@t3tools/client-runtime/model-picker-usage";
@@ -1156,7 +1155,7 @@ function ModelPickerContent() {
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
-        usage: accountUsageBars(usageByInstance.get(group.providerKey)),
+        usage: usageByInstance.get(group.providerKey) ?? [],
         title: group.providerLabel,
         driver: group.driver as string | null,
         iconUrl: group.providerIconUrl,

@@ -1191,14 +1191,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             />
 
             {selectedEntry && selectedUsage?.length ? (
-              <div
-                className={cn(
-                  "shrink-0 gap-1.5 border-b border-border/60 px-3 py-1",
-                  selectedUsage.some((reading) => reading.pool)
-                    ? "grid grid-cols-1"
-                    : "flex items-center",
-                )}
-              >
+              <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-1">
                 {selectedUsage.map((reading, index) => (
                   <Link
                     key={reading.id}

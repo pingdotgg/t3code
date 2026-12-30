@@ -1,9 +1,6 @@
 import { Toolbar } from "@base-ui/react/toolbar";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  accountUsageBars,
-  type ModelPickerUsage,
-} from "@t3tools/client-runtime/model-picker-usage";
+import { type ModelPickerUsage } from "@t3tools/client-runtime/model-picker-usage";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
 import { PlusIcon, StarIcon } from "lucide-react";
@@ -335,7 +332,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             <ModelPickerSidebarItem
               key={entry.instanceId}
               entry={entry}
-              usage={accountUsageBars(props.usageByInstance.get(entry.instanceId))}
+              usage={props.usageByInstance.get(entry.instanceId) ?? []}
               instanceEntries={props.instanceEntries}
               badgeText={props.badgeTextByInstanceId.get(entry.instanceId)}
               selected={props.selectedInstanceId === entry.instanceId}
