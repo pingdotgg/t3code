@@ -5,30 +5,21 @@ function visibleText(maxNodes, roles) {
   const items = [];
   const elements = [];
   const roleSet = new Set(roles);
-  const skipTags = new Set(["script", "style", "noscript", "template", "head"]);
-  const semanticTags = new Set([
-    "button",
-    "input",
-    "textarea",
-    "select",
-    "summary",
-    "img",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-  ]);
-  const leafControlTags = new Set(["input", "select", "textarea", "img"]);
-  const headingTags = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+  const skipTags = new Set("script,style,noscript,template,head".split(","));
+  const semanticTags = new Set(
+    "button,input,textarea,select,summary,img,h1,h2,h3,h4,h5,h6".split(","),
+  );
+  const leafControlTags = new Set("input,select,textarea,img".split(","));
+  const headingTags = new Set("h1,h2,h3,h4,h5,h6".split(","));
+  const ariaAttrs =
+    "aria-label,aria-labelledby,aria-expanded,aria-pressed,aria-checked,aria-selected,aria-disabled,aria-valuenow,aria-valuemin,aria-valuemax,disabled,checked,value".split(
+      ",",
+    );
   let remaining = 32_000;
   let visited = 0;
   // Keep each synchronous scan brief so the page stays responsive while reading.
   const deadline = performance.now() + 150;
 
-  // World-scoped state: stable negative IDs for plain text (avoids DOM.describeNode),
-  // throttled scroll/ARIA watchers, and clean teardown via AbortController.
   const state = (globalThis.__t3PreviewA11y ??= {
     nextPlainId: -1,
     plainIds: new WeakMap(),
@@ -54,27 +45,21 @@ function visibleText(maxNodes, roles) {
     state.watchedMutations = new WeakSet();
   };
 
-  const onScroll = (event) => {
-    const target = event.target;
-    // Typing past a single-line input's width fires scroll on the input; ignore it.
-    if (
-      target &&
-      target.nodeType === Node.ELEMENT_NODE &&
-      (target.localName === "input" || target.localName === "textarea")
-    )
-      return;
-    // Ignore offscreen or zero-size nested scrollers so background panes never blind the page.
-    if (target && target.nodeType === Node.ELEMENT_NODE && target !== document.documentElement) {
-      const r = target.getBoundingClientRect();
-      if (
-        r.width <= 0 ||
-        r.height <= 0 ||
-        r.right <= 0 ||
-        r.bottom <= 0 ||
-        r.left >= innerWidth ||
-        r.top >= innerHeight
-      )
-        return;
+  const onScroll = ({ target }) => {
+    if (target?.nodeType === Node.ELEMENT_NODE) {
+      if (target.localName === "input" || target.localName === "textarea") return;
+      if (target !== document.documentElement) {
+        const r = target.getBoundingClientRect();
+        if (
+          r.width <= 0 ||
+          r.height <= 0 ||
+          r.right <= 0 ||
+          r.bottom <= 0 ||
+          r.left >= innerWidth ||
+          r.top >= innerHeight
+        )
+          return;
+      }
     }
     const now = performance.now();
     if (now - state.lastScroll < 80) return;
@@ -86,33 +71,16 @@ function visibleText(maxNodes, roles) {
     state.watchedScrolls.add(root);
     root.addEventListener("scroll", onScroll, { capture: true, passive: true, signal });
   };
-  const ARIA_ATTRS = [
-    "aria-label",
-    "aria-labelledby",
-    "aria-expanded",
-    "aria-pressed",
-    "aria-checked",
-    "aria-selected",
-    "aria-disabled",
-    "aria-valuenow",
-    "aria-valuemin",
-    "aria-valuemax",
-    "disabled",
-    "checked",
-    "value",
-  ];
   const watchMutations = (root) => {
     if (!root || state.watchedMutations.has(root)) return;
     state.watchedMutations.add(root);
-    if (!state.observer) {
-      state.observer = new MutationObserver(() => {
-        const now = performance.now();
-        if (now - state.lastMutation < 100) return;
-        state.lastMutation = now;
-        globalThis.t3PreviewMutated?.("");
-      });
-    }
-    state.observer.observe(root, { subtree: true, attributes: true, attributeFilter: ARIA_ATTRS });
+    state.observer ??= new MutationObserver(() => {
+      const now = performance.now();
+      if (now - state.lastMutation < 100) return;
+      state.lastMutation = now;
+      globalThis.t3PreviewMutated?.("");
+    });
+    state.observer.observe(root, { subtree: true, attributes: true, attributeFilter: ariaAttrs });
   };
   watchScrolls(document);
   if (document.documentElement) watchMutations(document.documentElement);
@@ -124,17 +92,11 @@ function visibleText(maxNodes, roles) {
   function belongsTo(hit, element, elementStyle) {
     if (!hit) return false;
     if (element.contains(hit)) return true;
-    // Follow composed shadow/slot tree so Web Component slotted buttons stay exposed.
     for (let cur = hit; cur;) {
       if (cur === element) return true;
       cur = cur.assignedSlot ?? cur.parentElement ?? cur.getRootNode?.().host ?? null;
     }
-    // Floating <label> overlays positioned over an <input>/<textarea>/<select>.
-    if (element.labels?.length) {
-      for (const label of element.labels) {
-        if (label.contains(hit)) return true;
-      }
-    }
+    if (element.labels?.length && [...element.labels].some((l) => l.contains(hit))) return true;
     if (
       hit.contains(element) &&
       (elementStyle ?? getComputedStyle(element)).pointerEvents === "none"
@@ -156,11 +118,10 @@ function visibleText(maxNodes, roles) {
     let x = lx;
     let y = ly;
     for (let i = frames.length - 1; i >= 0; i--) {
-      const frame = frames[i];
-      x = x * frame.scaleX + frame.x;
-      y = y * frame.scaleY + frame.y;
-      const hit = frame.root.elementFromPoint(x, y);
-      if (!hit || !belongsTo(hit, frame.node)) return false;
+      const f = frames[i];
+      x = x * f.scaleX + f.x;
+      y = y * f.scaleY + f.y;
+      if (!belongsTo(f.root.elementFromPoint(x, y), f.node)) return false;
     }
     return true;
   }
@@ -174,81 +135,72 @@ function visibleText(maxNodes, roles) {
     if (left >= right || top >= bottom) return null;
     const root = element.getRootNode();
     const midY = (top + bottom) / 2;
-    const midX = (left + right) / 2;
     const w = right - left;
-    // Test center first; fall back to near start/end if a small badge covers only the center.
-    let hitX = midX;
+    let hitX = (left + right) / 2;
     let edgeHit = false;
-    let ok = belongsTo(root.elementFromPoint(midX, midY), element, elementStyle);
+    let ok = belongsTo(root.elementFromPoint(hitX, midY), element, elementStyle);
     if (!ok && w > 12) {
       const inset = Math.min(8, w / 4);
-      if (belongsTo(root.elementFromPoint(left + inset, midY), element, elementStyle)) {
-        ok = true;
-        hitX = left + inset;
-        edgeHit = true;
-      } else if (belongsTo(root.elementFromPoint(right - inset, midY), element, elementStyle)) {
-        ok = true;
-        hitX = right - inset;
-        edgeHit = true;
+      for (const candidate of [left + inset, right - inset]) {
+        if (belongsTo(root.elementFromPoint(candidate, midY), element, elementStyle)) {
+          ok = edgeHit = true;
+          hitX = candidate;
+          break;
+        }
       }
     }
-    if (!ok) return null;
-    if (clip.frames.length && !pointVisibleInFrames(hitX, midY, clip.frames)) return null;
-    // For operable controls whose center is covered, center the returned box on the uncovered
-    // edge point so center-based activation presses the control. Ordinary text keeps its full line.
-    const boxLeft = narrow && edgeHit ? hitX - Math.min(hitX - left, right - hitX) : left;
-    const boxWidth = narrow && edgeHit ? Math.min(hitX - left, right - hitX) * 2 : w;
+    if (!ok || (clip.frames.length && !pointVisibleInFrames(hitX, midY, clip.frames))) return null;
+    const half = narrow && edgeHit ? Math.min(hitX - left, right - hitX) : w / 2;
+    const boxLeft = narrow && edgeHit ? hitX - half : left;
     return [
       boxLeft * clip.scaleX + clip.x,
       top * clip.scaleY + clip.y,
-      boxWidth * clip.scaleX,
+      half * 2 * clip.scaleX,
       (bottom - top) * clip.scaleY,
     ];
   }
 
   function isMasked(element, style, checkPseudo = false) {
-    if (element.localName === "input" && element.type === "password") return true;
     if (
+      (element.localName === "input" && element.type === "password") ||
       (style.webkitTextSecurity && style.webkitTextSecurity !== "none") ||
       /text-security/i.test(style.fontFamily)
     )
       return true;
-    if (checkPseudo) {
-      const before = getComputedStyle(element, "::before");
-      if (before.content !== "none" && /text-security/i.test(before.fontFamily)) return true;
-      const after = getComputedStyle(element, "::after");
-      if (after.content !== "none" && /text-security/i.test(after.fontFamily)) return true;
+    if (!checkPseudo) return false;
+    for (const pseudo of ["::before", "::after"]) {
+      const ps = getComputedStyle(element, pseudo);
+      if (ps.content !== "none" && /text-security/i.test(ps.fontFamily)) return true;
     }
     return false;
   }
 
-  // A label elsewhere on the page can lend a control its masked text as a name, including through
-  // reflected ariaLabelledByElements, aria-owns, nested labels, open shadow roots, and slots.
   const maskedControls = new WeakMap();
   const outer = new Map();
-  function collectLabelRefs(el, queue, seen) {
-    const push = (node) => {
-      if (node && node.nodeType === Node.ELEMENT_NODE && !seen.has(node)) {
-        seen.add(node);
-        queue.push(node);
-      }
-    };
-    if (el.labels?.length) for (const l of el.labels) push(l);
-    if (el.ariaLabelledByElements?.length) for (const l of el.ariaLabelledByElements) push(l);
-    const ids = el.getAttribute("aria-labelledby");
-    if (ids) {
-      const root = el.getRootNode();
-      for (const id of ids.split(/\s+/)) if (id) push(root.getElementById?.(id));
+  const pushNode = (node, queue, seen) => {
+    if (node?.nodeType === Node.ELEMENT_NODE && !seen.has(node)) {
+      seen.add(node);
+      queue.push(node);
     }
-    const owns = el.getAttribute("aria-owns");
-    if (owns) {
-      const root = el.getRootNode();
-      for (const id of owns.split(/\s+/)) if (id) push(root.getElementById?.(id));
+  };
+  function expandComposed(el, queue, seen) {
+    for (const c of el.children) pushNode(c, queue, seen);
+    if (el.shadowRoot) for (const c of el.shadowRoot.children) pushNode(c, queue, seen);
+    if (el.localName === "slot")
+      for (const c of el.assignedElements({ flatten: true })) pushNode(c, queue, seen);
+  }
+  function collectLabelRefs(el, queue, seen) {
+    for (const l of el.labels ?? []) pushNode(l, queue, seen);
+    for (const l of el.ariaLabelledByElements ?? []) pushNode(l, queue, seen);
+    const root = el.getRootNode();
+    for (const attr of ["aria-labelledby", "aria-owns"]) {
+      const ids = el.getAttribute(attr);
+      if (ids)
+        for (const id of ids.split(/\s+/)) if (id) pushNode(root.getElementById?.(id), queue, seen);
     }
   }
   function namedByMasked(element) {
     if (maskedControls.has(element)) return maskedControls.get(element);
-    // Fast path for leaf elements with no labels or ARIA label/owns references.
     if (
       !element.childElementCount &&
       !element.shadowRoot &&
@@ -260,81 +212,33 @@ function visibleText(maxNodes, roles) {
       maskedControls.set(element, false);
       return false;
     }
-    const seen = new Set([element]);
-    const labelRoots = [];
-    // Walk composed descendants of `element` to gather any labels/aria-labelledby/aria-owns references.
+    const ownSeen = new Set([element]);
     const ownQueue = [element];
+    const labels = [];
+    const labelSeen = new Set();
     for (let i = 0; i < ownQueue.length; i++) {
       if (ownQueue.length > 500 || performance.now() > deadline) {
         maskedControls.set(element, true);
         return true;
       }
-      const el = ownQueue[i];
-      collectLabelRefs(el, labelRoots, seen);
-      for (const child of el.children)
-        if (!seen.has(child)) {
-          seen.add(child);
-          ownQueue.push(child);
-        }
-      if (el.shadowRoot)
-        for (const child of el.shadowRoot.children)
-          if (!seen.has(child)) {
-            seen.add(child);
-            ownQueue.push(child);
-          }
-      if (el.localName === "slot")
-        for (const child of el.assignedElements({ flatten: true }))
-          if (!seen.has(child)) {
-            seen.add(child);
-            ownQueue.push(child);
-          }
+      collectLabelRefs(ownQueue[i], labels, labelSeen);
+      expandComposed(ownQueue[i], ownQueue, ownSeen);
     }
-    if (!labelRoots.length) {
-      maskedControls.set(element, false);
-      return false;
-    }
-    // Walk every referenced label (recursively following nested aria-labelledby/aria-owns/shadow/slots).
-    const walked = new Set(labelRoots);
-    for (let i = 0; i < labelRoots.length; i++) {
-      if (labelRoots.length > 500 || performance.now() > deadline) {
+    for (let i = 0; i < labels.length; i++) {
+      if (labels.length > 500 || performance.now() > deadline) {
         maskedControls.set(element, true);
         return true;
       }
-      const el = labelRoots[i];
+      const el = labels[i];
       if (el !== element && isMasked(el, getComputedStyle(el), true)) {
         maskedControls.set(element, true);
         return true;
       }
-      collectLabelRefs(el, labelRoots, walked);
-      for (const child of el.children)
-        if (!walked.has(child)) {
-          walked.add(child);
-          labelRoots.push(child);
-        }
-      if (el.shadowRoot)
-        for (const child of el.shadowRoot.children)
-          if (!walked.has(child)) {
-            walked.add(child);
-            labelRoots.push(child);
-          }
-      if (el.localName === "slot")
-        for (const child of el.assignedElements({ flatten: true }))
-          if (!walked.has(child)) {
-            walked.add(child);
-            labelRoots.push(child);
-          }
+      collectLabelRefs(el, labels, labelSeen);
+      expandComposed(el, labels, labelSeen);
     }
     maskedControls.set(element, false);
     return false;
-  }
-
-  function plainIdFor(node) {
-    let id = state.plainIds.get(node);
-    if (id === undefined) {
-      id = state.nextPlainId--;
-      state.plainIds.set(node, id);
-    }
-    return id;
   }
 
   function addSemantic(element, box, clip) {
@@ -343,24 +247,20 @@ function visibleText(maxNodes, roles) {
     elements.push(element);
     return item;
   }
-
   function addPlain(node, clip) {
-    const item = {
-      box: null,
-      lines: [],
-      floating: clip.floating,
-      plain: true,
-      id: plainIdFor(node),
-    };
+    let id = state.plainIds.get(node);
+    if (id === undefined) state.plainIds.set(node, (id = state.nextPlainId--));
+    const item = { box: null, lines: [], floating: clip.floating, plain: true, id };
     items.push(item);
     return item;
   }
 
-  // A sideways-scrolled line keeps its full text in the DOM. Cut it to the characters in view,
-  // measuring from the edge where the line starts.
   function inView(node, start, end, rect, clip, style) {
-    if (rect.left >= clip.left && rect.right <= clip.right) return [start, end];
-    if (!style.writingMode.startsWith("horizontal")) return [start, end];
+    if (
+      (rect.left >= clip.left && rect.right <= clip.right) ||
+      !style.writingMode.startsWith("horizontal")
+    )
+      return [start, end];
     const rtl = style.direction === "rtl";
     const range = node.ownerDocument.createRange();
     range.setStart(node, start);
@@ -388,17 +288,14 @@ function visibleText(maxNodes, roles) {
     ];
   }
 
-  // A plain-text file is one text node of any length. Find the part in view by position, because
-  // measuring from the start of the node lays out every line above it.
   function linesInView(node, whole, style, clip) {
-    const all = [0, node.length];
     if (
       node.length < 4000 ||
       whole.height < 2 * (clip.bottom - clip.top) ||
       clip.columns ||
       !style.writingMode.startsWith("horizontal")
     )
-      return all;
+      return [0, node.length];
     const range = node.ownerDocument.createRange();
     const first = (reached) => {
       let low = 0;
@@ -406,8 +303,7 @@ function visibleText(maxNodes, roles) {
       while (low < high && performance.now() <= deadline) {
         const mid = (low + high) >> 1;
         let rect;
-        let end = mid;
-        for (let size = 32; !rect?.height && end < node.length; size *= 2) {
+        for (let size = 32, end = mid; !rect?.height && end < node.length; size *= 2) {
           end = Math.min(node.length, mid + size);
           range.setStart(node, mid);
           range.setEnd(node, end);
@@ -434,7 +330,6 @@ function visibleText(maxNodes, roles) {
     range.setStart(node, from);
     range.setEnd(node, to);
     const rects = range.getClientRects();
-    // A soft wrap has no newline in the DOM. Find each layout fragment's end from its start.
     let next = from;
     function lineEnd() {
       const start = next;
@@ -443,12 +338,12 @@ function visibleText(maxNodes, roles) {
         range.setEnd(node, end);
         return range.getClientRects().length;
       };
+      if (style.whiteSpaceCollapse === "preserve") {
+        const nl = node.data.indexOf("\n", start);
+        if (nl > start && nl < to && count(nl + 1) === 2) return nl;
+      }
       let low = start;
       let high = to;
-      if (style.whiteSpaceCollapse === "preserve") {
-        const newline = node.data.indexOf("\n", start);
-        if (newline > start && newline < to && count(newline + 1) === 2) return newline;
-      }
       for (let size = 64; low + size < high && performance.now() <= deadline; size *= 2) {
         if (count(low + size) <= 1) low += size;
         else high = low + size - 1;
@@ -477,8 +372,6 @@ function visibleText(maxNodes, roles) {
       if (!owner && last?.plain && last.floating === clip.floating && last.lines.length < 100)
         owner = last;
       if (!owner) owner = addPlain(node, clip);
-      // Merge adjacent inline fragments on the same horizontal line (syntax tokens, <b>/<i> spans)
-      // so screen readers read smoothly and client span count stays low.
       const prev = owner.lines.at(-1);
       if (
         owner.plain &&
@@ -506,16 +399,14 @@ function visibleText(maxNodes, roles) {
     }
   }
 
-  function mask(owner) {
+  const mask = (owner) => {
     for (let item = owner; item; item = outer.get(item)) item.masked = true;
-  }
+  };
 
   function visit(node, owner, clip, depth, parentStyle) {
     const text = node.nodeType === Node.TEXT_NODE;
     if (text ? !node.data.trim() : node.nodeType !== Node.ELEMENT_NODE) return;
     if (depth > 100 || ++visited > 40_000 || remaining <= 0 || performance.now() > deadline) {
-      // For a huge contenteditable editor, keep visible lines already collected and drop only
-      // its computed name/value; for other controls, fail closed in case a descendant was masked.
       if (owner?.editable) owner.partial = true;
       else mask(owner);
       return;
@@ -529,9 +420,6 @@ function visibleText(maxNodes, roles) {
     )
       return;
 
-    // On a long page the parts out of view must not use up the budget before the view is reached.
-    // They can still hold a fixed or absolute control, so only an element without children is
-    // skipped. Inside a non-editable control everything is read for masking checks.
     let rect = null;
     let outside = false;
     if (!owner || owner.editable) {
@@ -544,8 +432,6 @@ function visibleText(maxNodes, roles) {
         node.scrollWidth <= node.clientWidth;
       if (outside) visited -= 0.8;
       if (outside && !node.childElementCount && !node.shadowRoot) {
-        // Skipping an offscreen child inside an editable control means its AX value may contain
-        // uninspected masked text; keep visible lines only and omit the control's AX name/value.
         if (owner?.editable) owner.partial = true;
         return;
       }
@@ -553,8 +439,6 @@ function visibleText(maxNodes, roles) {
     const style = getComputedStyle(node);
     const password = tag === "input" && node.type === "password";
     if (password && owner) {
-      // Mask the enclosing container so it cannot inherit anything from a password field,
-      // but still allow the password field itself to be emitted below.
       mask(owner);
       owner = null;
     } else if (!password && isMasked(node, style)) {
@@ -578,19 +462,17 @@ function visibleText(maxNodes, roles) {
       (style.position === "sticky" || style.position === "fixed" || Number(style.zIndex) > 0)
     )
       clip = { ...clip, floating: true };
-
     if (style.position === "fixed") clip = { ...clip, ...clip.fixed };
     else if (style.position === "absolute") clip = { ...clip, ...clip.absolute };
 
     if (tag === "iframe") {
       if (hidden || !node.offsetWidth || !node.offsetHeight) return;
       const child = node.contentDocument?.documentElement;
-      if (!child) return; // Stay within the origin boundary.
+      if (!child) return;
       watchScrolls(node.contentDocument);
       watchMutations(child);
       rect ??= node.getBoundingClientRect();
       if (!visible(rect, clip)) return;
-      // A CSS transform scales the frame's rect but not the coordinates inside it.
       const scaleX = rect.width / node.offsetWidth;
       const scaleY = rect.height / node.offsetHeight;
       const x = rect.left + node.clientLeft * scaleX;
@@ -668,7 +550,6 @@ function visibleText(maxNodes, roles) {
         const link = isLink ? node : node.closest("a[href],[role=link]");
         owner.labelledLink =
           !!link && (link.hasAttribute("aria-label") || link.hasAttribute("aria-labelledby"));
-        // Only linked headings need ancestor lookup in CDP; regular controls use fast getPartialAXTree.
         if ((isHeading && link) || (isLink && node.closest("h1,h2,h3,h4,h5,h6,[role=heading]")))
           owner.needsAncestors = true;
         if (namedByMasked(node) || (link && link !== node && namedByMasked(link)))
@@ -705,11 +586,9 @@ function visibleText(maxNodes, roles) {
       style.backdropFilter !== "none" ||
       /paint|layout|strict|content/.test(style.contain) ||
       /transform|translate|scale|rotate|perspective|filter/.test(style.willChange);
-    // An offscreen clipped fixed-containing block cannot have any visible descendants at all.
     if (outside && clipsOverflow && containsFixed && !owner) return;
     if (containsFixed || style.position !== "static") {
-      const { left, top, right, bottom } = clip;
-      const bounds = { left, top, right, bottom };
+      const bounds = { left: clip.left, top: clip.top, right: clip.right, bottom: clip.bottom };
       clip = { ...clip, absolute: bounds, ...(containsFixed && { fixed: bounds }) };
     }
     if (style.columnCount !== "auto" || style.columnWidth !== "auto")
