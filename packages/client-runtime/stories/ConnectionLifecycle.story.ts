@@ -1434,4 +1434,101 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.awaitConnected(other, { minGeneration: 4 }),
     );
   });
+
+  it.effect(
+    "keeps retrying saved routes when a learned LAN address now runs another install, and still blocks a mismatched saved route",
+    () => {
+      const staleLan = "http://192.168.1.242:3773";
+      const savedDirect = "http://exper.example.test:3773";
+      const learnedBox = Story.Host.define("env-stale-learned-lan", {
+        label: "Host A",
+        httpBaseUrl: savedDirect,
+        aliasOrigins: [staleLan],
+      });
+      const savedMismatchLan = "http://192.168.1.243:3773";
+      const savedMismatchBox = Story.Host.define("env-saved-mismatch", {
+        label: "Saved Mismatch",
+        httpBaseUrl: savedMismatchLan,
+      });
+
+      return Story.make({
+        name: "stale-learned-lan-mismatch-vs-saved-mismatch",
+        hosts: [learnedBox, savedMismatchBox],
+      })(
+        // Learn a LAN route ahead of the saved direct route and upgrade to it.
+        Story.Client.registerBearer(learnedBox, {
+          httpBaseUrl: savedDirect,
+          connectionId: "bearer:host-a-direct",
+        }),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 1 }),
+        Connection.pushDiscovery(learnedBox, {
+          directEndpoints: [{ httpBaseUrl: staleLan, kind: "lan" }],
+        }),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 2 }),
+        Connection.expectState(learnedBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: staleLan },
+        }),
+
+        // Let the upgraded LAN session stabilize so dropping it does not cool the learned route down.
+        Story.advance("31 seconds"),
+
+        // Host A powers off and DHCP reassigns its learned LAN IP to another T3 Code host.
+        Auth.setIdentity(learnedBox, "env-other-host", { origin: staleLan }),
+        Connection.setEndpoint(learnedBox, {
+          origin: savedDirect,
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Auth.rememberCounts(learnedBox, { origin: staleLan }),
+        Story.Host.dropSockets(learnedBox),
+        Story.Client.awaitPhase(learnedBox, "backoff"),
+        Story.advance("300 millis"),
+        Story.advance("2500 millis"),
+        Story.advance("10 seconds"),
+        Connection.expectState(learnedBox, {
+          phase: "backoff",
+          minAttempt: 2,
+          failure: { tag: "ConnectionTransientError" },
+        }),
+        Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
+
+        // Silent routes rotate per retry, so the next one tries the learned address first.
+        Story.advance("4 seconds"),
+        Story.advance("2500 millis"),
+        Story.advance("10 seconds"),
+        Connection.expectState(learnedBox, {
+          phase: "backoff",
+          minAttempt: 3,
+          failure: { tag: "ConnectionTransientError" },
+        }),
+        Auth.expectCounts(learnedBox, { wsTicketFetchesDelta: 0, origin: staleLan }),
+
+        // Host A returns online over its saved route.
+        Connection.setEndpoint(learnedBox, {
+          origin: savedDirect,
+          httpSilent: false,
+          socketSilent: false,
+        }),
+        Story.advance("8 seconds"),
+        Story.Client.awaitConnected(learnedBox, { minGeneration: 3 }),
+        Connection.expectState(learnedBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: savedDirect },
+        }),
+
+        // A user-configured (non-learned) route running another T3 Code install still blocks.
+        Auth.setIdentity(savedMismatchBox, "env-other-host", { origin: savedMismatchLan }),
+        Story.Client.registerBearer(savedMismatchBox, {
+          httpBaseUrl: savedMismatchLan,
+          connectionId: "bearer:saved-mismatch-lan",
+        }),
+        Story.Client.awaitPhase(savedMismatchBox, "blocked"),
+        Connection.expectState(savedMismatchBox, {
+          phase: "blocked",
+          failure: { tag: "ConnectionBlockedError", reason: "configuration" },
+        }),
+      );
+    },
+  );
 });
