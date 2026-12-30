@@ -1,7 +1,9 @@
 import { SecureTextFieldView } from "app-t3uikit";
+import { msg } from "gt-i18n";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
+import { useMessages } from "../i18n/messages.ts";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
@@ -57,6 +59,7 @@ export function SecureTextField(props: {
   readonly onMount?: (view: SecureTextFieldView | null) => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const [revealed, setRevealed] = useState(false);
   const latest = useRef(props);
   useLayoutEffect(() => {
@@ -88,6 +91,7 @@ export function SecureTextField(props: {
       />
       <Pressable
         onPress={() => setRevealed((shown) => !shown)}
+        accessibilityTitle={revealed ? m(msg("Hide secret")) : m(msg("Show secret"))}
         layout={{ width: 32, height: FIELD_HEIGHT, justifyContent: "center", alignItems: "center" }}
       >
         <Icon name={revealed ? "eye.slash" : "eye"} size={17} color={theme.muted} />

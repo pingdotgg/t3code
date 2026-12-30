@@ -1,6 +1,7 @@
 import { useGT } from "gt-react";
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import { findBarStepFromKey } from "~/keybindings";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { cn } from "~/lib/utils";
@@ -43,10 +44,11 @@ export function FindBar({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Enter" && event.target === inputRef.current) {
+    const step = findBarStepFromKey(event.nativeEvent, inputRef.current);
+    if (step !== null) {
       event.preventDefault();
       event.stopPropagation();
-      onStep(!event.shiftKey);
+      onStep(step === 1);
     } else if (event.key === "Escape") {
       // From the input or a button the bar's last click left focused.
       event.preventDefault();

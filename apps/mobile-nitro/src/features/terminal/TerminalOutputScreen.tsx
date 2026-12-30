@@ -73,8 +73,10 @@ export function TerminalOutputScreen() {
       `${draft}${separator}${formatComposerContextReference(record)} `,
       "append",
     );
-    // Back past the terminal to the thread, whose composer now holds the chip.
-    navigation.pop(2);
+    // Back to the thread, whose composer now holds the chip. Only a full-screen terminal is a route
+    // of its own; the inspector's terminal is part of the thread.
+    const overTerminalRoute = navigation.getState().routes.at(-2)?.name === "ThreadTerminal";
+    navigation.pop(overTerminalRoute ? 2 : 1);
   };
 
   return (
