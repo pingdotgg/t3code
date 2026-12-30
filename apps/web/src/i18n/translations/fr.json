@@ -9054,7 +9054,7 @@
   "1c1929d5704758d3": "Environnements associés",
   "b43641ed4dc3539a": "Workflows",
   "bb45f1f3e73b1a88": "Mixte",
-  "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
+  "6fa834881462f722": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau. Sur mobile, touchez l’indication qui le suit. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "5614b3a1b5f5225f": "Supprime définitivement les anciens appels d'outils des vieux fils.",

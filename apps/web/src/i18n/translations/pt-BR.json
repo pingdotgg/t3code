@@ -8963,7 +8963,7 @@
   "1c1929d5704758d3": "Ambientes vinculados",
   "b43641ed4dc3539a": "Workflows",
   "bb45f1f3e73b1a88": "Misto",
-  "8c876bf61f962449": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
+  "6fa834881462f722": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop. No celular, toque na dica depois dela. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "5614b3a1b5f5225f": "Exclua permanentemente chamadas de ferramentas obsoletas de threads antigas.",

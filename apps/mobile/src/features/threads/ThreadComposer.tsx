@@ -71,6 +71,7 @@ import {
   rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
+  composerDraftsLoadedAtom,
   getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
@@ -174,7 +175,7 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
-  /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
+  /** The provider's predicted next prompt; tapping its hint, or typing a space into the empty composer, inserts it. */
   readonly promptSuggestion?: OrchestrationV2PromptSuggestion;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
@@ -656,10 +657,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     height: number;
     rowWidth: number;
   } | null>(null);
+  // Accepting one writes the draft, which would win over a saved draft that is still being read.
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion?.text ?? null) : null;
+    draftsLoaded && draftMessage.length === 0 ? (props.promptSuggestion?.text ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
-  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
+  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Tap to accept`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
     !isEditorLocked &&
@@ -690,6 +693,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? replacedSuggestion.height
       : 0,
   );
+  // Keep the space the user started typing in, even when the first edit fits inline.
+  const keepSuggestionSpace = () =>
+    setReplacedSuggestion(
+      offeredPromptSuggestion !== null && compactEditor.isExpanded
+        ? {
+            runId: props.promptSuggestion?.runId,
+            height: compactEditor.contentHeight,
+            rowWidth: compactRowWidth,
+          }
+        : null,
+    );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
@@ -1210,18 +1224,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
-                    // Keep the space the user started typing in, even when the first edit fits inline.
-                    if (draftMessage.length === 0) {
-                      setReplacedSuggestion(
-                        offeredPromptSuggestion !== null && compactEditor.isExpanded
-                          ? {
-                              runId: props.promptSuggestion?.runId,
-                              height: compactEditor.contentHeight,
-                              rowWidth: compactRowWidth,
-                            }
-                          : null,
-                      );
-                    }
+                    if (draftMessage.length === 0) keepSuggestionSpace();
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
                       const end = offeredPromptSuggestion.length;
@@ -1317,6 +1320,27 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                   placeholder={editorPlaceholder}
                   placeholderHint={editorPlaceholderHint}
+                  onPlaceholderHintPress={() => {
+                    if (
+                      offeredPromptSuggestion === null ||
+                      isEditorLocked ||
+                      !ownsActiveDraft() ||
+                      // The editor turns read-only a render after an import starts.
+                      appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] ||
+                      // A finished import can write the draft before this render's suggestion is replaced.
+                      getComposerDraftSnapshot(composerDraftKey).text.length > 0
+                    ) {
+                      return;
+                    }
+                    keepSuggestionSpace();
+                    const end = offeredPromptSuggestion.length;
+                    props.onChangeDraftMessage(offeredPromptSuggestion);
+                    rememberComposerDraftSelection(composerDraftKey, offeredPromptSuggestion, {
+                      start: end,
+                      end,
+                    });
+                    composerMenu.onSelectionChange({ start: end, end });
+                  }}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>
