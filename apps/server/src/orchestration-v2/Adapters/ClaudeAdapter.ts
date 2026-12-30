@@ -6773,7 +6773,7 @@ interface ClaudeLiveQueryContext {
   readonly fallbackTaskOutputRoots: Effect.Effect<ReadonlyArray<string>>;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
-  readonly openBackgroundWaits: Map<string, string>;
+  openBackgroundWaits: Map<string, string> | null;
   transcriptPath: string | undefined;
   // Set once this process runs a skill with hooks of its own; they last until it exits.
   hasSkillHooks: boolean;
@@ -8210,13 +8210,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           backgroundWaitChange = Deferred.makeUnsafe<void>();
           return Deferred.succeed(changed, undefined);
         });
+        const releaseBackgroundWaits = (query: ClaudeLiveQueryContext) => {
+          query.openBackgroundWaits = null;
+          return signalBackgroundWaitChange;
+        };
         const markQueryStopping = (query: ClaudeLiveQueryContext) => {
           query.stopping = true;
-          // A forced close can leave the stream open, with no more frames to wake a wait.
-          return signalBackgroundWaitChange;
+          return releaseBackgroundWaits(query);
         };
         const trackBackgroundWaits = (live: ClaudeLiveQueryContext, message: SDKMessage) => {
           const waits = live.openBackgroundWaits;
+          if (waits === null) return false;
           if (message.type === "system" && message.subtype === "permission_denied") {
             waits.delete(message.tool_use_id);
           }
@@ -17941,7 +17945,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.exit,
             Effect.tap(() => {
               context.streamEnded = true;
-              return signalBackgroundWaitChange;
+              return releaseBackgroundWaits(context);
             }),
             Effect.flatMap(
               Effect.fnUntraced(function* (exit: ClaudeQueryStreamExit) {
@@ -18667,6 +18671,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                 ),
               );
+              // Stop can leave the stream open until the user decides whether to Force stop.
+              yield* releaseBackgroundWaits(existing);
               yield* existing.query.close.pipe(Effect.ignore);
             }
             const closed = yield* Deferred.await(existing.closed).pipe(
@@ -20110,7 +20116,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const tasks = yield* readTasks;
               const { nativeThreadId, matched } = tasks;
               if (query !== null) {
-                if (query !== (yield* Ref.get(queryContext)) || hasClaudeQueryEnded(query)) {
+                if (
+                  query !== (yield* Ref.get(queryContext)) ||
+                  query.openBackgroundWaits === null
+                ) {
                   return { ...tasks, matched: [] };
                 }
                 // HTTP can beat the launch frame. By the time Claude's wait appears on the
