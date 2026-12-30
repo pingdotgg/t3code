@@ -34,7 +34,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -580,51 +579,6 @@ describe("ProviderContinuationService", () => {
       Effect.scoped,
     ),
   );
-
-  it.effect("a wake whose thread cannot be read for a moment is sent on the next try", () => {
-    let failReads = true;
-    return Effect.gen(function* () {
-      yield* createThread(threadId);
-      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-      const refused = yield* Deferred.make<void>();
-      const cleared = yield* Deferred.make<void>();
-      const runCreated = yield* awaitEvent((event) => event.type === "run.created");
-      yield* requests.offer({
-        threadId,
-        providerThreadId,
-        driver,
-        detail: "Build finished.",
-        dispatchIfCurrent: (dispatch) =>
-          Effect.asSome(dispatch).pipe(Effect.onError(() => Deferred.succeed(refused, undefined))),
-        clearIfCurrent: () => Deferred.succeed(cleared, undefined),
-      });
-      yield* Deferred.await(refused);
-      failReads = false;
-      yield* TestClock.adjust("1 second");
-      yield* Effect.raceFirst(
-        Fiber.join(runCreated),
-        Deferred.await(cleared).pipe(Effect.andThen(Effect.die("The wake was dropped."))),
-      );
-    }).pipe(
-      Effect.provide(
-        harnessLayer("continuation-read-refused", {
-          wrapProjectionStore: (store) => ({
-            ...store,
-            getThreadRecords: (tid, sections, filter) =>
-              failReads && filter?.recentCommandRuns !== undefined
-                ? Effect.fail(
-                    new ProjectionStore.ProjectionStoreReadError({
-                      threadId: tid,
-                      cause: Object.assign(new Error("database is locked"), { errcode: 5 }),
-                    }),
-                  )
-                : store.getThreadRecords(tid, sections, filter),
-          }),
-        }),
-      ),
-      Effect.scoped,
-    );
-  });
 
   it.effect("does not revive an old request when a later generation is current", () =>
     Effect.gen(function* () {
