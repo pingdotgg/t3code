@@ -28,7 +28,9 @@ The first time an outside agent connects, approve its sign-in page (via your T3 
 - **Supervised → Full access**: Also launch, message, and stop threads up to the granted permission mode. Managing [workflow runs](./workflows.md) or using approval-skipping agent modes requires **Full access** (or your policy's maximum mode).
 - Sign-ins last **30 days**; revoke anytime in **Settings → Sharing & access**.
 
-Use `t3_thread_launch` with an explicit project, then `t3_thread_wait` or `t3_thread_read`. Outside agents can't be woken automatically. If a launch reply is lost, check `t3_thread_list` with the original `clientRequestId` in the same session before retrying.
+Call `t3_thread_launch` with a `title`, a `message` and either `projectId` or `scratch: true`. Include a unique `clientRequestId` for recovery. Follow up with `t3_thread_wait` or `t3_thread_read`. Outside agents can't be woken automatically.
+
+If a launch reply is lost, call `t3_thread_list` in the same session and environment before retrying. Pass the original `clientRequestId` and `projectId`. For Scratch, replace `projectId` with `allProjects: true`.
 
 ## Host scripts (`t3 thread`)
 

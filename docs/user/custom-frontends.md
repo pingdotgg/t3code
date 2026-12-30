@@ -8,7 +8,9 @@ Save drafts before switching. The window reloads while your agents keep running.
 2. For live edits, run `vp run dev:web` from that checkout and copy the **Local** URL. For built files, run `vp build --watch` in `apps/web` and use the absolute path to `apps/web/dist`.
 3. Choose **View → Use Custom Frontend…** (Alt shows the menu on Windows and Linux). Paste the URL or folder, then choose **Trust and Use**. This choice persists.
 
-Keep `index.html` at the build root, desktop hash routing and the desktop bridge. Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset. The app supplies its T3 Connect sign-in. Rebuild against a matching tag after desktop updates.
+Keep `index.html` at the build root, desktop hash routing and the desktop bridge. Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset. Rebuild against a matching tag after desktop updates.
+
+The frontend inherits the desktop app’s T3 Connect settings by default. For another deployment, set the Clerk publishable key, JWT template and relay URL together. Use a desktop build configured for that deployment or it will block the Clerk sign-in scripts.
 
 ## Connect over Tailscale or a LAN
 

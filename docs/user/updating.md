@@ -41,6 +41,7 @@ If the error gives a `t3 service restart` command, run it on the host including 
 
 1. Identify the home with `t3 service status`. Check `T3CODE_HOME` in the systemd unit or macOS LaunchAgent, or `--base-dir` in Windows Task Scheduler. Substitute that path throughout.
 2. Disconnect all desktop SSH environments for this home until recovery finishes. Stop the service without uninstalling it. Wait for both launcher and server to exit.
+   - If you ran `__service-launcher` in the foreground, press `Ctrl-C` in its terminal.
    - Linux: `systemctl --user stop t3code.service` then check `systemctl --user status t3code.service` for inactive.
    - macOS: `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service` then wait until `launchctl print gui/$(id -u)/com.t3tools.t3code.service` reports no service.
    - Windows: disable then end `t3code-<domain>-<user>` in Task Scheduler. Verify no `t3.exe` for this home remains.

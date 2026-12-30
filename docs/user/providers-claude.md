@@ -23,7 +23,9 @@ Send `/compact` or set **Auto-compact after** on the instance. For threads over 
 
 ## Skills and MCP sign-in
 
-Use `$` for skills from `<CLAUDE_CONFIG_DIR>/skills`, project `.claude/skills` or plugins. The config directory wins name conflicts. For MCP open **Settings → Tools → Sign in**, approve in the browser and paste the redirect into **Finish sign-in**. Sign in to claude.ai connectors there.
+Use `$` for skills from `<CLAUDE_CONFIG_DIR>/skills`, project `.claude/skills` or plugins. The config directory wins name conflicts.
+
+For connectors added on claude.ai, sign in on claude.ai. For MCP servers in **Settings → Tools**, choose **Sign in**, approve in the browser and paste the redirect into **Finish sign-in**.
 
 ## Claude in Chrome
 
