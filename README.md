@@ -59,7 +59,7 @@ On the machine with your code, choose **Set up** on the Welcome page or open [Se
 
 ## Documentation
 
-[User guide](./docs/user/README.md) · [Permissions](./docs/user/permission-modes.md) · [Source control](./docs/user/source-control.md) · [Outside agents](./docs/user/outside-agents.md) · [FAQ](./docs/user/faq.md) · [Developer docs](./docs/README.md#working-on-t3-code)
+[All user guides](./docs/user/README.md#documentation-index) · [Permissions](./docs/user/permission-modes.md) · [Source control](./docs/user/source-control.md) · [Outside agents](./docs/user/outside-agents.md) · [FAQ](./docs/user/faq.md) · [Contributor docs](./docs/README.md#working-on-t3-code)
 
 ## Contributing
 
