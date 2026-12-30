@@ -7,7 +7,6 @@ import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopContro
 import type {
   TandemAction,
   TandemBoard,
-  TandemIrreversibleAction,
   TandemListeningState,
 } from "@t3tools/contracts/tandemSession";
 import * as Clock from "effect/Clock";
@@ -28,6 +27,7 @@ import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as Kev from "../bots/Kev.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import type { Tried } from "./TandemApprovalRecords.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbleEvents from "./TandemBubbleEvents.ts";
@@ -50,6 +50,7 @@ import {
   wantsApproval,
   withApprovals,
 } from "./TandemRules.ts";
+import * as TandemRefusals from "./TandemRefusals.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemReplies from "./TandemReplies.ts";
 import * as TandemScreenLine from "./TandemScreenLine.ts";
@@ -155,6 +156,7 @@ export const make = Effect.gen(function* () {
   const handover = yield* TandemHandover.make;
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
   const replies = yield* TandemReplies.make;
+  const refusals = yield* TandemRefusals.make;
   /** The words that no decision has read. */
   const unread = yield* Ref.make(TandemUnread.NOTHING_UNREAD);
   const typed = yield* Ref.make(false);
@@ -205,15 +207,18 @@ export const make = Effect.gen(function* () {
     yield* call.tell({ type: "report", bubbleId, text: line });
   });
   /** News somebody has to decide on now. The helper tells the call nothing while the microphone is off. */
-  const consult = Effect.fnUntraced(function* (
-    line: string,
-    bubbleId: string,
-    refused?: TandemIrreversibleAction,
-  ) {
+  const consult = Effect.fnUntraced(function* (line: string, bubbleId: string, refused?: Tried) {
     yield* replies.newsCame;
     const { listening } = (yield* SubscriptionRef.get(state)).board;
-    if (listening !== "off" && (yield* call.answers)) {
-      yield* Ref.update(handed, (all) => [...all, { line, bubbleId, asks: true, refused }]);
+    const byCall = listening !== "off" && (yield* call.answers);
+    if (refused !== undefined) {
+      const callId = byCall ? yield* call.live : undefined;
+      const toldTo = (yield* Ref.get(callWords)).findLast((one) => one.callId === callId);
+      yield* refusals.tried({ ...refused, bubbleId, line, toldTo });
+    }
+    if (byCall) {
+      const one = { line, bubbleId, asks: true, refused: refused?.step.action };
+      yield* Ref.update(handed, (all) => [...all, one]);
       yield* call.tell({ type: "report", bubbleId, text: line });
       return yield* refused === undefined ? Effect.void : call.awaits;
     }
@@ -256,6 +261,7 @@ export const make = Effect.gen(function* () {
         (callId !== undefined && source.startsWith(`${callId}:`)),
     );
     const changed = yield* Ref.getAndSet(news, []);
+    yield* refusals.read(changed);
     return {
       heard,
       packet: {
@@ -462,6 +468,16 @@ export const make = Effect.gen(function* () {
     return effects.filter(({ kind }) => kind !== "reply");
   });
 
+  /** Under the lock: a refused step ends as a question, unless the answer approved it. */
+  const askRefused = Effect.fnUntraced(function* (
+    before: TandemBoardLogic.SessionState,
+    actions: ReadonlyArray<TandemAction>,
+    from?: Answer["from"],
+  ) {
+    const now = yield* SubscriptionRef.get(state);
+    yield* SubscriptionRef.set(state, yield* refusals.answered(before, now, actions, from));
+  });
+
   /** The fallback answered. A yes that is still open by the end of its sentence is asked about then. */
   const askAtEnd = Effect.fnUntraced(function* (before: TandemBoardLogic.SessionState) {
     const words = yield* Ref.get(transcript);
@@ -574,6 +590,7 @@ export const make = Effect.gen(function* () {
           : byCall?.words,
       stale: stale || unheard,
       ...(settled ? {} : { unsettled: read.words }),
+      refused: yield* refusals.open,
     };
     const before = yield* SubscriptionRef.get(state);
     const { board } = before;
@@ -606,16 +623,14 @@ export const make = Effect.gen(function* () {
       yield* withoutOldReply(applied.effects, read, from ? undefined : fromFallback),
       basis?.typed === true,
     );
+    yield* settleHeld;
+    yield* askRefused(before, actions, from);
     if (from !== undefined) {
+      const unanswered = (yield* refusals.open).map(({ line }) => line);
       yield* Ref.update(handed, (all) =>
-        all.filter(
-          ({ bubbleId, refused }) =>
-            refused !== undefined &&
-            TandemBoardLogic.isUnanswered(applied.state, bubbleId, refused),
-        ),
+        all.filter(({ line, refused }) => refused !== undefined && unanswered.includes(line)),
       );
     }
-    yield* settleHeld;
     if (from === undefined && fromFallback?.about === "all") yield* askAtEnd(before);
     yield* PubSub.publish(outputs, { kind: "decided" });
     if (from === undefined) yield* call.settled;
@@ -877,8 +892,9 @@ export const make = Effect.gen(function* () {
       yield* Ref.update(unread, (all) => TandemUnread.unreadable(all, words));
       yield* SubscriptionRef.get(state).pipe(
         Effect.tap(edit(TandemBoardLogic.unreadable)),
-        Effect.flatMap(noteLeftOut),
-        Effect.andThen(settleHeld),
+        Effect.tap(noteLeftOut),
+        Effect.tap(settleHeld),
+        Effect.flatMap((before) => askRefused(before, [])),
         lock.withPermits(1),
       );
       return yield* call.settled;
@@ -946,7 +962,10 @@ export const make = Effect.gen(function* () {
         const bubble = TandemBoardLogic.bubbleOfThread(now, threadId);
         return bubble ? TandemBoardLogic.undone(now, bubble.id, action) : now;
       }),
-    declined: (approvalId) => edit((now) => TandemBoardLogic.declined(now, approvalId)),
+    declined: Effect.fnUntraced(function* (approvalId) {
+      yield* refusals.declined(yield* SubscriptionRef.get(state), approvalId);
+      yield* edit((now) => TandemBoardLogic.declined(now, approvalId));
+    }),
     check: Effect.fn("TandemSession.mayStep")(function* (step) {
       if (!(yield* on)) return "free";
       let now = yield* SubscriptionRef.get(state);
@@ -961,16 +980,18 @@ export const make = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
       const stoppedAt = yield* stop.at;
       // Checked and taken at once, or two bubbles could use the same yes.
+      const tried = TandemRefusals.triedOf(bubble, step);
       const answer = yield* SubscriptionRef.modify(state, (now) => {
         const answer = TandemBoardLogic.mayDo(now, bubble.id, step.action, stoppedAt);
-        return answer === "approved"
-          ? [answer, TandemBoardLogic.did(now, bubble.id, at, step.action)]
-          : [answer, now];
+        if (answer !== "approved") return [answer, now];
+        const taken = TandemBoardLogic.did(now, bubble.id, at, step.action);
+        return [answer, TandemBoardLogic.wentOut(taken, bubble.id, tried.call)];
       });
+      if (answer === "approved") yield* refusals.wentOut(bubble.id, tried.call);
       // Stopped work needs no question until it goes on, nor does a yes that is still being heard.
       const calledOff = bubble.status === "Stopped" || stoppedAt > (yield* Ref.get(shownStop));
       if (answer === "refused" && !calledOff) {
-        yield* consult(wantsApproval(bubble, step), bubble.id, step.action);
+        yield* consult(wantsApproval(bubble, step), bubble.id, tried);
       }
       return answer === "approved" ? answer : "refused";
     }),
@@ -1116,6 +1137,7 @@ export const make = Effect.gen(function* () {
       yield* Ref.set(worth, { id: "", rev: 0 });
       yield* Ref.set(leftOut, undefined);
       yield* Ref.set(handed, []);
+      yield* refusals.stopped;
       yield* cancelAll;
       yield* call.settled;
       yield* Effect.gen(function* () {

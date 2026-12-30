@@ -1413,6 +1413,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             replyTurns.answered,
             { discard: true },
           );
+          yield* Effect.forEach(
+            [...now].filter((threadId) => !before.has(threadId)),
+            replyTurns.asked,
+            { discard: true },
+          );
         }),
       ),
       Effect.forkScoped,

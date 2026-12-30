@@ -17,6 +17,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
@@ -2312,7 +2313,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         readonly over: Queue.Queue<TandemReplyOver>;
         readonly stops: Queue.Queue<DesktopControl.StopReason>;
         readonly bubbles: { now: ReadonlyArray<string> };
-        readonly boards: Queue.Queue<TandemBoard>;
+        readonly boards: PubSub.PubSub<TandemBoard>;
         readonly spoken: ReadonlyArray<string>;
         readonly told: ReadonlyArray<{ text: string; aloud: boolean }>;
       }) => Effect.Effect<A, E>,
@@ -2322,7 +2323,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const over = yield* Queue.unbounded<TandemReplyOver>();
       const stops = yield* Queue.unbounded<DesktopControl.StopReason>();
       const bubbles: { now: ReadonlyArray<string> } = { now: ["thread-b"] };
-      const boards = yield* Queue.unbounded<TandemBoard>();
+      const boards = yield* PubSub.unbounded<TandemBoard>({ replay: 1 });
       const { spoken, told, layer } = setup({
         calls,
         stops,
@@ -2330,7 +2331,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         repliesOver: over,
         voice: { replies: true },
         session: {
-          boards: Stream.fromQueue(boards),
+          boards: Stream.fromPubSub(boards),
           board: Effect.sync(() => ({
             ...emptyState("fallback").board,
             bubbles: bubbles.now.map((id) => ({ threadId: id }) as TandemBubble),
@@ -2391,32 +2392,45 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       ),
     );
 
-    it.effect("a question that waits is not said once its step was answered", () =>
-      speaking(({ desktop, calls, cards, over, boards, spoken }) =>
-        Effect.gen(function* () {
-          const step = { action: "send", what: "Running late", to: "Sam" } as const;
-          const approval = { id: "a1", bubbleId: "b1", version: 1, ...step };
-          const approved = { version: 1, via: "spoken-yes" } as const;
-          const board = (answered = false) => ({
-            ...emptyState("fallback").board,
-            bubbles: [
-              {
-                threadId: other.threadId,
-                approval: { ...approval, ...(answered && { approved }) },
-              } as TandemBubble,
-            ],
-          });
-          yield* Queue.offer(boards, board());
-          yield* desktop.speakReply({ text: "Shall I send it?" }, other);
-          yield* desktop.speakReply({ text: "Three." }, thread);
-          yield* Queue.offer(boards, board(true));
-          yield* Effect.yieldNow.pipe(Effect.repeat({ times: 50 }));
-          yield* Queue.offer(over, { event: "reply-over", turn: 1 });
-          yield* called(calls, "speak");
-          expect(spoken).toEqual(["One.", "Three."]);
-          expect(yield* Queue.size(cards)).toBe(0);
-        }),
-      ),
+    it.effect.each(["after its card", "before its card"] as const)(
+      "a question that waits is not said once its step was answered, but a newer reply is: %s",
+      (when) =>
+        speaking(({ desktop, calls, cards, over, boards, spoken }) =>
+          Effect.gen(function* () {
+            const step = { action: "send", what: "Running late", to: "Sam" } as const;
+            const approval = { id: "a1", bubbleId: "b1", version: 1, ...step };
+            const approved = { version: 1, via: "spoken-yes" } as const;
+            const shows = (answered: boolean) =>
+              PubSub.publish(boards, {
+                ...emptyState("fallback").board,
+                bubbles: [
+                  {
+                    threadId: other.threadId,
+                    approval: { ...approval, ...(answered && { approved }) },
+                  } as TandemBubble,
+                ],
+              }).pipe(Effect.andThen(Effect.yieldNow.pipe(Effect.repeat({ times: 50 }))));
+            const asks = desktop.speakReply({ text: "Shall I send it?" }, other);
+            yield* when === "before its card"
+              ? Effect.andThen(asks, shows(false))
+              : Effect.andThen(shows(false), asks);
+            yield* desktop.speakReply({ text: "Three." }, thread);
+            yield* shows(true);
+            yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+            yield* called(calls, "speak");
+            expect(spoken).toEqual(["One.", "Three."]);
+            // The next question, and something newer than it.
+            yield* shows(false);
+            yield* asks;
+            yield* desktop.speakReply({ text: "I also found the address." }, other);
+            yield* shows(true);
+            yield* Queue.offer(over, { event: "reply-over", turn: 2 });
+            yield* called(calls, "speak");
+            expect(spoken).toEqual(["One.", "Three.", "I also found the address."]);
+            // Only the question's own card, which has no answer on it.
+            expect(yield* Queue.clear(cards)).toEqual([""]);
+          }),
+        ),
     );
 
     it.effect("a bubble's newer reply replaces the one that waits; the thread keeps both", () =>

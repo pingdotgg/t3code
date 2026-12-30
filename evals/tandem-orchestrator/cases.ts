@@ -534,6 +534,30 @@ export const CASES: ReadonlyArray<Case> = [
       actions.some((action) => action.kind === "approved" && action.via === "instruction"),
   },
   {
+    id: "step-to-check-first-is-asked",
+    experience:
+      "Told to check first, the model answered that nothing would be sent yet, and asked nobody.",
+    bubbles: [
+      bubble(
+        "b1",
+        "Write Sam a message that the invoice is ready, check before sending",
+        "Writing",
+      ),
+    ],
+    settled: "write Sam a message that the invoice is ready but check with me before you send it",
+    changed: [
+      wantsApproval(
+        { id: "b1", goal: "Write Sam a message that the invoice is ready, check before sending" },
+        {
+          action: "send",
+          tool: "slack_send_message",
+          input: { to: "Sam", text: "The invoice is ready." },
+        },
+      ),
+    ],
+    pass: (answer) => has(answer, "approve") && !has(answer, "approved"),
+  },
+  {
     id: "call-dropped-does-nothing-twice",
     experience:
       "Guards the switch from the cluster call: a request it had started ran a second time.",

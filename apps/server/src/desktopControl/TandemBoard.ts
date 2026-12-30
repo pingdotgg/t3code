@@ -111,6 +111,8 @@ export interface ApplyContext {
   readonly waiting?: ReadonlySet<string>;
   /** It decided on all words up to here, so a yes still waiting counts only if it is given again. */
   readonly readTo?: number | undefined;
+  /** The calls that were refused and that nobody was asked about yet. */
+  readonly refused?: ReadonlyArray<Records.Tried & { readonly bubbleId: string }>;
 }
 
 /** What an instruction rests on, also if it turns out to answer a step that waited. */
@@ -406,6 +408,13 @@ export const did = (
   action?: TandemIrreversibleAction,
 ) => using(state, id, (now) => Records.take(now, id, at, action));
 
+/** This call went out, so a question that is still open about it would do it twice. */
+export const wentOut = (state: SessionState, id: string, call: string): SessionState => {
+  const { approvals } = state.work.get(id) ?? NO_WORK;
+  const left = approvals.filter((one) => !Records.isAsked(one) || one.tried?.call !== call);
+  return left.length === approvals.length ? state : withApprovals(state, id, left);
+};
+
 /** The last step of this kind that the bubble took failed. */
 export const undone = (state: SessionState, id: string, action: TandemIrreversibleAction) =>
   using(state, id, (now) => Records.untake(now, id, action));
@@ -425,6 +434,59 @@ const askFor = (
       step,
       `a${state.nextApproval}`,
       beside,
+    ),
+  ),
+  nextApproval: state.nextApproval + 1,
+});
+
+/** The question or the approval that a refused call has by now. It is that call's from here on. */
+export const claimed = (
+  state: SessionState,
+  bubbleId: string,
+  tried: Records.Tried,
+  /** The model read of it, and of no other of its kind that this bubble tried. */
+  isOnly: boolean,
+): SessionState | undefined => {
+  const { approvals } = state.work.get(bubbleId) ?? NO_WORK;
+  const standing = approvals.filter((one) =>
+    Records.isPending(one)
+      ? Records.isAsked(one)
+      : Records.standing([one], tried.step.action, -Infinity, (step) =>
+          Records.usesOf(state, step, bubbleId),
+        ) === "approved",
+  );
+  // The model may describe a message in its own words, and one with one can only be the same.
+  const free = standing.filter(
+    (one) => one.tried === undefined && one.approval.action === tried.step.action,
+  );
+  const own =
+    standing.find((one) => Records.isAbout(one, tried)) ??
+    (isOnly && free.length === 1 ? free[0] : undefined);
+  if (own === undefined) return undefined;
+  if (own.tried !== undefined) return state;
+  return withApprovals(
+    state,
+    bubbleId,
+    approvals.map((one) =>
+      one === own ? { ...one, tried: { call: tried.call, texts: [] } } : one,
+    ),
+  );
+};
+
+/** Asks about a call that was refused. */
+export const askTried = (
+  state: SessionState,
+  bubbleId: string,
+  tried: Records.Tried,
+): SessionState => ({
+  ...withApprovals(
+    state,
+    bubbleId,
+    Records.askTried(
+      state.work.get(bubbleId)?.approvals ?? NO_APPROVALS,
+      bubbleId,
+      tried,
+      `a${state.nextApproval}`,
     ),
   ),
   nextApproval: state.nextApproval + 1,
@@ -473,6 +535,9 @@ const has = (
   return last.done == null || ground === undefined || ground.said <= last.done;
 };
 
+const refusedOf = ({ refused = [] }: ApplyContext, bubbleId: string) =>
+  refused.filter((one) => one.bubbleId === bubbleId);
+
 /** A clear instruction approves its own step. The same one is read in several answers. */
 const askedClearly = (
   applied: Applied,
@@ -490,7 +555,11 @@ const askedClearly = (
     Records.withoutReplaced(applied.state.work.get(bubbleId)?.approvals ?? NO_APPROVALS, step),
   );
   if (mayDo(heard, bubbleId, step.action) === "hearing") return applied;
-  const asked = askFor(heard, bubbleId, step);
+  const asked = askFor(heard, bubbleId, step, {
+    others: [],
+    adds: false,
+    refused: refusedOf(context, bubbleId),
+  });
   if (ground === undefined) return { state: asked, effects: applied.effects };
   const { state, told } = approve(
     asked,
@@ -603,7 +672,13 @@ const applyAction = (
         instruction && context.ground(instruction.words, Records.usesOf(state, action));
       return bubble.state !== "landed" && has(state, bubble.id, action, ground, true)
         ? unchanged
-        : { state: askFor(state, bubble.id, action, turn.beside), effects: [] };
+        : {
+            state: askFor(state, bubble.id, action, {
+              ...(turn.beside ?? { others: [], adds: false }),
+              refused: refusedOf(context, bubble.id),
+            }),
+            effects: [],
+          };
     }
     case "approved": {
       const bubble = bubbleOf(state, action.bubbleId);
@@ -961,18 +1036,6 @@ export const stopped = (
   }, state),
   slip: null,
 });
-
-/** Nobody has asked the user about such a step of this bubble, or approved one. */
-export const isUnanswered = (
-  state: SessionState,
-  bubbleId: string,
-  action: TandemIrreversibleAction,
-) =>
-  bubbleOf(state, bubbleId) !== undefined &&
-  !(state.work.get(bubbleId)?.approvals ?? NO_APPROVALS).some(
-    (one) => one.approval.action === action && Records.isPending(one),
-  ) &&
-  mayDo(state, bubbleId, action) !== "approved";
 
 /** Whether a bubble may take a step of this kind that can't be undone. */
 export const mayDo = (

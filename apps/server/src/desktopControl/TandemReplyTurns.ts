@@ -31,6 +31,8 @@ export interface Reply {
 
 interface Waiting extends Reply {
   readonly outcome: Deferred.Deferred<SaidAloud>;
+  /** It tells of the question on its bubble's card. */
+  readonly asks: boolean;
 }
 
 type Cut = NonNullable<TandemReplyOver["cut"]>;
@@ -47,7 +49,12 @@ interface Saying {
 interface State {
   readonly saying: Saying | undefined;
   readonly waiting: ReadonlyArray<Waiting>;
+  /** Bubbles with a question that none of their replies told of yet. */
+  readonly untold: ReadonlySet<ThreadId>;
 }
+
+const without = (threads: ReadonlySet<ThreadId>, threadId: ThreadId | undefined) =>
+  new Set([...threads].filter((one) => one !== threadId));
 
 /** What becomes of the replies that wait when the one being said is cut off. */
 const WAITING_ONCE_CUT: Record<Cut, "cards" | "gone"> = {
@@ -87,7 +94,11 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
 }) {
   const { voice, player } = sink;
   const scope = yield* Effect.scope;
-  const state = yield* Ref.make<State>({ saying: undefined, waiting: [] });
+  const state = yield* Ref.make<State>({
+    saying: undefined,
+    waiting: [],
+    untold: new Set(),
+  });
   const ready = yield* Queue.unbounded<void>();
   let turns = 0;
 
@@ -112,7 +123,8 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
 
   /** Takes out all that wait, and marks the one being said if that was Stop. */
   const empty = (stopped: boolean) =>
-    Ref.getAndUpdate(state, ({ saying }) => ({
+    Ref.getAndUpdate(state, ({ saying, untold }) => ({
+      untold,
       saying: saying && { ...saying, cut: stopped ? "stop" : saying.cut },
       waiting: [],
     }));
@@ -186,7 +198,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     };
     const reply = yield* Ref.modify(state, (now): [Waiting | undefined, State] => {
       const [first, ...rest] = now.waiting;
-      return first === undefined ? [undefined, now] : [first, { saying, waiting: rest }];
+      return first === undefined ? [undefined, now] : [first, { ...now, saying, waiting: rest }];
     });
     if (reply === undefined) return;
     yield* run(reply, saying);
@@ -215,23 +227,40 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     /** `outcome` comes once it is said, on a card or dropped, so a reply that `waits` is long in coming. */
     say: Effect.fn("TandemReplyTurns.say")(function* (reply: Reply) {
       const outcome = yield* Deferred.make<SaidAloud>();
-      const { waits, replaced } = yield* Ref.modify(state, ({ saying, waiting }) => {
+      const { waits, replaced } = yield* Ref.modify(state, ({ saying, waiting, untold }) => {
         const isOld = (one: Waiting) => reply.isBubble && one.threadId === reply.threadId;
+        const asks = reply.threadId !== undefined && untold.has(reply.threadId);
         return [
           { waits: saying !== undefined || waiting.length > 0, replaced: waiting.filter(isOld) },
-          { saying, waiting: [...waiting.filter((one) => !isOld(one)), { ...reply, outcome }] },
+          {
+            saying,
+            waiting: [...waiting.filter((one) => !isOld(one)), { ...reply, outcome, asks }],
+            untold: asks ? without(untold, reply.threadId) : untold,
+          },
         ];
       });
       yield* drop(replaced);
       yield* Queue.offer(ready, undefined);
       return { waits, outcome: Deferred.await(outcome) };
     }),
-    /** What this bubble was still to ask was answered, so it isn't said any more. */
+    /** A question of this bubble is on its card. Its reply that waits tells of it, or else its next. */
+    asked: (threadId: ThreadId) =>
+      Ref.update(state, (now) => {
+        const isIts = (one: Waiting) => one.isBubble && one.threadId === threadId;
+        return now.waiting.some(isIts)
+          ? {
+              ...now,
+              waiting: now.waiting.map((one) => (isIts(one) ? { ...one, asks: true } : one)),
+            }
+          : { ...now, untold: new Set(now.untold).add(threadId) };
+      }),
+    /** That question was answered, so it isn't said any more. A newer reply still is. */
     answered: Effect.fn("TandemReplyTurns.answered")(function* (threadId: ThreadId) {
-      const isIts = (one: Waiting) => one.isBubble && one.threadId === threadId;
+      const isIts = (one: Waiting) => one.asks && one.threadId === threadId;
       const { waiting } = yield* Ref.getAndUpdate(state, (now) => ({
         ...now,
         waiting: now.waiting.filter((one) => !isIts(one)),
+        untold: without(now.untold, threadId),
       }));
       yield* drop(waiting.filter(isIts));
     }),

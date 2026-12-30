@@ -1701,6 +1701,24 @@ it.effect("asks nobody again about a refused step the call has dealt with", () =
   }).pipe(Effect.scoped),
 );
 
+it.effect("a refused step that the call leaves open ends as a question", () =>
+  Effect.gen(function* () {
+    const { session, decides, drops, hears, news, reads, step } = yield* texting;
+    yield* hears("c1", 2, "and then", { utterance: 2 });
+    yield* step();
+    const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]?.approval);
+    // This one is on words from before the step was refused.
+    yield* decides("c1", "d2", 1, { kind: "keep" });
+    assert.isUndefined(yield* question);
+    yield* decides("c1", "d3", 2, { kind: "keep" });
+    assert.deepInclude(yield* question, { action: "send", what: "Running late", to: "Text Sam" });
+    // The board shows it, so nobody else is asked.
+    yield* drops;
+    yield* Queue.clear(reads);
+    assert.isFalse((yield* Queue.clear(news)).some((text) => text.includes("has no approval")));
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks the fallback about a refused step while the call's microphone is off", () =>
   Effect.gen(function* () {
     const { session, news, step } = yield* texting;

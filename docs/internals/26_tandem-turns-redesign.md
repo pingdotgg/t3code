@@ -324,7 +324,21 @@ before the handler):
   before it went out. After any other failure it may have happened, and one yes must not do it
   twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
-  was already said or shows the question. Without an orchestrator there is no one to approve, so the
+  was already said or shows the question. When its answer does neither, or can't be read, the session
+  shows the question itself, in the words of the call. A refused call is known by its tool and by
+  whom or what it names, so two people are two questions. The orchestrator's words are about a call
+  when they repeat its text, or when the call has none. They are too when that is the bubble's only
+  refused call of its kind and theirs the only question or approval that belongs to no call yet, as
+  the model often describes a message instead of quoting it. Other words are a question of their own:
+  asking twice is the safer mistake, and the bubble is told only of the one they said yes to. The
+  check itself still lets any step of that kind in the bubble through after a yes. A call that
+  goes out closes its question. The session asks nothing when the answer dropped or corrected that
+  work, while an instruction or a yes for that kind of step is still being heard, or when the user
+  closed that call's question and the bubble got no work since. Closing the window a question stands
+  beside counts as closing it. Most tools name a recipient by an id, so the question says the
+  bubble's goal instead. Showing it approves nothing. After the model failed, the question comes
+  with its next answer. On a call it can show just before a late approval.
+  Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A spoken yes waits for the end of its sentence:** the utterance's `final` on the Mac, an empty
