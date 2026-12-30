@@ -4899,6 +4899,7 @@
   "9ca43e8bca70373f": "Aucune route SSH vers cette machine",
   "d5ae5c08f9db2c83": ["Ouvrez depuis un ordinateur pour modifier sur ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Ouvrez depuis un ordinateur pour modifier sur cette machine",
+  "6716a5b95af9f334": ["S’ouvre via SSH sur ", ["host"]],
   "3b6694c08c9f2258": ["S’ouvre via SSH. Nécessite votre clé sur ", ["environment"]],
   "b0f02ddec2025ee5": "S’ouvre via SSH. Nécessite votre clé sur cette machine",
   "8460977d313fdaef": "Ouvrir le fichier dans l’éditeur préféré",

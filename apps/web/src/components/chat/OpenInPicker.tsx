@@ -188,6 +188,9 @@ export const OpenInPicker = memo(function OpenInPicker({
               )}
             </MenuItem>
           ))}
+          {remote.mode === "remote-links" && remote.isFallback && (
+            <MenuItem disabled>{gt`Opens over SSH on ${{ host: remote.host.host }}`}</MenuItem>
+          )}
           {remote.mode === "remote-links" && !remoteHintSeen && (
             <MenuItem disabled>
               {environmentLabel !== null

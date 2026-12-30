@@ -159,7 +159,7 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import { resolveRemoteOpenState, useRemoteOpenMode } from "../remoteOpen";
 import { rightPanelHostRef, startPanelOpen, useRightPanelStore } from "../rightPanelStore";
 import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
@@ -260,7 +260,6 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { markdownUrlTransform } from "./chat/markdownUrlTransform";
@@ -844,12 +843,10 @@ function useChatMarkdownState(
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const remoteOpen = useRemoteOpenResolution(environmentId);
+  const remoteOpenMode = useRemoteOpenMode(environmentId);
   const downloadFile = useFileDownload(environmentId);
   const copyFile = useFileCopy(environmentId);
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
+  const canUseShellActions = canOperateHost && remoteOpenMode === "local-exec";
   const openMarkdownMedia = (
     source: string,
     resolveFilePath?: () => Promise<string>,

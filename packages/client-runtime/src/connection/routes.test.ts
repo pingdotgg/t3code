@@ -393,10 +393,25 @@ describe("selectRemoteOpenHost", () => {
   ] as const;
 
   it.each([
-    { route: LAN, url: "http://192.168.1.10:3773/", expected: remoteOpenTargets[2] },
-    { route: LAN, url: "http://desk.local:3773/", expected: remoteOpenTargets[1] },
-    { route: RELAY, url: "https://relay.example.com/", expected: remoteOpenTargets[0] },
-  ])("links to $expected.host when connected over $url", ({ route, url, expected }) => {
+    {
+      route: LAN,
+      url: "http://192.168.1.10:3773/",
+      expected: remoteOpenTargets[2],
+      isFallback: false,
+    },
+    {
+      route: LAN,
+      url: "http://desk.local:3773/",
+      expected: remoteOpenTargets[1],
+      isFallback: false,
+    },
+    {
+      route: RELAY,
+      url: "https://relay.example.com/",
+      expected: remoteOpenTargets[0],
+      isFallback: true,
+    },
+  ])("links to $expected.host when connected over $url", ({ route, url, expected, isFallback }) => {
     expect(
       selectRemoteOpenHost({
         // A learned route can leave the catalog while its connection stays open.
@@ -404,7 +419,7 @@ describe("selectRemoteOpenHost", () => {
         activeConnection: connectedOver(route, url),
         remoteOpenTargets,
       }),
-    ).toEqual(expected);
+    ).toEqual({ host: expected, isFallback });
   });
 
   it("offers no LAN address to a client connected another way", () => {
@@ -426,7 +441,13 @@ describe("selectRemoteOpenHost", () => {
         activeConnection: connectedOver(route, "http://127.0.0.1:49152/"),
         remoteOpenTargets,
       });
-    expect(select(tailnet)).toEqual({ kind: "ssh-alias", host: "desk.tail1234.ts.net" });
-    expect(select(LAN)).toEqual({ kind: "ssh-alias", host: "desk.local" });
+    expect(select(tailnet)).toEqual({
+      host: { kind: "ssh-alias", host: "desk.tail1234.ts.net" },
+      isFallback: false,
+    });
+    expect(select(LAN)).toEqual({
+      host: { kind: "ssh-alias", host: "desk.local" },
+      isFallback: true,
+    });
   });
 });

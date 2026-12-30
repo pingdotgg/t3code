@@ -10,7 +10,12 @@ import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 
 import { announce } from "../../lib/announce";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
+import {
+  openRemoteEditorUrl,
+  readRemoteOpenState,
+  useRemoteCapableEditors,
+  useRemoteOpenMode,
+} from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -57,18 +62,18 @@ export function useOpenFavoriteEditorShortcut({
 }) {
   const m = useMessages();
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
-  const remote = useRemoteOpenState(environmentId);
+  const remoteMode = useRemoteOpenMode(environmentId) ?? "local-exec";
   const remoteCapableEditors = useRemoteCapableEditors();
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
-    remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
+    remoteMode === "local-exec" ? availableEditors : remoteCapableEditors,
   );
   // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
   const view = useOwnerWindow();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
-    if (!enabled || remote.mode === "remote-unavailable") return;
+    if (!enabled || remoteMode === "remote-unavailable") return;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (
         event.repeat ||
@@ -80,7 +85,9 @@ export function useOpenFavoriteEditorShortcut({
 
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
-      if (remote.mode === "remote-links") {
+      if (remoteMode === "remote-links") {
+        const remote = readRemoteOpenState(environmentId);
+        if (remote.mode !== "remote-links") return;
         const url = buildRemoteOpenUrl({
           editor: preferredEditor,
           ...remote.host,
@@ -114,6 +121,6 @@ export function useOpenFavoriteEditorShortcut({
     openInCwd,
     openInEditorMutation,
     preferredEditor,
-    remote,
+    remoteMode,
   ]);
 }

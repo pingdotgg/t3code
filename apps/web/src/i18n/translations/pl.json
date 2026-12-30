@@ -5415,6 +5415,7 @@
   "9ca43e8bca70373f": "Brak trasy SSH do tego komputera",
   "d5ae5c08f9db2c83": ["Otwórz z komputera, aby edytować na ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Otwórz z komputera, aby edytować na tym komputerze",
+  "6716a5b95af9f334": ["Otwiera się przez SSH na ", ["host"]],
   "3b6694c08c9f2258": ["Otwiera się przez SSH. Wymaga Twojego klucza na ", ["environment"]],
   "b0f02ddec2025ee5": "Otwiera się przez SSH. Wymaga Twojego klucza na tym komputerze",
   "8460977d313fdaef": "Otwórz plik w preferowanym edytorze",

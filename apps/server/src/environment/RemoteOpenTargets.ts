@@ -12,7 +12,8 @@ import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Order from "effect/Order";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -29,9 +30,14 @@ const SSH_PROBE_BATCH = 4;
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
   {
-    readonly resolveTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
+    /** `connectionAddress` is the server address the asking client is connected to. */
+    readonly resolveTargets: (
+      connectionAddress?: string,
+    ) => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
     /** Waits for an expired value's refresh instead of answering stale. */
-    readonly resolveSettledTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
+    readonly resolveSettledTargets: (
+      connectionAddress?: string,
+    ) => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
   }
 >()("t3/environment/RemoteOpenTargets") {}
 
@@ -62,20 +68,12 @@ export const make = Effect.gen(function* () {
     return hostname.split(".")[0]?.trim() ?? "";
   });
 
-  // Stops at the first batch with a listener, so it reports only the listeners in that batch.
-  const firstSshdListeners = Effect.fn("RemoteOpenTargets.firstSshdListeners")(function* (
-    addresses: Iterable<string>,
-  ) {
-    for (const batch of Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH)) {
-      const listening = yield* Effect.filter(
-        batch,
-        (address) => net.hasListenerOnHost(SSH_PORT, address),
-        { concurrency: "unbounded" },
-      );
-      if (listening.length > 0) return listening;
-    }
-    return [];
-  });
+  const sshdListensOnAny = (addresses: Iterable<string>) =>
+    Effect.findFirst(Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH), (batch) =>
+      Effect.forEach(batch, (address) => net.hasListenerOnHost(SSH_PORT, address), {
+        concurrency: "unbounded",
+      }).pipe(Effect.map((listening) => listening.includes(true))),
+    ).pipe(Effect.map(Option.isSome));
 
   const discoverTargets = Effect.gen(function* () {
     const username = yield* HostProcess.Username;
@@ -99,7 +97,7 @@ export const make = Effect.gen(function* () {
     // loopback, the LAN or the tailnet alone, and Tailscale SSH needs no sshd.
     if (magicDnsName !== null) {
       const sshRoute =
-        (yield* firstSshdListeners(tailnetAddresses)).length > 0 ||
+        (yield* sshdListensOnAny(tailnetAddresses)) ||
         (yield* readTailscaleSshEnabled.pipe(
           Effect.orElseSucceed(() => false),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -122,22 +120,15 @@ export const make = Effect.gen(function* () {
         !tailnetAddresses.has(address) &&
         !tunnelAddresses.has(address),
     );
-    // IPv4 first: only IPv4 listeners become `lan` targets, and probing stops at the first hit.
-    const lanListeners = yield* firstSshdListeners(
-      Arr.sortWith(lanAddresses, (address) => (NodeNet.isIPv4(address) ? 0 : 1), Order.Number),
-    );
-    if (lanListeners.length === 0) return targets;
+    if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 
-    const user = username === null ? {} : { username };
     const mdnsHostLabel = yield* readMdnsHostLabel;
     if (mdnsHostLabel.length > 0) {
-      targets.push({ kind: "mdns", host: `${mdnsHostLabel}.local`, ...user });
-    }
-    // Clients pick one only when it is the address they reach this server on.
-    for (const address of lanListeners) {
-      if (NodeNet.isIPv4(address) && isPrivateNetworkHost(address)) {
-        targets.push({ kind: "lan", host: address, ...user });
-      }
+      targets.push({
+        kind: "mdns",
+        host: `${mdnsHostLabel}.local`,
+        ...(username === null ? {} : { username }),
+      });
     }
 
     return targets;
@@ -147,13 +138,60 @@ export const make = Effect.gen(function* () {
   // on a loaded host, so serve the last result while it refreshes.
   const cachedTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
 
+  // The scan above stops at the first listener, so the address a client uses gets its own check.
+  // Keyed by this host's own addresses, which bounds the map.
+  const scope = yield* Effect.scope;
+  const sshdByAddress = new Map<
+    string,
+    Effect.Success<ReturnType<typeof makeStaleWhileRevalidate<boolean>>>
+  >();
+  const sshdOnAddress = Effect.fn("RemoteOpenTargets.sshdOnAddress")(function* (address: string) {
+    const known = sshdByAddress.get(address);
+    if (known !== undefined) return known;
+    const probe = Effect.gen(function* () {
+      const tunnelAddresses = yield* yield* HostProcess.TunnelAddresses;
+      return !tunnelAddresses.has(address) && (yield* net.hasListenerOnHost(SSH_PORT, address));
+    });
+    const cached = yield* makeStaleWhileRevalidate(probe, TARGETS_CACHE_TTL).pipe(
+      Scope.provide(scope),
+    );
+    sshdByAddress.set(address, cached);
+    return cached;
+  });
+
+  const withConnectionAddress = Effect.fn("RemoteOpenTargets.withConnectionAddress")(function* (
+    freshness: "read" | "settled",
+    address: string | undefined,
+  ) {
+    const targets = yield* cachedTargets[freshness];
+    if (
+      address === undefined ||
+      // Zed passes a percent-encoded IPv6 host to `ssh` undecoded.
+      !NodeNet.isIPv4(address) ||
+      !isPrivateNetworkHost(address) ||
+      isLocalLoopbackHost(address) ||
+      isTailnetHost(address)
+    ) {
+      return targets;
+    }
+    const sshd = yield* sshdOnAddress(address);
+    if (!(yield* sshd[freshness])) return targets;
+    const username = yield* HostProcess.Username;
+    return [
+      ...targets,
+      { kind: "lan" as const, host: address, ...(username === null ? {} : { username }) },
+    ];
+  });
+
   return RemoteOpenTargets.of({
-    resolveTargets: Effect.fn("RemoteOpenTargets.resolveTargets")(function () {
-      return cachedTargets.read;
+    resolveTargets: Effect.fn("RemoteOpenTargets.resolveTargets")(function (connectionAddress) {
+      return withConnectionAddress("read", connectionAddress);
     }),
-    resolveSettledTargets: Effect.fn("RemoteOpenTargets.resolveSettledTargets")(function () {
-      return cachedTargets.settled;
-    }),
+    resolveSettledTargets: Effect.fn("RemoteOpenTargets.resolveSettledTargets")(
+      function (connectionAddress) {
+        return withConnectionAddress("settled", connectionAddress);
+      },
+    ),
   });
 });
 

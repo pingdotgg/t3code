@@ -5038,6 +5038,7 @@
   "9ca43e8bca70373f": "Keine SSH-Route zu diesem Rechner",
   "d5ae5c08f9db2c83": ["Von einem Computer aus öffnen, um auf ", ["environment"], " zu bearbeiten"],
   "d8f1e3a66bc7b3d6": "Von einem Computer aus öffnen, um auf diesem Rechner zu bearbeiten",
+  "6716a5b95af9f334": ["Öffnet über SSH auf ", ["host"]],
   "3b6694c08c9f2258": ["Öffnet über SSH. Braucht deinen Schlüssel auf ", ["environment"]],
   "b0f02ddec2025ee5": "Öffnet über SSH. Braucht deinen Schlüssel auf diesem Rechner",
   "8460977d313fdaef": "Datei im bevorzugten Editor öffnen",

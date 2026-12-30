@@ -4,7 +4,7 @@ import {
   type ActiveConnection,
   type ConnectionRoute,
   type ConnectionTarget,
-  type RemoteOpenHost,
+  type RemoteOpenSelection,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -21,13 +21,14 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { environmentSession } from "~/state/session";
 
 export type RemoteOpenState =
   | { readonly mode: "local-exec" }
-  | { readonly mode: "remote-links"; readonly host: RemoteOpenHost }
+  | ({ readonly mode: "remote-links" } & RemoteOpenSelection)
   | { readonly mode: "remote-unavailable" };
 
 export type RemoteOpenMode = RemoteOpenState["mode"];
@@ -78,14 +79,15 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
-  const host = selectRemoteOpenHost(input);
-  return host === null ? REMOTE_UNAVAILABLE : { mode: "remote-links", host };
+  const selection = selectRemoteOpenHost(input);
+  return selection === null ? REMOTE_UNAVAILABLE : { mode: "remote-links", ...selection };
 }
 
 function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState): boolean {
   if (previous.mode !== next.mode) return false;
   if (previous.mode !== "remote-links" || next.mode !== "remote-links") return true;
   return (
+    previous.isFallback === next.isFallback &&
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
     previous.host.username === next.host.username
@@ -124,14 +126,27 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
 
 const UNRESOLVED_REMOTE_OPEN_ATOM = Atom.make(UNRESOLVED_REMOTE_OPEN);
 
-export function useRemoteOpenResolution(environmentId: EnvironmentId | null): RemoteOpenResolution {
-  return useAtomValue(
-    environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId),
-  );
+const resolutionAtom = (environmentId: EnvironmentId | null) =>
+  environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId);
+
+const resolvedMode = ({ state, isResolved }: RemoteOpenResolution): RemoteOpenMode | null =>
+  isResolved ? state.mode : null;
+
+/**
+ * Null until resolved. The host follows the connection, so a component that only needs the mode
+ * uses this to skip a render on every connect and drop.
+ */
+export function useRemoteOpenMode(environmentId: EnvironmentId | null): RemoteOpenMode | null {
+  return useAtomValue(resolutionAtom(environmentId), resolvedMode);
 }
 
 export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
-  return useRemoteOpenResolution(environmentId).state;
+  return useAtomValue(resolutionAtom(environmentId)).state;
+}
+
+/** The state at the time of a click or key press. */
+export function readRemoteOpenState(environmentId: EnvironmentId | null): RemoteOpenState {
+  return appAtomRegistry.get(resolutionAtom(environmentId)).state;
 }
 
 const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];

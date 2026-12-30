@@ -102,10 +102,11 @@ const resolveTargets = (input: {
   readonly username?: string | null;
   readonly tunnelAddresses?: ReadonlyArray<string>;
   readonly extraAddresses?: ReadonlyArray<string>;
+  readonly connectionAddress?: string;
   readonly platform?: NodeJS.Platform;
 }) => {
   const resolve = Effect.flatMap(RemoteOpenTargets.RemoteOpenTargets, (service) =>
-    service.resolveTargets(),
+    service.resolveTargets(input.connectionAddress),
   ).pipe(
     Effect.provideService(HostProcess.Platform, input.platform ?? "linux"),
     Effect.provideService(HostProcess.Hostname, input.hostname),
@@ -169,12 +170,7 @@ describe("RemoteOpenTargets", () => {
           username: "t3-user",
         });
         expect(targets).toEqual(
-          lan
-            ? [
-                { kind: "mdns", host: "studio.local", username: "t3-user" },
-                { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
-              ]
-            : [],
+          lan ? [{ kind: "mdns", host: "studio.local", username: "t3-user" }] : [],
         );
       }),
   );
@@ -227,10 +223,7 @@ describe("RemoteOpenTargets", () => {
         hostname: "bb-1",
         username: "t3-user",
       });
-      expect(targets).toEqual([
-        { kind: "mdns", host: "bb-1.local", username: "t3-user" },
-        { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
-      ]);
+      expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
   );
 
@@ -244,19 +237,17 @@ describe("RemoteOpenTargets", () => {
         username: "t3-user",
         tunnelAddresses: [VPN_TUNNEL_ADDRESS],
       });
-      expect(targets).toEqual([
-        { kind: "mdns", host: "bb-1.local", username: "t3-user" },
-        { kind: "lan", host: LAN_ADDRESS, username: "t3-user" },
-      ]);
+      expect(targets).toEqual([{ kind: "mdns", host: "bb-1.local", username: "t3-user" }]);
     }),
   );
 
   it.effect(
-    "dials only a few addresses on a host with many Docker bridges when sshd listens on all",
+    "advertises the LAN address in use after many Docker bridges while dialing only a few",
     () =>
       Effect.gen(function* () {
         // sshd's default MaxStartups 10:30:100 drops connections once 10 are unauthenticated.
         const bridgeGateways = Array.from({ length: 30 }, (_, index) => `172.18.${index}.1`);
+        const ethernet = "10.0.0.16";
         let dials = 0;
         let inFlight = 0;
         let peakInFlight = 0;
@@ -278,18 +269,15 @@ describe("RemoteOpenTargets", () => {
           tailscale: { status: noTailscale, prefs: noTailscale },
           hostname: "bb-1",
           username: "t3-user",
-          extraAddresses: bridgeGateways,
+          extraAddresses: [...bridgeGateways, ethernet],
+          connectionAddress: ethernet,
         });
         expect(targets).toEqual([
           { kind: "mdns", host: "bb-1.local", username: "t3-user" },
-          ...[LAN_ADDRESS, ...bridgeGateways.slice(0, 3)].map((host) => ({
-            kind: "lan",
-            host,
-            username: "t3-user",
-          })),
+          { kind: "lan", host: ethernet, username: "t3-user" },
         ]);
         expect(peakInFlight).toBeLessThanOrEqual(4);
-        expect(dials).toBeLessThanOrEqual(4);
+        expect(dials).toBeLessThanOrEqual(5);
       }),
   );
 });

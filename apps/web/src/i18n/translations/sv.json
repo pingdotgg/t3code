@@ -4626,6 +4626,7 @@
   "9ca43e8bca70373f": "Ingen SSH-rutt till den här datorn",
   "d5ae5c08f9db2c83": ["Öppna från en dator för att redigera på ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Öppna från en dator för att redigera på den här datorn",
+  "6716a5b95af9f334": ["Öppnas via SSH på ", ["host"]],
   "3b6694c08c9f2258": ["Öppnas via SSH. Kräver din nyckel på ", ["environment"]],
   "b0f02ddec2025ee5": "Öppnas via SSH. Kräver din nyckel på den här datorn",
   "8460977d313fdaef": "Öppna filen i önskad redigerare",

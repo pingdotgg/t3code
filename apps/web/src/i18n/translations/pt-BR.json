@@ -4832,6 +4832,7 @@
   "9ca43e8bca70373f": "Nenhuma rota SSH para esta máquina",
   "d5ae5c08f9db2c83": ["Abra a partir de um computador para editar em ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Abra a partir de um computador para editar nesta máquina",
+  "6716a5b95af9f334": ["Abre via SSH em ", ["host"]],
   "3b6694c08c9f2258": ["Abre via SSH. Precisa da sua chave em ", ["environment"]],
   "b0f02ddec2025ee5": "Abre via SSH. Precisa da sua chave nesta máquina",
   "8460977d313fdaef": "Abrir o arquivo no editor preferido",

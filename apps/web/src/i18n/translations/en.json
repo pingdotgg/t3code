@@ -4374,6 +4374,7 @@
   "9ca43e8bca70373f": "No SSH route to this machine",
   "d5ae5c08f9db2c83": ["Open from a computer to edit on ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Open from a computer to edit on this machine",
+  "6716a5b95af9f334": ["Opens over SSH on ", ["host"]],
   "3b6694c08c9f2258": ["Opens over SSH. Needs your key on ", ["environment"]],
   "b0f02ddec2025ee5": "Opens over SSH. Needs your key on this machine",
   "8460977d313fdaef": "Open file in preferred editor",

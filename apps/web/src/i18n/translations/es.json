@@ -4868,6 +4868,7 @@
   "9ca43e8bca70373f": "No hay ruta SSH a esta máquina",
   "d5ae5c08f9db2c83": ["Ábrelo desde un ordenador para editar en ", ["environment"]],
   "d8f1e3a66bc7b3d6": "Ábrelo desde un ordenador para editar en esta máquina",
+  "6716a5b95af9f334": ["Se abre por SSH en ", ["host"]],
   "3b6694c08c9f2258": ["Se abre por SSH. Necesita tu clave en ", ["environment"]],
   "b0f02ddec2025ee5": "Se abre por SSH. Necesita tu clave en esta máquina",
   "8460977d313fdaef": "Abrir el archivo en el editor preferido",

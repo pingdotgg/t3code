@@ -12,6 +12,12 @@ export interface RemoteOpenHost {
   readonly username?: string;
 }
 
+export interface RemoteOpenSelection {
+  readonly host: RemoteOpenHost;
+  /** The route in use can't carry SSH, so the link dials a host the client may not reach. */
+  readonly isFallback: boolean;
+}
+
 export type ActiveConnection = Pick<PreparedConnection, "target" | "httpBaseUrl">;
 
 function sshRouteHost(route: ConnectionRoute): RemoteOpenHost | null {
@@ -43,7 +49,7 @@ export function selectRemoteOpenHost(input: {
   readonly routes: ReadonlyArray<ConnectionRoute>;
   readonly activeConnection: ActiveConnection | null;
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
-}): RemoteOpenHost | null {
+}): RemoteOpenSelection | null {
   const { activeConnection: active, remoteOpenTargets: targets = [] } = input;
   const activeRoute =
     active === null
@@ -53,15 +59,14 @@ export function selectRemoteOpenHost(input: {
         );
   for (const route of activeRoute === undefined ? input.routes : [activeRoute, ...input.routes]) {
     const host = sshRouteHost(route);
-    if (host !== null) return host;
+    if (host !== null) return { host, isFallback: route !== activeRoute };
   }
 
   // Read from the connection: a learned route can leave the catalog while still in use.
   const activeHost = active === null ? null : urlHostname(active.httpBaseUrl);
-  return (
-    targets.find((target) => normalizeHostname(target.host) === activeHost) ??
-    // Only a client already connected through a LAN address is known to reach it.
-    targets.find((target) => target.kind !== "lan") ??
-    null
-  );
+  const inUse = targets.find((target) => normalizeHostname(target.host) === activeHost);
+  if (inUse !== undefined) return { host: inUse, isFallback: false };
+  // Only a client already connected through a LAN address is known to reach it.
+  const fallback = targets.find((target) => target.kind !== "lan");
+  return fallback === undefined ? null : { host: fallback, isFallback: true };
 }
