@@ -1054,18 +1054,19 @@ const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
-/** Whether `--settings` is the same in every project: inline JSON, or an absolute or `~/` path. */
-export const hasMachineWideLaunchArgSettings = Effect.fn("hasMachineWideLaunchArgSettings")(
-  function* (config: Pick<ClaudeSettings, "launchArgs">) {
-    const path = yield* Path.Path;
-    const value =
-      parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ?? "";
-    return (
-      value.startsWith("{") ||
-      (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)))
-    );
-  },
-);
+/** A relative settings path belongs to the checkout, never to an instance-wide probe. */
+export const claudeLaunchArgSettingsScope = Effect.fn("claudeLaunchArgSettingsScope")(function* (
+  config: Pick<ClaudeSettings, "launchArgs">,
+) {
+  const path = yield* Path.Path;
+  const value =
+    parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ?? "";
+  if (!value) return undefined;
+  return value.startsWith("{") ||
+    path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory))
+    ? ("instance" as const)
+    : ("workspace" as const);
+});
 
 /**
  * Reads the --settings launch argument: a value starting with a brace is inline

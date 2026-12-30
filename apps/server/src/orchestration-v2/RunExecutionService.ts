@@ -2312,6 +2312,7 @@ export const layer: Layer.Layer<
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  cwd: input.runtimePolicy.cwd,
                   isUsageReportCurrent: input.session.isUsageReportCurrent,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:

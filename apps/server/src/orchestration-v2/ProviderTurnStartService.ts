@@ -4338,7 +4338,19 @@ export const layer: Layer.Layer<
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
                 run.activeAttemptId,
-                input.launchSlot,
+                {
+                  ...input.launchSlot,
+                  cwd: runtimePolicy
+                    .resolve({
+                      thread,
+                      modelSelection: run.modelSelection,
+                      includeWorkspace: false,
+                    })
+                    .pipe(
+                      Effect.map((policy) => policy.cwd),
+                      Effect.orElseSucceed(() => null),
+                    ),
+                },
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
               );

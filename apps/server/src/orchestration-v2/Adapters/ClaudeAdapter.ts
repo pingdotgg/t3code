@@ -7279,7 +7279,7 @@ export interface ClaudeAdapterOptions {
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   readonly captureUsageLogin?: (
     launchToken: string | undefined,
-  ) => Effect.Effect<Effect.Effect<boolean>>;
+  ) => Effect.Effect<(workspaceKey?: string) => Effect.Effect<boolean>>;
   /**
    * Called with the requested cwd on a process's first init message, after its synchronous
    * SessionStart hooks have run, so cwd-keyed workspace scans can be refreshed.
@@ -7865,8 +7865,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         // The terminal event can be ingested after the query has closed.
-        let queryLoginCurrent = Effect.succeed(true);
-        const isUsageReportCurrent = Effect.suspend(() => queryLoginCurrent);
+        let queryLoginCurrent: (workspaceKey?: string) => Effect.Effect<boolean> = () =>
+          Effect.succeed(true);
+        const isUsageReportCurrent = (workspaceKey?: string) => queryLoginCurrent(workspaceKey);
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -14078,7 +14079,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { overageIncluded: undefined };
             const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits && (yield* isUsageReportCurrent)) {
+            if (update && adapterOptions.onUsageLimits && (yield* isUsageReportCurrent())) {
               yield* adapterOptions.onUsageLimits({
                 ...update,
                 checkedAt: DateTime.formatIso(now),

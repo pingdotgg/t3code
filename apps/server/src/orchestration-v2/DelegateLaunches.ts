@@ -149,12 +149,14 @@ function transition(
 }
 
 export interface LaunchSlot {
+  readonly cwd?: Effect.Effect<string | null>;
   readonly release: Effect.Effect<unknown>;
   readonly capacity: number;
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
 interface Job {
+  workspaceScoped: boolean;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -391,7 +393,10 @@ export class DelegateLaunches extends Context.Service<
       item: LimitSignal,
       context?: {
         readonly timedRetries: Map<string, number>;
-        readonly isUsageReportCurrent?: Effect.Effect<boolean> | undefined;
+        readonly cwd?: string | null;
+        readonly isUsageReportCurrent?:
+          | ((workspaceKey?: string) => Effect.Effect<boolean>)
+          | undefined;
         readonly isUsageLoginCurrent?:
           | ((retryLogin?: ServerProvider["auth"]) => boolean)
           | undefined;
@@ -435,14 +440,27 @@ const make = Effect.gen(function* () {
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
     id: ProviderInstanceId,
     cached?: ServerProvider,
+    cwd?: Effect.Effect<string | null>,
   ) {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
     if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
     if (!instance || !binding) return { key: individual, provider: cached };
+    const prefix = `binding:\0${instance.driverKind}\0${binding.owner}\0`;
+    if (cwd && instance.usageLimitKeyForCwd) {
+      const directory = yield* cwd;
+      const workspaceKey = directory ? yield* instance.usageLimitKeyForCwd(directory) : undefined;
+      // A workspace credential has no instance-wide login or usage snapshot.
+      if (workspaceKey)
+        return {
+          key: prefix + workspaceKey,
+          workspaceKey,
+          provider: undefined,
+        };
+    }
     const limitKey = yield* instance.usageLimitKey ?? Effect.undefined;
-    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${limitKey?.key ?? binding.key}`;
+    const shared = prefix + (limitKey?.key ?? binding.key);
     if (binding.owner === "t3")
       return { key: shared, provider: cached ?? (yield* instance.snapshot.getSnapshot) };
     // The driver can confirm a new login before registry enrichment finishes.
@@ -506,6 +524,7 @@ const make = Effect.gen(function* () {
   const movePending = (bindingFor: (id: ProviderInstanceId) => string | undefined) => {
     for (const [key, account] of accounts) {
       for (const job of account.pending) {
+        if (job.workspaceScoped) continue;
         const binding = bindingFor(job.instanceId);
         if (!binding) continue;
         const next = launchKey(binding, job.model);
@@ -825,7 +844,9 @@ const make = Effect.gen(function* () {
       // Reserve scarce workers only for jobs that would actually park.
       const parks = (reset: number) => reset > now && reset <= now + MAX_QUOTA_WAIT_MS;
       const blocked: [ProviderInstanceId, string | null][] = [];
-      for (const { instanceId, driverKind, snapshot } of yield* instances.listInstances) {
+      for (const instance of yield* instances.listInstances) {
+        if (instance.usageLimitKeyForCwd) continue;
+        const { instanceId, driverKind, snapshot } = instance;
         const { key } = yield* accountKey(instanceId);
         const account = accounts.get(key);
         if (driverKind !== "opencode") {
@@ -849,13 +870,17 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<number | undefined>();
         const waitUntil = (yield* Clock.currentTimeMillis) + MAX_QUOTA_WAIT_MS;
-        const { key, provider } = yield* accountKey(instanceId);
+        const lookup = accountKey(instanceId, undefined, slot.cwd);
+        const initial = yield* lookup;
+        const { key, provider } = initial;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            movePending((id) => (id === instanceId ? key : undefined));
+            if (!("workspaceKey" in initial))
+              movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             const queued: Job = {
+              workspaceScoped: "workspaceKey" in initial,
               parent,
               arrival: ++sequence,
               waitUntil,
@@ -896,17 +921,19 @@ const make = Effect.gen(function* () {
         });
         yield* wait;
         const retry = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* lookup;
+          job.workspaceScoped = "workspaceKey" in current;
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
-          movePending((id) => (id === instanceId ? current.key : undefined));
+          if (!job.workspaceScoped)
+            movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
           job.ready = Deferred.makeUnsafe<number | undefined>();
           job.account.pending.add(job);
           yield* wait;
         });
         const valid = Effect.gen(function* () {
-          const current = yield* accountKey(instanceId);
+          const current = yield* lookup;
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
@@ -960,7 +987,6 @@ const make = Effect.gen(function* () {
     observe: Effect.fn("DelegateLaunches.observe")(function* (instanceId, item, context) {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
-      if (context?.isUsageReportCurrent && !(yield* context.isUsageReportCurrent)) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
       const reset = modelCooldown
@@ -978,7 +1004,17 @@ const make = Effect.gen(function* () {
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
-      const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
+      const source =
+        context?.cwd && context.isUsageReportCurrent
+          ? yield* accountKey(instanceId, undefined, Effect.succeed(context.cwd))
+          : (sources.get(instanceId) ?? (yield* accountKey(instanceId)));
+      if (
+        context?.isUsageReportCurrent &&
+        !(yield* context.isUsageReportCurrent(
+          "workspaceKey" in source ? source.workspaceKey : undefined,
+        ))
+      )
+        return;
       const model = restoring ? item.model : context?.model;
       const key = launchKey(source.key, model);
       const current = latest.get(key);

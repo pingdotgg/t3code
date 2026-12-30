@@ -926,7 +926,7 @@ export interface ProviderAdapterSessionRuntime {
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
   /** A live process can retain its launch token after the instance settings change. */
-  readonly isUsageReportCurrent?: Effect.Effect<boolean>;
+  readonly isUsageReportCurrent?: (workspaceKey?: string) => Effect.Effect<boolean>;
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;

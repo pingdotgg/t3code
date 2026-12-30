@@ -78,7 +78,7 @@ import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
 import {
-  hasMachineWideLaunchArgSettings,
+  claudeLaunchArgSettingsScope,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "./ClaudeSkills.ts";
@@ -235,8 +235,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               tokenHash(
                 launchToken === undefined ? undefined : { CLAUDE_CODE_OAUTH_TOKEN: launchToken },
               ).pipe(
-                Effect.map((launched) =>
-                  readOauthTokenHash.pipe(Effect.map((current) => launched === current)),
+                Effect.map(
+                  (launched) => (workspaceKey?: string) =>
+                    workspaceKey === undefined
+                      ? readOauthTokenHash.pipe(Effect.map((current) => launched === current))
+                      : Effect.succeed(
+                          launched !== undefined && workspaceKey === `token:${launched}`,
+                        ),
                 ),
               ),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
@@ -275,21 +280,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     // Claude Code lets a token in its settings replace the process one, and the settings can change
     // while the server runs. Compare the query's launch token with the current settings on a report.
+    const settingsScope = yield* claudeLaunchArgSettingsScope(effectiveConfig);
+    const launchSettings = (cwd: string | null) =>
+      readClaudeLaunchArgSettings({
+        settings: effectiveConfig,
+        cwd,
+        fileSystem,
+        path,
+      }).pipe(Effect.orElseSucceed(() => undefined));
     const readOauthTokenHash = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
-      const launchArgSettings = (yield* hasMachineWideLaunchArgSettings(effectiveConfig))
-        ? yield* readClaudeLaunchArgSettings({
-            settings: effectiveConfig,
-            cwd: null,
-            fileSystem,
-            path,
-          }).pipe(Effect.orElseSucceed(() => undefined))
-        : undefined;
-      return yield* tokenHash(launchArgSettings?.env);
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+      const settings = settingsScope === "instance" ? yield* launchSettings(null) : undefined;
+      return yield* tokenHash(settings?.env);
+    });
+    const workspaceTokenKey = Effect.fn("ClaudeDriver.workspaceTokenKey")(function* (cwd: string) {
+      const settings = yield* launchSettings(cwd);
+      if (typeof settings?.env?.CLAUDE_CODE_OAUTH_TOKEN !== "string") return undefined;
+      const hash = yield* tokenHash(settings.env);
+      return hash ? `token:${hash}` : undefined;
+    });
     // From the last probe; undefined until one succeeds.
     const tokenLogin = yield* Ref.make<boolean | undefined>(undefined);
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
@@ -608,6 +617,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       },
       // Claude Code prefers a token to the directory's login, so its limits belong to the token.
       // macOS keys logins by the literal config directory, even across symlinks.
+      ...(settingsScope === "workspace" && { usageLimitKeyForCwd: workspaceTokenKey }),
       usageLimitKey: Ref.get(tokenLogin).pipe(
         Effect.flatMap((usesToken) =>
           usesToken === false ? Effect.undefined : readOauthTokenHash,

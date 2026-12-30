@@ -12366,7 +12366,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             ...DEFAULT_CLAUDE_SETTINGS,
             launchArgs: `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"token-a"}}'`,
           },
-          captureUsageLogin: (token) => Effect.succeed(Effect.sync(() => token === login)),
+          captureUsageLogin: (token) => Effect.succeed(() => Effect.succeed(token === login)),
           onUsageLimits: (update) =>
             Effect.sync(() => {
               usage.push(update.windows[0]!.usedPercent);
@@ -12438,7 +12438,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
         assert.deepEqual(usage, [25]);
-        assert.isFalse(yield* h.runtime.isUsageReportCurrent!);
+        assert.isFalse(yield* h.runtime.isUsageReportCurrent!());
         const pause = yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>

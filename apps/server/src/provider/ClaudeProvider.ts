@@ -57,7 +57,7 @@ import {
 import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
-  hasMachineWideLaunchArgSettings,
+  claudeLaunchArgSettingsScope,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
   SkillOverrides,
@@ -564,7 +564,7 @@ const readClaudeLaunchArgProbeSettings = Effect.fn("readClaudeLaunchArgProbeSett
   FileSystem.FileSystem | Path.Path
 > {
   const path = yield* Path.Path;
-  const machineWide = yield* hasMachineWideLaunchArgSettings(claudeSettings);
+  const machineWide = (yield* claudeLaunchArgSettingsScope(claudeSettings)) === "instance";
   const settings = yield* readClaudeLaunchArgSettings({
     settings: claudeSettings,
     cwd: cwd ?? null,

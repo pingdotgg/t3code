@@ -607,7 +607,19 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const otherToken = ProviderInstanceId.make("token_b");
       const savedLogin = ProviderInstanceId.make("saved_login");
       const settingsToken = ProviderInstanceId.make("settings_token");
-      const entry = (token = "", homePath = fixtures.claudeHomePath): ProviderInstanceConfig => ({
+      const relative = ProviderInstanceId.make("relative_token");
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const setWorkspaceToken = (token: string) =>
+        fs.writeFileString(
+          path.join(cwd, "launch.json"),
+          JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
+        );
+      yield* setWorkspaceToken("fake-token-b");
+      const entry = (
+        token = "",
+        homePath = fixtures.claudeHomePath,
+        launchArgs = "",
+      ): ProviderInstanceConfig => ({
         driver: ProviderDriverKind.make("claudeAgent"),
         enabled: true,
         usageAccess: "allowed",
@@ -616,6 +628,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           enabled: true,
           binaryPath: fixtures.claudeBinaryPath,
           homePath,
+          launchArgs,
         }),
       });
       const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
@@ -625,15 +638,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [sameToken]: entry("fake-token-a", otherHomePath),
           [otherToken]: entry("fake-token-b"),
           [savedLogin]: entry(),
-          [settingsToken]: {
-            ...entry("fake-token-a"),
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
-              homePath: fixtures.claudeHomePath,
-              launchArgs: `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"fake-token-c"}}'`,
-            }),
-          },
+          [relative]: entry("fake-token-a", fixtures.claudeHomePath, "--settings launch.json"),
+          [settingsToken]: entry(
+            "fake-token-a",
+            fixtures.claudeHomePath,
+            `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"fake-token-c"}}'`,
+          ),
         },
       });
       for (const instance of yield* registry.listInstances) yield* instance.snapshot.refresh;
@@ -642,6 +652,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const launches = yield* DelegateLaunches.DelegateLaunches;
         const acquire = (id: ProviderInstanceId) =>
           launches.acquire(id, ThreadId.make("parent"), RunAttemptId.make(id), {
+            cwd: Effect.succeed(cwd),
             capacity: 5,
             release: Effect.void,
           });
@@ -672,6 +683,19 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           const { valid } = yield* acquire(id);
           expect(yield* valid).toBe(true);
         }
+        // A relative file selects B despite the process limit on A. Its refusal belongs to B.
+        const grant = yield* acquire(relative);
+        expect(yield* grant.valid).toBe(true);
+        yield* launches.observe(relative, refusal, {
+          cwd,
+          timedRetries: new Map(),
+          isUsageReportCurrent: (key) => Effect.succeed(key !== undefined),
+        });
+        expect(yield* Effect.flip(acquire(otherToken))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
+        yield* setWorkspaceToken("fake-token-a");
+        expect(yield* Effect.flip(grant.retry)).toMatchObject({ _tag: "DelegateQuotaExceeded" });
         // A token edited in Claude's settings while the server runs is another account.
         yield* fs.writeFileString(
           path.join(otherHomePath, "settings.json"),
@@ -682,7 +706,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           { ...refusal, updatedAt: yield* DateTime.now },
           {
             timedRetries: new Map(),
-            isUsageReportCurrent: Effect.succeed(false),
+            isUsageReportCurrent: () => Effect.succeed(false),
           },
         );
         const { valid } = yield* acquire(sameToken);
