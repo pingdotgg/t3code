@@ -173,6 +173,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --thread-details-panel-width: 17.5rem;
   /* The prompt on phones: iOS zooms into any input under 16px on focus. */
   --font-size-prompt-touch: max(var(--font-size-prompt, 1rem), 16px);
+  --font-size-field-touch: max(1em, 16px);
   /* Horizontal gutter shared by the page header and the chat column, clear of
      the device's safe area. */
   --workspace-gutter: 0.75rem;
@@ -434,6 +435,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       opacity: 0;
       scale: 2;
     }
+  }
+}
+
+/* iOS zooms into any text field under 16px on focus. Unlayered, so it beats text-size utilities. */
+@media (pointer: coarse) {
+  :is(input, textarea, select, [contenteditable="true"]) {
+    font-size: var(--font-size-field-touch);
   }
 }
 
