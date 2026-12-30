@@ -1473,6 +1473,60 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a retired run past its timeout stops no schedule, and ends once it is restored", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const hourly = workflow(
+      "hourly",
+      { version: 1, payload: Tick, triggers: [every("1 hour")] },
+      () => Effect.void,
+    );
+    const approval = workflow("approval", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.map(
+        wait("approved", { returns: Schema.Boolean, timeout: "30 minutes" }),
+        Option.match({ onNone: () => "nobody answered", onSome: String }),
+      ),
+    );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const { runId } = yield* workflows.start("approval", {}, { idempotencyKey: "a1" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        // Long enough for the engine to note that the run is suspended.
+        yield* TestClock.adjust("1 minute");
+        return runId;
+      }),
+      [hourly, approval] as never,
+    );
+    yield* TestClock.adjust("2 hours");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // The engine waits a while for a workflow to register before it gives up on its runs.
+        yield* TestClock.adjust("5 minutes");
+        yield* workflows.sweep;
+        yield* TestClock.adjust("61 minutes");
+        yield* workflows.sweep;
+        const ticked = (yield* workflows.list()).filter((run) => run.workflow === "hourly");
+        assert.lengthOf(ticked, 2);
+        assert.equal((yield* workflows.get(runId)).run.status, "waiting");
+      }),
+      [hourly] as never,
+    );
+    yield* TestClock.adjust("1 hour");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "nobody answered");
+      }),
+      [hourly, approval] as never,
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a wait past its timeout wakes with nothing, and a workflow may stop on its own", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -1657,7 +1711,7 @@ it.effect(
           assert.include(refused.message, "merge waits for");
           // Clicked twice: one answer, and nothing kept to answer it again.
           const before = yield* DateTime.now;
-          const laptop = { label: "Laptop", sessionId: "session-laptop" };
+          const laptop = Effect.succeed({ label: "Laptop", sessionId: "session-laptop" });
           yield* Effect.all(
             [
               workflows.answer(runId, "merge", { choice: "Merge" }, laptop),
@@ -2407,7 +2461,9 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
 
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    const { boot, agents, database } = yield* harness();
+    let stoppedRunId = "";
+    let upgradedRunId = "";
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2425,13 +2481,52 @@ it.effect("cancelling a run stops its agent, and a turn a person stopped is not 
         ]);
 
         const stopped = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x2" });
+        stoppedRunId = stopped.runId;
         yield* agents.started(stopped.runId, "write/0");
         yield* agents.end(stopped.runId, "write/0", { ending: "stopped", detail: "interrupted" });
         const paused = yield* workflows.waitFor(stopped.runId, status("paused"));
         assert.include(paused.detail ?? "", "stopped");
-        // Resuming is the person saying go on: the next round starts.
+        // Resuming is the person saying go on: the resumed attempt keeps its own automatic retry.
         yield* workflows.resume(stopped.runId);
-        yield* agents.started(stopped.runId, "write/1");
+        yield* agents.started(stopped.runId, "write/2");
+        yield* agents.end(stopped.runId, "write/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(stopped.runId, "write/3");
+        yield* agents.end(stopped.runId, "write/3", { output: { branch: "fix/3" } });
+        yield* workflows.waitFor(stopped.runId, (run) => run.detail === "merge");
+
+        const upgraded = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x3" });
+        upgradedRunId = upgraded.runId;
+        yield* agents.started(upgraded.runId, "write/0");
+        yield* agents.end(upgraded.runId, "write/0", { ending: "stopped", detail: "interrupted" });
+        yield* workflows.waitFor(upgraded.runId, status("paused"));
+        yield* workflows.resume(upgraded.runId);
+        yield* agents.started(upgraded.runId, "write/2");
+      }),
+    );
+
+    // A server from before resumes recorded "even" left nothing there, and went on to round 1.
+    yield* Effect.provide(
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql`
+          UPDATE cluster_replies SET payload = replace(payload, '"even"', 'null')
+          WHERE request_id IN (SELECT id FROM cluster_messages WHERE entity_id = ${upgradedRunId})
+        `,
+      ),
+      database,
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* agents.started(upgradedRunId, "write/1");
+        // The run resumed above replays to where it was, without running `write` again.
+        yield* workflows.signal(
+          { runId: stoppedRunId, wait: "merge" },
+          { choice: "Leave" },
+          { id: "x2-leave" },
+        );
+        const ended = yield* workflows.waitFor(stoppedRunId, status("stopped"));
+        assert.equal(ended.detail, "left");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3899,6 +3994,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
 
+        // So does a prompt the model refused.
+        const refused = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "refused" },
+        );
+        yield* agents.started(refused.runId, "first/0");
+        yield* agents.end(refused.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: The model refused this message.",
+          refused: true,
+        });
+        yield* agents.started(refused.runId, "second/0");
+        yield* agents.end(refused.runId, "second/0", { output: { head: "uvw" } });
+        const refusal = yield* workflows.waitFor(refused.runId, status("completed", "paused"));
+        assert.equal(
+          refusal.result,
+          "uvw after: the agent's turn was cut short: failed: The model refused this message.",
+        );
+
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(
           "fallback",
@@ -4379,6 +4494,43 @@ it.effect("one run moving sends a watcher an update about that run, not the whol
           assert.isBelow(many, few * 2, `${few} bytes beside 10 runs, ${many} beside 300`);
         }
       }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a start that loses the key executes the input that won it", () =>
+  Effect.gen(function* () {
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          // Another start saved its input after the lookup and stopped before dispatch.
+          runStarted: (run) =>
+            run.input === "second"
+              ? Effect.andThen(real.runStarted({ ...run, input: "first" }), real.runStarted(run))
+              : real.runStarted(run),
+        }),
+      ),
+    );
+    const echo = workflow(
+      "echo",
+      { version: 1, payload: Schema.String, returns: Schema.String },
+      (input) => Effect.succeed(input),
+    );
+    const { boot } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("echo", "second", {
+          idempotencyKey: "one",
+          subject: { kind: "thread", key: "t2", address: { threadId: "t2" }, title: "" },
+        });
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "first");
+        assert.equal(done.subject, undefined);
+      }),
+      [echo],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

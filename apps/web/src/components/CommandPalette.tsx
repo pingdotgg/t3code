@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
+import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -24,6 +25,7 @@ import {
   getAddProjectInitialQuery,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  projectPathWhitespaceMessage,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   addProjectRemoteSourceProvider,
@@ -31,7 +33,10 @@ import {
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import {
   canPreloadBrowsePath,
@@ -120,11 +125,7 @@ import {
   queueWorkspaceFocusFromPalette,
   restoreWorkspaceFocusFromPalette,
 } from "../lib/workspaceFocus";
-import {
-  composerPromptLink,
-  copyPromptLink,
-  promptLinkRepositoryOf,
-} from "./promptLinks/copyPromptLink";
+import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -180,7 +181,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
-  isUnrepresentablePickedProjectPath,
+  hasUnrepresentableProjectPathWhitespace,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -877,6 +878,7 @@ function OpenCommandPaletteDialog(props: {
   );
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
+  const isCloneStarting = addProjectCloneFlow?.step === "confirm" && isRemoteProjectCloning;
   const pinnedCloneDirectoryName =
     addProjectCloneFlow?.step === "confirm"
       ? getCloneDirectoryLeafName(
@@ -1705,7 +1707,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
       run: () => copyPromptLink(plainPromptLink),
     });
-    if (promptLinkRepositoryOf(promptLinkInput.project) !== null) {
+    if (promptLinkRepositoryOf(promptLinkInput.project?.repositoryIdentity) !== null) {
       actionItems.push({
         kind: "action",
         value: "action:copy-prompt-link-with-context",
@@ -2272,8 +2274,6 @@ function OpenCommandPaletteDialog(props: {
     readonly rawCwd: string;
     readonly platform: string;
     readonly currentProjectCwd: string | null;
-    /** A native or WSL picker returned this physical folder instead of typed text. */
-    readonly pathSource?: "typed" | "picked";
   };
   type AddProjectSubmission = {
     readonly isCurrentView: () => boolean;
@@ -2289,14 +2289,13 @@ function OpenCommandPaletteDialog(props: {
   ) => {
     // The trimmed path would name the folder's sibling and open or create the wrong project.
     if (
-      input.pathSource === "picked" &&
-      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+      hasUnrepresentableProjectPathWhitespace(input.rawCwd, input.platform, input.currentProjectCwd)
     ) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: gt`Failed to add project`,
-          description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+          description: messages(projectPathWhitespaceMessage),
         }),
       );
       return;
@@ -2494,11 +2493,7 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
-  const submitBrowseFolder = async (
-    rawCwd: string,
-    closeProjectView?: () => void,
-    pathSource: "typed" | "picked" = "typed",
-  ) => {
+  const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
@@ -2508,6 +2503,16 @@ function OpenCommandPaletteDialog(props: {
         browseEnvironmentPlatform,
       );
       if (path.length === 0) return;
+      if (
+        hasUnrepresentableProjectPathWhitespace(
+          rawCwd,
+          browseEnvironmentPlatform,
+          currentProjectCwdForBrowse,
+        )
+      ) {
+        setWorkspaceFolderError(messages(projectPathWhitespaceMessage));
+        return;
+      }
       const close = closeProjectView ?? captureProjectViewClose();
       const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
@@ -2555,7 +2560,6 @@ function OpenCommandPaletteDialog(props: {
         rawCwd,
         platform: browseEnvironmentPlatform,
         currentProjectCwd: currentProjectCwdForBrowse,
-        pathSource,
       },
       closeProjectView,
     );
@@ -2727,7 +2731,8 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const rawDestination = (destinationPathInput ?? query).trim();
+    const destinationInput = destinationPathInput ?? query;
+    const rawDestination = destinationInput.trim();
     if (
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
       !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
@@ -2765,6 +2770,23 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    if (
+      hasUnrepresentableProjectPathWhitespace(
+        destinationInput,
+        browseEnvironmentPlatform,
+        currentProjectCwdForBrowse,
+      )
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Clone failed`,
+          description: messages(projectPathWhitespaceMessage),
+        }),
+      );
+      return;
+    }
+
     const destinationPath = resolveProjectPathForDispatch(
       rawDestination,
       currentProjectCwdForBrowse,
@@ -2777,6 +2799,8 @@ function OpenCommandPaletteDialog(props: {
     const paletteAtStart = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
     using projectOpen = captureProjectOpen();
+    browseNavigation.invalidate();
+    setPendingBrowseItemValue(null);
     setIsRemoteProjectCloning(true);
     const startResult = await startProjectClone({
       environmentId: addProjectCloneFlow.environmentId,
@@ -2840,6 +2864,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const browseTo = async (name: string): Promise<void> => {
+    if (isCloneStarting) return;
     const nextQuery = pinnedCloneDirectoryName
       ? getCloneDestinationBrowsePath({
           browseDirectoryPath: browsePath.directoryPath,
@@ -2861,6 +2886,7 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const browseUp = async (): Promise<void> => {
+    if (isCloneStarting) return;
     const parentPath = browsePath.parentPath;
     if (parentPath === null) {
       return;
@@ -2896,9 +2922,11 @@ function OpenCommandPaletteDialog(props: {
     },
     messages,
   );
-  const cloneDestinationBrowseGroups = browseGroups.map((group) =>
-    group.value === "directories" ? { ...group, label: gt`Select where to clone` } : group,
-  );
+  const cloneDestinationBrowseGroups = browseGroups.map((group) => ({
+    ...group,
+    ...(group.value === "directories" ? { label: gt`Select where to clone` } : {}),
+    items: isCloneStarting ? group.items.map((item) => ({ ...item, disabled: true })) : group.items,
+  }));
 
   const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
   const newProjectPathPreview =
@@ -2996,12 +3024,12 @@ function OpenCommandPaletteDialog(props: {
                 title:
                   newProjectPublishTargets.length > 1
                     ? gt`Create private repository`
-                    : gt`Create private repository on ${{ host: newProjectPublishTarget.definition.label }}`,
+                    : gt`Create private repository on ${{ host: sourceControlProviderName(newProjectPublishTarget.definition.kind) }}`,
                 description:
                   newProjectName.length > 0
                     ? getNewProjectRepository(newProjectPublishTarget, newProjectPathPreview)
                     : (newProjectPublishTarget.owner ??
-                      gt`Your ${{ host: newProjectPublishTarget.definition.label }} account`),
+                      gt`Your ${{ host: sourceControlProviderName(newProjectPublishTarget.definition.kind) }} account`),
                 icon: sourceControlHostIcon(newProjectPublishTarget.definition, ITEM_ICON_CLASS),
                 titleTrailingContent: (
                   <span className="ms-auto flex items-center gap-2">
@@ -3183,8 +3211,11 @@ function OpenCommandPaletteDialog(props: {
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     const highlightedItemValue = highlight.getState().value;
-    if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
-      // Confirming an IME candidate must not submit a path or select a row.
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (event.key === "Enter" && (event.repeat || composing)) {
+      // Confirming an IME candidate must not submit a path or select a row, and a held Enter must
+      // not accept the next step, such as the proposed clone destination.
+      if (!composing) event.preventDefault();
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       return;
     }
@@ -3277,12 +3308,6 @@ function OpenCommandPaletteDialog(props: {
       } else {
         void submitBrowseFolder(resolvedAddProjectPath);
       }
-      return;
-    }
-
-    if (event.shiftKey && (event.key === "Home" || event.key === "End")) {
-      // Base UI's list navigation would cancel these; they extend the text selection.
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       return;
     }
 
@@ -3504,7 +3529,6 @@ function OpenCommandPaletteDialog(props: {
           rawCwd: selection.linuxPath,
           platform: "Linux",
           currentProjectCwd: null,
-          pathSource: "picked",
         },
         closeProjectView,
       );
@@ -3520,7 +3544,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await submitBrowseFolder(pickedPath, closeProjectView, "picked");
+    await submitBrowseFolder(pickedPath, closeProjectView);
   };
 
   const submitButtonId = useId();
@@ -3605,7 +3629,7 @@ function OpenCommandPaletteDialog(props: {
 
   const footerTrailing = canOpenProjectFromFileManager ? (
     <CommandFooterAction
-      disabled={isPickingProjectFolder || workspaceFolderPending}
+      disabled={isPickingProjectFolder || workspaceFolderPending || isCloneStarting}
       onClick={() => {
         void handleOpenProjectFromFileManager();
       }}
@@ -3644,6 +3668,7 @@ function OpenCommandPaletteDialog(props: {
                   })
                 : undefined,
         placeholder: inputPlaceholder,
+        readOnly: isCloneStarting,
         "aria-describedby": inputAccessory ? submitButtonId : undefined,
         ...(isBrowsing ? { dir: "ltr" } : {}),
         ...(isSubmenu

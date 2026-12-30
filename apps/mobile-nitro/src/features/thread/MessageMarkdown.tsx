@@ -6,6 +6,7 @@ import type {
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
@@ -40,7 +41,16 @@ import {
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
@@ -836,6 +846,7 @@ function InlineResolvedMarkdown(props: {
   readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
+  readonly renderTemplate: MessageMarkdownProps["renderTemplate"];
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
@@ -883,6 +894,7 @@ function InlineResolvedMarkdown(props: {
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
+        renderTemplate={props.renderTemplate}
       />
     </>
   );
@@ -902,6 +914,8 @@ interface MessageMarkdownProps {
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
   readonly workspaceRoot?: string | null;
+  /** Draws the templates Codex saved, in text an agent wrote. Keep its identity across renders. */
+  readonly renderTemplate?: ((template: CodexArtifactTemplate) => React.ReactNode) | undefined;
 }
 
 const EMPTY_MEDIA_STATE = {
@@ -1016,7 +1030,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     for (const part of parts) {
       if (part.kind === "image") {
         images.push(part.image);
-      } else {
+      } else if (part.kind === "markdown") {
         for (const href of extractInlineMarkdownImageUrls(part.text)) {
           if (seenNested.has(href)) continue;
           seenNested.add(href);
@@ -1200,6 +1214,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         windowsDrivePaths={windowsDrivePaths}
         onImagePress={onImagePress}
         renderImage={renderImage}
+        renderTemplate={props.renderTemplate}
       />
     );
   }
@@ -1218,6 +1233,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       windowsDrivePaths={windowsDrivePaths}
       onImagePress={onImagePress}
       renderImage={renderImage}
+      renderTemplate={props.renderTemplate}
     />
   );
 });
@@ -1387,6 +1403,14 @@ function EnvironmentVideoEmbed(props: {
   );
 }
 
+// A loaded image can replace its placeholder without a commit in the containing card.
+export const MarkdownImageLayoutContext = createContext<React.EffectCallback | null>(null);
+
+function useImageLayoutNotification() {
+  const onLayout = useContext(MarkdownImageLayoutContext);
+  useEffect(() => onLayout?.());
+}
+
 function EnvironmentMessageImage(props: {
   readonly environmentId: EnvironmentId;
   readonly sourceUrl: string;
@@ -1403,6 +1427,7 @@ function EnvironmentMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
@@ -1517,6 +1542,7 @@ function DirectMessageImage(props: {
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
 }) {
+  useImageLayoutNotification();
   const theme = useTheme();
   const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
