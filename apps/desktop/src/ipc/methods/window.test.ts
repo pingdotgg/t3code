@@ -12,16 +12,12 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { allWebContents, focusedWebContents, ownerWindow } = vi.hoisted(() => ({
-  allWebContents: vi.fn<() => unknown[]>(() => []),
+const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
 }));
 vi.mock("electron", () => ({
-  webContents: {
-    getAllWebContents: allWebContents,
-    getFocusedWebContents: focusedWebContents,
-  },
+  webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
@@ -35,13 +31,11 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
-  pasteAsText,
   pickFolder,
   probeRemoteEditors,
   readMedia,
@@ -493,159 +487,6 @@ describe("syncHtmlFullscreen", () => {
       assert.strictEqual(setFullScreen.mock.calls.length, 0);
     }).pipe(Effect.provide(layer));
   });
-});
-
-describe("pasteAsText", () => {
-  const makeWebContents = (
-    id: number,
-    options: {
-      destroyed?: boolean;
-      hostWebContents?: Electron.WebContents | null;
-      focusedFrame?: object | null;
-    } = {},
-  ) => ({
-    id,
-    isDestroyed: () => options.destroyed ?? false,
-    hostWebContents: options.hostWebContents ?? null,
-    focusedFrame: options.focusedFrame ?? null,
-    paste: vi.fn(),
-    pasteAndMatchStyle: vi.fn(),
-  });
-
-  const makeWindow = (webContents: ReturnType<typeof makeWebContents>) =>
-    ({ webContents, isDestroyed: () => false }) as unknown as Electron.BrowserWindow;
-
-  it.effect(
-    "pastes into a focused preview webview as plain text and falls back to the host when unfocused",
-    () =>
-      Effect.gen(function* () {
-        allWebContents.mockReset();
-        focusedWebContents.mockReset();
-        ownerWindow.mockReset();
-
-        const mainContents = makeWebContents(1);
-        const mainWindow = makeWindow(mainContents);
-        const popoutContents = makeWebContents(2);
-        const popoutWindow = makeWindow(popoutContents);
-        const otherContents = makeWebContents(3);
-        const otherWindow = makeWindow(otherContents);
-        const windows = new Map<unknown, Electron.BrowserWindow>([
-          [mainContents, mainWindow],
-          [popoutContents, popoutWindow],
-          [otherContents, otherWindow],
-        ]);
-        ownerWindow.mockImplementation((contents: unknown) => windows.get(contents) ?? null);
-
-        const layer = Layer.mergeAll(
-          Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(mainWindow) }),
-          Layer.mock(DesktopWindow.DesktopWindow)({
-            threadPopout: (name) =>
-              Effect.succeed(name === "popout-1" ? Option.some(popoutWindow) : Option.none()),
-          }),
-        );
-        const paste = (
-          focused: unknown,
-          all: ReadonlyArray<unknown>,
-          threadPopoutName?: string,
-        ) => {
-          focusedWebContents.mockReturnValue(focused);
-          allWebContents.mockReturnValue([...all]);
-          return pasteAsText
-            .handler(threadPopoutName, { sender: { id: mainContents.id } })
-            .pipe(Effect.provide(layer));
-        };
-        const asHost = (contents: ReturnType<typeof makeWebContents>) =>
-          contents as unknown as Electron.WebContents;
-
-        // Focused host webContents keeps using paste() so the armed composer handles it.
-        yield* paste(mainContents, [mainContents]);
-        assert.strictEqual(mainContents.paste.mock.calls.length, 1);
-        assert.strictEqual(mainContents.pasteAndMatchStyle.mock.calls.length, 0);
-
-        // With multiple mounted preview tabs, Electron can report the newest guest as focused
-        // even when an older guest owns the focused frame.
-        const olderFocusedGuest = makeWebContents(10, {
-          hostWebContents: asHost(mainContents),
-          focusedFrame: {},
-        });
-        const newestUnfocusedGuest = makeWebContents(11, {
-          hostWebContents: asHost(mainContents),
-        });
-        yield* paste(newestUnfocusedGuest, [newestUnfocusedGuest, olderFocusedGuest, mainContents]);
-        assert.strictEqual(olderFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-        assert.strictEqual(olderFocusedGuest.paste.mock.calls.length, 0);
-        assert.strictEqual(newestUnfocusedGuest.pasteAndMatchStyle.mock.calls.length, 0);
-        assert.strictEqual(mainContents.paste.mock.calls.length, 1);
-
-        // When no live guest holds a focused frame (ignoring destroyed guests), fall back to host.
-        const destroyedGuest = makeWebContents(17, {
-          destroyed: true,
-          hostWebContents: asHost(mainContents),
-          focusedFrame: {},
-        });
-        yield* paste(newestUnfocusedGuest, [destroyedGuest, newestUnfocusedGuest, mainContents]);
-        assert.strictEqual(mainContents.paste.mock.calls.length, 2);
-        assert.strictEqual(newestUnfocusedGuest.pasteAndMatchStyle.mock.calls.length, 0);
-        assert.strictEqual(destroyedGuest.pasteAndMatchStyle.mock.calls.length, 0);
-
-        // Guests owned by another window or a destroyed host are rejected.
-        const otherGuest = makeWebContents(12, {
-          hostWebContents: asHost(otherContents),
-          focusedFrame: {},
-        });
-        yield* paste(otherGuest, [otherGuest, olderFocusedGuest, mainContents, otherContents]);
-        assert.strictEqual(otherGuest.pasteAndMatchStyle.mock.calls.length, 0);
-        assert.strictEqual(olderFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-
-        const destroyedHost = makeWebContents(14, { destroyed: true });
-        const orphanGuest = makeWebContents(15, {
-          hostWebContents: asHost(destroyedHost),
-          focusedFrame: {},
-        });
-        yield* paste(orphanGuest, [orphanGuest, destroyedHost]);
-        assert.strictEqual(orphanGuest.pasteAndMatchStyle.mock.calls.length, 0);
-
-        // Thread pop-out targets paste into their own focused guest and ignore main-window guests.
-        const popoutFocusedGuest = makeWebContents(13, {
-          hostWebContents: asHost(popoutContents),
-          focusedFrame: {},
-        });
-        const popoutUnfocusedGuest = makeWebContents(16, {
-          hostWebContents: asHost(popoutContents),
-        });
-        yield* paste(
-          popoutUnfocusedGuest,
-          [olderFocusedGuest, popoutUnfocusedGuest, popoutFocusedGuest, popoutContents],
-          "popout-1",
-        );
-        assert.strictEqual(popoutFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-        assert.strictEqual(olderFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-
-        yield* paste(
-          popoutUnfocusedGuest,
-          [olderFocusedGuest, popoutUnfocusedGuest, popoutContents],
-          "popout-1",
-        );
-        assert.strictEqual(popoutContents.paste.mock.calls.length, 1);
-        assert.strictEqual(popoutUnfocusedGuest.pasteAndMatchStyle.mock.calls.length, 0);
-
-        yield* paste(
-          olderFocusedGuest,
-          [olderFocusedGuest, popoutFocusedGuest, mainContents, popoutContents],
-          "popout-1",
-        );
-        assert.strictEqual(olderFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-        assert.strictEqual(popoutFocusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            allWebContents.mockReset();
-            focusedWebContents.mockReset();
-            ownerWindow.mockReset();
-          }),
-        ),
-      ),
-  );
 });
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

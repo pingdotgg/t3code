@@ -578,20 +578,20 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
         ? window
         : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(threadPopoutName);
     const focused = Electron.webContents.getFocusedWebContents();
-    // Webview guests have no BrowserWindow of their own; any mounted guest can report focus.
-    const owner = focused && !focused.isDestroyed() ? (focused.hostWebContents ?? focused) : null;
     if (
-      owner &&
-      !owner.isDestroyed() &&
+      focused &&
+      !focused.isDestroyed() &&
       Option.isSome(target) &&
-      !target.value.isDestroyed() &&
-      Electron.BrowserWindow.fromWebContents(owner) === target.value
+      Electron.BrowserWindow.fromWebContents(focused) === target.value
     ) {
-      const focusedGuest = Electron.webContents
+      const host = target.value.webContents;
+      // Electron can report any mounted preview as focused; only the one with the keyboard has a
+      // focused frame. The composer strips formatting itself, a previewed page does not.
+      const preview = Electron.webContents
         .getAllWebContents()
-        .find((wc) => !wc.isDestroyed() && wc.hostWebContents === owner && wc.focusedFrame);
-      if (focusedGuest) focusedGuest.pasteAndMatchStyle();
-      else owner.paste();
+        .find((wc) => !wc.isDestroyed() && wc.hostWebContents === host && wc.focusedFrame);
+      if (preview) preview.pasteAndMatchStyle();
+      else focused.paste();
     }
   }),
 });
