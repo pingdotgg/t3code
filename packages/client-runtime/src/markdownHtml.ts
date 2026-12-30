@@ -2,6 +2,7 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
@@ -420,6 +421,12 @@ export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
+  // `$a<b>c$` is a formula, not a tag.
+  const math = markdownMathRanges(source);
+  const inMath = (node: MarkdownNode) => {
+    const offset = node.position?.start.offset;
+    return offset !== undefined && math.some(({ start, end }) => offset >= start && offset < end);
+  };
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean, prefix: string) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -434,7 +441,7 @@ export function markdownWithHtml(markdown: string): string {
     const childTags = new Map<MarkdownNode, RegExpExecArray[]>();
     const siblingTags = phrasing
       ? children.flatMap((child) => {
-          if (child.type !== "html") return [];
+          if (child.type !== "html" || inMath(child)) return [];
           const tags = markdownHtmlTags(child.value);
           childTags.set(child, tags);
           return tags.map((tag) => tag[0]);
@@ -461,7 +468,7 @@ export function markdownWithHtml(markdown: string): string {
         }
         continue;
       }
-      if (child.type !== "html") {
+      if (child.type !== "html" || inMath(child)) {
         if (anchors) anchors.lineEnd = child.type === "break";
         visit(child, inTableCell, linkLabel, lineStart);
         continue;

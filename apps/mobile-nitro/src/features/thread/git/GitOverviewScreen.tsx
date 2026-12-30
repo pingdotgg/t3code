@@ -1,5 +1,5 @@
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildMenuItems,
   type GitActionMenuItem,

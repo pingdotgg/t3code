@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { Command } from "effect/cli";
+import type * as Command from "effect/cli/Command";
 
 import { makeCli } from "../binCli.ts";
 import { resolveFeedbackSubject } from "./FeedbackReport.ts";

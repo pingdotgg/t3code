@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { EMPTY_SPEECH_SYNTHESIS_CATALOG } from "@t3tools/contracts";
+import { EMPTY_SPEECH_SYNTHESIS_CATALOG } from "@t3tools/contracts/readAloud";
 import { describe, expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
