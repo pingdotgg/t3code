@@ -46,7 +46,7 @@ export function PullRequestRowGlyph({
       <span className="relative inline-flex">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
         {/* Offset the wrapper to keep the badge-sized tooltip trigger anchored. */}
-        <span className="absolute -right-1 -bottom-1 inline-flex">
+        <span className="absolute -right-0.5 -bottom-0.5 inline-flex">
           <PullRequestConflictGlyph
             state={state}
             isDraft={isDraft}

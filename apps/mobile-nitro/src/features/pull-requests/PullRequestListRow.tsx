@@ -29,7 +29,7 @@ const TRAILING_ROW_LAYOUT = {
   alignItems: "center" as const,
   flexShrink: 0,
 };
-const ICON_BADGE_LAYOUT = { position: "absolute" as const, right: -4, bottom: -4 };
+const ICON_BADGE_LAYOUT = { position: "absolute" as const, right: -4, bottom: -2 };
 const ICON_BADGE_OVERLAY_LAYOUT = { position: "absolute" as const, top: 0, left: 0 };
 const STACK_ROW_LAYOUT = {
   flexDirection: "row" as const,
