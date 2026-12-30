@@ -149,8 +149,6 @@ type RequestItem =
 interface SessionStartup {
   readonly permit: Semaphore.Semaphore;
   readonly answers: Array<Promise<unknown>>;
-  /** Settles once the SDK call ended and a session nobody wants any more is detached. */
-  settled: Promise<unknown>;
   active: boolean;
   cancelled: boolean;
 }
@@ -284,8 +282,6 @@ interface ThreadState {
   needsSave: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
-  /** An open that Stop or a failure left behind. Its session can still arrive. */
-  abandoned: SessionStartup | null;
   configKey: string;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
@@ -718,6 +714,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         Queue.offer(events, event).pipe(Effect.asVoid);
       const projection = makeCopilotProjection({ idAllocator, emit });
       const threads = new Map<string, ThreadState>();
+      // A stopped open can outlive unloadThread. The SDK detaches by id, even on retry.
+      const abandoned = new Map<string, Promise<boolean>>();
       const pendingRequests = new Map<string, PendingRequest>();
       const inputs = yield* Queue.unbounded<RuntimeInput>();
       // Held while an input is handled or a turn changes, so their events never interleave.
@@ -2353,12 +2351,40 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         });
       });
 
+      const detachAbandoned = async (nativeId: string, opening: Promise<CopilotSessionHandle>) => {
+        // A rejected open has no handle. A rejected detach leaves the id unsafe.
+        const session = await opening.catch(() => undefined);
+        try {
+          await session?.disconnect();
+          abandoned.delete(nativeId);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
       /** The thread's native session under the current settings, loading it when it is not. */
       const load = Effect.fn("CopilotAdapter.load")(function* (
         state: ThreadState,
         selection: ModelSelection,
         policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
       ) {
+        if (lost)
+          return yield* protocolError("GitHub Copilot stopped. Send a message to continue.");
+        const cleanup = abandoned.get(state.nativeId);
+        if (cleanup !== undefined) {
+          const detached = yield* Effect.promise(() => cleanup).pipe(
+            Effect.timeoutOption(ABANDONED_OPEN_TIMEOUT),
+          );
+          if (Option.isNone(detached) || !detached.value) {
+            // Only a fresh CLI process can safely reuse this id while detach is uncertain.
+            const cause = protocolError(
+              "GitHub Copilot could not close the previous session. Send your message again to retry.",
+            );
+            yield* Effect.uninterruptible(handleLost(cause));
+            return yield* cause;
+          }
+        }
         state.policy = policy;
         const threadCwd = policy.cwd ?? cwd;
         const mcp = yield* McpProviderSession.withCommandsOnFirstUse(
@@ -2409,11 +2435,6 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             Effect.ignore({ log: true }),
           );
         }
-        if (state.abandoned !== null) {
-          const { settled } = state.abandoned;
-          yield* Effect.promise(() => settled).pipe(Effect.timeoutOption(ABANDONED_OPEN_TIMEOUT));
-          state.abandoned = null;
-        }
         if (state.created) yield* awaitClosedElsewhere(state);
         const sessionKey = Symbol(state.nativeId);
         // A resumed session starts its last agent's servers at once, before its trust can be read.
@@ -2433,22 +2454,17 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const startup: SessionStartup = {
           permit: yield* Semaphore.make(1),
           answers: [],
-          settled: Promise.resolve(),
           active: true,
           cancelled: false,
         };
-        const finishOpen = async (session: CopilotSessionHandle) => {
+        let opening: Promise<CopilotSessionHandle> | undefined;
+        const track = async (pending: Promise<CopilotSessionHandle>) => {
+          opening = pending;
+          const session = await pending;
           // The SDK can return before its callbacks finish, even after Stop interrupted load.
           for (const answer of startup.answers) await answer;
           startup.active = false;
-          // Detaching goes by id, so it would also end a session opened in this one's place.
-          if (state.abandoned === startup || lost) await session.disconnect();
           return session;
-        };
-        const track = (opening: Promise<CopilotSessionHandle>) => {
-          const opened = opening.then(finishOpen);
-          startup.settled = opened.catch(() => undefined);
-          return opened;
         };
         const openNative = (user: CopilotUserSettings) => {
           const nativeOptions = sessionOptions(
@@ -2494,7 +2510,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 startup.answers.length = 0;
                 if (exit._tag === "Failure") {
                   state.sessionKey = Symbol("failed");
-                  state.abandoned = startup;
+                  if (opening !== undefined) {
+                    abandoned.set(state.nativeId, detachAbandoned(state.nativeId, opening));
+                  }
                   yield* cancelRequests((pending) => pending.startup === startup);
                 }
                 yield* reportStartupPhase(undefined);
@@ -2652,7 +2670,6 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             needsSave: !created,
             session: null,
             sessionKey: Symbol(nativeId),
-            abandoned: null,
             configKey: "",
             rules: undefined,
             companyModel: undefined,

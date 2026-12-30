@@ -680,6 +680,64 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect.each(["timely detach", "late open", "late detach", "failed detach"] as const)(
+      "protects the native session id when retrying after Stop with a %s",
+      (stage) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, harness, thread } = yield* open({});
+            const gate = Promise.withResolvers<void>();
+            const create = copilot.client.createSession;
+            vi.spyOn(copilot.client, "createSession").mockImplementationOnce(async (options) => {
+              const session = await create(options);
+              if (stage === "late open") await gate.promise;
+              return {
+                ...session,
+                disconnect: async () => {
+                  if (stage === "late detach" || stage === "timely detach") await gate.promise;
+                  if (stage === "failed detach") throw new Error("Detach failed");
+                  await session.disconnect();
+                },
+              };
+            });
+            const answer = requestExtensionOnOpen(copilot);
+            const start = yield* thread.startTurn("Hello").pipe(Effect.forkScoped);
+            yield* harness.awaitRequest();
+            const abandoned = copilot.session;
+            yield* Fiber.interrupt(start);
+            assert.deepEqual(yield* answer, { kind: "user-not-available" });
+            delete copilot.onOpen;
+            if (stage === "late detach") {
+              yield* harness.session.unloadThread!({
+                providerThread: thread.currentProviderThread(),
+              });
+            }
+            const retry = yield* thread.startTurn("Retry").pipe(Effect.forkScoped);
+            yield* TestClock.adjust("1 second");
+            assert.lengthOf(copilot.sessions, 1);
+            if (stage === "timely detach") {
+              gate.resolve();
+              const turn = yield* Fiber.join(retry);
+              assert.equal((yield* turn.awaitTerminal()).status, "completed");
+              assert.isTrue(abandoned.disconnected);
+              assert.lengthOf(copilot.sessions, 2);
+              return;
+            }
+            yield* TestClock.adjust("5 seconds");
+            assert.equal(
+              (yield* Effect.flip(Fiber.join(retry)))._tag,
+              "ProviderAdapterTurnStartError",
+            );
+            assert.equal((yield* harness.awaitStreamExit())._tag, "Failure");
+            gate.resolve();
+            if (stage !== "failed detach") yield* Effect.promise(() => abandoned.closed.promise);
+            yield* Effect.flip(thread.startTurn("Retry again"));
+            assert.lengthOf(copilot.sessions, 1);
+            assert.notInclude(abandoned.calls, "send:immediate");
+          }),
+        ),
+    );
+
     it.effect("cancels an unanswered extension launch when Copilot exits during startup", () =>
       Effect.scoped(
         Effect.gen(function* () {
