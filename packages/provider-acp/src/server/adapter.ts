@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
@@ -103,7 +104,11 @@ import {
   canSuggestPrompt,
   offerablePromptSuggestion,
 } from "@t3tools/provider-core/server/promptSuggestion";
-import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import {
+  makeAcpMcpOverAcpBridge,
+  toAcpRequestError,
+  type AcpMcpOverAcpBridge,
+} from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -112,6 +117,7 @@ import {
   decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
+  acpContentBlockFullText,
   boundedContentText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
@@ -489,6 +495,15 @@ interface AcpSubagentModel {
   readonly modelSelection?: ModelSelection | undefined;
 }
 
+interface AcpNativeTurnUsage {
+  /** The whole turn's usage, in the shape of `PromptResponse.usage`. */
+  readonly usage: EffectAcpSchema.Usage;
+  /** The agent's record shows a model step whose usage is missing. */
+  readonly partial: boolean;
+  /** Where the read ended: the start of a continuation's usage. */
+  readonly end: object;
+}
+
 export interface AcpAdapterFlavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -509,6 +524,11 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * The usage the agent recorded since `start`, for a turn `PromptResponse.usage` does not cover.
+   * `start` is a `watchPromptOutcome` check or an earlier read's `end`.
+   */
+  readonly readTurnUsage?: (start: object) => Effect.Effect<AcpNativeTurnUsage | undefined>;
   /**
    * Whether the model answered with this steer in its context, by the agent's own record since
    * `check` was made. ACP output cannot tell: a reply after a steer can predate reading it.
@@ -1643,6 +1663,14 @@ function structuredFileChanges(toolCall: AcpToolCallState) {
 // Bound diff search to protect the event loop; empty-sided diffs need no search.
 const ACP_V1_DIFF_MAX_EDITS = 1_000;
 
+function acpDiffLineCount(text: string): number {
+  let count = text.endsWith("\n") ? 0 : 1;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) {
+    count++;
+  }
+  return count;
+}
+
 function acpToolCallDiffs(content: unknown) {
   if (!Array.isArray(content)) return [];
   return content.flatMap((entry) => {
@@ -1716,6 +1744,16 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
     }
     if (typeof diff.path !== "string" || typeof diff.newText !== "string") return [];
     const oldText = typeof diff.oldText === "string" ? diff.oldText : undefined;
+    const maxEditLength =
+      oldText && diff.newText ? ACP_V1_DIFF_MAX_EDITS : Number.POSITIVE_INFINITY;
+    // Each extra line costs at least one edit, even if every other line matches.
+    if (
+      oldText &&
+      Math.max(oldText.length, diff.newText.length) > maxEditLength &&
+      Math.abs(acpDiffLineCount(oldText) - acpDiffLineCount(diff.newText)) > maxEditLength
+    ) {
+      return [];
+    }
     const structured = structuredPatch(
       oldText === undefined ? "/dev/null" : diff.path,
       diff.path,
@@ -1723,10 +1761,7 @@ export function acpToolCallDiffPatch(content: unknown): string | undefined {
       diff.newText,
       undefined,
       undefined,
-      {
-        context: 3,
-        maxEditLength: oldText && diff.newText ? ACP_V1_DIFF_MAX_EDITS : Number.POSITIVE_INFINITY,
-      },
+      { context: 3, maxEditLength },
     );
     if (structured === undefined || structured.hunks.length === 0) return [];
     const text = formatPatch(structured, FILE_HEADERS_ONLY);
@@ -2184,6 +2219,11 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   promptUsageCount: number;
+  /** Model output came after the prompt settled, or in a continuation, which has no prompt. */
+  outputOutsidePrompt: boolean;
+  /** Where `readTurnUsage` starts for this turn. */
+  usageStart: object | undefined;
+  nativeUsage: AcpNativeTurnUsage | undefined;
   backgroundFinalizeGeneration: number;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
@@ -3023,6 +3063,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? undefined
             : yield* makeAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
+                providerSessionId: input.providerSessionId,
                 // On the base, so a native child session's terminals get them too.
                 environment:
                   Object.keys(workspaceEnvironment).length === 0
@@ -3152,6 +3193,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
         let agentWork: Extract<
+          EffectAcpSchema.SessionUpdate,
+          { sessionUpdate: "state_update" }
+        > | null = null;
+        let settledAgentWork: Extract<
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
@@ -4102,6 +4147,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
+        // Where a continuation's usage starts, for sessions whose last turn left work running.
+        const continuationUsageStarts = new Map<string, object>();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -4325,7 +4372,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             httpMcpServers: mcpContext.httpServers,
             ...(mcpContext.processEnvironment === undefined
               ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+              : {
+                  processEnvironment: {
+                    ...mcpContext.processEnvironment,
+                    [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
+                  },
+                }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
@@ -5112,7 +5164,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const update = notification.update;
           if (update.sessionUpdate === "agent_message_chunk") {
-            const text = acpContentBlockDisplayText(update.content);
+            const text = acpContentBlockFullText(update.content);
             if (text !== undefined) {
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
             }
@@ -5122,7 +5174,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (update.content === undefined) return;
             const text = (update.content ?? [])
               .flatMap((content) => {
-                const display = acpContentBlockDisplayText(content);
+                const display = acpContentBlockFullText(content);
                 return display === undefined ? [] : [display];
               })
               .join("\n");
@@ -6447,6 +6499,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             }
             if (context !== null) yield* syncNativeChildren(context);
+            else if (
+              root !== null &&
+              child.parentSessionId === root &&
+              child.subagent === undefined &&
+              child.delegationId !== null
+            )
+              // Only an open turn can make the card of a child announced while the parent is idle.
+              yield* offerContinuationRun(root);
             const owner = nativeChildOwner(event.childSessionId);
             if (owner?.subagent !== undefined && owner.owner !== undefined) {
               const sessionId = owner.subagent.childSessionId;
@@ -7680,7 +7740,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             replace = false,
           ) {
             const blocks = content.flatMap((block) => {
-              const display = acpContentBlockDisplayText(block);
+              const display =
+                role === "user"
+                  ? acpContentBlockDisplayText(block)
+                  : acpContentBlockFullText(block);
               return display === undefined
                 ? []
                 : [
@@ -8348,6 +8411,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             return;
           }
+          if (
+            context !== null &&
+            context.nativeThreadId === notification.sessionId &&
+            context.promptSettled &&
+            // A tool started by the prompt can finish later without the model running again.
+            update.sessionUpdate !== "tool_call_update" &&
+            acpRootSessionUpdateIngestsOutput(notification)
+          ) {
+            context.outputOutsidePrompt = true;
+          }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
@@ -8634,14 +8707,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               break;
             }
             case "agent_message_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
             }
             case "agent_thought_chunk": {
-              const text = acpContentBlockDisplayText(update.content);
+              const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
@@ -8653,9 +8726,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (update.content === undefined) break;
               const text = (update.content ?? [])
                 .flatMap((content) => {
+                  if (update.sessionUpdate !== "user_message") {
+                    return acpContentBlockFullText(content) ?? [];
+                  }
                   const display = acpContentBlockDisplayText(content);
                   if (display === undefined) return [];
-                  if (update.sessionUpdate !== "user_message") return [display];
                   // Unwrap before the display cut: the cut can drop the envelope's closing tag.
                   const shown =
                     content.type === "text"
@@ -9692,14 +9767,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           mcpBridge: AcpMcpOverAcpBridge | undefined,
         ) {
           if (mcpBridge === undefined) return;
-          const mapMcpBridgeError = Effect.mapError(
-            (error: Error) =>
-              new EffectAcpErrors.AcpRequestError({
-                code: -32603,
-                errorMessage: error.message,
-                cause: error,
-              }),
-          );
+          const mapMcpBridgeError = Effect.mapError(toAcpRequestError);
           yield* targetRuntime.handleMcpConnect((request) =>
             mcpBridge.connect(request).pipe(mapMcpBridgeError),
           );
@@ -10997,6 +11065,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // An agent that exited while the session opened found these reports unset.
         yield* reportRuntimeGone;
 
+        // ACP v2 reports a turn's usage when its work goes idle, so it covers every turn kind.
+        const promptUsageIsPartial = (context: ActiveAcpTurn) =>
+          !followsAgentWorkState &&
+          (context.outputOutsidePrompt || context.promptUsageCount < context.promptSequence);
+
         const providerTurnPayload = (
           context: ActiveAcpTurn,
           status: OrchestrationV2ProviderTurn["status"],
@@ -11018,14 +11091,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(status === "running" || status === "pending"
             ? {}
             : {
-                // Records per-turn PromptResponse.usage when the agent reports it;
-                // agents that omit usage stay unavailable here.
+                // Turns with neither PromptResponse.usage nor native usage stay unavailable here.
                 turnTokenUsage: acpPerTurnPromptUsage(
-                  context.promptUsage,
+                  context.nativeUsage?.usage ?? context.promptUsage,
                   context.subagents.size > 0,
                   status,
                   flavor.geminiPromptUsage,
-                  !followsAgentWorkState && context.promptUsageCount < context.promptSequence,
+                  context.nativeUsage?.partial ?? promptUsageIsPartial(context),
                 ),
               }),
         });
@@ -11201,6 +11273,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        /** Runs after the turn has ended and released the thread, so the turn does not wait for it. */
+        const markContinuationUsageStart = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          canContinue: boolean,
+        ) {
+          const sessionId = context.nativeThreadId;
+          continuationUsageStarts.delete(sessionId);
+          if (
+            !canContinue ||
+            flavor.watchPromptOutcome === undefined ||
+            // Buffered wake output predates this turn's end, so a later start would miss its usage.
+            (yield* Ref.get(wakeBuffer)).some((wake) => wake.sessionId === sessionId)
+          ) {
+            return;
+          }
+          const isOpen = (tool: AcpToolCallState) => {
+            const status = toolStatus(tool.status);
+            return status === "pending" || status === "running";
+          };
+          const workOutlivesTurn =
+            context.tools.values().some(isOpen) ||
+            context.subagents.values().some(acpSubagentHasPendingBackgroundWork) ||
+            (idleOutlivingSubagents.get(sessionId)?.size ?? 0) > 0 ||
+            (yield* hasRunningDetachedOutlivingCommands(sessionId));
+          if (!workOutlivesTurn) return;
+          const start =
+            context.nativeUsage?.end ??
+            (yield* flavor.watchPromptOutcome(sessionId).pipe(
+              Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+              Effect.catchCause(() => Effect.undefined),
+            ));
+          if (start !== undefined) continuationUsageStarts.set(sessionId, start);
+        });
+
         const finalizeTurn = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "completed" | "interrupted" | "failed" | "cancelled",
@@ -11227,6 +11333,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          settledAgentWork = agentWork;
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -11359,6 +11466,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
           yield* reportAgentSelectionChanges(context.input.threadId);
+          if (
+            settledStatus === "completed" &&
+            flavor.readTurnUsage !== undefined &&
+            context.usageStart !== undefined &&
+            (context.promptUsage === undefined || promptUsageIsPartial(context))
+          ) {
+            context.nativeUsage = yield* flavor.readTurnUsage(context.usageStart).pipe(
+              Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("failed to read an ACP turn's native usage", {
+                  driver,
+                  cause,
+                }).pipe(Effect.as(undefined)),
+              ),
+            );
+          }
           const executedModel =
             flavor.executedModel === undefined
               ? undefined
@@ -11524,6 +11647,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
+          if (flavor.readTurnUsage !== undefined) {
+            yield* markContinuationUsageStart(
+              context,
+              settledStatus === "completed" && !directStopQuarantine,
+            );
+          }
         });
 
         const hasPendingReply = (context: ActiveAcpTurn) =>
@@ -13017,6 +13146,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptStarted,
               promptUsage: undefined,
               promptUsageCount: 0,
+              outputOutsidePrompt: isContinuationTurn,
+              usageStart: isContinuationTurn
+                ? continuationUsageStarts.get(requestedSessionId)
+                : undefined,
+              nativeUsage: undefined,
               backgroundFinalizeGeneration: 0,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
@@ -13166,7 +13300,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
                       discard: true,
                     });
-                    agentWork = liveWork;
+                    // An idle state an earlier turn already settled on is not this run's outcome.
+                    agentWork =
+                      liveWork?.state === "idle" && liveWork === settledAgentWork
+                        ? { ...liveWork, stopReason: "end_turn" }
+                        : liveWork;
                     agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
@@ -13233,6 +13371,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ? undefined
                 : yield* flavor.watchPromptOutcome(requestedSessionId);
             context.turnOutcomeCheck = checkPromptOutcome;
+            context.usageStart = checkPromptOutcome;
             context.inactivityOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
