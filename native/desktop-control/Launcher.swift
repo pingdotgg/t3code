@@ -2444,8 +2444,6 @@ final class Listener {
           }
         }
         try started.get()
-
-        speech.start()
       } catch is CancellationError {
       } catch let failure as ListenFailure {
         if self?.isActive(currentSession) == true { onFailure(failure.message) }

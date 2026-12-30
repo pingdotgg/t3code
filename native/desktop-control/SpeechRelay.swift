@@ -23,10 +23,13 @@ final class SpeechRelay {
   private let onWords: (SpeechTranscriber.Result, Int) -> Void
   private let onFailure: (Error) -> Void
   private let lock = NSLock()
-  /// Nil from a hand-over until there is audio: without any, Apple's never ends.
+  /// Nil until there is audio for it: without any, Apple's never ends.
   private var runner: Runner?
   private var part = 0
   private var reading: Task<Void, Never>?
+  private var isClosed = false
+  /// What came since a hand-over without any sound in it.
+  private var silence: [AnalyzerInput] = []
 
   init(
     _ transcriber: @escaping () -> SpeechTranscriber,
@@ -36,19 +39,23 @@ final class SpeechRelay {
     self.transcriber = transcriber
     self.onWords = onWords
     self.onFailure = onFailure
-    runner = Runner(transcriber())
-  }
-
-  func start() {
-    lock.withLock { runner.map { read($0, part) } }
   }
 
   func hear(_ audio: AnalyzerInput) {
     lock.withLock {
-      let hears = runner ?? Runner(transcriber())
-      hears.input.yield(audio)
-      if runner == nil { read(hears, part) }
+      if isClosed { return }
+      if let runner {
+        runner.input.yield(audio)
+        return
+      }
+      // Alone with the faint hiss of a silent room, a new recognizer hears "Yeah.".
+      if part > 0, !hasSound(audio.buffer) { return keep(audio) }
+      let hears = Runner(transcriber())
       runner = hears
+      for one in silence { hears.input.yield(one) }
+      silence = []
+      hears.input.yield(audio)
+      read(hears, part)
     }
   }
 
@@ -73,7 +80,10 @@ final class SpeechRelay {
   }
 
   func close() {
-    lock.withLock { runner }?.input.finish()
+    lock.withLock {
+      isClosed = true
+      runner?.input.finish()
+    }
   }
 
   /// After `close`: returns once every word it heard is out. One that was relieved was asked before.
@@ -88,11 +98,35 @@ final class SpeechRelay {
       do {
         try await runner.analyzer.start(inputSequence: runner.audio)
         for try await result in runner.transcriber.results { onWords(result, part) }
+      } catch is CancellationError {
       } catch {
-        onFailure(error)
+        // One that was relieved ends no listening.
+        if lock.withLock({ part == self.part }) { onFailure(error) }
       }
     }
   }
+
+  /// The start of a word can be too faint to be a sound, so the last half second goes along.
+  private func keep(_ audio: AnalyzerInput) {
+    silence.append(audio)
+    while silence.dropFirst().reduce(0, { $0 + seconds(of: $1.buffer) }) >= 0.5 { silence.removeFirst() }
+  }
+}
+
+/// Whether there is more in it than the hiss of a silent room, 64 dB below full. Speech 40 dB quieter
+/// than usual still is.
+func hasSound(_ audio: AVAudioPCMBuffer) -> Bool {
+  // In pieces of 40 ms, because one buffer can be all that a call left.
+  let count = Int(audio.frameLength), piece = max(1, Int(audio.format.sampleRate * 0.04))
+  func isLoud(_ sample: (Int) -> Double) -> Bool {
+    stride(from: 0, to: count, by: piece).contains { from in
+      let to = min(from + piece, count)
+      return (from..<to).reduce(0) { $0 + sample($1) * sample($1) } / Double(to - from) > 0.0006 * 0.0006
+    }
+  }
+  if let samples = audio.int16ChannelData?[0] { return isLoud { Double(samples[$0]) / 32_768 } }
+  if let samples = audio.floatChannelData?[0] { return isLoud { Double(samples[$0]) } }
+  return true
 }
 
 /// Puts the words of recognizers that relieve each other in order. One that was relieved has a moment

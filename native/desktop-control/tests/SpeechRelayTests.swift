@@ -75,16 +75,18 @@ func checkSpeechRelay() async throws {
 
   let lock = NSLock()
   var texts: [Int: String] = [:]
-  let relay = SpeechRelay(
-    transcriber,
-    onWords: { result, part in
-      if result.isFinal { lock.withLock { texts[part, default: ""] += String(result.text.characters) } }
-    },
-    onFailure: { check(false, "the recognizer goes on: \($0)") })
-  relay.start()
+  var failures: [Error] = []
+  func relay() -> SpeechRelay {
+    SpeechRelay(
+      transcriber,
+      onWords: { result, part in
+        if result.isFinal { lock.withLock { texts[part, default: ""] += String(result.text.characters) } }
+      },
+      onFailure: { error in lock.withLock { failures.append(error) } })
+  }
   let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
   var fed = 0
-  func hear(_ samples: [Int16]) async throws {
+  func hear(_ samples: [Int16], by relay: SpeechRelay, paced: Bool = true) async throws {
     for from in stride(from: 0, to: samples.count, by: 640) {
       let piece = samples[from..<min(from + 640, samples.count)]
       let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 640)!
@@ -93,21 +95,77 @@ func checkSpeechRelay() async throws {
       relay.hear(
         AnalyzerInput(buffer: audio, bufferStartTime: CMTime(value: Int64(fed), timescale: 16_000)))
       fed += piece.count
-      try await Task.sleep(for: .milliseconds(40))
+      if paced { try await Task.sleep(for: .milliseconds(40)) }
     }
   }
-  try await hear(quiet(400) + say("Open the spreadsheet.") + quiet(600))
-  // Twice at once, with no audio in between.
-  _ = relay.handOver()
-  let newest = relay.handOver()
-  try await hear(quiet(200) + say("Then email Sam about the order.") + quiet(200))
-  _ = relay.handOver()
-  relay.close()
-  await relay.end()
+  func ends(_ relay: SpeechRelay) async -> Bool {
+    await withCheckedContinuation { done in
+      var waiting: CheckedContinuation<Bool, Never>? = done
+      func end(_ ended: Bool) {
+        lock.withLock {
+          waiting?.resume(returning: ended)
+          waiting = nil
+        }
+      }
+      Task {
+        await relay.end()
+        end(true)
+      }
+      Task {
+        try? await Task.sleep(for: .seconds(5))
+        end(false)
+      }
+    }
+  }
   func said(_ part: Int) -> String {
     lock.withLock { texts[part, default: ""] }.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
+
+  let unheard = relay()
+  unheard.close()
+  check(await ends(unheard), "a recognizer that was stopped before it got any sound ends")
+
+  let first = try say("Open the spreadsheet."), second = try say("Then email Sam about the order.")
+  let two = relay()
+  try await hear(quiet(400) + first + quiet(600), by: two)
+  // Twice at once, with no audio in between.
+  _ = two.handOver()
+  let newest = two.handOver()
+  try await hear(quiet(200) + second + quiet(200), by: two)
+  _ = two.handOver()
+  two.close()
+  try await hear(second, by: two)
+  check(await ends(two), "audio that comes after the microphone was closed starts nothing")
   check(
     said(0) == "open the spreadsheet." && said(newest) == "then email sam about the order.",
     "a sentence right after a pause is heard whole when another recognizer takes over: \(texts)")
+
+  // Such faint hiss alone is "Yeah." to a new recognizer.
+  let silent = relay()
+  fed = 0
+  try await hear(first + quiet(600), by: silent)
+  let hisses = silent.handOver()
+  texts[hisses] = nil
+  try await hear((0..<(3_000 * 16)).map { _ in Int16.random(in: -5...5) }, by: silent)
+  silent.close()
+  check(await ends(silent) && said(hisses).isEmpty, "a silent room is no words: \(said(hisses))")
+
+  check(failures.isEmpty, "the recognizers go on: \(failures)")
+  // Audio from before what it has heard is an error to Apple's.
+  func fails(relieved: Bool) async throws -> Bool {
+    failures = []
+    let failing = relay()
+    fed = 16_000
+    try await hear(first, by: failing)
+    fed = 0
+    try await hear(Array(first.prefix(640)), by: failing, paced: false)
+    if relieved { _ = failing.handOver() }
+    fed = 160_000
+    try await hear(second, by: failing)
+    failing.close()
+    _ = await ends(failing)
+    return !failures.isEmpty
+  }
+  let relieved = try await fails(relieved: true), current = try await fails(relieved: false)
+  check(!relieved && current, "only the error of the recognizer that hears ends listening: \(relieved), \(current)")
 }
