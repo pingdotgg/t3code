@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -28,12 +28,43 @@ const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id
   });
 };
 
+/** An agent process that dies under a live session clears its roster, then reports what it lost. */
+const loseBackgroundTasks = (
+  thread: Parameters<typeof Provider.backgroundTasks>[0],
+  tasks: Parameters<typeof Provider.backgroundTasks>[1],
+) => {
+  const cleared = Provider.backgroundTasks(thread, []);
+  return Story.emit({
+    ...cleared,
+    build: (turn, ctx) =>
+      Effect.map(cleared.build(turn, ctx), (built) => ({
+        ...built,
+        events: [
+          ...built.events,
+          {
+            type: "background_work.lost" as const,
+            driver: turn.driver,
+            threadId: turn.threadId,
+            providerThreadId: turn.providerThreadId,
+            tasks,
+          },
+        ],
+        ingested: (event) => event.type === "run.background-work-cancelled",
+      })),
+  });
+};
+
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
   const referenceStory = Story.make({
     name: "delegated-references",
     providers: { codex: { prefersMessageReferences: true } },
+  });
+
+  const failingSteers = Story.make({
+    name: "delegated-failing-steers",
+    expectedFailedEffects: ["provider-turn.steer"],
   });
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
@@ -141,6 +172,59 @@ describe("Spec: Delegated Completion Delivery", () => {
   );
 
   it.effect(
+    "[#25639] a card a linked child left open does not replace its parent's outcome",
+    () => {
+      const supervisor = Thread.ref("card-supervisor");
+      const parent = Thread.ref("card-parent");
+      return referenceStory(
+        Story.runningTurn(supervisor, "run the release"),
+        Story.when(Thread.delegate(supervisor, "prepare it", { as: parent })),
+        Story.turnStarts(parent, /prepare it/),
+        Story.emit(Provider.turnCompleted(supervisor)),
+        Story.when(Thread.delegate(parent, "build it", { remoteChild })),
+        Story.when(
+          Thread.completeRemoteDelegated(parent, 0, RunId.make("run:build"), "BUILT", [
+            RuntimeRequestId.make("node"),
+          ]),
+        ),
+        // The result names the card, in the turn that is already running.
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: /^Delegated task \(….{4}\) left a question open\. .*"requestId":"node".*\n\nDelegated task finished\. /,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.assistantMessage(parent, "RELEASE_READY")),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(supervisor, taskReference),
+        Story.runs(parent, ["completed"]),
+        Story.projection(supervisor, (p) => {
+          assert.equal(p.subagents[0]?.result, "RELEASE_READY");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#69020] an idle parent is woken once, by the result that names the open card", () => {
+    const parent = Thread.ref("idle-card-parent");
+    return story(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { remoteChild })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(
+        Thread.completeRemoteDelegated(parent, 0, RunId.make("run:build"), "BUILT", [
+          RuntimeRequestId.make("node"),
+        ]),
+      ),
+      Story.turnStarts(
+        parent,
+        /^Delegated task \(….{4}\) left a question open\. .*"requestId":"node".*\n\nDelegated task \[completed\] \(….{4}\):\nBUILT$/,
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+    );
+  });
+
+  it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
     () => {
       const parent = Thread.ref("batch-parent");
@@ -189,6 +273,51 @@ describe("Spec: Delegated Completion Delivery", () => {
         }),
 
         Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect.each(["before", "after"] as const)(
+    "wakes the parent for a result that arrives %s a failed steer's result is read",
+    (arrives) => {
+      const parent = Thread.ref("read-failed-steer-parent");
+      const first = Thread.ref("read-failed-steer-first");
+      const second = Thread.ref("read-failed-steer-second");
+      const secondFinishes = [
+        Story.emit(Provider.assistantMessage(second, "RESULT_TWO")),
+        Story.emit(Provider.turnCompleted(second)),
+      ];
+      return failingSteers(
+        Story.runningTurn(parent, "spawn two workers"),
+        Story.when(Thread.delegate(parent, "worker one", { as: first, completionWake: "always" })),
+        Story.turnStarts(first, /worker one/),
+        Story.when(Thread.delegate(parent, "worker two", { as: second, completionWake: "always" })),
+        Story.turnStarts(second, /worker two/),
+
+        // The provider refuses every attempt to steer the first result into the running turn.
+        Story.emit(Provider.assistantMessage(first, "RESULT_ONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        ...Array.from({ length: 5 }, () => [
+          Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+          Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
+          Story.advance("1 minute"),
+        ]).flat(),
+
+        // The parent reads that result itself, such as with task_status.
+        ...(arrives === "before" ? secondFinishes : []),
+        Story.when(Thread.acknowledgeDelegated(parent, first)),
+        ...(arrives === "after" ? secondFinishes : []),
+
+        Story.call(Provider.steerTurn, { threadId: parent, text: /RESULT_TWO/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["acknowledged", "delivered"],
+          );
+          assert.isNull(p.runs[0]?.delegatedCompletion?.delivery ?? null);
+        }),
       );
     },
   );
@@ -526,6 +655,52 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(parent)),
 
         Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.result),
+            ["READY", null, "NOTED"],
+          );
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#69159] holds a follow-up whose awaited command died with the agent process after a later follow-up",
+    () => {
+      const parent = Thread.ref("lost-wait-parent");
+      const child = Thread.ref("lost-wait-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "build and wait")),
+        Story.turnStarts(child, "build and wait"),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(Thread.send(child, "one more note")),
+        Story.turnStarts(child, "one more note"),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        loseBackgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
         Story.turnStarts(child, /build/),
         Story.projection(parent, (p) => {
           assert.deepEqual(

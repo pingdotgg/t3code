@@ -773,10 +773,33 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
-    return story(
+    const paragraphs = Story.make({ name: "stream-eof", responseStreamingMode: "paragraph" });
+    return paragraphs(
       Story.runningTurn(t1, "work"),
       Story.emit(Provider.turnRunning(t1, 100)),
       Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+      // Paragraph streaming shows the first paragraph and holds the rest back.
+      Story.emit(
+        Provider.assistantSnapshot(t1, {
+          id: "reply",
+          text: "Shown.\n\nHeld back",
+          streaming: true,
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "compaction",
+          type: "compaction",
+          driver: null,
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.messages.filter((message) => message.streaming).map((message) => message.text),
+          ["Shown.\n\n"],
+        );
+      }),
       Story.emit(Provider.streamEnded(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
@@ -786,6 +809,18 @@ describe("Regressions: Run Execution", () => {
         assert.equal(p.providerTurns[0]?.status, "interrupted");
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
+        );
+        assert.deepEqual(
+          p.messages
+            .filter((message) => message.role === "assistant")
+            .map((message) => [message.text, message.streaming]),
+          [["Shown.\n\n", false]],
+        );
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "assistant_message" || item.type === "compaction" ? [item.status] : [],
+          ),
+          ["interrupted", "interrupted"],
         );
       }),
     );
@@ -864,6 +899,71 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect("[#69048] a run that fails on a database write ends its open tool calls", () => {
+    const t1 = Thread.ref("failed-write-tools");
+    const openTools = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.filter(
+        (item) =>
+          (item.type === "command_execution" || item.type === "dynamic_tool") &&
+          item.status === "running",
+      );
+    return story(
+      Story.runningTurn(t1, "build and read"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "read",
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { path: "notes.txt" },
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(openTools(p), 2);
+      }),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          openTools(p).map((item) => item.id),
+          [],
+        );
+      }),
+      // That interrupt went unanswered, so the work stays listed and Stop asks the provider again.
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map((task) => task.taskId),
+          ["build", "read"],
+        );
+      }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#69048] a stopped turn whose write failed leaves nothing to wait for", () => {
+    const t1 = Thread.ref("failed-write-stopped");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Building"))),
+      Story.failWrites(false),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
 
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");
