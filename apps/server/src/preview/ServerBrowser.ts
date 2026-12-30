@@ -3869,6 +3869,7 @@ const make = Effect.gen(function* () {
           code,
           modifiers,
           ...(text ? { text, unmodifiedText: text } : {}),
+          ...(message.repeat === true ? { autoRepeat: true } : {}),
           ...command,
           windowsVirtualKeyCode: num(
             message.keyCode,

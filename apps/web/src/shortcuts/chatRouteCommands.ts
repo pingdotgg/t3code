@@ -141,6 +141,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
     (action: PreviewAction): CommandHandler =>
     (event) => {
       claim(event);
+      if (action === "refresh" && event.repeat) return;
       const environmentId = readRouteEnvironmentId();
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };

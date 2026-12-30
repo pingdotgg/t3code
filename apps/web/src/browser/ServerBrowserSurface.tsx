@@ -47,7 +47,7 @@ import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
-import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
+import { hasCommandForKeyDown, runsCommandOnKeyDown } from "~/shortcuts/dispatcher";
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -915,6 +915,9 @@ export function ServerBrowserSurface(props: {
     const shortcut = event.ctrlKey || event.metaKey;
     if (shortcut && event.key.toLowerCase() === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
+    // The app reloads the page for this key; a desktop host would reload it again.
+    if (action === "down" && shortcut && runsCommandOnKeyDown(event.nativeEvent, "preview.refresh"))
+      return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
       ? undefined
@@ -942,6 +945,7 @@ export function ServerBrowserSurface(props: {
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),
+      ...(event.repeat ? { repeat: true } : {}),
       modifiers: previewStreamModifiers(event),
     });
     // Some Android keyboards edit the textarea even when keydown is prevented.

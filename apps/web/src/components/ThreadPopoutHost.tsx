@@ -99,6 +99,7 @@ function startPopoutWindow(view: Window): () => void {
   const previewCommand = (action: PreviewAction) => (event: KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
+    if (action === "refresh" && event.repeat) return;
     dispatchPreviewAction(action, view);
   };
   commands["preview.toggle"] = previewCommand("toggle-panel");

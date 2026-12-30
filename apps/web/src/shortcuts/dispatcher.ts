@@ -80,8 +80,8 @@ export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return undefined;
+function scopeCommand(scope: CommandScope, event: KeyboardEvent): KeybindingCommand | null {
+  if (event.isComposing || event.keyCode === 229) return null;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
@@ -91,31 +91,46 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
       readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
-  if (command === null || options.available?.(command) === false) return undefined;
-  return commands[command];
+  // A dotted I can resolve to a command this scope has no handler for.
+  if (command === null || commands[command] === undefined) return null;
+  return options.available?.(command) === false ? null : command;
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   const { options } = scope;
   if (options.when && !options.when(event)) return false;
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
-  const handler = scopeCommandHandler(scope, event);
+  const command = scopeCommand(scope, event);
+  const handler = command === null ? undefined : scope.commands[command];
   if (handler === undefined) return false;
   if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
 }
+
+const hearsKeyDown = (scope: CommandScope, event: KeyboardEvent) =>
+  (scope.options.view ?? window) === (event.view ?? window) &&
+  (!scope.options.when || scope.options.when(event));
 
 /**
  * Whether a bubble-phase command is bound to this keydown, for widgets that would otherwise
  * consume it. Capture scopes have already run (and declined) by the time a widget sees it.
  */
 export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
-  const view = event.view ?? window;
+  return globalScopes.some(
+    (scope) => hearsKeyDown(scope, event) && scopeCommand(scope, event) !== null,
+  );
+}
+
+/**
+ * Whether this keydown runs `command` in a bubble-phase scope, for a widget that must not act on
+ * the same key. Only scopes handling the command are resolved, so other keys cost a lookup each.
+ */
+export function runsCommandOnKeyDown(event: KeyboardEvent, command: KeybindingCommand): boolean {
   return globalScopes.some(
     (scope) =>
-      (scope.options.view ?? window) === view &&
-      (!scope.options.when || scope.options.when(event)) &&
-      scopeCommandHandler(scope, event) !== undefined,
+      scope.commands[command] !== undefined &&
+      hearsKeyDown(scope, event) &&
+      scopeCommand(scope, event) === command,
   );
 }
 

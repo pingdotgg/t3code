@@ -251,6 +251,13 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** A person used this window's own controls, such as the address bar, on the page. */
     readonly personTookPage: (source: Electron.WebContents) => void;
+    /** Whether a press the server relayed for a viewer or an agent is reaching the page right now. */
+    readonly relaysPress: (source: Electron.WebContents) => boolean;
+    /**
+     * Reloads for a refresh key the server relayed, as its own `Page.reload`: the server, not
+     * this window, asks whoever pressed it about unsaved changes.
+     */
+    readonly reloadForServer: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -1152,6 +1159,17 @@ export const make = Effect.gen(function* () {
     if (tab) tab.agentOwnsPage = false;
   };
 
+  const relaysPress = (source: Electron.WebContents) =>
+    [...tabs.values()].some(
+      (candidate) => candidate.debuggee.webContents === source && candidate.relayedPresses > 0,
+    );
+
+  const reloadForServer = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab) tab.leave = { method: "Page.reload", params: {}, state: "sent" };
+    source.reload();
+  };
+
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1203,6 +1221,8 @@ export const make = Effect.gen(function* () {
     placeDownload,
     humanStartedDownload,
     personTookPage,
+    relaysPress,
+    reloadForServer,
     agentLedPage,
   });
 });

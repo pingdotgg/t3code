@@ -35,6 +35,8 @@ vi.mock(import("~/state/previewStream"), async (original) => ({
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
+import { isMacPlatform } from "~/lib/utils";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
 
 function setup() {
@@ -119,6 +121,50 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+});
+
+describe("ServerBrowserSurface refresh shortcut", () => {
+  it("leaves a refresh the app runs to the app and marks the repeats of one it does not", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    const mac = isMacPlatform(navigator.platform);
+    const press = (repeat = false) =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "r",
+          code: "KeyR",
+          keyCode: 82,
+          ctrlKey: !mac,
+          metaKey: mac,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const refreshes: boolean[] = [];
+    const stop = registerCommands(
+      {
+        "preview.refresh": (event) => {
+          event.preventDefault();
+          refreshes.push(event.repeat);
+        },
+      },
+      { context: () => ({ previewFocus: true }) },
+    );
+    {
+      using _scope = { [Symbol.dispose]: stop };
+      press();
+      press(true);
+      expect(refreshes).toEqual([false, true]);
+      // A desktop host reloads on the key as well, so it must not get it.
+      expect(keys()).toEqual([]);
+    }
+
+    press();
+    press(true);
+    expect(keys().map((key) => key.repeat ?? false)).toEqual([false, true]);
   });
 });
 

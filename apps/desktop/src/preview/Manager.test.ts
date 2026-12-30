@@ -92,12 +92,14 @@ const {
   previewSession,
   showItemInFolder,
   showMessageBoxSync,
+  watchMacKeyHold,
   webviewSend,
   writeFile,
   writeClipboard,
 } = vi.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
+  watchMacKeyHold: vi.fn<() => () => boolean>(() => () => false),
   browserWindowConstructor: vi.fn(),
   clipboardItemConstructor: vi.fn(),
   createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
@@ -113,6 +115,8 @@ const {
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
   writeClipboard: vi.fn(async () => undefined),
 }));
+
+vi.mock("../window/MacKeyHold.ts", () => ({ watchMacKeyHold }));
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn() },
@@ -582,6 +586,8 @@ describe("PreviewManager", () => {
     writeFile.mockClear();
     showItemInFolder.mockClear();
     showMessageBoxSync.mockClear();
+    watchMacKeyHold.mockReset();
+    watchMacKeyHold.mockReturnValue(() => false);
     clipboardItemConstructor.mockClear();
     writeClipboard.mockClear();
     createFromPath.mockClear();
@@ -654,6 +660,128 @@ describe("PreviewManager", () => {
           }),
         platform,
       ),
+  );
+
+  effectIt.effect("reloads once for a refresh key a person holds down in the guest", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_refresh_hold");
+        yield* manager.registerWebview("tab_refresh_hold", 42);
+        const press = (overrides?: Partial<Electron.Input>) => {
+          const preventDefault = vi.fn();
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            { type: "keyDown", key: "r", code: "KeyR", meta: true, ...overrides } as never,
+          );
+          return preventDefault.mock.calls.length > 0;
+        };
+
+        // The key belongs to the input method while it composes.
+        expect(press({ isComposing: true })).toBe(false);
+        expect(preview.reload).not.toHaveBeenCalled();
+
+        let held = true;
+        watchMacKeyHold.mockReturnValue(() => held);
+        expect(press()).toBe(true);
+        expect(press({ isAutoRepeat: true })).toBe(true);
+        // A Mac repeat that arrives as an ordinary keydown.
+        expect(press()).toBe(true);
+        expect(preview.reload).toHaveBeenCalledTimes(1);
+
+        held = false;
+        expect(press()).toBe(true);
+        expect(preview.reload).toHaveBeenCalledTimes(2);
+      }),
+    ),
+  );
+
+  effectIt.effect(
+    "reloads for each refresh key the server relays and leaves its unsaved-changes prompt to the server",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const preview = makeFaviconWebContents();
+        const listeners = new Map<string, Array<(...args: Array<unknown>) => void>>();
+        const emit = (event: string, ...args: Array<unknown>) => {
+          for (const listener of listeners.get(event) ?? []) listener(...args);
+        };
+        let reloaded = Promise.withResolvers<void>();
+        preview.reload.mockImplementation(() => reloaded.resolve());
+        Object.assign(preview.webContents, {
+          getUserAgent: () => "Electron",
+          once: vi.fn(),
+          on: (event: string, listener: (...args: Array<unknown>) => void) => {
+            listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+          },
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            // Chromium shows the guest a relayed key before it answers the command.
+            sendCommand: vi.fn(async (method: string, params?: { autoRepeat?: boolean }) => {
+              if (method !== "Input.dispatchKeyEvent") return undefined;
+              emit(
+                "before-input-event",
+                { preventDefault: vi.fn() },
+                {
+                  type: "keyDown",
+                  key: "r",
+                  code: "KeyR",
+                  meta: true,
+                  isAutoRepeat: params?.autoRepeat === true,
+                },
+              );
+              return {};
+            }),
+          },
+        });
+        fromId.mockReturnValue(preview.webContents);
+        // The person at this keyboard holds a key in the composer the whole time.
+        watchMacKeyHold.mockReturnValue(() => true);
+        const manager = yield* PreviewManager.PreviewManager;
+        const attached = yield* Deferred.make<void>();
+        yield* host.events.pipe(
+          Stream.runForEach((line) =>
+            new TextDecoder().decode(line).includes('"type":"attached"')
+              ? Deferred.succeed(attached, undefined)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* manager.createTab("tab_1", { serverTab });
+        yield* manager.registerWebview("tab_1", 42);
+        yield* Deferred.await(attached);
+        const relayKey = (id: number, autoRepeat = false) =>
+          host.handleCommandLine(
+            JSON.stringify({
+              type: "cdp",
+              ...serverTab,
+              message: JSON.stringify({
+                id,
+                method: "Input.dispatchKeyEvent",
+                params: { type: "rawKeyDown", key: "r", code: "KeyR", modifiers: 4, autoRepeat },
+                sessionId: "t3-preview-page",
+              }),
+            }),
+          );
+
+        yield* relayKey(1);
+        yield* Effect.promise(() => reloaded.promise);
+        yield* relayKey(2, true);
+        reloaded = Promise.withResolvers<void>();
+        yield* relayKey(3);
+        yield* Effect.promise(() => reloaded.promise);
+        expect(preview.reload).toHaveBeenCalledTimes(2);
+
+        const unloadEvent = { defaultPrevented: false, preventDefault: vi.fn() };
+        emit("will-prevent-unload", unloadEvent);
+        expect(showMessageBoxSync).not.toHaveBeenCalled();
+        expect(unloadEvent.preventDefault).not.toHaveBeenCalled();
+      }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 
   effectIt.effect.each([

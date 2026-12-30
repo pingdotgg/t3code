@@ -88,6 +88,7 @@ import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import { watchMacKeyHold } from "../window/MacKeyHold.ts";
 import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
 export type PreviewNavStatus =
@@ -1664,6 +1665,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
+    // Some Macs deliver repeats as ordinary keydowns.
+    let isRefreshHeld = () => false;
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = wc.hostWebContents;
@@ -1718,12 +1721,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform)) {
+      if (isPreviewRefreshShortcut(input, hostPlatform) && !input.isComposing) {
         event.preventDefault();
+        // A relayed key carries its own repeat mark; this keyboard only knows a person's key here.
+        const relayed = browserHost.relaysPress(wc);
+        if (input.isAutoRepeat || (!relayed && isRefreshHeld())) return;
+        if (!relayed && hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                if (relayed) {
+                  browserHost.reloadForServer(wc);
+                  return;
+                }
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
