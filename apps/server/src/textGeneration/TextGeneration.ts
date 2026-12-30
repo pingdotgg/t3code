@@ -14,6 +14,10 @@ import {
 } from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  isImageReferencesOnly,
+} from "@t3tools/shared/composerContextReferences";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
@@ -94,7 +98,7 @@ export const make = Effect.gen(function* () {
     naming?: Pick<
       BranchNameGenerationInput,
       "threadModelSelection" | "message" | "responseTimeout"
-    >,
+    > & { readonly instructions?: string | undefined },
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -151,11 +155,15 @@ export const make = Effect.gen(function* () {
 
     const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
       const target = naming?.threadModelSelection;
+      const text = naming?.message.trim();
       // An explicit provider option can route a shared ACP model to another account.
       if (
         !target ||
         target.instanceId === selection.instanceId ||
-        !naming?.message.trim() ||
+        !text ||
+        isAttachmentOnlyBootstrapPrompt(text) ||
+        isImageReferencesOnly(text) ||
+        naming?.instructions?.trim() ||
         target.options?.some((option) => option.id === "provider")
       )
         return yield* failure;
@@ -282,7 +290,9 @@ export const make = Effect.gen(function* () {
               ),
             ),
           ),
-        input,
+        input.naming?.mode === "custom"
+          ? { ...input, instructions: input.naming.instructions }
+          : input,
       ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
