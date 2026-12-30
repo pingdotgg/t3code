@@ -220,7 +220,7 @@ const IPV4 = /^[\d.]+$/u;
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
 // A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
 // replaces it. `ssh -G` prints the configuration it would use and opens no connection.
-const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
+export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
   function* (remoteUrl: string) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
     if (!match) return remoteUrl;

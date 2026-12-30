@@ -94,7 +94,9 @@ import {
 } from "../textGeneration/TextGenerationPresets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import { sshResolvedRemoteUrl } from "../project/RepositoryIdentityResolver.ts";
 import type { ProviderChangeRequestActivity } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
@@ -930,6 +932,7 @@ export const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const projectSetupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1387,17 +1390,20 @@ export const make = Effect.gen(function* () {
       const remoteUrl = yield* readRemoteUrl(cwd, trackedRemote);
       const key = pullRequestRepositoryKey(pullRequest.url);
       const { host } = pullRequestHostOptions(pullRequest.url);
-      const remoteKey = remoteUrl && sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
       const prKey = key && sourceControlDefinitions.canonicalRepositoryKey(key);
-      if (remoteUrl && remoteKey && prKey) {
-        // An SSH config alias (`git@github-work:owner/name`) hides the host's own name.
-        const comparableKey =
-          host && shouldPreferSshRemote(remoteUrl)
-            ? `${host}${remoteKey.slice(remoteKey.indexOf("/"))}`
-            : remoteKey;
-        if (sourceControlDefinitions.canonicalRepositoryKey(comparableKey) === prKey) return false;
+      if (remoteUrl && prKey) {
+        const isPullRequestRepository = (url: string) =>
+          sourceControlDefinitions.canonicalRepositoryKey(
+            sourceControlDefinitions.repositoryKeyFromRemote(url),
+          ) === prKey;
+        if (isPullRequestRepository(remoteUrl)) return false;
+        const resolvedUrl = yield* sshResolvedRemoteUrl(remoteUrl).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        );
+        if (isPullRequestRepository(resolvedUrl)) return false;
 
-        if (sourceControlDefinitions.recognizeRemote(remoteUrl)) {
+        if (sourceControlDefinitions.recognizeRemote(resolvedUrl)) {
+          const remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(resolvedUrl);
           // A transfer or rename can leave the old repository name in the clone's remote.
           if (!host || !remoteKey.startsWith(`${host}/`)) return true;
           const provider = yield* changeRequestProvider(cwd, pullRequest.url);
@@ -1408,12 +1414,7 @@ export const make = Effect.gen(function* () {
               repository: remoteKey.slice(host.length + 1),
             })
             .pipe(Effect.option);
-          return (
-            Option.isNone(current) ||
-            sourceControlDefinitions.canonicalRepositoryKey(
-              sourceControlDefinitions.repositoryKeyFromRemote(current.value.url),
-            ) !== prKey
-          );
+          return Option.isNone(current) || !isPullRequestRepository(current.value.url);
         }
       }
       const repository = resolveHeadRepositoryNameWithOwner(pullRequest);

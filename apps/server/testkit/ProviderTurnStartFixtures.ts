@@ -25,6 +25,7 @@ import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPosition
 import * as PullRequestFilesViewed from "../src/persistence/PullRequestFilesViewed.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as ProcessRunner from "../src/processRunner.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
@@ -176,6 +177,7 @@ const makeIsolatedSupport = (prefix: string) => {
             layerProjectionStore,
             layerProjectStore,
             layerPullRequestService,
+            ProcessRunner.layer,
           ),
         ),
       ),
