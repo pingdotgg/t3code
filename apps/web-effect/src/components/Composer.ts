@@ -9096,6 +9096,7 @@ const toggleModelPicker = ($: ComposerStep) =>
     pickerProvider: null,
     pickerPermissionsOpen: false,
     expandedSubProviders: openedSubProviders($),
+    modelOpenedOnPress: false,
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
@@ -10340,7 +10341,27 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedModelSearchEscape: ($) =>
       $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt()),
     DismissedPanels: ($) =>
-      $.evolve({ panel: "none", modelQuery: "", modelIndex: -1, pickerPermissionsOpen: false }),
+      $.evolve({
+        panel: "none",
+        modelQuery: "",
+        modelIndex: -1,
+        pickerPermissionsOpen: false,
+        modelOpenedOnPress: false,
+      }),
+    PressedModelTrigger: ($) =>
+      $.model.panel === "model"
+        ? $.model
+        : toggleModelPicker($).evolve({ modelOpenedOnPress: true }),
+    // The release of the press that opened the picker clicks its trigger too; that one keeps it.
+    ClickedOpenModelTrigger: ($) =>
+      $.model.modelOpenedOnPress === true
+        ? $.evolve({ modelOpenedOnPress: false })
+        : $.evolve({
+            panel: "none",
+            modelQuery: "",
+            modelIndex: -1,
+            pickerPermissionsOpen: false,
+          }),
     // apps/web's composer menu finalFocus: the prompt in the composer's own window takes focus.
     ClosedComposerMenu: ($, { refocus }) => {
       const step = $.evolve({
@@ -10361,6 +10382,7 @@ export const ComposerNoDeps = ComposerDef.make({
             modelQuery: "",
             modelIndex: -1,
             pickerProvider: null,
+            modelOpenedOnPress: false,
             ...(panel === "model" ? { expandedSubProviders: openedSubProviders($) } : {}),
           }),
     // apps/web's addComposerAttachmentsAndFocus: the prompt takes focus back from the picker.
