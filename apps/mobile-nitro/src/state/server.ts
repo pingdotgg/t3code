@@ -105,6 +105,14 @@ export function useEnvironmentScopeDenied(
   );
 }
 
+/** This client's own session on the environment, or null until the host has said. */
+export function useEnvironmentSessionId(environmentId: EnvironmentId): string | null {
+  return useAtomValue(
+    environmentSession.sessionStateAtom(environmentId),
+    (result) => AsyncResult.getOrElse(result, () => null)?.sessionId ?? null,
+  );
+}
+
 const NO_SCHEDULED_TASKS_ATOM = Atom.make(AsyncResult.initial<ScheduledTaskListResult>()).pipe(
   Atom.withLabel("nitro:scheduled-tasks:none"),
 );

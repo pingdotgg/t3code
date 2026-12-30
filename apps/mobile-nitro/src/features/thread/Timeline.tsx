@@ -15,6 +15,7 @@ import {
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  messageSenderLabel,
   resolveUserMessageFileCards,
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
@@ -140,6 +141,8 @@ import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSe
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
+  /** This client's session, set once another client has sent to the thread; see `messageSenderLabel`. */
+  readonly namingSessionId: string | null;
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
@@ -786,7 +789,7 @@ const UserMessage = memo(function UserMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, namingSessionId } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -860,9 +863,21 @@ const UserMessage = memo(function UserMessage(props: {
     body.quotes.length === 0 &&
     hasAttachments &&
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+  const clientLabel = messageSenderLabel(message, namingSessionId, m);
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
+        {clientLabel !== null ? (
+          <Text
+            fontSize={11}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            layout={USER_ATTRIBUTION_LAYOUT}
+          >
+            {clientLabel}
+          </Text>
+        ) : null}
         {presentation.attribution === "t3code" ? (
           <Text
             fontSize={11}

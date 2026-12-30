@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
   GuestMessageId,
   GuestShareId,
@@ -87,6 +88,7 @@ const sendGuestMessage = (orchestrator: Orchestrator.OrchestratorV2["Service"], 
     dispatchMode: { type: "defer_start" },
     createdBy: "user",
     creationSource: "web",
+    sentFrom: { label: "Laptop", sessionId: AuthSessionId.make("session:laptop") },
   });
 
 it.effect("redeems a guest link once and sends each guest message once, with its turn", () =>
@@ -144,6 +146,7 @@ it.effect("redeems a guest link once and sends each guest message once, with its
       text: "Why not keep the old cache?",
       shareId,
     });
+    assert.isUndefined(sent?.sentFrom);
     assert.lengthOf(projection.runs, 1);
     assert.equal((yield* projections.getThreadShell(threadId))?.pendingGuestMessageCount, 0);
 

@@ -63,6 +63,8 @@ export interface TimelineRowSharedState {
   onReplyToResponse: ((response: ResponseContextRecord) => boolean) | undefined;
   listRef: React.RefObject<LegendListRef | null>;
   timestampFormat: TimestampFormat;
+  /** This client's session, set once another client has sent to the thread; see `messageSenderLabel`. */
+  namingSessionId: string | null;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
   readAloudEnabled: boolean;

@@ -17,6 +17,7 @@ import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrati
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import {
+  messageSenderLabel,
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -748,7 +749,8 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
-  const author = userMessage.attribution === "t3code" ? "T3 Code" : ownerAuthor;
+  const clientLabel = messageSenderLabel(row.message, ctx.namingSessionId, m);
+  const author = userMessage.attribution === "t3code" ? "T3 Code" : (clientLabel ?? ownerAuthor);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -1199,6 +1201,17 @@ function UserTimelineRow({
           data-user-message-attribution="t3code"
         >
           <T>Sent by T3 Code</T>
+        </p>
+      ) : null}
+      {/* The row's heading already names the client for screen readers. */}
+      {clientLabel !== null ? (
+        <p
+          aria-hidden
+          className="me-1 max-w-[80%] truncate text-2xs text-muted-foreground/70"
+          dir="auto"
+          data-user-message-client=""
+        >
+          {clientLabel}
         </p>
       ) : null}
       {/* The row's heading already names the guest for screen readers. */}

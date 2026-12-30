@@ -1,4 +1,5 @@
 import {
+  AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
   EnvironmentId,
@@ -29,6 +30,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  feedShowsAnotherClient,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
   resolveWorkRowCopyText,
@@ -918,6 +920,12 @@ describe("buildThreadFeed", () => {
     expect(formatItemCopyText(projected(question, 0), question)).toBe(copied);
     expect(feed[0]?.type === "activity-group" && feed[0].activities[0]?.getCopyText()).toBe(copied);
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
+
+    const sentFrom = { label: "Laptop", sessionId: AuthSessionId.make("session:laptop") };
+    const sent = projected({ ...reply, sentFrom }, 1);
+    expect(feedShowsAnotherClient([projected(question, 0), sent], "session:desktop")).toBe(false);
+    expect(feedShowsAnotherClient([sent], "session:desktop")).toBe(true);
+    expect(feedShowsAnotherClient([sent], "session:laptop")).toBe(false);
   });
 
   it.each([false, true])(

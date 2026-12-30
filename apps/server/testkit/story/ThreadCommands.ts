@@ -13,6 +13,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
   OrchestrationV2LinkedSender,
+  OrchestrationV2MessageSentFrom,
   OrchestrationV2Notification,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Run,
@@ -116,6 +117,7 @@ interface SendOptions {
   readonly creationSource?: "web" | "mcp" | "provider" | "server";
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly sentFrom?: OrchestrationV2MessageSentFrom;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -145,6 +147,7 @@ const dispatchMessage = (
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+  ...(options.sentFrom === undefined ? {} : { sentFrom: options.sentFrom }),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
@@ -399,6 +402,7 @@ export const Thread = {
       readonly text: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly sentFrom?: OrchestrationV2MessageSentFrom;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -417,6 +421,7 @@ export const Thread = {
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+        ...(input.sentFrom === undefined ? {} : { sentFrom: input.sentFrom }),
       };
     }),
   }),

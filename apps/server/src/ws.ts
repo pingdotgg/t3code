@@ -65,6 +65,7 @@ import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrat
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   type OrchestrationV2Command,
+  type OrchestrationV2MessageSentFrom,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2GetArchivedShellSnapshotInput,
@@ -3255,6 +3256,13 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+const messageSentFrom = (
+  session: EnvironmentAuth.AuthenticatedSession,
+): OrchestrationV2MessageSentFrom => ({
+  label: EnvironmentAuth.clientSessionLabel(session.client),
+  sessionId: session.sessionId,
+});
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
@@ -3315,12 +3323,16 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.withCreationProvenance(
+                          command,
+                          {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          },
+                          messageSentFrom(currentSession),
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3920,6 +3932,7 @@ const layerWsRpc = (
                                 ...(input.initialMessage.context === undefined
                                   ? {}
                                   : { context: input.initialMessage.context }),
+                                sentFrom: messageSentFrom(currentSession),
                               },
                             }),
                         createdBy: "user",

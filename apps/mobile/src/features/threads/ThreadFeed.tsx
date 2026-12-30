@@ -104,6 +104,8 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
+  isFromAnotherClient,
+  messageSenderLabel,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
@@ -362,6 +364,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentSessionId,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -2380,6 +2383,7 @@ function renderFeedEntry(
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
+    readonly namingSessionId: string | null;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -2837,6 +2841,7 @@ function renderFeedEntry(
     }
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
+      const clientLabel = messageSenderLabel(message, props.namingSessionId, m);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
@@ -2897,6 +2902,14 @@ function renderFeedEntry(
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
               {m(msg("Sent by T3 Code"))}
+            </Text>
+          ) : null}
+          {clientLabel !== null ? (
+            <Text
+              className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60"
+              numberOfLines={1}
+            >
+              {clientLabel}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (
@@ -3708,6 +3721,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
+  const sessionId = useEnvironmentSessionId(props.environmentId);
+  const namingSessionId = props.feed.some(
+    (entry) => entry.type === "message" && isFromAnotherClient(entry.message, sessionId),
+  )
+    ? sessionId
+    : null;
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
@@ -4582,6 +4601,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     contentWidth,
     skills: props.skills,
     workflowOpening,
+    namingSessionId,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {
@@ -5499,6 +5519,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             skills: props.skills,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
+            namingSessionId,
           })}
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard

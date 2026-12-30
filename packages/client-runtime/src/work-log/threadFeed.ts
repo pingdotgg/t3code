@@ -111,7 +111,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel, systemNoticeLabel } from "../contractLabels.ts";
-import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
+import {
+  IDLE_COMPACTION_TITLES,
+  IDLE_COMPACTING_LABELS,
+  isFromAnotherClient,
+} from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -178,6 +182,7 @@ export interface ThreadFeedMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2LinkedSender;
+  readonly sentFrom?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageSentFrom;
   readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
@@ -3563,6 +3568,28 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
   return index;
 }
 
+/**
+ * Whether the feed shows a message from another client. Queued messages, and answers folded into
+ * their question's card, have no bubble to label.
+ */
+export const feedShowsAnotherClient = (
+  rows: ReadonlyArray<ThreadHistoryRow>,
+  sessionId: string | null,
+): boolean =>
+  rows.some(
+    ({ item }) =>
+      item.type === "user_message" &&
+      isFromAnotherClient(item, sessionId) &&
+      !(item.inputIntent === "queued_turn" && item.status === "pending") &&
+      !rows.some(
+        ({ item: question }) =>
+          question.type === "user_input_request" &&
+          question.questionAnswer !== undefined &&
+          question.runId === item.runId &&
+          item.messageId === `async-answer:${question.questionAnswer.requestId}`,
+      ),
+  );
+
 export function buildThreadFeed(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   options?: {
@@ -3804,6 +3831,7 @@ export function buildThreadFeed(
                 ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
+                ...(item.sentFrom ? { sentFrom: item.sentFrom } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
               }
             : {}),

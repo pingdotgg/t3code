@@ -22,6 +22,7 @@ import type {
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2LinkOrigin,
   OrchestrationV2LinkedSender,
+  OrchestrationV2MessageSentFrom,
   OrchestrationV2ThreadReference,
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2ThreadProjection,
@@ -108,6 +109,7 @@ export interface ThreadLaunchInitialMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly sentFrom?: OrchestrationV2MessageSentFrom;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?:
@@ -1731,6 +1733,9 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.linkedSender === undefined
                 ? {}
                 : { linkedSender: input.initialMessage.linkedSender }),
+              ...(input.initialMessage.sentFrom === undefined
+                ? {}
+                : { sentFrom: input.initialMessage.sentFrom }),
               attachments: input.initialMessage.attachments,
               ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
               ...(input.initialMessage.outputSchema === undefined

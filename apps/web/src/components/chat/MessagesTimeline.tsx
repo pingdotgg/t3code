@@ -146,6 +146,7 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
+import { isFromAnotherClient } from "@t3tools/client-runtime/user-message";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
@@ -188,6 +189,7 @@ import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentSessionId } from "../../state/session";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -516,6 +518,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  const sessionId = useEnvironmentSessionId(activeThreadEnvironmentId);
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
@@ -1538,6 +1541,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onReplyToResponse,
     listRef,
     timestampFormat,
+    namingSessionId: timelineEntries.some(
+      (entry) => entry.kind === "message" && isFromAnotherClient(entry.message, sessionId),
+    )
+      ? sessionId
+      : null,
     routeThreadKey,
     threadRef: citationThreadRef,
     readAloudEnabled: readAloudSettings.provider !== "off",

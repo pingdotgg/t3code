@@ -26,7 +26,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentSessionId } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
@@ -39,7 +39,6 @@ import {
   Facts,
   plain,
   reportFailure,
-  useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
   workflowRunFeedOf,
@@ -195,7 +194,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const sessionId = useWorkflowSessionId(environmentId);
+  const sessionId = useEnvironmentSessionId(environmentId);
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
   const threadTarget = useWorkflowThreadTarget(environmentId);
   const openThread = useOpenWorkflowThread();

@@ -245,8 +245,18 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** Guests see the command preview and changed filenames, without host log paths or file diffs. */
+/** The names of the owner's devices are not a guest's to see. */
+const withoutSentFrom = <Value extends { readonly sentFrom?: unknown }>(value: Value) => {
+  const { sentFrom: _sentFrom, ...shown } = value;
+  return shown;
+};
+
+/**
+ * Guests see the command preview and changed filenames, without host log paths, file diffs or
+ * which of the owner's devices sent a message.
+ */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "user_message") return withoutSentFrom(item);
   if (item.type === "command_execution" && item.savedOutputPath) {
     return { ...item, savedOutputPath: null };
   }
@@ -647,6 +657,12 @@ const make = Effect.gen(function* () {
         Stream.map((item) => {
           if (endsShare(item.event)) return item;
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
+          if (item.event.type === "message.updated") {
+            return {
+              ...item,
+              event: { ...item.event, payload: withoutSentFrom(item.event.payload) },
+            };
+          }
           return item.event.type === "turn-item.updated"
             ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
             : item;
@@ -662,6 +678,7 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
+        messages: snapshot.projection.messages.map(withoutSentFrom),
         turnItems: snapshot.projection.turnItems.map(guestTurnItem),
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
       }),

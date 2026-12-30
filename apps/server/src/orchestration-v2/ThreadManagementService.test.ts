@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -174,16 +175,43 @@ it("stamps authoritative provenance on commands that create threads or messages"
     },
   };
 
-  const stamped = ThreadManagementService.withCreationProvenance(command, {
-    createdBy: "user",
-    creationSource: "web",
-  });
+  const provenance = { createdBy: "user", creationSource: "web" } as const;
+  const sentFrom = { label: "Laptop", sessionId: AuthSessionId.make("session:laptop") };
+  const stamped = ThreadManagementService.withCreationProvenance(command, provenance, sentFrom);
   expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
   expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+
+  const forged = {
+    commandId: command.commandId,
+    threadId: command.threadId,
+    text: "Forged",
+    sentFrom: { label: "Someone else", sessionId: AuthSessionId.make("session:forged") },
+  };
+  for (const message of [
+    {
+      ...forged,
+      type: "message.dispatch",
+      messageId: MessageId.make("message:thread-management:forged"),
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    },
+    { ...forged, type: "queued-run.edit", runId: RunId.make("run:thread-management:queued") },
+    {
+      ...forged,
+      type: "runtime-request.respond",
+      requestId: RuntimeRequestId.make("request:thread-management:question"),
+    },
+  ] satisfies ReadonlyArray<OrchestrationV2Command>) {
+    expect(
+      ThreadManagementService.withCreationProvenance(message, provenance, sentFrom),
+    ).toMatchObject({ sentFrom });
+  }
 });
 
 it.effect(

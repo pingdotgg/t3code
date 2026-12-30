@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthSessionId,
+  EnvironmentId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -457,6 +462,41 @@ describe("Spec: Steering & Completion Races", () => {
 
       Story.turnStarts(t1, "second"),
       Story.runs(t1, ["interrupted", "completed", "running"]),
+    );
+  });
+
+  it.effect("a message keeps the client that sent it, or last edited it, until it runs", () => {
+    const t1 = Thread.ref("sent-from");
+    const from = (label: string) => ({
+      sentFrom: { label, sessionId: AuthSessionId.make(`session:${label}`) },
+    });
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "steered late", from("Laptop"))),
+      Story.when(Thread.queue(t1, "queued", from("Laptop"))),
+      Story.when(Thread.editQueued(t1, 1, { text: "edited", ...from("Phone") })),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "steered late" }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      Story.turnStarts(t1, "edited"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "steered late"),
+      Story.projection(t1, (p) => {
+        const expected = { first: undefined, "steered late": "Laptop", edited: "Phone" };
+        assert.deepEqual(
+          Object.fromEntries(p.messages.map((m) => [m.text, m.sentFrom?.label])),
+          expected,
+        );
+        assert.deepEqual(
+          Object.fromEntries(
+            p.turnItems.flatMap((item) =>
+              item.type === "user_message" ? [[item.text, item.sentFrom?.label]] : [],
+            ),
+          ),
+          expected,
+        );
+      }),
     );
   });
 

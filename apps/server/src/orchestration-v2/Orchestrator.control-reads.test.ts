@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -410,6 +411,7 @@ it.effect(
       });
       const commandId = CommandId.make("respond:approval-feedback");
       const feedback = "Run it in a safer manner.";
+      const sentFrom = { label: "Laptop", sessionId: AuthSessionId.make("session:laptop") };
       for (const [index, invalid] of [
         { requestId: RuntimeRequestId.make("other"), decision: "decline" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "accept" as const, feedback },
@@ -446,6 +448,7 @@ it.effect(
         requestId: RuntimeRequestId.make("child"),
         decision: "decline",
         feedback,
+        sentFrom,
       });
       const projection = yield* projections.getThreadProjection(threadId);
       assert.equal(
@@ -457,13 +460,15 @@ it.effect(
         "pending",
       );
       assert.equal(projection.messages.at(-1)?.text, feedback);
+      assert.deepEqual(projection.messages.at(-1)?.sentFrom, sentFrom);
       const feedbackMessageId = MessageId.make("approval-feedback:child");
       assert.ok(
         projection.visibleTurnItems.some(
           ({ item }) =>
             item.type === "user_message" &&
             item.messageId === feedbackMessageId &&
-            item.text === feedback,
+            item.text === feedback &&
+            item.sentFrom?.sessionId === sentFrom.sessionId,
         ),
       );
       const history = yield* projections.getTimelinePage(threadId, { limit: 20, view: "messages" });
@@ -472,7 +477,8 @@ it.effect(
           ({ item }) =>
             item.type === "user_message" &&
             item.messageId === feedbackMessageId &&
-            item.text === feedback,
+            item.text === feedback &&
+            item.sentFrom?.sessionId === sentFrom.sessionId,
         ),
       );
       assert.equal(projection.runs.length, 0);

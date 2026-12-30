@@ -10,6 +10,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2IdleCompaction,
+  OrchestrationV2MessageSentFrom,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -23,7 +24,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {
@@ -199,6 +200,36 @@ export function resolveUserMessagePresentation(message: {
           : "agent",
     scheduledTaskId: undefined,
   };
+}
+
+interface SentMessage {
+  readonly sentFrom?: OrchestrationV2MessageSentFrom | undefined;
+}
+
+/**
+ * Whether a client other than the one whose session is `sessionId` sent `message`. Decided by
+ * session, never by name: two browsers share "Chrome on Linux" and every phone its app's name.
+ */
+export const isFromAnotherClient = (message: SentMessage, sessionId: string | null): boolean =>
+  sessionId !== null && message.sentFrom !== undefined && message.sentFrom.sessionId !== sessionId;
+
+/**
+ * What names the client a user message came from, or null for no name. `namingSessionId` is this
+ * client's session once `isFromAnotherClient` holds for a message of the thread, and null before,
+ * so a thread used from one client shows no names.
+ */
+export function messageSenderLabel(
+  message: Parameters<typeof resolveUserMessagePresentation>[0] & SentMessage,
+  namingSessionId: string | null,
+  resolve: M,
+): string | null {
+  if (namingSessionId === null || resolveUserMessagePresentation(message).attribution !== null) {
+    return null;
+  }
+  // Only a message this client is still sending has no stored author.
+  return message.createdBy === undefined || message.sentFrom?.sessionId === namingSessionId
+    ? resolve(msg({ context: "author of the user's own message" })`You`)
+    : (message.sentFrom?.label ?? null);
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
