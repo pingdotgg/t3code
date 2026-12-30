@@ -159,11 +159,15 @@ function ForgeInlineImage(props: {
   useEffect(() => {
     if (uri === null || measured) return;
     let live = true;
+    const settle = (failed: string | null) => {
+      if (live) setFailedUri(failed);
+    };
     imageLoaderFor(uri)
       .loadImage()
-      .catch(() => {
-        if (live) setFailedUri(uri);
-      });
+      .then(
+        () => settle(null),
+        () => settle(uri),
+      );
     return () => {
       live = false;
     };
