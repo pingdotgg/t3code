@@ -3087,9 +3087,15 @@ it.each([true])(
   },
 );
 
-it.each([false, true])(
-  "folds settled subagent wakes into the response that launched them, working=%s",
-  (isWorking) => {
+it.each([
+  [false, undefined],
+  [true, undefined],
+  // Codex marks every wake's reply final_answer, even while other subagents still run.
+  [false, "final_answer"],
+  [true, "final_answer"],
+] as const)(
+  "folds settled subagent wakes into the response that launched them, working=%s, phase=%s",
+  (isWorking, phase) => {
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
     const work = (
       id: string,
@@ -3133,6 +3139,7 @@ it.each([false, true])(
         updatedAt: time(second),
         streaming: false,
       },
+      ...(phase ? { projectedItem: { item: { type: "assistant_message", phase } } as never } : {}),
     });
     const present = (intervening: TimelineEntry[] = [], foldBackgroundUpdates = false) =>
       deriveMessagesTimelineRows({

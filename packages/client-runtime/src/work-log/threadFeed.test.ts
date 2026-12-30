@@ -399,7 +399,8 @@ it("folds a stopped run once a newer run has finished after it", () => {
   });
 });
 
-it("folds settled subagent wakes into the response that launched them", () => {
+// Codex marks every wake's reply final_answer, even while other subagents still run.
+it.each([undefined, "final_answer"] as const)("folds settled subagent wakes, phase=%s", (phase) => {
   const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
   const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
     ...item,
@@ -410,6 +411,7 @@ it("folds settled subagent wakes into the response that launched them", () => {
       ...assistantMessage(at(second)),
       ...base(id, at(second), ordinal),
       messageId: MessageId.make(id),
+      ...(phase ? { phase } : {}),
     });
   const wake = (id: string, run: string, second: number, ordinal: number) =>
     inRun(run, {
