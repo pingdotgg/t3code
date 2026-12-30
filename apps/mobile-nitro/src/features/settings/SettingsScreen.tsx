@@ -100,6 +100,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasFastWorktreeCheckout: boolean;
   readonly hiddenSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
@@ -499,8 +500,12 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`branch prefix`,
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
-            msg({ context: "settings search keyword" })`fast worktree checkout`,
-            msg({ context: "settings search keyword" })`clone cache`,
+            ...(input.hasFastWorktreeCheckout
+              ? [
+                  msg({ context: "settings search keyword" })`fast worktree checkout`,
+                  msg({ context: "settings search keyword" })`clone cache`,
+                ]
+              : []),
           ],
           open: serverPage("worktrees"),
         },
@@ -623,7 +628,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasFastWorktreeCheckout } = environmentMenu;
   const hiddenSettings = hiddenSettingsVisible(preferences);
   const allSections = useMemo(
     () =>
@@ -634,6 +639,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasFastWorktreeCheckout,
         hiddenSettings,
         m,
       }),
@@ -644,6 +650,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasFastWorktreeCheckout,
       hiddenSettings,
       m,
     ],

@@ -3,6 +3,7 @@ import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
+import { offersFastWorktreeCheckout } from "@t3tools/client-runtime/scoped-settings";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   isSettingsConfigPending,
@@ -175,6 +176,7 @@ export function useSettingsEnvironmentMenu({
   readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasFastWorktreeCheckout: boolean;
 } {
   const m = useMessages();
   const {
@@ -263,6 +265,10 @@ export function useSettingsEnvironmentMenu({
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
+    hasFastWorktreeCheckout: offersFastWorktreeCheckout(
+      selectedTargets,
+      selectedProjectKey !== null,
+    ),
     filters:
       items.length === 0
         ? null
