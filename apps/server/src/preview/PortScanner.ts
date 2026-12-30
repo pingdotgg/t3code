@@ -172,6 +172,7 @@ const ProcFdWalk = Schema.Struct({
     ]),
   ),
   budget: Schema.Number,
+  failed: Schema.Boolean,
 });
 const decodeProcFdWalk = Schema.decodeUnknownOption(ProcFdWalk);
 
@@ -766,8 +767,14 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // only requests made before its socket snapshot. An exit during a scan needs another.
   let requestedAgentScan = 1;
   let completedAgentScan = 0;
-  // Counts commands and listener probes that failed, so their scan is not shared between callers.
+  // Counts commands and reads that failed, so their scan is not shared between callers. A process
+  // that exited or belongs to another user is no failure.
   let failedProbes = 0;
+  const noteOutOfFiles = ({ reason }: PlatformError.PlatformError) =>
+    Effect.sync(() => {
+      const code = (reason.cause as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "EMFILE" || code === "ENFILE") failedProbes += 1;
+    });
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
     pids: ReadonlyArray<number>,
@@ -776,9 +783,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
     const readProcListener = Effect.fnUntraced(function* (pid: number) {
-      const environ = yield* fileSystem
-        .readFileString(`/proc/${pid}/environ`)
-        .pipe(Effect.orElseSucceed(() => null));
+      const environ = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+        Effect.tapError(noteOutOfFiles),
+        Effect.orElseSucceed(() => null),
+      );
       const threadId = environ === null ? null : parseEnvironThread(environ);
       if (environ === null || threadId === null) return [pid, null] as const;
       const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
@@ -818,22 +826,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     });
     const readPsListeners = Effect.fnUntraced(function* () {
       const ps = (args: ReadonlyArray<string>) =>
-        processRunner
-          .run({
-            command: "ps",
-            args,
-            timeout: Duration.millis(PS_TIMEOUT_MS),
-            maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-          })
-          .pipe(
-            Effect.onExit((exit) =>
-              Effect.sync(() => {
-                if (Exit.isFailure(exit) || exit.value.code !== 0) failedProbes += 1;
-              }),
-            ),
-          );
+        processRunner.run({
+          command: "ps",
+          args,
+          timeout: Duration.millis(PS_TIMEOUT_MS),
+          maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+        });
+      // For the reads that can hide a server. The others look up group leaders, which have often
+      // exited, and macOS `ps` exits 1 when no process matches.
+      const psOwners = (args: ReadonlyArray<string>) =>
+        ps(args).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isFailure(exit) || exit.value.code !== 0) failedProbes += 1;
+            }),
+          ),
+        );
       const readRows = (pids: ReadonlyArray<number>) =>
-        ps(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
+        psOwners(["-E", "-ww", "-o", "pid=,ppid=,pgid=,command=", "-p", pids.join(",")]).pipe(
           Effect.map((result) => parsePsEnvironmentRows(result.stdout)),
         );
       const rows = new Map(yield* readRows(unread));
@@ -856,7 +866,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ([pid, row]) => !processArguments.has(pid) && row.parent > 1,
       );
       if (unreadable.length > 0) {
-        const table = yield* ps(["-A", "-o", "pid=,ppid=,pgid="]).pipe(
+        const table = yield* psOwners(["-A", "-o", "pid=,ppid=,pgid="]).pipe(
           Effect.map((result) => parseProcessTable(result.stdout)),
           Effect.orElseSucceed(() => new Map<number, ProcessTableRow>()),
         );
@@ -1053,9 +1063,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     let budget = PROC_FD_WALK_LIMIT;
     for (const pidText of pids) {
       if (owners.size === inodes.size || budget <= 0) break;
-      const fds = yield* fileSystem
-        .readDirectory(`/proc/${pidText}/fd`)
-        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      const fds = yield* fileSystem.readDirectory(`/proc/${pidText}/fd`).pipe(
+        Effect.tapError(noteOutOfFiles),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
       const walked = fds.slice(0, budget);
       budget -= walked.length;
       const links = yield* Effect.forEach(
@@ -1121,6 +1132,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         yield* RcRef.invalidate(procFdWorkerRef);
         return null;
       }
+      if (walk.failed) failedProbes += 1;
       return { owners: new Map(walk.owners), budget: walk.budget };
     },
     Effect.scoped,
@@ -1521,7 +1533,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           )
         : (yield* scanUnixListeners(resolveOwners)).owners;
     const scan = { answers, owners, listeners: yield* Ref.get(agentThreadsRef) };
-    if (failedProbes === failedBefore) lastOwnerScan = scan;
+    // A failed owner read asks for another scan.
+    if (failedProbes === failedBefore && requestedAgentScan === request) lastOwnerScan = scan;
     return { ...scan, shared: false };
   }).pipe(
     Effect.ensuring(
