@@ -87,6 +87,7 @@ import {
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
+import { answerDisplayMedia, type DisplayMediaAnswer } from "../huddle/displayMedia.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
 import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
@@ -634,7 +635,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const closingTabIdsRef = yield* Ref.make<ReadonlySet<string>>(new Set());
   // Legacy tab capture is unsupported (electron/electron#44618); recording uses setDisplayMediaRequestHandler.
   let pendingRecording: PendingRecording | null = null;
-  const displayMediaHandlerSessions = new WeakSet<Session>();
   let frameCaptureWindowOpen = true;
   let currentMainWindow: BrowserWindow | undefined;
   /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
@@ -3561,27 +3561,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   // Only serve the tab armed by startRecording; pages must not capture independently.
-  const installDisplayMediaRequestHandler = (session: Session) => {
-    if (displayMediaHandlerSessions.has(session)) return;
-    displayMediaHandlerSessions.add(session);
-    session.setDisplayMediaRequestHandler((request, callback) => {
-      const armed = pendingRecording;
-      if (!armed) {
-        callback({});
-        return;
-      }
-      if (armed.webContents.isDestroyed()) {
-        pendingRecording = null;
-        callback({});
-        return;
-      }
-      if (request.frame?.frameTreeNodeId !== armed.requestingFrameTreeNodeId) {
-        callback({});
-        return;
-      }
+  const answerRecording: DisplayMediaAnswer = (request) => {
+    const armed = pendingRecording;
+    if (!armed) return null;
+    if (armed.webContents.isDestroyed()) {
       pendingRecording = null;
-      callback({ video: armed.webContents.mainFrame });
-    });
+      return null;
+    }
+    if (request.frame?.frameTreeNodeId !== armed.requestingFrameTreeNodeId) return null;
+    pendingRecording = null;
+    return { video: armed.webContents.mainFrame };
   };
 
   const startRecording = Effect.fn("PreviewManager.startRecording")(function* (
@@ -3635,7 +3624,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (!frameCaptureWindowOpen || requestWebContents.isDestroyed()) {
           return yield* new PreviewMainWindowClosedError({ tabId });
         }
-        installDisplayMediaRequestHandler(requestWebContents.session);
+        answerDisplayMedia(requestWebContents.session, answerRecording);
         yield* armPendingRecording(tabId, wc, requestWebContents.mainFrame.frameTreeNodeId);
         const captureRequested = yield* attemptPromise(
           {

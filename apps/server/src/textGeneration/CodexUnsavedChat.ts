@@ -10,7 +10,8 @@ import * as ServerConfig from "../config.ts";
 import { withCodexAppServerClient } from "../provider/CodexProvider.ts";
 import { makeUnsavedChatTurns, unsavedChatError } from "./UnsavedChatTurns.ts";
 
-const FEATURES_OFF = [
+/** Everything Codex could act with, or read more than it was given. */
+export const CODEX_TOOL_FEATURES = [
   "apps",
   "browser_use",
   "codex_hooks",
@@ -69,7 +70,7 @@ export const makeCodexUnsavedChat = Effect.fn("makeCodexUnsavedChat")(function* 
           approvalPolicy: "never",
           config: {
             web_search: "disabled",
-            features: Object.fromEntries(FEATURES_OFF.map((name) => [name, false])),
+            features: Object.fromEntries(CODEX_TOOL_FEATURES.map((name) => [name, false])),
             // Codex merges this table into the user's own, so each server is named.
             mcp_servers: Object.fromEntries(
               mcpServerNames(config).map((name) => [name, { enabled: false }]),

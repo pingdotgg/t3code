@@ -553,7 +553,7 @@ describe("startsMessageRun", () => {
 });
 
 it("offers each bot for a shared name but never replaces a built-in command", () => {
-  const commands = ["report", "help"].map((name) => ({ name, args: "", help: "Run" }));
+  const commands = ["report", "help", "huddle"].map((name) => ({ name, args: "", help: "Run" }));
   const choices = pingBotCommands(["one", "two"].map((bot) => ({ bot, commands })));
   expect(choices.map((c) => [c.name, c.bot])).toEqual([
     ["report", "one"],

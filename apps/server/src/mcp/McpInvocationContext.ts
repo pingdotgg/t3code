@@ -203,6 +203,7 @@ export interface McpInvocationScope {
   readonly studio?: boolean;
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
   readonly designCatalog?: boolean;
+  readonly pingSchedule?: boolean;
   readonly pingAdmin?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
@@ -313,6 +314,12 @@ export const ownerThreadsWhilePingInboxOn = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return ownerThreadsOnly() && scope?.pingInbox === true;
+};
+
+export const ownerThreadsWhilePingScheduleOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingSchedule === true;
 };
 
 /** `ownerThreadsOnly`, while Tandem memory is on. Discovery only: TandemMemory refuses too. */

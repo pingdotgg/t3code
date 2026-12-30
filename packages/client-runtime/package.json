@@ -376,6 +376,22 @@
       "types": "./src/state/teamRelay.ts",
       "default": "./src/state/teamRelay.ts"
     },
+    "./state/ping-huddle": {
+      "types": "./src/state/pingHuddle.ts",
+      "default": "./src/state/pingHuddle.ts"
+    },
+    "./state/ping-huddle-call": {
+      "types": "./src/state/pingHuddleCall.ts",
+      "default": "./src/state/pingHuddleCall.ts"
+    },
+    "./state/ping-huddle-mesh": {
+      "types": "./src/state/pingHuddleMesh.ts",
+      "default": "./src/state/pingHuddleMesh.ts"
+    },
+    "./state/ping-content": {
+      "types": "./src/state/pingContent.ts",
+      "default": "./src/state/pingContent.ts"
+    },
     "./state/ping-commands": {
       "types": "./src/state/pingCommands.ts",
       "default": "./src/state/pingCommands.ts"
@@ -388,6 +404,8 @@
       "types": "./src/state/pingMentions.ts",
       "default": "./src/state/pingMentions.ts"
     },
+    "./state/ping-drafts": "./src/state/pingDrafts.ts",
+    "./state/ping-later": "./src/state/pingLater.ts",
     "./state/ping-emoji": "./src/state/pingEmoji.ts",
     "./state/ping-inbox": "./src/state/pingInbox.ts",
     "./state/ping-sidebar": {

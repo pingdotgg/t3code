@@ -1,3 +1,4 @@
+import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -96,6 +97,9 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   useSidebarModeStore.getState().setMode("messaging");
   const navigate = vi.fn();
   const badge = vi.fn();
+  const later = Atom.make<PingStateEntries<"later">>({});
+  const scheduled = Atom.make<PingStateEntries<"scheduled">>({});
+  const subscribedAt = Atom.make((NOW - 10) * 1000);
   const deps: MessagingNotifierDeps = {
     getSettings: () => ({
       notificationMode: "notifications",
@@ -107,6 +111,9 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
     environmentIdAtom,
     status: () => statusAtom as never,
     overview: () => overviewAtom,
+    subscribedAt: () => subscribedAt,
+    later: () => later,
+    scheduled: () => scheduled,
     incoming: () => incomingAtom,
     setBadge: badge,
     playSound: () => undefined,
@@ -120,6 +127,10 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
   return {
     navigate,
     badge,
+    later,
+    scheduled,
+    subscribedAt,
+    registry,
     start: () => stack.defer(startMessagingNotifications(registry, router, deps)),
     show: (conversationKey: string) =>
       stack.defer(markMessagingConversationOnScreen(conversationKey, false)),
@@ -195,3 +206,40 @@ it("notifies for the conversation on screen once the sidebar shows another mode"
 });
 
 const image = { sha256: key("9"), name: "photo.png", mime: "image/png", size: 10 };
+
+it("announces newly delivered reminders and real send failures outside Ping without replaying history", async () => {
+  await using app = setup();
+  const reminder = {
+    id: "old",
+    updatedAt: 1,
+    value: { state: "in_progress", createdAt: 1, remindAt: 2, notifiedBy: ME, text: "old" },
+  } as const;
+  app.start();
+  // The connection dropped and came back after these two; both are still news here.
+  app.registry.set(app.subscribedAt, (NOW - 1) * 1000);
+  app.registry.set(app.later, {
+    old: reminder,
+    next: {
+      ...reminder,
+      id: "next",
+      updatedAt: (NOW - 5) * 1000,
+      value: { ...reminder.value, text: "Review" },
+    },
+  });
+  app.registry.set(app.scheduled, {
+    failed: {
+      id: "failed",
+      updatedAt: (NOW - 5) * 1000,
+      value: {
+        hostKey: ME,
+        sendAt: 1,
+        content: "test",
+        attachments: [],
+        groupId: "general",
+        state: "failed",
+        error: "no such channel",
+      },
+    },
+  });
+  expect(TestNotification.sent.map((n) => n.options.body)).toEqual(["Review", "no such channel"]);
+});

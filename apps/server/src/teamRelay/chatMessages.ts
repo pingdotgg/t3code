@@ -106,6 +106,23 @@ const writeWindowOf = (
     : undefined;
 };
 
+/** Tag `["t3_previews", "off" | "on"]` on an edit: its author hid the link previews, or shows them. */
+export const LINK_PREVIEWS_TAG = "t3_previews";
+
+const editedMessage = (
+  { linkPreviewsHidden: _, ...message }: TeamRelayChatMessage,
+  event: NostrEvent,
+): TeamRelayChatMessage => {
+  const previews = tagValue(event, LINK_PREVIEWS_TAG);
+  return {
+    ...message,
+    // Changing only the previews is an edit to the relay, but not to a reader.
+    edited: message.edited || previews === undefined || event.content !== message.content,
+    content: event.content,
+    ...(previews === "off" ? { linkPreviewsHidden: true } : {}),
+  };
+};
+
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
   const buttons = botButtons(event);
@@ -334,7 +351,7 @@ const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
       break;
     case KIND.messageEdit:
       if (event.pubkey !== entry.message.author) return;
-      entry.message = { ...entry.message, edited: true, content: event.content };
+      entry.message = editedMessage(entry.message, event);
       break;
     case KIND.reaction:
       if (entry.reactions.size >= WINDOW || event.content.length > 64) return;

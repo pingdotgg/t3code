@@ -50,7 +50,7 @@ function fileKind(attachment: TeamRelayAttachment) {
 }
 
 /** True once the element comes near the viewport; it stays true. */
-function useNearViewport(enabled: boolean) {
+export function useNearViewport(enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only an IntersectionObserver knows when a virtualized row scrolls near the viewport; it is disconnected on unmount or once seen.

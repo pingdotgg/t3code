@@ -1,6 +1,7 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import { useServerConfigs } from "~/state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
-import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { PingEmojiProvider, usePingImagePreviews } from "./ping/PingEmojiAdminImages";
@@ -27,15 +28,6 @@ import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { WorkspacePaneContext } from "../split/splitViewContext";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import {
@@ -62,10 +54,13 @@ import {
   usePresenceClock,
 } from "./TeamRelayPresence";
 import { TeamRelayPersonPopover } from "./TeamRelayProfile";
+import { TeamRelayRemoveDialog } from "./TeamRelayRemoveDialog";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
+import { usePingLinkPreviews } from "./ping/PingLinkPreviews";
+import { PingSummaryDialog, usePingSummaries } from "./ping/PingSummaryDialog";
 import { usePingSlashCommands } from "./ping/PingSlashCommands";
 import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { presenceOf } from "./teamRelayAvatar.logic";
@@ -86,7 +81,6 @@ import { useTeamRelayChatAction } from "./useTeamRelayChatAction";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { syncSidebarModeForSection } from "~/sidebarModeStore";
-import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -144,11 +138,20 @@ export function TeamRelayConversationPane({
   });
   const [inviting, setInviting] = useState<{ readonly rootId?: string } | null>(null);
   const reader = useTeamRelayChatAction(environmentId);
+  const linkPreviews = usePingLinkPreviews(environmentId, conversation);
+  const canSummarize = usePingSummaries(environmentId, conversation);
+  const [summarizing, setSummarizing] = useState<{ readonly rootId: string | null } | null>(null);
   const conversationKey = teamRelayConversationKey(conversation);
   const scope = pingScope(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(scope));
-  const syncedThreads = isPingFeatureOn(useServerConfigs().get(environmentId), "threads");
-  const { saved, toggleSaved } = useSavedMessages(scope);
+  const config = useServerConfigs().get(environmentId);
+  const syncedThreads = isPingFeatureOn(config, "threads");
+  const {
+    saved,
+    toggleSaved,
+    remind,
+    dialog: reminderDialog,
+  } = useSavedMessages(scope, environmentId);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
   const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>(
     jump?.page ? [jump.page] : [],
@@ -191,6 +194,9 @@ export function TeamRelayConversationPane({
   const threadInvoker = useRef<HTMLElement | null>(null);
   const channelColumn = useRef<HTMLDivElement>(null);
   const [sourceShown, setSourceShown] = useState<string | null>(null);
+  const threadPane = useRef<HTMLElement>(null);
+  /** The message in the open thread that a summary's link led to. */
+  const [cited, setCited] = useState<string | null>(null);
   const lastMarked = useRef<string | null>(null);
 
   const channel =
@@ -239,7 +245,7 @@ export function TeamRelayConversationPane({
     return item ? [item] : [];
   });
   const plain = groupId !== null && !archived;
-  const mentionsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "mentions");
+  const mentionsOn = isPingFeatureOn(config, "mentions");
   const can: TeamRelayMessageCapabilities = {
     reply: plain && member,
     react: plain && member,
@@ -256,6 +262,7 @@ export function TeamRelayConversationPane({
     ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
     : undefined;
   const [previewsShown, setPreviewsShown] = useState(true);
+  const onSummarize = canSummarize && channel ? () => setSummarizing({ rootId: null }) : undefined;
   const slash = usePingSlashCommands({
     environmentId,
     overview,
@@ -264,6 +271,7 @@ export function TeamRelayConversationPane({
     onOverviewChanged,
     onLeft: onBack,
     onShowPreviews: setPreviewsShown,
+    onSummarize,
   });
   /** Where command answers show: this conversation, or one of its threads. */
   const placeOf = (rootId: string | null) => JSON.stringify([scope, conversationKey, rootId]);
@@ -380,7 +388,9 @@ export function TeamRelayConversationPane({
         ...(submit.mentions.length > 0 ? { mentions: submit.mentions } : {}),
         ...(submit.groupMention ? { groupMention: submit.groupMention } : {}),
         ...(submit.userGroups ? { userGroups: submit.userGroups } : {}),
-        ...(rootId !== undefined ? { rootId } : {}),
+        ...(rootId !== undefined
+          ? { rootId, ...(submit.replyTo ? { replyTo: submit.replyTo } : {}) }
+          : {}),
         ...(rootId !== undefined && alsoToChannel ? { alsoToChannel: true } : {}),
       };
     }
@@ -418,6 +428,7 @@ export function TeamRelayConversationPane({
   const closeThread = () => {
     setThreadRoot(null);
     setSourceShown(null);
+    setCited(null);
     const invoker = threadInvoker.current;
     threadInvoker.current = null;
     requestAnimationFrame(() => invoker?.isConnected && invoker.focus());
@@ -434,6 +445,15 @@ export function TeamRelayConversationPane({
       ? { pingThread: { environmentId, groupId, overview, items } }
       : {}),
     isSaved: (message) => saved.some((entry) => entry.messageId === message.id),
+    ...(!confidential && remind
+      ? {
+          onRemind: (message: TeamRelayChatMessage) =>
+            remind({
+              ...messageReference({ conversationKey, overview, message }),
+              savedAt: Date.now(),
+            }),
+        }
+      : {}),
     onSave: (message) =>
       toggleSaved({
         ...messageReference({ conversationKey, overview, message }),
@@ -456,6 +476,7 @@ export function TeamRelayConversationPane({
         );
       setThreadRoot(messageId);
       setSourceShown(null);
+      setCited(null);
     },
     onEdit: (message) => {
       setThreadRoot(null);
@@ -492,6 +513,7 @@ export function TeamRelayConversationPane({
     onShareFile:
       filesEnabled && groupId !== null ? (attachment) => setSharingFile(attachment) : undefined,
     ...(previewsShown ? { imagePreviews } : {}),
+    linkPreviews,
     onAnswer: (approval, decision, writeWindow) =>
       void act({
         _tag: "threadAction",
@@ -581,6 +603,7 @@ export function TeamRelayConversationPane({
       onJoin={() => channel && void refreshing({ _tag: "join", groupId: channel.groupId })}
       onSearch={onSearch}
       onDetails={() => setInfoOpen(true)}
+      onSummarize={onSummarize}
       threadOpen={threadRoot !== null}
       hidePinsButton={filesEnabled}
     />
@@ -594,6 +617,23 @@ export function TeamRelayConversationPane({
       closeThread();
     else setSourceShown(rootId);
     void list.current?.scrollToItem({ item, animated: false, viewPosition: 0.3 });
+  };
+
+  /** Shows a message a summary cites, a reply in its thread. */
+  const openCited = (eventId: string) => {
+    const inThread = () => threadPane.current?.querySelector(`[data-message-id="${eventId}"]`);
+    const { rootId = null } = items.find((item) => item.id === eventId)?.message ?? {};
+    const citedIn = inThread() ? threadRoot : rootId;
+    if (citedIn === null) {
+      if (channelColumn.current?.checkVisibility({ visibilityProperty: true }) === false)
+        closeThread();
+      setCited(null);
+      jumpToMessage(eventId);
+      return;
+    }
+    if (citedIn !== threadRoot) handlers.onReply(citedIn, null);
+    setCited(eventId);
+    requestAnimationFrame(() => inThread()?.scrollIntoView({ block: "center" }));
   };
 
   const [today, setToday] = useState(() => new Date());
@@ -646,6 +686,7 @@ export function TeamRelayConversationPane({
       now={presenceNow}
       onMessage={(person) => void messagePerson(person)}
     >
+      {reminderDialog}
       <div
         {...workspaceAreaProps("conversation", 1)}
         className="relative flex min-h-0 min-w-0 flex-1 [--chat-content-max-width:100%]"
@@ -878,13 +919,12 @@ export function TeamRelayConversationPane({
         {threadRoot !== null && groupId !== null ? (
           <TeamRelayThreadDrawer
             key={threadRoot}
-            drafts={drafts}
-            environmentId={environmentId}
-            overview={overview}
-            groupId={groupId}
+            ref={threadPane}
+            {...{ drafts, environmentId, overview, groupId }}
             channelName={channelLabel}
             members={channel?.members ?? []}
             highlightedId={jump?.messageId}
+            citedId={cited}
             rootId={threadRoot}
             items={items}
             can={can}
@@ -904,6 +944,7 @@ export function TeamRelayConversationPane({
             onInvite={
               invite && !confidential ? () => setInviting({ rootId: threadRoot }) : undefined
             }
+            onSummarize={canSummarize ? () => setSummarizing({ rootId: threadRoot }) : undefined}
           />
         ) : null}
         {inviting && groupId !== null ? (
@@ -913,6 +954,16 @@ export function TeamRelayConversationPane({
             conversation={groupId}
             rootId={inviting.rootId}
             onClose={() => setInviting(null)}
+          />
+        ) : null}
+        {summarizing ? (
+          <PingSummaryDialog
+            {...{ environmentId, overview, conversation, items }}
+            threadRootId={summarizing.rootId}
+            title={channelLabel}
+            openedAt={boundary}
+            onOpenMessage={openCited}
+            onClose={() => setSummarizing(null)}
           />
         ) : null}
         {infoOpen && channel ? (
@@ -961,37 +1012,11 @@ export function TeamRelayConversationPane({
             onClose={() => setSharingFile(null)}
           />
         ) : null}
-        <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
-          <AlertDialogPopup>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                <T>Remove this message?</T>
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                <T>
-                  It disappears for everyone else. Messages are kept forever, so your org keeps the
-                  original for its records.
-                </T>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogClose render={<Button variant="outline" />}>
-                <T>Cancel</T>
-              </AlertDialogClose>
-              <Button
-                variant="destructive"
-                onClick={() => {
-                  const message = removing;
-                  setRemoving(null);
-                  if (message && groupId !== null)
-                    void act({ _tag: "delete", groupId, eventId: message.id });
-                }}
-              >
-                <T context="verb, remove a message from view">Remove</T>
-              </Button>
-            </AlertDialogFooter>
-          </AlertDialogPopup>
-        </AlertDialog>
+        <TeamRelayRemoveDialog
+          message={removing}
+          onClose={() => setRemoving(null)}
+          onRemove={(eventId) => groupId && void act({ _tag: "delete", groupId, eventId })}
+        />
       </div>
     </PingEmojiProvider>
   );

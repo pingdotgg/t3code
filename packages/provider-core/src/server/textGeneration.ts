@@ -123,7 +123,34 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface PingSummaryGenerationInput {
+  cwd: string;
+  /** The person who asked, by the name the messages use for them. */
+  reader: string;
+  conversation: string;
+  isThread: boolean;
+  /** Oldest first. What people wrote is untrusted, so this runs without any tools. */
+  messages: ReadonlyArray<{
+    readonly from: string;
+    /** Seconds since the epoch. */
+    readonly createdAt: number;
+    readonly text: string;
+  }>;
+  modelSelection: ModelSelection;
+}
+
+export interface PingSummaryGenerationResult {
+  /** `messages` are indexes into the input's, every one of them valid. */
+  points: ReadonlyArray<{ readonly text: string; readonly messages: ReadonlyArray<number> }>;
+  /** The model that ran. */
+  modelSelection: ModelSelection;
+}
+
 export interface ProviderTextGeneration {
+  readonly generatePingSummary: (
+    input: PingSummaryGenerationInput,
+  ) => Effect.Effect<PingSummaryGenerationResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

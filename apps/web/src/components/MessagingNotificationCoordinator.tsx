@@ -1,3 +1,5 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
+import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import {
   displayName,
   messagingConversationLevel,
@@ -12,7 +14,7 @@ import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contr
 import type { TeamRelayStatus } from "@t3tools/contracts/teamRelay";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
-import type * as Atom from "effect/reactivity/Atom";
+import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, type M, mSource, msg, type Msg, onLocaleChange } from "gt-react";
@@ -135,6 +137,11 @@ export interface MessagingNotifierDeps {
   readonly status: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayStatus>>;
   readonly overview: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayChatOverview>>;
   readonly incoming: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayIncomingState>>;
+  readonly subscribedAt?: (id: EnvironmentId) => Atom.Atom<number | undefined>;
+  readonly later?: (environmentId: EnvironmentId) => Atom.Atom<PingStateEntries<"later"> | null>;
+  readonly scheduled?: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<PingStateEntries<"scheduled"> | null>;
   readonly setBadge: (count: number) => void;
   readonly playSound: () => void;
   readonly toast: Pick<typeof toastManager, "add" | "close">;
@@ -155,6 +162,25 @@ const defaultDeps: MessagingNotifierDeps = {
       environmentId,
       input: { conversation: null, incoming: true },
     }),
+  subscribedAt: (id) =>
+    Atom.make((get) => {
+      const config = get(environmentPresentations.serverConfigsAtom).get(id);
+      return isPingFeatureOn(config, "later") || isPingFeatureOn(config, "scheduledSend")
+        ? get(teamRelayEnvironment.pingSubscribedAt(id))
+        : undefined;
+    }),
+  later: (id) =>
+    Atom.make((get) =>
+      isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "later")
+        ? get(teamRelayEnvironment.pingDocument(id, "later"))
+        : null,
+    ),
+  scheduled: (id) =>
+    Atom.make((get) =>
+      isPingFeatureOn(get(environmentPresentations.serverConfigsAtom).get(id), "scheduledSend")
+        ? get(teamRelayEnvironment.pingDocument(id, "scheduled"))
+        : null,
+    ),
   setBadge: (count) => setNotificationBadge(count, "messaging"),
   playSound: () =>
     void playNotificationSound("input", () =>
@@ -249,10 +275,26 @@ export function startMessagingNotifications(
     if (hasNotificationSound(mode)) deps.playSound();
     const count = (pending.get(key)?.count ?? 0) + 1;
     const { title, body } = messagingNotificationContent(current, key, message, count);
+    announce(key, title, body, count, message.createdAt, "info", () =>
+      openMessagingConversation(router, current, key, message.id),
+    );
+  };
+
+  const announce = (
+    key: string,
+    title: string,
+    body: string,
+    count: number,
+    at: number,
+    type: "info" | "error",
+    open: () => void,
+  ) => {
+    const settings = getSettings();
+    const mode = settings.notificationMode;
     const focused = document.visibilityState === "visible" && document.hasFocus();
     if (focused && settings.inAppNotificationsEnabled) {
       const toastId = deps.toast.add({
-        type: "info",
+        type,
         title,
         description: body,
         data: {
@@ -263,7 +305,7 @@ export function startMessagingNotifications(
           children: m(msg({ context: "open a Messaging conversation" })`Open`),
           onClick: () => {
             deps.toast.close(toastId);
-            openMessagingConversation(router, current, key, message.id);
+            open();
           },
         },
       });
@@ -286,13 +328,13 @@ export function startMessagingNotifications(
         tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
       });
-      pending.set(key, { notification, count, at: message.createdAt });
+      pending.set(key, { notification, count, at });
       notification.addEventListener("click", () => {
         notification.close();
         pending.delete(key);
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
-        openMessagingConversation(router, current, key, message.id);
+        open();
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -353,12 +395,107 @@ export function startMessagingNotifications(
           const connected = valueOf(result)?.state === "connected";
           if (!connected || subscribed) return;
           subscribed = true;
+          const subscribedAt = deps.subscribedAt?.(environmentId);
+          // The first one, on the server's clock. A reconnect subscribes again, and what happened
+          // while the connection was down is still news here.
+          let started: number | undefined;
+          let watchingAlerts = false;
+          const watchAlerts = () => {
+            const seen = new Map<string, number>();
+            const alert = (
+              key: string,
+              stamp: number,
+              at: number,
+              body: string,
+              failed: boolean,
+            ) => {
+              if (seen.get(key) === stamp) return;
+              seen.set(key, stamp);
+              started ??= subscribedAt && registry.get(subscribedAt);
+              if (
+                started === undefined ||
+                at < started ||
+                doNotDisturb(environmentId) ||
+                !enabled()
+              )
+                return;
+              if (hasNotificationSound(getSettings().notificationMode)) deps.playSound();
+              announce(
+                key,
+                failed ? m(msg("Scheduled message failed")) : m(msg("Ping reminder")),
+                body,
+                1,
+                at / 1000,
+                failed ? "error" : "info",
+                () => {
+                  syncSidebarModeForSection("messaging");
+                  void router.navigate(
+                    failed ? { to: "/ping/drafts", hash: "scheduled" } : { to: "/ping/later" },
+                  );
+                },
+              );
+            };
+            if (subscribedAt)
+              stops.push(
+                registry.subscribe(subscribedAt, (at) => (started ??= at), { immediate: true }),
+              );
+            if (deps.later)
+              stops.push(
+                registry.subscribe(
+                  deps.later(environmentId),
+                  (entries) => {
+                    for (const { id, value, updatedAt } of Object.values(entries ?? {})) {
+                      if (
+                        value?.state === "in_progress" &&
+                        value.notifiedBy &&
+                        value.notifiedBy === overview?.me &&
+                        value.remindAt !== undefined &&
+                        !value.conversationKey?.startsWith("c:")
+                      )
+                        alert(
+                          "later:" + id,
+                          value.remindAt,
+                          updatedAt,
+                          value.text || m(msg("Open Later to see your saved message.")),
+                          false,
+                        );
+                    }
+                  },
+                  { immediate: true },
+                ),
+              );
+            if (deps.scheduled)
+              stops.push(
+                registry.subscribe(
+                  deps.scheduled(environmentId),
+                  (entries) => {
+                    for (const { id, value, updatedAt } of Object.values(entries ?? {})) {
+                      if (value?.state === "failed" && value.hostKey === overview?.me)
+                        alert(
+                          "scheduled:" + id,
+                          updatedAt,
+                          updatedAt,
+                          value.error || m(msg("No room to send.")),
+                          true,
+                        );
+                    }
+                  },
+                  { immediate: true },
+                ),
+              );
+          };
           stops.push(
             registry.subscribe(
               deps.overview(environmentId),
               (overviewResult) => {
                 const value = valueOf(overviewResult);
-                if (value !== null) onOverview(value);
+                if (value !== null) {
+                  onOverview(value);
+                  if (!watchingAlerts) {
+                    watchingAlerts = true;
+                    watchAlerts();
+                  }
+                }
               },
               { immediate: true },
             ),

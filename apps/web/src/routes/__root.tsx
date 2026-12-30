@@ -45,6 +45,7 @@ import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoo
 import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { MessagingPresenceReporter } from "../components/teamRelay/MessagingPresenceReporter";
+import { PingHuddleHost } from "../components/teamRelay/ping/PingHuddleHost";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -223,6 +224,7 @@ function RootRouteBranch() {
       <GuestShareDialogHost />
       <TeamRelayShareDialogHost />
       <MessagingPresenceReporter />
+      <PingHuddleHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
       <ProjectCloneToastCoordinator />

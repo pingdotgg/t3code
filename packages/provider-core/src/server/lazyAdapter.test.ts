@@ -303,6 +303,7 @@ it.effect(
             generateBranchName: () => unsupported("generateBranchName"),
             generateThreadTitle: () => Effect.succeed({ title: `title:${dep.label}` }),
             generateReviewGuide: () => unsupported("generateReviewGuide"),
+            generatePingSummary: () => unsupported("generatePingSummary"),
             generateTranscriptionPostProcessing: () =>
               unsupported("generateTranscriptionPostProcessing"),
           } satisfies ProviderTextGeneration;

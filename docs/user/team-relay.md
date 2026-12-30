@@ -46,6 +46,23 @@ Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off b
 
 With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
 
+### Link previews
+
+Turn on **Link previews** under **Settings → Labs → Ping** to see a page's title, description and picture under a message that links to it. Up to three links in a message get one; links in code don't.
+
+The computer you're connected to visits the page, so the site sees that computer's internet address and roughly when a message with the link was shown, but not who you are. Everyone's own computer does this for the messages they see. Pages on private networks are never visited.
+
+- To hide the previews of a message you sent, for everyone, choose **Hide link previews** from its menu, or the **×** on one of them. **Show link previews** brings them back. It works from the computer you sent the message from.
+- To stop them for yourself, turn off **Show link previews** in **Settings → Ping**.
+
+### Summaries
+
+Turn on **Summaries** under **Settings → Labs → Ping**, then choose **Summarize** at the top of a channel, direct message or thread, or type `/summarize` for the whole conversation. Pick what's unread or the last 1 to 30 days.
+
+The messages are sent to the provider and model that write text such as thread titles, which you choose in **Settings → Threads**. The dialog names them before you start, and the messages go to no other provider: if that one can't run, the summary says why instead. If Codex can't run the chosen model on your account, it uses its own default and the summary names the model that wrote it. The model gets no tools, and providers that can't run without tools say so instead. Each point links to the messages it comes from. Leaving the conversation stops a summary that's still being written. Only you see the summary: it isn't posted or saved.
+
+Confidential messages never get previews or summaries.
+
 ### Optional Ping controls on web and desktop
 
 Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.
@@ -71,6 +88,35 @@ On web and desktop, turn on **Activity** or **Threads** under **Settings → Lab
 - **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
 
 Both views cover the last 30 days and exclude confidential messages. Choose **Load older** at the bottom to see more. Each Activity filter searches the full 30 days. Read status and follow choices sync across computers. The first time you open Threads, existing replies count as read. Choose **Mark all read** in Threads to catch up again. Opening a channel only marks replies that also appeared in the channel. Opening a thread or replying catches you up in that thread.
+
+### Later, drafts and scheduled messages
+
+On web and desktop, turn these on separately in **Settings → Labs → Ping**.
+
+- **Later** replaces Saved. Choose **Save for later** or **Remind me** from a message’s menu. In **Later**, add a personal to-do, choose a reminder, mark it done, archive it, reopen it or remove it. Reminders appear anywhere in The Hub and use your desktop notification settings. Removing a reminder keeps the item.
+- **Synced drafts** keeps channel, standard DM and thread drafts across sessions and computers. Open **Drafts & sent → Drafts** and select the conversation to resume, or choose **Discard**. If another computer changes the draft, your edit stays on this device even after a reload. Send it, choose **Replace synced draft**, or **Discard local copy** to return to the synced version. Confidential drafts stay in this session. When you save a confidential message, Ping syncs only an encrypted reference to the conversation and message, without the text. Confidential messages cannot be scheduled or given reminders.
+- **Scheduled messages** adds a menu beside Send. Choose a preset or a local date and time. The computer you scheduled on sends the message. If offline, it sends when it reconnects. On that computer, use **Drafts & sent → Scheduled** to edit, send now, cancel or see a failure. Opening an edit holds delivery. If you leave without saving, the saved version resumes within two minutes. Ping retries temporary storage rejections for up to an hour. You can cancel while it waits. You can remove a message if the sending computer is no longer linked. **Sent** includes messages from this session and scheduled messages delivered in the last 24 hours. A message sent at least a minute late is marked **Sent late**.
+- With **Slash commands** and **Later**, try `/remind me check the plan tomorrow at 9am`. With **Scheduled messages** too, replace `me` with a picked person or a channel you’ve joined to schedule a message there.
+
+## Huddles
+
+A huddle is a call in a channel or standard DM. They need a relay that supports them. On an older one, starting a huddle says they aren't available yet. Turn them on for a computer under **Settings → Labs → Ping → Huddles**, then:
+
+- Choose the headphones in a conversation's header to start a huddle or join the one that is running, or type `/huddle` there. The header and the sidebar show who is in it. Every member can join, also in a channel where only admins post.
+- Mute, turn your camera on, or share your screen from the huddle's panel. Muting stops the sound from being sent. Two people can share a screen at once, without its sound.
+- **Invite people** rings them, and they choose **Join** or **Decline**. Someone who isn't in the channel is added to it first, and can then read its messages.
+- Choose your microphone, your speaker and noise reduction under **Huddle sound settings**. Not every browser can choose a speaker.
+- **Show in a small window** keeps the huddle above your other apps. Browsers without picture-in-picture for pages don't offer it.
+
+The huddle starts with a message in the conversation, and that message's thread is the huddle's chat. When the huddle ends, the thread or the message says how long it was and who joined. In a channel where you may not post, a huddle you start has no message or thread.
+
+You stay in the huddle while the relay is away for a moment. It ends for you when this computer signs out of Ping, or gets another key or relay, and when someone removes you from the channel.
+
+Up to **6 people** fit. Everyone sends their sound and video to everyone else, so with six people and everything on, each uploads about 5 Mbps. More people would need a media server, which Ping doesn't have.
+
+**Some networks can't connect.** Sound and video go straight from one person to the other, and no server passes them on when that isn't possible. Some company networks, VPNs and mobile carriers block it. The panel then names who you can't hear and offers **Try again**; another network, such as a phone's hotspot, often works. To connect, the others in the huddle and the public servers that look up your address (Google's and Cloudflare's) see your IP address. The relay passes on how to connect in encrypted form, and doesn't store it.
+
+Huddles aren't on the mobile apps, in confidential messages or in shared threads. There is no background blur.
 
 ## Share a thread
 

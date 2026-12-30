@@ -324,7 +324,11 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
   return TextGenerationOperations.fromRunner(
     "AntigravityTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Antigravity", runAntigravityJson),
+    TextGenerationOperations.withoutInvestigation(
+      "Antigravity",
+      // It ends when a tool starts, which may be after the tool read something.
+      TextGenerationOperations.alwaysWithTools("Antigravity", runAntigravityJson),
+    ),
     { timesResponse: true },
   );
 });

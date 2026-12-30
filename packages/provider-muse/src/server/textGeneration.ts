@@ -27,6 +27,7 @@ import {
   generatedThreadTitle,
   investigationUnsupported,
   timeoutResponse,
+  toolsUnavoidable,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -400,7 +401,11 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+  // Its read-only mode still reads files.
+  const generatePingSummary: ProviderTextGeneration["generatePingSummary"] = () =>
+    Effect.fail(toolsUnavoidable("generatePingSummary", "Muse Code"));
   return {
+    generatePingSummary,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

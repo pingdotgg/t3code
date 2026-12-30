@@ -4,9 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -47,6 +52,7 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
+  | "generatePingSummary"
   | "generateTranscriptionPostProcessing";
 
 const resolveInstance = (
@@ -66,6 +72,26 @@ const resolveInstance = (
           ),
     ),
   );
+
+/** Why a summary can't run on exactly the provider and model it was asked for, or null. */
+const pingSummaryProblem = (
+  selected: ServerProvider | undefined,
+  model: string,
+  now: number,
+): string | null => {
+  if (!selected) return "The text generation provider isn't set up on this computer.";
+  const name =
+    selected.displayName ?? PROVIDER_DISPLAY_NAMES[selected.driver] ?? selected.instanceId;
+  if (!selected.enabled) return `${name} is turned off.`;
+  if (!isProviderAvailable(selected)) return `${name} isn't available on this computer.`;
+  if (!isProviderTextGenerationCapable(selected)) return `${name} can't generate text.`;
+  if (selected.models.find(({ slug }) => slug === model)?.supportsTextGeneration === false)
+    return `${name} can't generate text with ${model}.`;
+  if (selected.status === "error" && !selected.installed) return `${name} isn't installed.`;
+  if (selected.status === "error" && selected.auth.status === "unauthenticated")
+    return `${name} isn't signed in.`;
+  return exhaustedUsageWindow(selected, now, model) ? `${name} has reached its usage limit.` : null;
+};
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -99,6 +125,15 @@ export const make = Effect.gen(function* () {
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    if (operation === "generatePingSummary") {
+      // The person was told where these messages go before sending them, so nothing stands in.
+      const problem = pingSummaryProblem(selected, selection.model, now);
+      if (problem !== null)
+        return yield* new TextGenerationError({
+          operation,
+          detail: `${problem} Nothing was sent. Choose another text generation model in Settings → Threads.`,
+        });
+    }
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
@@ -217,6 +252,14 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
+      );
+    }),
+    generatePingSummary: Effect.fn("TextGeneration.generatePingSummary")(function (input) {
+      return generate(
+        "generatePingSummary",
+        input.modelSelection,
+        null,
+        (service, modelSelection) => service.generatePingSummary({ ...input, modelSelection }),
       );
     }),
     generateTranscriptionPostProcessing: Effect.fn(

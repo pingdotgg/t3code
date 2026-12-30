@@ -733,6 +733,7 @@ const hiddenFromOutsideClients = new Set(
     McpInvocationContext.hiddenWithoutBackgroundWait,
     McpInvocationContext.ownerThreadsOnly,
     McpInvocationContext.ownerThreadsWhilePingInboxOn,
+    McpInvocationContext.ownerThreadsWhilePingScheduleOn,
     McpInvocationContext.linkedCallersOnly,
   ].flatMap((predicate) => [...enabledWhen(predicate)]),
 );

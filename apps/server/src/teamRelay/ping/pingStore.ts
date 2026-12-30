@@ -34,6 +34,7 @@ import {
   withSent,
   type PingDocument,
   type RawEntry,
+  type RawEntries,
   type SentBucket,
 } from "./pingDocuments.ts";
 
@@ -56,6 +57,34 @@ export const typedEntries = (
     }),
   } as unknown as PingStateDocumentEntries;
 };
+
+// Check the eventual size at admission. Other keys and older clients can still send full buckets.
+function withDeliverySpace(doc: PingStateDocument, entries: RawEntries) {
+  if (doc !== "scheduled" && doc !== "later") return entries;
+  const reserved = new Map(entries);
+  for (const [id, row] of entries) {
+    const value = row.value;
+    if (!value || typeof value !== "object" || !("state" in value)) continue;
+    if (doc === "scheduled" && value.state === "pending") {
+      reserved.set(id, {
+        updatedAt: Number.MAX_SAFE_INTEGER,
+        value: {
+          ...value,
+          eventId: "0".repeat(64),
+          error: "No room to send.",
+          signedAt: Number.MAX_SAFE_INTEGER,
+          retryAt: Number.MAX_SAFE_INTEGER,
+        },
+      });
+    } else if (doc === "later" && "remindAt" in value && !("notifiedBy" in value)) {
+      reserved.set(id, {
+        updatedAt: Number.MAX_SAFE_INTEGER,
+        value: { ...value, notifiedBy: "0".repeat(64) },
+      });
+    }
+  }
+  return reserved;
+}
 
 /** Edits wait this long for the next one, because the relay keeps every version. */
 const SEND_DELAY_MS: Record<PingStateDocument, number> = {
@@ -159,14 +188,22 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
   };
 
   const update = Effect.fn("PingState.apply")(
-    function* ({ doc, changes, import: importing }: PingStateUpdate) {
-      const now = yield* Clock.currentTimeMillis;
+    function* ({ doc, changes, import: importing }: PingStateUpdate, claimTime?: number) {
+      const now = claimTime ?? (yield* Clock.currentTimeMillis);
       const document = documentOf(doc);
       const isStale =
         !importing &&
-        changes.some(({ id, expectedUpdatedAt: expected }) => {
+        changes.some((change) => {
+          const { id, expectedUpdatedAt: expected } = change;
           if (expected === undefined) return false;
           const held = entryOf(doc, document, id);
+          if (
+            doc === "drafts" &&
+            held &&
+            "previousDraft" in change &&
+            (sameValue(held.value, change.previousDraft) || sameValue(held.value, change.value))
+          )
+            return false;
           return expected === null ? !!held && held.value !== null : held?.updatedAt !== expected;
         });
       if (isStale)
@@ -196,10 +233,19 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
       if (accepted.size > 0) {
         const { document: next, buckets } = withEntries(doc, document, accepted);
         for (const bucket of buckets) {
-          const after = encodeBucket(next.get(bucket)!.entries);
+          const entries = next.get(bucket)!.entries;
+          const before = document.get(bucket)?.entries ?? new Map();
+          const actual = encodeBucket(entries);
+          const after =
+            actual.tooLarge || (doc !== "scheduled" && doc !== "later")
+              ? actual
+              : encodeBucket(withDeliverySpace(doc, entries));
           if (!after.tooLarge) continue;
           // Other computers' changes can fill a bucket past its limit; making room must work.
-          if (after.size > encodeBucket(document.get(bucket)?.entries ?? new Map()).size)
+          if (
+            after.size >
+            encodeBucket(actual.tooLarge ? before : withDeliverySpace(doc, before)).size
+          )
             return yield* new TeamRelayError({
               reason: "too-large",
               detail: "There's no room for more here. Remove some items and try again.",

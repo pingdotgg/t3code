@@ -33,6 +33,8 @@ import {
 import { isPingFeatureOn } from "../pingFeatures.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { createPingHuddleAtoms } from "./pingHuddle.ts";
+import { createPingContentAtoms } from "./pingContent.ts";
 import { createPingStateAtoms, followPingInbox } from "./pingState.ts";
 import { createPingFilesAtoms } from "./pingFilesAtoms.ts";
 
@@ -86,6 +88,8 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     holds,
     ...chat,
     ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    ...createPingHuddleAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    ...createPingContentAtoms(runtime, commandScheduler),
     ...createPingFilesAtoms(runtime, commandScheduler),
     pingWebhooks: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:ping-webhooks",

@@ -294,6 +294,8 @@ export const TeamRelayChatMessage = Schema.Struct({
   forwarded: Schema.optionalKey(TeamRelayForward),
   /** An invitation to a shared T3 thread; `content` holds a plain-text summary of it. */
   threadInvite: Schema.optionalKey(TeamRelayThreadInvite),
+  /** Its author hid the previews of its links, for everyone. */
+  linkPreviewsHidden: Schema.optionalKey(Schema.Literal(true)),
 });
 export type TeamRelayChatMessage = typeof TeamRelayChatMessage.Type;
 

@@ -11,6 +11,7 @@ import {
   pingPeopleNamed,
   type PingCommandContext,
 } from "./pingCommands.ts";
+import { pingBotCommands } from "./pingEmoji.ts";
 import { parsePingReminder, parsePingTime } from "./pingCommandTimes.ts";
 import {
   pingGroupHighlights,
@@ -39,8 +40,23 @@ describe("slash commands", () => {
     expect(names(context("public", ["later", "huddles"], true), all)).toEqual(
       expect.arrayContaining(["remind", "huddle", "archive", "leave", "topic"]),
     );
+    expect(names(context("public", ["summaries"]), all)).toContain("summarize");
+    expect(names(context("public"), all)).not.toContain("summarize");
+    expect(names(context("confidential", ["summaries"]), all)).not.toContain("summarize");
     // Huddles on, but nothing here starts one yet.
     expect(names(context("public", ["huddles"]), (id) => id !== "huddle")).not.toContain("huddle");
+  });
+
+  it("keeps every built-in name from bots, also where the command isn't offered", () => {
+    const everything = ["later", "huddles", "summaries"] as const;
+    const reserved = names(context("public", everything, true), () => true);
+    const bot = "b".repeat(64);
+    const command = (name: string) => ({ name, args: "", help: "From a bot" });
+    expect(
+      pingBotCommands([{ bot, commands: [...reserved, "deploy"].map(command) }]).map(
+        ({ name }) => name,
+      ),
+    ).toEqual(["deploy"]);
   });
 
   it("opens the menu only for a name at the very start, exact match first", () => {

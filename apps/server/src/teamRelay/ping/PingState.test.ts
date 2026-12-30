@@ -6,11 +6,8 @@ import {
   type PingStateEvent,
   type PingStateUpdate,
 } from "@t3tools/contracts/pingState";
-import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
-import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -24,15 +21,11 @@ import {
   CAROL,
   CAROL_KEY,
   makeFakeRelay,
-  memorySecrets,
   NOW,
   RELAY_URL,
   type FakeRelay,
 } from "../../../testkit/TeamRelayFakeRelay.ts";
-import * as ServerSettings from "../../serverSettings.ts";
 import { KIND, nip44ConversationKey, nip44Encrypt, signEvent, tagValue } from "../nostr.ts";
-import * as TeamRelay from "../TeamRelay.ts";
-import * as TeamRelayChat from "../TeamRelayChat.ts";
 import {
   entriesOf,
   newerEntries,
@@ -42,50 +35,7 @@ import {
 } from "./pingDocuments.ts";
 import * as PingState from "./PingState.ts";
 
-const ALL_ON = {
-  sidebar: true,
-  later: true,
-  drafts: true,
-  scheduledSend: true,
-  threads: true,
-  notifications: true,
-  activity: true,
-} satisfies Partial<PingFeatures>;
-
-/** One of the person's computers: its own key, settings and saved files. */
-const openComputer = (
-  fake: FakeRelay,
-  key: Uint8Array,
-  options: {
-    readonly features?: Partial<PingFeatures>;
-    readonly files?: Map<string, Uint8Array>;
-    readonly isDiskFull?: () => boolean;
-  } = {},
-) => {
-  const files = options.files ?? new Map<string, Uint8Array>();
-  files.set("team-relay-nostr-key", key);
-  const base = Layer.mergeAll(
-    fake.http,
-    fake.socket,
-    ServerSettings.ServerSettingsService.layerTest({
-      teamRelayUrl: RELAY_URL,
-      pingFeatures: options.features ?? ALL_ON,
-    }),
-    memorySecrets(files, options.isDiskFull),
-  );
-  return PingState.layer.pipe(
-    Layer.provideMerge(TeamRelayChat.layer),
-    Layer.provide(TeamRelay.layer),
-    Layer.provideMerge(base),
-    Layer.fresh,
-    Layer.build,
-    Effect.map((context) => ({
-      ping: Context.get(context, PingState.PingState),
-      chat: Context.get(context, TeamRelayChat.TeamRelayChat),
-      settings: Context.get(context, ServerSettings.ServerSettingsService),
-    })),
-  );
-};
+import { openComputer } from "./PingScheduled.testkit.ts";
 
 const idsIn = (docs: ReadonlyArray<PingStateDocumentEntries>) =>
   docs.flatMap((doc) => doc.entries.map((entry) => entry.id));
@@ -992,5 +942,94 @@ describe("PingState", () => {
         expect(listening()).toEqual([]);
       }),
     ),
+  );
+  it.effect(
+    "sends overdue posts on the host after restart, respects cancellation and keeps refusals",
+    () =>
+      withRelay({ checkLevels: true, appData: true }, (fake) =>
+        Effect.gen(function* () {
+          const files = new Map<string, Uint8Array>();
+          const sendAt = NOW * 1000 + 6000;
+          yield* Effect.gen(function* () {
+            const { ping, chat } = yield* openComputer(fake, ALICE_KEY, { files });
+            const { groupId } = yield* chat.act({
+              _tag: "createChannel",
+              name: "Launch",
+              private: false,
+            });
+            const value = {
+              groupId: groupId!,
+              content: "Hello",
+              attachments: [],
+              sendAt,
+              state: "pending",
+              hostKey: ALICE,
+            } as const;
+            const save = yield* ping.update({
+              doc: "scheduled",
+              changes: ["go", "cancel", "bad"].map((id) => ({
+                id,
+                expectedUpdatedAt: null,
+                value: id === "bad" ? { ...value, groupId: "missing" } : value,
+              })),
+            });
+            const cancel = (stamp: number) =>
+              ping.update({
+                doc: "scheduled",
+                changes: [{ id: "cancel", value: null, expectedUpdatedAt: stamp }],
+              });
+            expect((yield* Effect.flip(cancel(1))).reason).toBe("conflict");
+            yield* cancel(save.entries[1]!.updatedAt);
+            yield* pass("2 seconds");
+          }).pipe(Effect.scoped);
+          yield* pass("10 seconds");
+          const { ping } = yield* openComputer(fake, ALICE_KEY, { files });
+          yield* pass("2 seconds");
+          const posts = fake.events.filter((e) => e.kind === KIND.chat);
+          expect(posts).toHaveLength(1);
+          const result = yield* ping.read("scheduled");
+          expect(result.go?.value).toMatchObject({ state: "sent", eventId: posts[0]!.id });
+          expect(result.go!.updatedAt).toBeGreaterThan(sendAt);
+          expect(result.bad?.value).toMatchObject({
+            state: "failed",
+            error: expect.stringContaining("no such channel"),
+          });
+          expect(result.cancel?.value).toBeNull();
+        }),
+      ),
+  );
+
+  it.effect(
+    "marks a reminder once for both computers, leaves it in Activity and refuses confidential content",
+    () =>
+      withRelay({ checkLevels: true, appData: true, laptops: true }, (fake) =>
+        Effect.gen(function* () {
+          const { ping } = yield* openComputer(fake, ALICE_KEY);
+          const laptop = yield* openComputer(fake, ALICE_LAPTOP_KEY);
+          yield* watch(ping);
+          yield* watch(laptop.ping);
+          const value = {
+            text: "check",
+            createdAt: NOW * 1000,
+            state: "in_progress",
+            remindAt: NOW * 1000 + 5000,
+          } as const;
+          const denied = yield* Effect.flip(
+            ping.update({
+              doc: "later",
+              changes: [{ id: "secret", value: { ...value, conversationKey: "c:" + CAROL } }],
+            }),
+          );
+          expect(denied.reason).toBe("refused");
+          yield* ping.update({ doc: "later", changes: [{ id: "task", value }] });
+          yield* pass("12 seconds");
+          const task = (yield* ping.read("later")).task;
+          expect(task?.value).toMatchObject({
+            ...value,
+            notifiedBy: [ALICE, ALICE_LAPTOP].sort()[0],
+          });
+          expect((yield* laptop.ping.read("later")).task).toEqual(task);
+        }),
+      ),
   );
 });

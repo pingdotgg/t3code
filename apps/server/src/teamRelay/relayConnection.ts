@@ -45,6 +45,10 @@ const refused = (message: string) =>
     detail: message.replace(/^[a-z-]+:\s*/, "") || "The relay refused it.",
   });
 
+const unavailable = new TeamRelayError({
+  reason: "unreachable",
+  detail: "The relay is restarting.",
+});
 const timedOut = new TeamRelayError({ reason: "unreachable", detail: "The relay didn't answer." });
 
 interface Pending {
@@ -73,6 +77,7 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
   const challenge = yield* Deferred.make<string>();
   const closed = yield* Deferred.make<void>();
   let counter = 0;
+  let isSignedIn = false;
 
   /* Runs once per relay message; the session's span covers it. */
   const dispatch = Effect.fnUntraced(function* (message: ReadonlyArray<unknown>) {
@@ -108,6 +113,18 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       // NIP-01: a duplicate is acknowledged as OK true, or as "duplicate:" on our relay.
       if (b === true || (typeof c === "string" && c.startsWith("duplicate:")))
         yield* Deferred.succeed(waiting, undefined);
+      // "error:" is the relay's own trouble, such as a restart: it says nothing about the key.
+      else if (!isSignedIn && typeof c === "string" && c.startsWith("error:"))
+        yield* Deferred.fail(waiting, unavailable);
+      else if (typeof c === "string" && /^(error|rate-limited):/.test(c))
+        yield* Deferred.fail(
+          waiting,
+          new TeamRelayError({
+            reason: "unreachable",
+            status: c.startsWith("rate-limited:") ? 429 : 503,
+            detail: refused(c).detail,
+          }),
+        );
       else yield* Deferred.fail(waiting, refused(typeof c === "string" ? c : ""));
     }
   });
@@ -162,6 +179,7 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       ],
     }),
   );
+  isSignedIn = true;
 
   const query = Effect.fn("TeamRelay.query")(function* (filters: ReadonlyArray<NostrFilter>) {
     const id = `q${++counter}`;

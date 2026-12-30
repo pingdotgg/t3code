@@ -90,6 +90,23 @@ export const DesktopAppBrandingSchema = Schema.Struct({
   displayName: Schema.String,
 });
 
+export const DesktopHuddleMediaDevice = Schema.Literals(["microphone", "camera"]);
+export type DesktopHuddleMediaDevice = typeof DesktopHuddleMediaDevice.Type;
+
+/** What a huddle can share. `isAllowed` is false until macOS lets the app record the screen. */
+export const DesktopHuddleScreens = Schema.Struct({
+  isAllowed: Schema.Boolean,
+  sources: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      /** A data URL. */
+      thumbnail: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type DesktopHuddleScreens = typeof DesktopHuddleScreens.Type;
+
 export const DesktopSnapShotMode = Schema.Literals(["direct", "portal", "unavailable"]);
 export type DesktopSnapShotMode = typeof DesktopSnapShotMode.Type;
 
@@ -1195,6 +1212,11 @@ export interface DesktopBridge {
   /** Lets the next `window.open` of this app's `/studio` page under `name` through. */
   allowStudioWindow: (name: string) => Promise<void>;
   revealThreadPopout: (name: string) => Promise<void>;
+  /** Asks the system for a huddle's microphone or camera; false when it said no. */
+  requestHuddleMediaAccess?: (device: DesktopHuddleMediaDevice) => Promise<boolean>;
+  listHuddleScreens?: () => Promise<DesktopHuddleScreens>;
+  /** This page's next `getDisplayMedia` captures the screen or window with this id. */
+  pickHuddleScreen?: (id: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

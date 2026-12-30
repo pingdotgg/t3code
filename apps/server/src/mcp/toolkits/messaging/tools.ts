@@ -6,6 +6,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
+import { ScheduleInput, ScheduleResult } from "./schedule.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PingState from "../../../teamRelay/ping/PingState.ts";
@@ -347,6 +348,21 @@ const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingInboxOn);
 
+export const MESSAGING_SCHEDULE_TOOL = "t3_messaging_schedule";
+const ScheduleTool = Tool.make(MESSAGING_SCHEDULE_TOOL, {
+  description:
+    "Create, list or cancel Ping scheduled messages or personal reminders. Create with text and at (epoch milliseconds). Messages also need a joined conversationId from t3_messaging_contacts. Schedule only what the user requested. This computer sends when running, late if offline. Cancel by id on the sending computer.",
+  parameters: ScheduleInput,
+  success: ScheduleResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...dependencies, PingState.PingState],
+})
+  .annotate(Tool.Title, "Manage Ping schedules")
+  .annotate(Tool.OpenWorld, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingScheduleOn);
+
 export const MessagingToolkit = Toolkit.make(
   ContactsTool,
   SendTool,
@@ -356,4 +372,5 @@ export const MessagingToolkit = Toolkit.make(
   BookmarksTool,
   AdminTool,
   InboxTool,
+  ScheduleTool,
 );

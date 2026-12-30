@@ -96,8 +96,21 @@ export const parsePingDTag = (dTag: string | undefined) => {
 
 // Merging
 
+function privateContent(value: unknown) {
+  return (
+    TEAM_RELAY_CONVERSATION_CAPABILITIES.confidential_dm.notificationPreview === "generic_only" &&
+    typeof value === "object" &&
+    value !== null &&
+    "conversationKey" in value &&
+    typeof value.conversationKey === "string" &&
+    value.conversationKey.startsWith("c:") &&
+    ("text" in value || "remindAt" in value)
+  );
+}
+
 /** False for entries that may only live on the device they were made on. */
-export const isSyncable = (doc: PingStateDocument, id: string) =>
+export const isSyncable = (doc: PingStateDocument, id: string, value: unknown) =>
+  !(doc === "later" && privateContent(value)) &&
   !(
     doc === "drafts" &&
     id.startsWith("c:") &&
@@ -144,7 +157,7 @@ export const newerEntries = (
 ): RawEntries => {
   const newer = new Map<string, RawEntry>();
   for (const [id, entry] of incoming) {
-    if (!isSyncable(doc, id)) continue;
+    if (!isSyncable(doc, id, entry.value)) continue;
     const held = newer.get(id) ?? entryOf(doc, document, id);
     // A removal counts however old it is, or the result would depend on what arrives first.
     if (!held || beats(entry, held)) newer.set(id, entry);
@@ -276,7 +289,9 @@ export const decodeDocument = (
     stored.value.buckets.map(({ bucket, entries, sent }) => [
       bucket,
       {
-        entries: new Map(entries.filter(([id]) => isSyncable(doc, id)).map(fromRow)),
+        entries: new Map(
+          entries.filter(([id, , value]) => isSyncable(doc, id, value)).map(fromRow),
+        ),
         sent: new Map(
           stored.value.by === by
             ? sent.map(([recipient, at, digest]) => [recipient, { at, digest }])

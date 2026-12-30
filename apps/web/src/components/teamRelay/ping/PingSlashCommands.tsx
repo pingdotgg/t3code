@@ -1,4 +1,5 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { reminderTarget, scheduleMessage } from "@t3tools/client-runtime/state/ping-later";
 import { githubEmojiMap } from "@t3tools/client-runtime/pull-request-markdown";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
@@ -42,6 +43,7 @@ import { openMessagingDialog } from "../messagingDialog";
 import { channelPeople } from "../teamRelayChat.logic";
 import { usePingCards } from "../usePingSidebar";
 import { PingEphemeral, pingLocalReplyElementId } from "./PingEphemeral";
+import { canHuddleIn, huddleCall, joinHuddleIn } from "./pingHuddleClient";
 import { pingViewsOn } from "./pingViews";
 
 interface CommandInput {
@@ -83,6 +85,7 @@ export function usePingSlashCommands({
   onOverviewChanged,
   onLeft,
   onShowPreviews,
+  onSummarize,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
@@ -91,6 +94,8 @@ export function usePingSlashCommands({
   readonly onOverviewChanged: () => void;
   readonly onLeft: () => void;
   readonly onShowPreviews: (show: boolean) => void;
+  /** Opens a summary of the conversation; undefined where summaries are off. */
+  readonly onSummarize: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -110,6 +115,7 @@ export function usePingSlashCommands({
     label: "Ping reminder",
     reportFailure: false,
   });
+  const mayHuddle = useAtomValue(teamRelayEnvironment.huddleAction.permissionAtom(environmentId));
   const [confirming, setConfirming] = useState<"leave" | "archive" | null>(null);
 
   const failed = (result: Parameters<typeof squashAtomCommandFailure>[0]) =>
@@ -186,9 +192,47 @@ export function usePingSlashCommands({
     };
 
   const handlers: Partial<Record<PingCommandId, Handler>> = {
-    remind: async ({ args, reply, refuse }) => {
-      if (/^[@#]/.test(args))
-        return refuse(gt`Reminders are only for you for now. Start with “me”.`);
+    remind: async (command) => {
+      const { args, reply, refuse, picked } = command;
+      if (/^[@#]/.test(args)) {
+        if (!channel || !isPingFeatureOn(config, "scheduledSend"))
+          return refuse(
+            gt`Turn on Scheduled messages in Labs and use a standard conversation to remind others.`,
+          );
+        const target = reminderTarget(args, overview, picked);
+        if (!target) return refuse(gt`Choose one person or a channel you’ve joined.`);
+        const parsed = parsePingReminder(target.rest, new Date());
+        if (!parsed)
+          return refuse(
+            gt`Say what and when, such as “/remind #design post notes tomorrow at 9am”.`,
+          );
+        let groupId = target.groupId;
+        if (target.pubkey) {
+          const { value, refused } = await act(
+            { _tag: "startDm", people: [target.pubkey] },
+            command,
+          );
+          if (refused) return refused;
+          groupId = value?.groupId;
+          onOverviewChanged();
+        }
+        if (!groupId) return refuse(gt`Could not open this conversation.`);
+        const result = await updatePingState({
+          environmentId,
+          input: scheduleMessage(randomUUID(), {
+            groupId,
+            content: gt`Reminder: ${{ what: parsed.what }}`,
+            attachments: [],
+            sendAt: parsed.at,
+            hostKey: overview.me,
+          }),
+        });
+        if (result._tag !== "Success") return refuse(failed(result));
+        reply(
+          gt`Reminder scheduled for ${{ time: timeLabel(parsed.at) }}. This computer sends it when it’s on.`,
+        );
+        return DONE;
+      }
       const reminder = parsePingReminder(args.replace(/^me(?:\s+|$)/i, ""), new Date());
       if (!reminder)
         return refuse(gt`Say what and when, such as “/remind me send the notes tomorrow at 9am”.`);
@@ -317,6 +361,17 @@ export function usePingSlashCommands({
           : [],
       ),
     ),
+    ...(mayHuddle && canHuddleIn(config, channel)
+      ? {
+          huddle: ({ reply }) => {
+            const { call } = huddleCall.getState();
+            if (call?.groupId === channel.groupId && call.environmentId === environmentId)
+              reply(gt`You're already in this huddle.`);
+            else void joinHuddleIn(environmentId, channel.groupId);
+            return DONE;
+          },
+        }
+      : {}),
     shrug: ({ args }) => ({ _tag: "message", content: pingShrug(args) }),
     me: ({ args }) => ({ _tag: "message", content: pingMe(args) }),
     collapse: ({ reply }) => {
@@ -329,6 +384,14 @@ export function usePingSlashCommands({
       reply(gt`Image previews are showing.`);
       return DONE;
     },
+    ...(onSummarize
+      ? {
+          summarize: () => {
+            onSummarize();
+            return DONE;
+          },
+        }
+      : {}),
     shortcuts: () => {
       void navigate({ to: "/settings/keybindings" });
       return DONE;

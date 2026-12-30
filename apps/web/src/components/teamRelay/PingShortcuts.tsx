@@ -1,3 +1,4 @@
+import { usePingLaterSync } from "./ping/PingLaterSync";
 import {
   draftId,
   type PingActivity,
@@ -59,7 +60,8 @@ export function PingShortcuts({
   readonly onSelect: () => void;
 }) {
   const gt = useGT();
-  const { saved, toggleSaved } = useSavedMessages(scope);
+  const { saved, toggleSaved, local } = useSavedMessages(scope, environmentId);
+  usePingLaterSync({ environmentId, scope, activity, local });
   const { replaced } = pingViewsOn(useServerConfigs().get(environmentId));
   const shortcuts = [
     { id: "unread", label: gt`Unreads`, icon: InboxIcon, count: unread },

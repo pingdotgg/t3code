@@ -143,6 +143,7 @@ function makeFakeBrowserWindow() {
       windowListeners.set(eventName, listener);
     }),
     restore: vi.fn(),
+    setAlwaysOnTop: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setBounds: vi.fn(),
@@ -150,6 +151,7 @@ function makeFakeBrowserWindow() {
     setOpacity: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
+    setVisibleOnAllWorkspaces: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
     unmaximize: vi.fn(),
@@ -169,6 +171,8 @@ function makeFakeBrowserWindow() {
     loadURL: window.loadURL,
     maximize: window.maximize,
     setBounds: window.setBounds,
+    setBackgroundColor: window.setBackgroundColor,
+    setTitleBarOverlay: window.setTitleBarOverlay,
     unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
@@ -1437,6 +1441,33 @@ describe("DesktopWindow", () => {
         first.setBounds({ x: 400, y: 60, width: 1080, height: 800 });
         second.setBounds({ x: 900, y: 150, width: 620, height: 500 });
         assert.deepEqual(position(open(4)), { x: 0, y: 81 });
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("follows a theme change on Windows with a huddle's window open", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "win32",
+      });
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow)
+          return yield* Effect.die("did-create-window listener was not registered");
+        const huddle = makeFakeBrowserWindow();
+        // Electron's answer for a window that has the system's title bar.
+        huddle.setTitleBarOverlay.mockImplementation(() => {
+          throw new TypeError("Titlebar overlay is not enabled");
+        });
+        didCreateWindow(huddle.window, { frameName: "t3-huddle:1" });
+        yield* desktopWindow.syncAppearance;
+        assert.equal(huddle.setBackgroundColor.mock.calls.length, 1);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );

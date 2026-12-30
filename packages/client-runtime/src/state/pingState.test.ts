@@ -328,6 +328,59 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("rereads a draft after another computer wins a discard", () =>
+    Effect.gen(function* () {
+      let version = 7;
+      const id = "g:general";
+      const { ping, registry } = yield* openClient({
+        events: () =>
+          Stream.concat(
+            Stream.succeed<PingStateEvent>({
+              _tag: "snapshot",
+              sync: "syncing",
+              docs: [
+                {
+                  doc: "drafts",
+                  entries: [
+                    {
+                      id,
+                      updatedAt: version,
+                      value: { updatedAt: version, text: "draft " + version, attachments: [] },
+                    },
+                  ],
+                },
+              ],
+            }),
+            Stream.never,
+          ),
+        update: () =>
+          Effect.fail(new TeamRelayError({ reason: "conflict", detail: "It changed." })),
+      });
+      const row = ping.pingEntry(DESK, "drafts", id);
+      const seen = yield* Queue.unbounded<string>();
+      const documents: unknown[] = [];
+      registry.subscribe(ping.pingDocument(DESK, "drafts"), (doc) => documents.push(doc));
+      registry.subscribe(row, (entry) => {
+        if (entry) Queue.offerUnsafe(seen, entry.value.text);
+      });
+      expect(yield* Queue.take(seen)).toBe("draft 7");
+      version = 9;
+      yield* Effect.flip(
+        ping.updatePingState.run(registry, {
+          environmentId: DESK,
+          input: {
+            doc: "drafts",
+            changes: [{ id, expectedUpdatedAt: 7, value: null }],
+          },
+        }),
+      );
+      // Rolling back the optimistic discard restores the previous text until the fresh snapshot.
+      expect(yield* Queue.take(seen)).toBe("draft 7");
+      expect(yield* Queue.take(seen)).toBe("draft 9");
+      expect(documents.slice(1)).not.toContain(null);
+    }),
+  );
+
   it.effect("goes back to the last saved value when an edit is refused", () =>
     Effect.gen(function* () {
       const ready = yield* Queue.unbounded<void>();

@@ -44,6 +44,12 @@ import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
+import {
+  hasSystemTitleBar,
+  huddleWindowOptions,
+  isHuddleWindow,
+  keepHuddleWindowOnTop,
+} from "../huddle/huddleWindow.ts";
 import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
@@ -96,7 +102,7 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
 }
 
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
-  if (window.isDestroyed() || window.isFullScreen()) return;
+  if (window.isDestroyed() || window.isFullScreen() || hasSystemTitleBar(window)) return;
   window.setWindowButtonPosition({
     x: 16,
     y: Math.round(
@@ -993,8 +999,9 @@ export const make = Effect.gen(function* () {
         ? allowedStudioWindowNames.delete(details.frameName)
         : details.url === "about:blank" && allowedThreadPopoutNames.delete(details.frameName);
       if (!admitted) return openWebLink(details);
+      const isHuddle = isHuddleWindow(details.frameName);
       const size = isStudio ? STUDIO_WINDOW_SIZE : THREAD_POPOUT_SIZE;
-      const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
+      const { workArea, workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
@@ -1006,7 +1013,9 @@ export const make = Effect.gen(function* () {
           backgroundColor: window.getBackgroundColor(),
           ...iconOption,
           // The chat draws its own header, like the main window.
-          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          ...(isHuddle
+            ? huddleWindowOptions(workArea)
+            : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
           // Electron gives a `window.open` child only the opener's security preferences, not its
           // preload, and Studio's own client needs the desktop bridge.
           ...(isStudio
@@ -1129,7 +1138,9 @@ export const make = Effect.gen(function* () {
         adoptStudioWindow(popout, frameName);
         return;
       }
-      if (threadPopouts.size > 0 && !popout.isFullScreen()) {
+      const isHuddle = isHuddleWindow(frameName);
+      if (isHuddle) keepHuddleWindowOnTop(popout);
+      if (!isHuddle && threadPopouts.size > 0 && !popout.isFullScreen()) {
         const bounds = popout.getBounds();
         const cascaded = cascadedPopoutBounds(
           bounds,
@@ -1812,7 +1823,12 @@ export const make = Effect.gen(function* () {
       );
       // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
       for (const popout of [...threadPopouts.values(), ...studioWindows.values()]) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
+        yield* syncWindowAppearance(
+          popout,
+          !hasSystemTitleBar(popout),
+          shouldUseDarkColors,
+          environment.platform,
+        );
       }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

@@ -77,9 +77,13 @@ const resolveAll = (host: string) =>
 /**
  * The webhook address check and the client deliveries go through. The client resolves again
  * as it connects, to the address it checks, so DNS rebinding cannot reach a private address;
- * TLS still sees the host name. Undici's dispatcher never follows redirects.
+ * TLS still sees the host name. Undici's dispatcher never follows redirects. Node looks up no
+ * address literal, so `check` every URL, redirects included, before requesting it.
  */
-export const make = (hosts: ReadonlyArray<string>) => {
+export const make = (
+  hosts: ReadonlyArray<string>,
+  isPublic: (address: string) => boolean = isGloballyRoutable,
+) => {
   const allowed = new Set(hosts.map((host) => host.trim().toLowerCase()));
   const check = Effect.fn("McpWebhookTransport.check")(function* (url: URL) {
     const host = hostOf(url);
@@ -96,7 +100,7 @@ export const make = (hosts: ReadonlyArray<string>) => {
                 new WebhookAddressRejected({ message: `${host} could not be resolved`, cause }),
             ),
           )).map((resolved) => resolved.address);
-    if (addresses.length === 0 || !addresses.every(isGloballyRoutable)) {
+    if (addresses.length === 0 || !addresses.every(isPublic)) {
       return yield* new WebhookAddressRejected({ message: `${host} is not a public address` });
     }
   });
@@ -105,8 +109,7 @@ export const make = (hosts: ReadonlyArray<string>) => {
       if (error !== null) return callback(error, "");
       if (
         !allowed.has(hostname.toLowerCase()) &&
-        (addresses.length === 0 ||
-          addresses.some((address) => !isGloballyRoutable(address.address)))
+        (addresses.length === 0 || addresses.some((address) => !isPublic(address.address)))
       ) {
         return callback(
           Object.assign(new Error(`${hostname} is not a public address`), {

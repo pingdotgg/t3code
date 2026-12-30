@@ -275,7 +275,9 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the snapshot shortcut.`,
+    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the snapshot shortcut, and the screen or window you share in a huddle.`,
+    NSCameraUsageDescription: `${INSTALL_IDENTITY.productName} uses the camera when you turn on video in a huddle.`,
+    NSMicrophoneUsageDescription: `${INSTALL_IDENTITY.productName} uses the microphone when you talk in a huddle or dictate.`,
     NSDocumentsFolderUsageDescription: `${INSTALL_IDENTITY.productName} reads project files you open in the desktop app.`,
   };
 }

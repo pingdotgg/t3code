@@ -14,6 +14,8 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { schedule } from "./schedule.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as PingFiles from "../../../teamRelay/ping/PingFiles.ts";
 import * as PingInbox from "../../../teamRelay/ping/PingInbox.ts";
@@ -23,6 +25,7 @@ import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  MESSAGING_SCHEDULE_TOOL,
   MESSAGING_ADMIN_TOOL,
   MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
@@ -93,6 +96,59 @@ const refuseBotThreads = Effect.fn("Messaging.refuseBotThreads")(function* (tool
     );
   }
   return scope;
+});
+
+const requireScheduleOwner = Effect.fn("Messaging.requireScheduleOwner")(function* () {
+  const { thread } = yield* refuseBotThreads(MESSAGING_SCHEDULE_TOOL);
+  const failure = denied(
+    "Only the owner's own turn can manage Ping reminders and scheduled messages.",
+  );
+  if (!thread || thread.subagent) return yield* failure;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { threadId } = thread;
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(() => failure));
+  if (!shell?.activeRunId || shell.providerInstanceId !== thread.providerInstanceId)
+    return yield* failure;
+  const runId = shell.activeRunId;
+  const { runs, messages } = yield* threads
+    .getThreadRecords(threadId, ["runs", "messages"], {
+      runIds: [runId],
+      messageRunIds: [runId],
+      messageRoles: ["user"],
+    })
+    .pipe(Effect.mapError(() => failure));
+  const run = runs.find((row) => row.id === runId);
+  if (
+    !run ||
+    !messages.some((message) => message.id === run.userMessageId) ||
+    (run.providerInstanceId && run.providerInstanceId !== thread.providerInstanceId)
+  )
+    return yield* failure;
+  const bots = yield* BotThreads.BotThreads;
+  const ids = new Set([run.userMessageId]);
+  for (const message of messages) {
+    if (message.role !== "user" || (message.runId !== runId && message.id !== run.userMessageId))
+      continue;
+    if (
+      message.context?.guest ||
+      BotThreads.isExternalOrigin(message) ||
+      (message.createdBy !== "user" && !message.scheduledTaskId)
+    )
+      return yield* failure;
+    ids.add(message.id);
+  }
+  for (const id of ids) {
+    // TeamRelayHost dispatches collaborators' prompts with this id, even after sharing ends.
+    if (id.startsWith("team-relay:")) return yield* failure;
+    const asker = yield* bots.askerForMessage(threadId, id).pipe(Effect.mapError(() => failure));
+    if (
+      asker.channel !== BotThreads.T3_OWNER_ASKER.channel ||
+      asker.id !== BotThreads.T3_OWNER_ASKER.id ||
+      asker.guest ||
+      asker.operator
+    )
+      return yield* failure;
+  }
 });
 
 const loadOverview = Effect.gen(function* () {
@@ -185,6 +241,9 @@ const toReadMessage = (
 };
 
 export const layer = McpToolAccess.toLayer(MessagingToolkit, {
+  [MESSAGING_SCHEDULE_TOOL]: McpToolAccess.actsAsCaller((params) =>
+    requireScheduleOwner().pipe(Effect.andThen(schedule(params))),
+  ),
   [MESSAGING_INBOX_TOOL]: McpToolAccess.actsAsCaller(
     ({ action, conversationId, rootId, itemId, limit = 10 }) => {
       const view =

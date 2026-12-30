@@ -70,12 +70,42 @@ export const liveThreadsLayer = Layer.effect(
 );
 
 /** A thread whose running turn answers the given user message, as an owner check reads it. */
-export const ownerTurnThreadsLayer = (userMessageId: MessageId) =>
+export const ownerTurnThreadsLayer = (
+  userMessageId: MessageId,
+  options?: {
+    readonly authors?: readonly string[];
+    readonly link?: boolean;
+  },
+) =>
   Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
     getThreadRecords: (threadId) =>
       Effect.succeed({
-        thread: idleThreadProjection(liveThreadShell(threadId)).thread,
+        thread: {
+          ...idleThreadProjection(liveThreadShell(threadId)).thread,
+          guestShare: options?.link ? {} : null,
+        },
+        messages: (options?.authors ?? ["owner"]).map((author, index) => ({
+          id:
+            index === 0
+              ? userMessageId
+              : author === "collaborator"
+                ? "team-relay:" + "a".repeat(64)
+                : "steer-" + index,
+          runId: RunId.make("run:mcp-test"),
+          role: "user",
+          createdBy: author === "agent" ? "agent" : "user",
+          creationSource: author === "agent" ? "mcp" : "web",
+          ...(author === "guest"
+            ? {
+                context: {
+                  version: 1,
+                  records: [],
+                  guest: { guestMessageId: "guest", name: "Sam", text: "Hi" },
+                },
+              }
+            : {}),
+        })),
         runs: [{ id: RunId.make("run:mcp-test"), userMessageId }],
       } as never),
   });

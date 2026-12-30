@@ -176,7 +176,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
           calls,
-          JSON.stringify({ title: "Generated title" }),
+          JSON.stringify({ title: "Generated title", points: [] }),
         ),
       };
     });
@@ -215,6 +215,23 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
+    // The person was told where other people's messages go, so a summary never goes elsewhere.
+    const summary = service.generatePingSummary({
+      cwd: "/tmp",
+      reader: "Alice",
+      conversation: "general",
+      isThread: false,
+      messages: [{ from: "Bob", createdAt: 0, text: "Launch is Monday." }],
+      modelSelection: selection,
+    });
+    if (primaryState === "ready" || primaryState === "pending") {
+      expect((yield* summary).modelSelection).toEqual(selection);
+      expect(calls.splice(0)).toEqual([selection]);
+    } else {
+      const { detail } = yield* Effect.flip(summary);
+      expect(detail).toMatch(/^Codex .*Nothing was sent\. .*Settings → Threads\.$/);
+      expect(calls).toEqual([]);
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",

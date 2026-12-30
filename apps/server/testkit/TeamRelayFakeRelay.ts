@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as HttpClient from "effect/http/HttpClient";
-import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
@@ -20,6 +19,8 @@ import {
   type NostrEvent,
 } from "../src/teamRelay/nostr.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import { refuseHuddleSignal } from "./TeamRelayFakeHuddles.ts";
+import { authEvent, rpcBody } from "./TeamRelayFakeHttp.ts";
 import { openRelayConnection } from "../src/teamRelay/relayConnection.ts";
 import * as TeamRelaySocket from "../src/teamRelay/TeamRelaySocket.ts";
 
@@ -76,20 +77,6 @@ interface Conn {
   readonly out: Queue.Queue<ReadonlyArray<unknown>, TeamRelayError>;
 }
 
-/** The NIP-98 or Blossom event a request signs in with. */
-const authEvent = (request: HttpClientRequest.HttpClientRequest) =>
-  JSON.parse(
-    Buffer.from(
-      (request.headers["authorization"] ?? "").replace(/^Nostr /, ""),
-      "base64",
-    ).toString(),
-  ) as NostrEvent;
-
-const rpcBody = (request: HttpClientRequest.HttpClientRequest) =>
-  JSON.parse(
-    request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}",
-  ) as { method: string; params: Array<unknown> };
-
 /**
  * A relay with team-relay's rules for what these tests touch: NIP-42 sign-in by a person's or a
  * host's key, channel and DM membership, gift wraps for the recipient only and only with
@@ -110,6 +97,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   readonly contacts?: boolean;
   /** `teamrelay.listbots` as an Admin gets it: every bot, whoever owns it. */
   readonly adminSeesAllBots?: boolean;
+  /** Takes huddle signals (relayed, never stored), which the deployed relay refuses. */
+  readonly huddles?: boolean;
   /** User groups by name, with their members' person ids, for an Admin's `teamrelay.listgroups`. */
   readonly groups?: Readonly<Record<string, ReadonlyArray<string>>>;
 }) {
@@ -156,6 +145,7 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
   const setFailUnshareThread = (fail: boolean) => {
     failUnshareThread = fail;
   };
+  let refuseChat: ((event: NostrEvent) => string | null) | undefined;
   let refuseAppData: ((event: NostrEvent) => string | null) | undefined;
   /** Refuses app data the hook names a reason for, as `rate-limited: slow down` would. */
   const setRefuseAppData = (refuse: typeof refuseAppData) => {
@@ -198,6 +188,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     if (event.kind === KIND.giftWrap) return tagValue(event, "p") === pubkey;
     const channel = channels.get(tagValue(event, "h") ?? "");
     if (!channel) return false;
+    const signalTo = event.kind === KIND.huddleSignal ? tagValue(event, "p") : undefined;
+    if (signalTo) return personOf(signalTo)?.id === personOf(pubkey)?.id;
     if (channel.kind === "t3_thread") {
       if (channel.host === pubkey) return true;
       const person = personOf(pubkey);
@@ -338,6 +330,15 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       if (event.pubkey !== conn.pubkey)
         return "restricted: publish only as the key you authenticated with";
       const groupId = tagValue(event, "h");
+      if (event.kind === KIND.huddleSignal) {
+        const channel = channels.get(groupId ?? "");
+        const refusal = options.huddles
+          ? refuseHuddleSignal(event, (key) => channel?.members.has(memberIdOf(key) ?? "") === true)
+          : "invalid: kind 20010 is not accepted";
+        if (refusal) return refusal;
+        yield* relay(event);
+        return null;
+      }
       if (
         event.kind === KIND.presence ||
         event.kind === KIND.typing ||
@@ -540,9 +541,12 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       }
       if (type === "EVENT") {
         const event = asNostrEvent(a)!;
-        const refusal = hasValidSignature(event)
-          ? yield* ingest(conn, event)
-          : "invalid: bad signature";
+        const refusal =
+          event.kind === KIND.chat && refuseChat
+            ? refuseChat(event)
+            : hasValidSignature(event)
+              ? yield* ingest(conn, event)
+              : "invalid: bad signature";
         return yield* send(conn, ["OK", event.id, refusal === null, refusal ?? ""]);
       }
     });
@@ -914,6 +918,8 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
     events,
     blobs,
     relayed,
+    /** Sends everyone who may read it an event again, late or out of order. */
+    relay,
     refusedKinds,
     socket,
     http,
@@ -940,6 +946,9 @@ export const makeFakeRelay = Effect.fn("test.makeFakeRelay")(function* (options:
       }),
     setOnShareThread,
     setFailUnshareThread,
+    setRefuseChat: (hook: typeof refuseChat) => {
+      refuseChat = hook;
+    },
     setRefuseAppData,
     setRefuseQuery,
     setUnreachable,

@@ -178,6 +178,7 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
         <>
           <RemoteAccessSection />
           <PresenceSection />
+          <LinkPreviewsSection />
           <CommsLinkSection />
         </>
       ) : null}
@@ -274,6 +275,34 @@ function PresenceSection() {
               updateSettings({ messagingReadReceipts: Boolean(checked) })
             }
             aria-label={gt`Send read receipts`}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+/** Nothing until the feature is on in Labs, so there is no switch that does nothing. */
+function LinkPreviewsSection() {
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (!settings.pingFeatures.linkPreviews) return null;
+  return (
+    <SettingsSection title={gt`Link previews`}>
+      <SettingsRow
+        serverScoped
+        title={gt`Show link previews`}
+        settingKeys={["messagingLinkPreviews"]}
+        description={gt`This computer visits each linked page to show its title and picture. The site sees this computer's internet address, not who you are.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingLinkPreviews"]}
+            checked={settings.messagingLinkPreviews}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingLinkPreviews: Boolean(checked) })
+            }
+            aria-label={gt`Show link previews`}
           />
         }
       />

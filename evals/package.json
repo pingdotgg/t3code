@@ -10,6 +10,7 @@
     "thread-search": "node thread-search/run.ts",
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
+    "ping-summary": "node ping-summary/run.ts",
     "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "tandem-orchestrator": "node tandem-orchestrator/run.ts",

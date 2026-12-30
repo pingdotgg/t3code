@@ -27,6 +27,8 @@ export const TeamRelayConversationCapabilities = Schema.Struct({
   forwarding: Schema.Boolean,
   cloudSpeech: Schema.Boolean,
   linkPreviews: Schema.Boolean,
+  /** A model provider may be sent the conversation to summarize it for one reader. */
+  summaries: Schema.Boolean,
   scheduledSend: Schema.Boolean,
   botHandoff: Schema.Boolean,
   /** Drafts sync through the person's private state, or stay on this device. */
@@ -48,6 +50,7 @@ const SHARED: TeamRelayConversationCapabilities = {
   forwarding: true,
   cloudSpeech: true,
   linkPreviews: true,
+  summaries: true,
   scheduledSend: true,
   botHandoff: true,
   drafts: "synced",
@@ -72,6 +75,7 @@ export const TEAM_RELAY_CONVERSATION_CAPABILITIES: Record<
     forwarding: false,
     cloudSpeech: false,
     linkPreviews: false,
+    summaries: false,
     scheduledSend: false,
     botHandoff: false,
     drafts: "local_only",

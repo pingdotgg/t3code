@@ -45,6 +45,7 @@ const builtins = new Set([
   "me",
   "collapse",
   "expand",
+  "summarize",
   "shortcuts",
   "help",
 ]);

@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type TeamRelayChatAction,
@@ -14,10 +14,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { ALICE, ALICE_KEY, makeFakeRelay } from "../../../../testkit/TeamRelayFakeRelay.ts";
+import { openComputer } from "../../../teamRelay/ping/PingScheduled.testkit.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../../../bots/toolPolicy.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
@@ -29,6 +32,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import {
+  MESSAGING_SCHEDULE_TOOL,
   MESSAGING_ADMIN_TOOL,
   MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
@@ -166,9 +170,24 @@ const seedBotHelperThread = Effect.fn("seedBotHelperThread")(function* () {
   `;
 });
 
+const pingLayer = Layer.effect(
+  PingState.PingState,
+  Effect.gen(function* () {
+    const fake = yield* makeFakeRelay({ checkLevels: true, appData: true });
+    const { ping } = yield* openComputer(fake, ALICE_KEY, {
+      features: { scheduledSend: true, later: true },
+    });
+    return ping;
+  }),
+);
+
 const handlersWith = (
   options: {
     readonly inbox?: boolean;
+    readonly schedule?: boolean;
+    readonly promptId?: string;
+    readonly authors?: readonly string[];
+    readonly link?: boolean;
     readonly chat?: Partial<TeamRelayChat.TeamRelayChat["Service"]>;
     readonly scope?: Partial<McpInvocationContext.McpInvocationScope>;
   } = {},
@@ -181,12 +200,19 @@ const handlersWith = (
     Layer.provideMerge(
       Layer.mergeAll(
         inMemoryChat(recorded, options.chat),
-        Layer.succeed(PingState.PingState, {
-          read: () => (options.inbox ? Effect.succeed({}) : disabled),
-          update: () => disabled,
-          changes: Stream.fromEffect(disabled),
-        }),
-        McpToolAccessTestkit.liveThreadsLayer,
+        options.schedule
+          ? pingLayer
+          : Layer.succeed(PingState.PingState, {
+              read: () => (options.inbox ? Effect.succeed({}) : disabled),
+              update: () => disabled,
+              changes: Stream.fromEffect(disabled),
+            }),
+        options.schedule
+          ? McpToolAccessTestkit.ownerTurnThreadsLayer(
+              MessageId.make(options.promptId ?? "owner-message"),
+              options,
+            )
+          : McpToolAccessTestkit.liveThreadsLayer,
         BotThreads.layerWithProjections.pipe(
           Layer.provideMerge(SqlitePersistence.layerMemory),
           Layer.provide(NodeCrypto.layerDigest),
@@ -219,6 +245,35 @@ const callTool = (name: string, input: Record<string, unknown>) =>
       Effect.map((parts): any => parts.at(-1)?.result),
     );
   });
+
+it.effect(
+  "an owner can create, list and cancel a scheduled post and a personal reminder without posting now",
+  () =>
+    Effect.gen(function* () {
+      const { layer, recorded } = handlersWith({
+        schedule: true,
+        chat: { overview: Effect.succeed({ ...OVERVIEW, me: ALICE }) },
+      });
+      yield* Effect.gen(function* () {
+        for (const kind of ["message", "reminder"]) {
+          const call = (params: Record<string, unknown>) =>
+            callTool(MESSAGING_SCHEDULE_TOOL, { kind, ...params });
+          const { id } = yield* call({
+            action: "create",
+            at: 2_000_000_000_000,
+            text: "Check the plan",
+            ...(kind === "message" ? { conversationId: "general" } : {}),
+          });
+          expect((yield* call({ action: "list" })).items).toMatchObject([
+            { id, text: "Check the plan" },
+          ]);
+          yield* call({ action: "cancel", id });
+          expect((yield* call({ action: "list" })).items).toEqual([]);
+        }
+      }).pipe(Effect.provide(layer));
+      expect(recorded.posts).toEqual([]);
+    }),
+);
 
 it.effect("contacts resolves one person by name, with their existing DM", () =>
   Effect.gen(function* () {
@@ -572,6 +627,7 @@ it.effect("a bot's threads, helpers included, cannot use Messaging as their owne
     const calls = [
       [MESSAGING_ADMIN_TOOL, { action: { _tag: "restoreChannel", groupId: "news" } }],
       [MESSAGING_INBOX_TOOL, { action: "threads" }],
+      [MESSAGING_SCHEDULE_TOOL, { kind: "message", action: "list" }],
       [MESSAGING_CONTACTS_TOOL, {}],
       [MESSAGING_SEND_TOOL, { personId: BRYANT, text: "Hi" }],
       [MESSAGING_READ_TOOL, { conversationId: "general" }],
@@ -609,6 +665,7 @@ it("no bot policy allows the Messaging tools, even a broad allow glob", () => {
     MESSAGING_SEND_TOOL,
     MESSAGING_READ_TOOL,
     MESSAGING_INBOX_TOOL,
+    MESSAGING_SCHEDULE_TOOL,
     MESSAGING_FILES_TOOL,
     MESSAGING_PINS_TOOL,
     MESSAGING_BOOKMARKS_TOOL,
@@ -736,8 +793,10 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
       chat: {
         personSession: Effect.succeed({
           me: ME,
+          account: ME,
           keys: Effect.succeed([ME]),
           secretKey: new Uint8Array(32),
+          editing: Semaphore.makeUnsafe(1),
           channelReadAt: () => 0,
           membership: Effect.succeed({
             members: new Map([["general", event("m", 1, [])]]),
@@ -764,5 +823,57 @@ it.effect("names the disabled view and returns bounded, actionable inbox results
       authorName: "Bryant Lee",
       read: false,
     });
+  }),
+);
+
+it.effect("a collaborator's prompt cannot schedule or inspect the owner's messages", () =>
+  Effect.gen(function* () {
+    const { layer } = handlersWith({ schedule: true, promptId: "team-relay:" + "a".repeat(64) });
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "list",
+    }).pipe(Effect.provide(layer));
+    expect(result).toMatchObject({ code: "capability_denied" });
+  }),
+);
+
+it.effect("a guest turn in a regular thread cannot create a scheduled post", () => {
+  const { layer } = handlersWith({ schedule: true, promptId: "guest-message" });
+  return Effect.gen(function* () {
+    yield* seedBotHelperThread();
+    const sql = yield* SqlClient.SqlClient;
+    const asker = JSON.stringify({ ...BotThreads.T3_OWNER_ASKER, guest: true });
+    yield* sql`
+      INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+      VALUES ('guest-message','bot:alpha',${THREAD_ID},${asker},CURRENT_TIMESTAMP)
+    `;
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "create",
+      conversationId: "general",
+      text: "guest",
+      at: 4102444800000,
+    });
+    expect(result).toMatchObject({ code: "capability_denied" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each([
+  [["owner"], false, true],
+  [["owner", "owner"], false, true],
+  [["guest"], true, false],
+  [["guest"], false, false],
+  [["owner", "guest"], false, false],
+  [["owner"], true, true],
+  [["owner", "collaborator"], false, false],
+  [["owner", "agent"], false, false],
+] as const)("checks schedule authors %j with guest link %s", ([authors, link, allowed]) =>
+  Effect.gen(function* () {
+    const { layer } = handlersWith({ schedule: true, authors, link });
+    const result = yield* callTool(MESSAGING_SCHEDULE_TOOL, {
+      kind: "message",
+      action: "list",
+    }).pipe(Effect.provide(layer));
+    expect(result).toMatchObject(allowed ? { items: [] } : { code: "capability_denied" });
   }),
 );

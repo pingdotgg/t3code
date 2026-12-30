@@ -173,6 +173,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   allowThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL, name),
   allowStudioWindow: (name) => ipcRenderer.invoke(IpcChannels.ALLOW_STUDIO_WINDOW_CHANNEL, name),
   revealThreadPopout: (name) => ipcRenderer.invoke(IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL, name),
+  requestHuddleMediaAccess: (device) =>
+    ipcRenderer.invoke(IpcChannels.HUDDLE_MEDIA_ACCESS_CHANNEL, device),
+  listHuddleScreens: () => ipcRenderer.invoke(IpcChannels.HUDDLE_SCREENS_CHANNEL),
+  pickHuddleScreen: (id) => ipcRenderer.invoke(IpcChannels.HUDDLE_PICK_SCREEN_CHANNEL, id),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getWindowSlotId: () => windowSlotId,
   getSystemLocale: () => {

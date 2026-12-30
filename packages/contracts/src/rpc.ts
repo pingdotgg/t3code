@@ -304,9 +304,23 @@ import {
   TeamRelayThreadSharing,
   TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
+import {
+  PingLinkPreviewImageResult,
+  PingLinkPreviewInput,
+  PingLinkPreviewResult,
+  PingLinkPreviewsHideInput,
+  PingSummary,
+  PingSummaryInput,
+} from "./pingContent.ts";
 import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
+import {
+  PingHuddleAction,
+  PingHuddleEvent,
+  PingHuddleJoinInput,
+  PingHuddlesState,
+} from "./pingHuddle.ts";
 import {
   PingBookmarkAction,
   PingBookmarkActionResult,
@@ -1058,6 +1072,13 @@ export const WS_METHODS = {
   teamRelayUpdateMyProfile: "teamRelay.updateMyProfile",
   teamRelayPingState: "teamRelay.pingState",
   teamRelayPingStateUpdate: "teamRelay.pingStateUpdate",
+  teamRelayHuddles: "teamRelay.huddles",
+  teamRelayHuddleJoin: "teamRelay.huddleJoin",
+  teamRelayHuddleAction: "teamRelay.huddleAction",
+  teamRelayPingLinkPreview: "teamRelay.pingLinkPreview",
+  teamRelayPingLinkPreviewImage: "teamRelay.pingLinkPreviewImage",
+  teamRelayPingLinkPreviewsHide: "teamRelay.pingLinkPreviewsHide",
+  teamRelayPingSummary: "teamRelay.pingSummary",
   teamRelayPingFilesList: "teamRelay.pingFilesList",
   teamRelayPingLinksList: "teamRelay.pingLinksList",
   teamRelayPingPinsList: "teamRelay.pingPinsList",
@@ -2295,6 +2316,53 @@ const WsTeamRelayPingStateRpc = Rpc.make(WS_METHODS.teamRelayPingState, {
 const WsTeamRelayPingStateUpdateRpc = Rpc.make(WS_METHODS.teamRelayPingStateUpdate, {
   payload: PingStateUpdate,
   success: PingStateDocumentEntries,
+  error: TeamRelayRpcError,
+});
+
+/** The huddles and rings this person can see, whole again on each change. */
+const WsTeamRelayHuddlesRpc = Rpc.make(WS_METHODS.teamRelayHuddles, {
+  payload: Schema.Struct({}),
+  success: PingHuddlesState,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+/** Being in a huddle: it lasts as long as the stream. */
+const WsTeamRelayHuddleJoinRpc = Rpc.make(WS_METHODS.teamRelayHuddleJoin, {
+  payload: PingHuddleJoinInput,
+  success: PingHuddleEvent,
+  error: TeamRelayRpcError,
+  stream: true,
+});
+
+const WsTeamRelayHuddleActionRpc = Rpc.make(WS_METHODS.teamRelayHuddleAction, {
+  payload: PingHuddleAction,
+  success: Schema.Void,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreview, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewImageRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewImage, {
+  payload: PingLinkPreviewInput,
+  success: PingLinkPreviewImageResult,
+  error: TeamRelayRpcError,
+});
+
+const WsTeamRelayPingLinkPreviewsHideRpc = Rpc.make(WS_METHODS.teamRelayPingLinkPreviewsHide, {
+  payload: PingLinkPreviewsHideInput,
+  success: Schema.Struct({}),
+  error: TeamRelayRpcError,
+});
+
+/** Runs a model on this server's providers; the answer goes only to the client that asked. */
+const WsTeamRelayPingSummaryRpc = Rpc.make(WS_METHODS.teamRelayPingSummary, {
+  payload: PingSummaryInput,
+  success: PingSummary,
   error: TeamRelayRpcError,
 });
 
@@ -3760,6 +3828,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayUpdateMyProfileRpc,
   WsTeamRelayPingStateRpc,
   WsTeamRelayPingStateUpdateRpc,
+  WsTeamRelayHuddlesRpc,
+  WsTeamRelayHuddleJoinRpc,
+  WsTeamRelayHuddleActionRpc,
+  WsTeamRelayPingLinkPreviewRpc,
+  WsTeamRelayPingLinkPreviewImageRpc,
+  WsTeamRelayPingLinkPreviewsHideRpc,
+  WsTeamRelayPingSummaryRpc,
   WsTeamRelayPingFilesListRpc,
   WsTeamRelayPingLinksListRpc,
   WsTeamRelayPingPinsListRpc,

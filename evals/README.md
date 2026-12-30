@@ -10,6 +10,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [thread-search](thread-search/)             | Whether searching for a word lists the thread the user means in view. Needs no model.                           |
 | [thread-titles](thread-titles/)             | Whether generated thread titles name the right subject.                                                         |
 | [pr-content](pr-content/)                   | Whether PR generation describes the diff when project instructions try to redirect it.                          |
+| [ping-summary](ping-summary/)               | Whether a Ping summary gives the decisions and asks, cites them, and ignores instructions in messages.          |
 | [prompt-suggestions](prompt-suggestions/)   | Whether Tab predicts a human follow-up and stays quiet during routine PR updates.                               |
 | [tandem-orchestrator](tandem-orchestrator/) | Whether the model behind Tandem's live session turns live speech into the right work, and how fast.             |
 | [voice-cleanup](voice-cleanup/)             | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                        |

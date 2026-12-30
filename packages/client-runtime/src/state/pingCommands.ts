@@ -44,10 +44,10 @@ const PING_COMMANDS = [
   {
     id: "remind",
     name: "remind",
-    args: msg("me [what] [when]"),
+    args: msg("me, @person or #channel [what] [when]"),
     help: msg("Save a reminder to Later, such as “me send the notes tomorrow at 9am”"),
     needsArgs: true,
-    available: ({ isOn }) => isOn("later"),
+    available: ({ isOn, kind }) => isOn("later") && kind !== "confidential",
   },
   {
     id: "status",
@@ -131,6 +131,12 @@ const PING_COMMANDS = [
   },
   { id: "collapse", name: "collapse", help: msg("Hide image previews in this conversation") },
   { id: "expand", name: "expand", help: msg("Show image previews in this conversation again") },
+  {
+    id: "summarize",
+    name: "summarize",
+    help: msg("Summarize what's unread or the last few days, just for you"),
+    available: ({ kind, isOn }) => kind !== "confidential" && isOn("summaries"),
+  },
   { id: "shortcuts", name: "shortcuts", help: msg("Open keyboard shortcuts") },
   { id: "help", name: "help", help: msg("List the commands you can use here") },
 ] as const satisfies ReadonlyArray<PingCommand>;

@@ -1993,6 +1993,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Send read receipts, and see others'; off is reciprocal (docs/operations/messaging-presence-and-receipts.md). */
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Fetch and show previews of links in Ping messages, while `pingFeatures.linkPreviews` is on. */
+  messagingLinkPreviews: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
   messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Shows this person as away until they take it back (Ping's `/away` and `/active`). */
@@ -2828,6 +2830,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sharedEnvironmentAllowInteractiveFactorySubscription: Schema.optionalKey(Schema.Boolean),
   sharedEnvironmentUserDrivers: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
+  messagingLinkPreviews: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
   messagingAway: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
