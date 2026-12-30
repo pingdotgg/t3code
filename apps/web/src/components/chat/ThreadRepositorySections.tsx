@@ -23,7 +23,7 @@ import {
   PinOffIcon,
   PlusIcon,
 } from "lucide-react";
-import { useMessages, msg, T, useGT } from "gt-react";
+import { useMessages, msg, part, plural, T, useGT } from "gt-react";
 import { memo, useState } from "react";
 
 import { textDirection } from "~/textDirection";
@@ -372,7 +372,11 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
           onClick={() => setShowAll((current) => !current)}
         >
           <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
+            {showAll
+              ? gt`Show fewer`
+              : gt({
+                  context: "expands the list of repositories",
+                })`${plural({ count: sections.hidden.length }, { one: part`Show ${{ count: sections.hidden.length }} more`, other: part`Show ${{ count: sections.hidden.length }} more` })}`}
           </span>
         </ThreadDetailsControl>
       ) : null}

@@ -57,7 +57,7 @@ import {
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -166,9 +166,7 @@ function ThreadLineageRowList(props: {
           className={`flex h-8 w-full cursor-pointer items-center rounded-lg ${THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS} text-sm font-medium text-muted-foreground/70 hover:bg-black/[0.055] hover:text-foreground/80 dark:hover:bg-white/[0.075]`}
         >
           <PlusIcon aria-hidden className="size-4 shrink-0" />
-          <T>
-            Show <Var>{Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT)}</Var> more
-          </T>
+          {gt`${plural({ count: Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT) }, { one: part`Show ${{ count: Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT) }} more`, other: part`Show ${{ count: Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT) }} more` })}`}
         </button>
       ) : null}
     </>

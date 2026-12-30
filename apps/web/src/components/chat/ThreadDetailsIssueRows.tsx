@@ -217,6 +217,7 @@ export function ThreadDetailsIssueRows({
   mountScope?: "thread-details" | "linked-items" | "sidebar-tooltip";
   onOpen?: () => void;
 }) {
+  const gt = useGT();
   const expanded = useThreadDetailsExpanded(compact ? threadRef : null, "issues");
   const row = (link: ThreadIssueLink) => (
     <LinkedIssueRow
@@ -241,7 +242,9 @@ export function ThreadDetailsIssueRows({
       ) : null}
       <ThreadDetailsMoreButton
         expanded={expanded}
-        remaining={rest.length}
+        moreLabel={gt({
+          context: "expands the list of issues",
+        })`${plural({ count: rest.length }, { one: part`Show ${{ count: rest.length }} more`, other: part`Show ${{ count: rest.length }} more` })}`}
         onToggle={() => setThreadDetailsExpanded(threadRef, "issues", !expanded)}
       />
     </>

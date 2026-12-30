@@ -9,7 +9,7 @@ import {
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { useMessages } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -93,6 +93,7 @@ function ThreadDetailsPrRows({
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
+  const gt = useGT();
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
@@ -125,7 +126,7 @@ function ThreadDetailsPrRows({
       {currentRow}
       <ThreadDetailsMoreButton
         expanded={expanded}
-        remaining={rest.length}
+        moreLabel={gt`${plural({ count: rest.length }, { one: part`Show ${{ count: rest.length }} more`, other: part`Show ${{ count: rest.length }} more` })}`}
         onToggle={() => setThreadDetailsExpanded(threadRef, "pullRequests", !expanded)}
       />
       {expanded ? (
