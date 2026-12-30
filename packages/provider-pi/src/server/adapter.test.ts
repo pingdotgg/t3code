@@ -1532,6 +1532,8 @@ describe("PiAdapter", () => {
         providerTurnId: firstStarted.providerTurnId,
       });
 
+      // A failed dispatch is tried again, so it leaves the wake as it was.
+      yield* Effect.flip(offer.dispatchIfCurrent!(Effect.fail("disk full")));
       // Turn 2 adopts the wake; call_code/2 finishing during turn 2 must still settle on turn 1.
       yield* offer.dispatchIfCurrent!(Effect.void);
       const turn2 = yield* thread.startTurn("wake", CONTINUATION);

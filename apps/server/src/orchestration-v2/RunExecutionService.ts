@@ -765,7 +765,7 @@ function hasUniqueViolation(cause: Cause.Cause<unknown>): boolean {
 // refused the write, not the row, so the same write can succeed later.
 const STORAGE_UNAVAILABLE_CODES: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
 
-function isStorageUnavailable(cause: Cause.Cause<unknown>): boolean {
+export function isStorageUnavailable(cause: Cause.Cause<unknown>): boolean {
   const seen = new Set<unknown>();
   let value: unknown = Cause.squash(cause);
   while (Predicate.isObject(value) && !seen.has(value)) {

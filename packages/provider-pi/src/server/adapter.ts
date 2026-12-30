@@ -2611,7 +2611,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                               Effect.asSome,
                               // The wake's run now holds the task open, so the settled turn can end.
                               Effect.tap(() => releaseAsyncCompletionWakeHolds()),
-                              Effect.tapError(() => stopPendingWake(wake)),
                             )
                           : Effect.succeedNone,
                       ),

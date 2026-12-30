@@ -7927,12 +7927,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }
                   if (!(yield* Ref.get(continuationRequested))) return Option.none();
                   // Retain the dispatch flag until continuation starts so late frames cannot enqueue duplicates.
-                  const exit = yield* Effect.exit(effect);
-                  if (Exit.isFailure(exit)) {
-                    yield* clearOwner;
-                    return yield* Effect.failCause(exit.cause);
-                  }
-                  return Option.some(exit.value);
+                  return Option.some(yield* effect);
                 }),
               ),
           });

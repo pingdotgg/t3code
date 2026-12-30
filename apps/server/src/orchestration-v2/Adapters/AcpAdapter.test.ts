@@ -5080,6 +5080,8 @@ describe("AcpAdapter", () => {
 
       const t2 = yield* acp.thread.startTurn("User turn won the continuation dispatch race.");
       yield* Deferred.await(userPromptStarted);
+      // A failed dispatch is tried again, so it leaves the wake as it was.
+      yield* Effect.flip(acp.offers[0]!.dispatchIfCurrent!(Effect.fail("disk full")));
       let dispatched = false;
       const outcome = yield* acp.offers[0]!.dispatchIfCurrent!(
         Effect.sync(() => void (dispatched = true)),
