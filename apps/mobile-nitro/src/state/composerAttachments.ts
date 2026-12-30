@@ -1130,10 +1130,11 @@ async function importSharedAttachments(
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const fileLimit = clampFileAttachmentUploadBytes(
-    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  const initialMaxUploadBytes = appAtomRegistry.get(
+    serverEnvironment.configValueAtom(input.environmentId),
+  )?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const initialFileLimit = clampFileAttachmentUploadBytes(
+    initialMaxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
@@ -1144,7 +1145,7 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      pickerOptions(remaining, initialFileLimit),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
@@ -1158,6 +1159,13 @@ async function importSharedAttachments(
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
+  const current = readDraftAttachments(target.key);
+  const available = Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length);
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const fileLimit = clampFileAttachmentUploadBytes(
+    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }
@@ -1166,7 +1174,7 @@ async function importSharedAttachments(
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
     const problem =
-      accepted.length >= remaining
+      accepted.length >= available
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
         : picked.sizeBytes <= 0
           ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
@@ -1188,11 +1196,7 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(
-      target.key,
-      target.environmentId,
-      insertInAddedOrder(readDraftAttachments(target.key), accepted, addition),
-    );
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
   }
   return { addedCount: accepted.length, warnings };
 }

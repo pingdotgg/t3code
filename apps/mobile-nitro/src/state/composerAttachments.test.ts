@@ -7,7 +7,10 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -23,6 +26,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   addPastedImages,
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -45,6 +49,7 @@ const {
   runAttachmentUploadCycle,
   uploadCacheFile,
   importAttachmentFiles,
+  removeCacheFiles,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
   phaseAtoms: new Map<string, unknown>(),
@@ -52,6 +57,7 @@ const {
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
   importAttachmentFiles: vi.fn(),
+  removeCacheFiles: vi.fn(async () => {}),
 }));
 
 vi.mock("app-t3uikit", () => ({
@@ -72,7 +78,7 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -432,6 +438,183 @@ it("attaches a document pasted on iOS under its original name, within the server
     { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
   ]);
   expect(onFailure).toHaveBeenCalledTimes(1);
+});
+
+it("re-checks the live attachment cap after async shared-file import", async () => {
+  const { environmentId } = environment("share-cap", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "share-cap-draft";
+  const initialCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 3;
+  restoreDraftAttachments(
+    key,
+    environmentId,
+    Array.from({ length: initialCount }, (_, index) => ({
+      id: `existing-${index}`,
+      kind: "image" as const,
+      path: `composer-attachments/existing-${index}.png`,
+      name: `existing-${index}.png`,
+      mimeType: "image/png",
+      sizeBytes: 10,
+      width: 1,
+      height: 1,
+      thumbnailPath: "",
+    })),
+  );
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  removeCacheFiles.mockClear();
+
+  const sharing = addSharedAttachmentFiles({
+    key,
+    environmentId,
+    fileURLs: ["file:///tmp/s1.png", "file:///tmp/s2.png", "file:///tmp/s3.png"],
+  });
+
+  // Two more attachments arrive while the share import is still copying into cache, leaving 1 slot.
+  await addPastedTextAttachment({ key, environmentId, text: "first concurrent paste" });
+  await addPastedTextAttachment({ key, environmentId, text: "second concurrent paste" });
+
+  copied.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/s1.png",
+        name: "s1.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        kind: "image",
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+      {
+        path: "composer-attachments/s2.png",
+        name: "s2.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        kind: "image",
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+      {
+        path: "composer-attachments/s3.png",
+        name: "s3.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        kind: "image",
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+
+  const result = await sharing;
+  expect(result.addedCount).toBe(1);
+  expect(result.warnings).toHaveLength(1);
+  expect(readDraftAttachments(key)).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/s2.png");
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/s3.png");
+});
+
+it("validates shared files against the target environment after a draft moves mid-import", async () => {
+  const { environmentId: sourceEnv } = environment("share-env-source", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const { environmentId: noFilesEnv } = environment("share-env-no-files", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const { environmentId: smallCapEnv } = environment("share-env-small-cap", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },
+  });
+
+  // Case 1: moved to an environment that does not support file attachments.
+  const noFilesCopied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(noFilesCopied.promise);
+  removeCacheFiles.mockClear();
+
+  const shareToNoFiles = addSharedAttachmentFiles({
+    key: "share-move-1:draft",
+    environmentId: sourceEnv,
+    fileURLs: ["file:///tmp/photo.png", "file:///tmp/report.pdf"],
+  });
+  moveDraftAttachments("share-move-1:draft", "share-move-1:moved", noFilesEnv);
+  noFilesCopied.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/photo.png",
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        kind: "image",
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+      {
+        path: "composer-attachments/report.pdf",
+        name: "report.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 8,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+
+  const noFilesResult = await shareToNoFiles;
+  expect(noFilesResult.addedCount).toBe(1);
+  expect(noFilesResult.warnings).toHaveLength(1);
+  expect(readDraftAttachments("share-move-1:moved").map(({ name }) => name)).toEqual(["photo.png"]);
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/report.pdf");
+
+  // Case 2: moved to an environment with a tighter file upload limit.
+  const smallCapCopied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(smallCapCopied.promise);
+  removeCacheFiles.mockClear();
+
+  const shareToSmallCap = addSharedAttachmentFiles({
+    key: "share-move-2:draft",
+    environmentId: sourceEnv,
+    fileURLs: ["file:///tmp/small.txt", "file:///tmp/large.txt"],
+  });
+  moveDraftAttachments("share-move-2:draft", "share-move-2:moved", smallCapEnv);
+  smallCapCopied.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/small.txt",
+        name: "small.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+      {
+        path: "composer-attachments/large.txt",
+        name: "large.txt",
+        mimeType: "text/plain",
+        sizeBytes: 11,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+
+  const smallCapResult = await shareToSmallCap;
+  expect(smallCapResult.addedCount).toBe(1);
+  expect(smallCapResult.warnings).toHaveLength(1);
+  expect(readDraftAttachments("share-move-2:moved").map(({ name }) => name)).toEqual(["small.txt"]);
+  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/large.txt");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
