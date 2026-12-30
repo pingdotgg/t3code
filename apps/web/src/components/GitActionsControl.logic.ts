@@ -4,7 +4,7 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts/git";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
-import type { ReviewDiffPreviewSource } from "@t3tools/contracts/review";
+import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import { mSource, msg, select } from "gt-react";
@@ -690,8 +690,17 @@ export type ChangesLineTotals = {
 // hidden whitespace reads the same in the row as in the panel.
 export function resolveChangesTotals(
   status: VcsStatusResult | null | undefined,
-  branchPreview?: ReviewDiffPreviewSource | null,
+  preview?: {
+    readonly data: ReviewDiffPreviewResult | null;
+    readonly error: string | null;
+    readonly isPending: boolean;
+  },
 ): ChangesLineTotals | null {
+  // A first preview lists tracked files before untracked ones, and status counts whitespace the
+  // preview can hide. Wait for the complete preview instead of showing each count in turn.
+  const complete = preview?.data?.incomplete ? null : preview?.data;
+  if (preview?.isPending && !complete && preview.error === null) return null;
+  const branchPreview = complete?.sources.find((source) => source.kind === "branch-range");
   if (branchPreview?.files) {
     let insertions = 0;
     let deletions = 0;

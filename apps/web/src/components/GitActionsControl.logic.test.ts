@@ -1,4 +1,6 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import * as DateTime from "effect/DateTime";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
@@ -246,5 +248,57 @@ describe("resolveChangesTotals", () => {
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
+  });
+
+  const gitStatus = status({
+    branchChanges: { baseRef: "main", insertions: 3506, deletions: 1044 },
+  });
+  const preview = (additions: number, incomplete: boolean): ReviewDiffPreviewResult => ({
+    cwd: "/repo",
+    generatedAt: DateTime.makeUnsafe(0),
+    sources: [
+      {
+        id: "branch-range",
+        kind: "branch-range",
+        title: "Changes",
+        baseRef: "main",
+        headRef: "feature/test",
+        diff: "",
+        diffHash: "hash",
+        truncated: false,
+        files: [{ path: "a.ts", previousPath: null, additions, deletions: 968 }],
+      },
+    ],
+    ...(incomplete ? { incomplete } : {}),
+  });
+
+  it.each([
+    ["has not answered", null],
+    ["lists only tracked files", preview(2244, true)],
+  ])("waits while the first preview %s", (_state, data) => {
+    assert.isNull(resolveChangesTotals(gitStatus, { data, error: null, isPending: true }));
+  });
+
+  it("keeps the last complete preview while it refreshes", () => {
+    assert.deepInclude(
+      resolveChangesTotals(gitStatus, {
+        data: preview(3430, false),
+        error: null,
+        isPending: true,
+      }),
+      { insertions: 3430, deletions: 968 },
+    );
+  });
+
+  it.each([
+    ["never answered", null],
+    ["listed only tracked files", preview(2244, true)],
+  ])("uses the status totals when a failed preview %s", (_state, data) => {
+    for (const isPending of [false, true]) {
+      assert.deepInclude(resolveChangesTotals(gitStatus, { data, error: "failed", isPending }), {
+        insertions: 3506,
+        deletions: 1044,
+      });
+    }
   });
 });
