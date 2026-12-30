@@ -396,13 +396,13 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
   const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
   const broken = new Map<string, WorkflowDefinitionProblem>();
-  /** Files that were listed but could not be read. */
+  /** Files that could not be read when last listed, and `directory` if it could not be at start. */
   const unread = new Set<string>();
   /** Files whose change clashes with another file or drops what a run needs, and why. */
   const held = new Map<string, Array<WorkflowDefinitionProblem>>();
   /** A file not taken in once since the server started has its definitions missing, not removed. */
   const lacksFile = (files: ReadonlyMap<string, unknown>) =>
-    [...unread, ...broken.keys(), ...held.keys()].some((name) => !files.has(name));
+    [unread, broken, held].some((names) => names.keys().some((name) => !files.has(name)));
   let between: ReadonlyArray<WorkflowDefinitionProblem> = [];
   /** Code files in the folder that are not loaded because of their name. */
   let misnamed: ReadonlyArray<WorkflowDefinitionProblem> = [];
@@ -544,6 +544,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       yield* Effect.logWarning(
         "The workflows folder could not be read; its workflows stay as they are",
       );
+      if (!(yield* Deferred.isDone(ready))) unread.add(directory);
       yield* retryLater;
       return false;
     }
@@ -565,7 +566,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         );
       }
     }
-    unread.clear();
     for (const name of present) {
       const file = path.join(directory, name);
       const source = yield* fileSystem.readFileString(file).pipe(Effect.option);
@@ -573,6 +573,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         unread.add(name);
         continue;
       }
+      unread.delete(name);
       const previous = seen.get(name);
       if (previous?.source === source.value && (yield* unchanged(previous.helpers))) continue;
       changed = true;
@@ -591,8 +592,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       broken.delete(name);
       pending.set(name, loaded.definitions);
     }
-    for (const name of [...seen.keys()].filter((known) => !present.includes(known))) {
+    for (const name of [...seen.keys(), ...unread].filter((known) => !present.includes(known))) {
       seen.delete(name);
+      unread.delete(name);
       pending.set(name, null);
       broken.delete(name);
       changed = true;
@@ -679,10 +681,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     );
   });
 
-  const listed = yield* lock.withPermits(1)(reload());
+  yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
   if (!(yield* Deferred.isDone(ready))) {
-    yield* boot([], !listed || lacksFile(good) ? [] : undefined);
+    yield* boot([], lacksFile(good) ? [] : undefined);
   }
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.

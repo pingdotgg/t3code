@@ -444,12 +444,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     );
   // A schedule taken out and put back is new again: its first run is one interval away. While a
   // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
-  const current = stateIds(latestDefinitions);
   if (before === undefined) {
-    yield* store.triggersKeep(current);
-  } else {
-    const ran = new Set(stateIds(latestVersions(before)));
-    yield* store.triggersKeep([...current, ...savedIds.filter((id) => !ran.has(id))]);
+    yield* store.triggersKeep(new Set(stateIds(latestDefinitions)));
+  } else if (before.length > 0) {
+    const out = new Set(stateIds(latestVersions(before)));
+    for (const id of stateIds(latestDefinitions)) out.delete(id);
+    if (out.size > 0) yield* store.triggersKeep(new Set(savedIds.filter((id) => !out.has(id))));
   }
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
