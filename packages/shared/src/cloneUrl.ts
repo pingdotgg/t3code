@@ -163,7 +163,8 @@ const WINDOWS_DEVICE_NAME =
  * anything with a folder that could leave the root.
  */
 export function cloneUrlRepositoryPath(url: string): string | null {
-  const parsed = parseCloneUrl(url);
+  // Resolve Git's SSH aliases for folder naming only, without changing transport fallback.
+  const parsed = parseCloneUrl(url.trim().replace(/^(?:git\+ssh|ssh\+git):\/\//, "ssh://"));
   if (!parsed) return null;
   let repositoryPath = parsed.scp
     ? withoutScpQuery(parsed.path)

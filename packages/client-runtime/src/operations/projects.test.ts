@@ -69,12 +69,19 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository when given a clone command with a git:// address", () => {
+    const url = "git://git.kernel.org/pub/scm/git/git.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+  });
+
   it.each([
-    "git://git.kernel.org/pub/scm/git/git.git",
     "git+ssh://git@forge.example/team/repo.git",
     "ssh+git://git@forge.example:2222/team/repo.git",
-  ])("extracts %s from a pasted git clone command", (url) => {
-    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+  ])("keeps the SSH address and clone layout for a pasted git clone %s", (url) => {
+    const remote = normalizePastedCloneUrl(`git clone ${url}`);
+    expect(remote).toBe(url);
+    expect(getCloneDirectoryPath(remote, false)).toBe("repo");
+    expect(getCloneDirectoryPath(remote, true)).toBe("forge.example/team/repo");
   });
 
   it("clones the repository when given a page URL copied from the browser", () => {
