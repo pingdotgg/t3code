@@ -691,6 +691,17 @@ export function useComposerAttachmentIntake(input: {
     return { inserted: insertedAny, staged: stagedCount };
   };
 
+  const pastedTextFile = (text: BlobPart) =>
+    new File(
+      [text],
+      // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
+      nextPastedTextFileName([
+        ...(existingAttachmentNames ?? []),
+        ...(getComposerDraft(attachmentDraftTarget)?.files ?? []).map((file) => file.name),
+      ]),
+      { type: "text/plain;charset=utf-8" },
+    );
+
   // A chip inserted into an open composition repeats its text. Images wait after compressing instead.
   const stageAfterComposition: typeof stageAddition = async (addition, files, options) => {
     const composed = files.some((file) => classifyComposerAttachmentFile(file) === "file")
@@ -703,8 +714,11 @@ export function useComposerAttachmentIntake(input: {
     let result = { inserted: false, staged: 0 };
     await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
       await composed;
+      // Another large paste may have taken the name during the wait.
+      const named =
+        options?.source?._tag === "pasted-text" ? files.map((file) => pastedTextFile(file)) : files;
       // The commit moved the text, so the chip goes to the caret instead of the paste-time range.
-      result = await stageAddition(addition, files, { ...options, selection: undefined });
+      result = await stageAddition(addition, named, { ...options, selection: undefined });
       return result.staged > 0;
     });
     return result;
@@ -791,15 +805,7 @@ export function useComposerAttachmentIntake(input: {
       return true;
     }
 
-    // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
-    const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
-    const foldedFileName = nextPastedTextFileName([
-      ...(existingAttachmentNames ?? []),
-      ...draftFiles.map((file) => file.name),
-    ]);
-    const foldedFile = new File([plainText], foldedFileName, {
-      type: "text/plain;charset=utf-8",
-    });
+    const foldedFile = pastedTextFile(plainText);
     if (foldedFile.size > fileStagingLimit) {
       if (!wouldExceedInputLimit) return false;
       toastManager.add({
