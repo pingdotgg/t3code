@@ -29,6 +29,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
@@ -3119,6 +3120,7 @@ export const layer: Layer.Layer<
           )).some(
             (item) =>
               item.failure.code === "invalid_encrypted_content" ||
+              item.failure.code === CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE ||
               classifyCodexManagedError(item.failure.message)?.code ===
                 "invalid_encrypted_content" ||
               isCodexRejectedAudioInput(item.failure),

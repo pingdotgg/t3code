@@ -32,7 +32,10 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
-import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
+import {
+  CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
+  classifyCodexManagedError,
+} from "../../provider/CodexManagedErrors.ts";
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
@@ -1619,6 +1622,10 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
   latestContextUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
+  /** The model this native thread last ran, when this turn's prompt asks for another one. */
+  readonly previousModel?: string;
+  /** A compaction that began before this turn's model replied and has not completed. */
+  openingCompactionItemId?: string;
   readonly compactionStartUsage: Map<string, { readonly usedTokens: number } | null>;
   readonly runningWebSearchItems: Map<string, CodexWebSearchItem>;
   readonly runningFileChangeItems: Map<
@@ -3237,6 +3244,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const turnTerminalizationPermit = yield* Semaphore.make(1);
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         const rootProviderThreads = new Map<string, OrchestrationV2ProviderThread>();
+        // Codex compacts for a smaller model with the model of the thread's last turn that ran.
+        const lastRunModels = new Map<string, string>();
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
@@ -3620,9 +3629,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             driver: CODEX_PROVIDER,
             nativeTurnId: input.nativeTurnId,
           });
+          const model = input.turnInput.modelSelection.model;
+          const previousModel =
+            input.hasPrompt && openingNativeThreadId != null
+              ? lastRunModels.get(openingNativeThreadId)
+              : undefined;
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(previousModel === undefined || previousModel === model ? {} : { previousModel }),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -6943,8 +6958,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeItemId,
               latest ?? context.providerThread.contextUsage ?? null,
             );
+            // Codex reports usage after every model reply, so none yet means none was requested.
+            if (latest === undefined) context.openingCompactionItemId = nativeItemId;
           } else {
             context.compactionStartUsage.delete(nativeItemId);
+            if (status === "completed" && context.openingCompactionItemId === nativeItemId) {
+              delete context.openingCompactionItemId;
+            }
           }
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -8301,6 +8321,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             };
           }
+          if (
+            current.status === "failed" &&
+            current.failure.class === "usage_limit" &&
+            context.previousModel !== undefined &&
+            context.openingCompactionItemId !== undefined &&
+            !classifyCodexManagedError(current.failure.code)?.usageLimit &&
+            // An exhausted plan window stops every model, so a fresh session would not help.
+            activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) ===
+              undefined
+          ) {
+            current = {
+              ...current,
+              failure: {
+                ...current.failure,
+                code: CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE,
+                // Bounded again: the sentence is added to a message that may already be at the cap.
+                message: makeProviderFailure({
+                  message: `Codex compacts this conversation with the previous model, ${context.previousModel}, before it can continue on ${context.input.modelSelection.model}, and ${context.previousModel} reached its usage limit. Send again to continue in a new Codex session.\n${current.failure.message}`,
+                }).message,
+              },
+            };
+          }
           yield* emitProviderEvent(current);
           if (current.status === "failed" && current.failure.class === "usage_limit") {
             const item = makeProviderFailureTurnItem({
@@ -8352,6 +8394,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             continuedRuns.delete(turn.providerTurnId);
           }
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          // A turn that ended before its model replied leaves Codex compacting with the earlier model.
+          if (
+            nativeThreadId != null &&
+            (event.status === "completed" || context.latestContextUsage !== undefined)
+          ) {
+            lastRunModels.set(nativeThreadId, context.input.modelSelection.model);
+          }
           const rootProviderThread =
             nativeThreadId == null ? undefined : rootProviderThreads.get(nativeThreadId);
           if (nativeThreadId != null && rootProviderThread !== undefined) {

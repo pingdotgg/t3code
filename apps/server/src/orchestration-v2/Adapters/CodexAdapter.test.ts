@@ -70,6 +70,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { agentTools } from "../../mcp/resolveAgentTools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE } from "../../provider/CodexManagedErrors.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
@@ -5020,6 +5021,66 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       if (terminal.status !== "failed") return;
       assert.include(terminal.failure.message, previous.model);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69024 the attribution keeps the limit class and reset that recovery needs
+  it.effect.each(["previous-model-limit", "plan-limit"] as const)(
+    "keeps usage-limit recovery when compaction fails after a model switch (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const previous = { ...CODEX_TEST_MODEL_SELECTION, model: "model-a" };
+        const selected = { ...CODEX_TEST_MODEL_SELECTION, model: "model-b" };
+        let turns = 0;
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `model-switch-compaction-${mode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                turns += 1;
+                if (turns === 1) {
+                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                  return;
+                }
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: { type: "contextCompaction", id: `downshift-compaction-${turns}` },
+                });
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: "failed",
+                  error: {
+                    message: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+                    codexErrorInfo: "usageLimitExceeded",
+                  },
+                });
+              }),
+          },
+        });
+        yield* thread.turn("Continue.", { modelSelection: previous });
+        if (mode === "plan-limit") {
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: exhaustedAllowance,
+          });
+        }
+        // The second failed turn never ran the selected model, so Codex still compacts with the first.
+        for (const _attempt of [1, 2]) {
+          const { terminal } = yield* thread.turn("Continue.", { modelSelection: selected });
+          assert.equal(terminal.status, "failed");
+          if (terminal.status !== "failed") return;
+          assert.equal(terminal.failure.class, "usage_limit");
+          assert.isString(terminal.failure.resetAt);
+          if (mode === "plan-limit") {
+            assert.equal(terminal.failure.code, "usageLimitExceeded");
+            assert.notInclude(terminal.failure.message, previous.model);
+          } else {
+            assert.equal(terminal.failure.code, CODEX_PREVIOUS_MODEL_USAGE_LIMIT_CODE);
+            assert.include(terminal.failure.message, previous.model);
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
