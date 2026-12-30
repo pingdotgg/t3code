@@ -17,8 +17,8 @@ describe("parseServerUrlFromOutput", () => {
 });
 
 it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
-  const attachment = (mimeType: string, sizeBytes = 12) => ({
-    type: "file" as const,
+  const attachment = (mimeType: string, sizeBytes = 12, type: "file" | "image" = "file") => ({
+    type,
     id: "thread-1-00000000-0000-4000-8000-000000000001-bin",
     name: "attachment",
     mimeType,
@@ -32,6 +32,8 @@ it.layer(NodeServices.layer)("toOpenCodeFileParts", (it) => {
         attachments: [
           attachment("application/pdf"),
           attachment("text/plain"),
+          attachment("image/png", 12, "image"),
+          // File-type images stay path-only in the prompt rather than being inlined.
           attachment("image/png"),
           // ZIP file parts fail Anthropic before turn start; send only the prompt's path line.
           attachment("application/zip"),
