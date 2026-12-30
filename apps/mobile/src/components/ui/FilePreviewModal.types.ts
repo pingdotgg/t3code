@@ -46,6 +46,12 @@ export interface FilePreviewImages {
   readonly selectedIndex: number;
 }
 
+/** A lone image opened from a web link: a page or HTTP error in its place opens in the browser. */
+export function handsOffToBrowser(source: FilePreviewImages): boolean {
+  const [image] = source.images;
+  return source.images.length === 1 && image?.webLink === true && image.originalUrl !== undefined;
+}
+
 export type ResolvedFilePreviewSource = ResolvedFilePreviewDocument | FilePreviewImages;
 
 export interface FilePreviewModalProps {

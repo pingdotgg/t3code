@@ -3,20 +3,22 @@ import { T, useGT } from "gt-react-native";
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
 import { createContext, useContext, useEffect, useEffectEvent } from "react";
+import { fetch } from "expo/fetch";
 import { Modal, Pressable, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import { FileResponseMismatchError, openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
-import type {
-  FilePreviewImages,
-  FilePreviewModalProps,
-  FilePreviewViewerProps,
-  ResolvedFilePreviewDocument,
+import {
+  handsOffToBrowser,
+  type FilePreviewImages,
+  type FilePreviewModalProps,
+  type FilePreviewViewerProps,
+  type ResolvedFilePreviewDocument,
 } from "./FilePreviewModal.types";
 import { FilePreviewSession } from "./FilePreviewSession";
 import { MediaPreviewHeader } from "../MediaPreviewHeader";
@@ -173,7 +175,7 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
+type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile" | "onOpenError"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
@@ -183,7 +185,31 @@ const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 /** A page whose image cannot be shown: its address may be a web page, or need the browser's login. */
 function ImagePreviewFailure(page: { readonly imageIndex: number }) {
   const gt = useGT();
-  const originalUrl = useContext(ImagePreviewContext)?.source.images[page.imageIndex]?.originalUrl;
+  const preview = useContext(ImagePreviewContext);
+  const image = preview?.source.images[page.imageIndex];
+  const originalUrl = image?.originalUrl;
+  const uri = preview && handsOffToBrowser(preview.source) ? image?.uri : undefined;
+  const handOff = useEffectEvent(() => {
+    preview?.onOpenError?.(
+      new FileResponseMismatchError({ message: "The link did not serve the file." }),
+    );
+    preview?.onRequestClose();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server whether a lone linked image that failed to load is a page or an HTTP error, which opens in the browser
+  useEffect(() => {
+    if (!uri) return;
+    const controller = new AbortController();
+    // Any answer means the server is reachable and what it serves is not an image.
+    void fetch(uri, { signal: controller.signal }).then(
+      () => {
+        if (controller.signal.aborted) return;
+        controller.abort();
+        handOff();
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [uri]);
   if (!originalUrl) return null;
   return (
     <View className="flex-1 items-center justify-center gap-2 px-4">
@@ -265,10 +291,17 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
         source={gallery}
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
+        onOpenError={props.onOpenError}
       />
     );
   return (
-    <ImagePreviewContext value={{ source: gallery, onRequestClose: props.onRequestClose }}>
+    <ImagePreviewContext
+      value={{
+        source: gallery,
+        onRequestClose: props.onRequestClose,
+        onOpenError: props.onOpenError,
+      }}
+    >
       <ImageViewing
         {...imageViewingProps(gallery)}
         visible

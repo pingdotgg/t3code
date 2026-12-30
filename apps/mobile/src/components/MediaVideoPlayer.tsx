@@ -38,7 +38,7 @@ function LoadedMediaVideo(props: {
   readonly playerRef: VideoPlayerRef;
   readonly uri: string;
   readonly resolvePlaybackUri?: () => Promise<string | null>;
-  readonly originalUrl: string | undefined;
+  readonly originalUrl: () => string | undefined;
   readonly playRequested: boolean;
   readonly paused: boolean;
   readonly visible: boolean;
@@ -123,6 +123,9 @@ function LoadedMediaVideo(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
 
+  const failed = loadState === "error" || (loadState === "complete" && status === "error");
+  const originalUrl = failed ? props.originalUrl() : undefined;
+
   return (
     <View collapsable={false} style={{ flex: 1 }}>
       <VideoView
@@ -136,7 +139,7 @@ function LoadedMediaVideo(props: {
         onFullscreenExit={onFullscreenExit}
         allowsPictureInPicture={false}
       />
-      {loadState === "error" || (loadState === "complete" && status === "error") ? (
+      {failed ? (
         <View className="absolute inset-0 items-center justify-center gap-2 bg-black px-4">
           <AppText className="text-center text-sm text-white/80">
             <T>Video unavailable</T>
@@ -151,10 +154,10 @@ function LoadedMediaVideo(props: {
               <T>Retry</T>
             </AppText>
           </Pressable>
-          {props.originalUrl ? (
+          {originalUrl ? (
             <Pressable
               accessibilityRole="link"
-              onPress={() => void tryOpenWebLink(props.originalUrl!, "markdown-link")}
+              onPress={() => void tryOpenWebLink(originalUrl, "markdown-link")}
               className="min-h-11 justify-center px-4"
             >
               <AppText className="text-sm text-white">{gt`Open original`}</AppText>
@@ -352,8 +355,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
-  const originalUrl = props.originalUrl ?? mediaOriginalUrl(props.actionsSource);
-  const openOriginal = props.unavailable ? originalUrl : undefined;
+  // Read only by a failed player, so a video that plays never parses its address again.
+  const originalUrl = () => props.originalUrl ?? mediaOriginalUrl(props.actionsSource);
+  const openOriginal = props.unavailable ? originalUrl() : undefined;
   const lone = props.loneMaxWidth !== undefined;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(() => {
     const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey) : null;

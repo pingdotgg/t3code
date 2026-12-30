@@ -19,6 +19,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -128,6 +129,22 @@ function ForgeInlineImage(props: {
   const maxWidth = Math.max(160, useTimelineEmbedWidth() - 16);
   const media = useForgeMediaUrl(props.url, props.location);
   const size = displaySize(maxWidth, media.dimensions);
+  const { uri } = media;
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+
+  // The Image view reports nothing, so a page or HTTP error served for the image is read off its loader.
+  useEffect(() => {
+    if (uri === null) return;
+    let live = true;
+    imageLoaderFor(uri)
+      .loadImage()
+      .catch(() => {
+        if (live) setFailedUri(uri);
+      });
+    return () => {
+      live = false;
+    };
+  }, [uri]);
 
   const open = () => {
     if (props.location !== null && props.galleryIndex !== undefined) {
@@ -160,7 +177,7 @@ function ForgeInlineImage(props: {
     openUrl(props.url);
   };
 
-  if (media.unavailable) {
+  if (media.unavailable || (uri !== null && failedUri === uri)) {
     const originalUrl = mediaWebUrl(props.url);
     return (
       <View

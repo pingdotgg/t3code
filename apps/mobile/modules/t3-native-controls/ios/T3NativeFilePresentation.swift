@@ -209,7 +209,7 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
 
   /// A link named like a file can serve a page about it (a forge's file view), or an error when it
   /// needs the browser's login. JS matches this message and opens the link in the browser.
-  nonisolated private static var webLinkMismatch: Error {
+  nonisolated static var webLinkMismatch: Error {
     NSError(
       domain: "T3NativePresentation",
       code: 4,
@@ -273,12 +273,13 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
         type = detectedType
       } else if CGPDFDocument(download as CFURL) != nil {
         type = .pdf
+      } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? ""),
+        try startsLikeMarkup(download) {
+        // Before the SVG name is trusted: a forge's page about logo.svg is named like one too.
+        throw webLinkMismatch
       } else if originalExtension.lowercased() == "svg" || mimeType == "image/svg+xml" {
         // ImageIO cannot read SVG, and served images such as QR codes often have no extension.
         type = .svg
-      } else if webLink, ["text/html", "application/xhtml+xml"].contains(mimeType?.lowercased() ?? ""),
-        try startsLikeMarkup(download) {
-        throw webLinkMismatch
       }
       let fileExtension: String
       if let type {

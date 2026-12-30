@@ -28,11 +28,12 @@ import {
 } from "../../lib/filePreviewGallery";
 import { FilePreviewGallery } from "./FilePreviewGallery";
 import { mediaOriginalUrl, type MediaActionsSource } from "../../lib/mediaActionsSource";
-import type {
-  FilePreviewItem,
-  FilePreviewModalProps,
-  FilePreviewSource,
-  FilePreviewViewerProps,
+import {
+  handsOffToBrowser,
+  type FilePreviewItem,
+  type FilePreviewModalProps,
+  type FilePreviewSource,
+  type FilePreviewViewerProps,
 } from "./FilePreviewModal.types";
 
 interface FilePreviewSessionOptions {
@@ -191,13 +192,29 @@ function ResolvedFilePreview(
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });
+    const source = { kind: "image" as const, images, selectedIndex };
+    const browserUrl = handsOffToBrowser(source) ? images[0]?.originalUrl : undefined;
+    const onImageOpenError = async (error: unknown) => {
+      if (
+        browserUrl &&
+        isFileResponseMismatch(error) &&
+        (await tryOpenExternalUrl(browserUrl, "markdown-link"))
+      )
+        return;
+      if (props.onOpenError) return props.onOpenError(error);
+      Dialog.alert(gt`Could not open preview`, gt`The file could not be loaded. Please try again.`);
+    };
     return (
       <Viewer
-        source={{ kind: "image", images, selectedIndex }}
+        source={source}
         onRequestClose={props.onRequestClose}
         onAttachFile={props.onAttachFile}
         onPresent={props.onPresent}
-        {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
+        {...(browserUrl
+          ? { onOpenError: onImageOpenError }
+          : props.onOpenError
+            ? { onOpenError: props.onOpenError }
+            : {})}
       />
     );
   }

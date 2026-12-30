@@ -3,10 +3,11 @@ import { requireNativeModule } from "expo";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
-import type {
-  FilePreviewImage,
-  FilePreviewModalProps,
-  FilePreviewViewerProps,
+import {
+  handsOffToBrowser,
+  type FilePreviewImage,
+  type FilePreviewModalProps,
+  type FilePreviewViewerProps,
 } from "./FilePreviewModal.types";
 import { FilePreviewSession } from "./FilePreviewSession";
 
@@ -32,6 +33,7 @@ const NativeControls = requireNativeModule<{
     identifier: string,
     originalUrls: readonly (string | null)[],
     openOriginalLabel: string,
+    webLink: boolean,
   ): Promise<void>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
@@ -76,6 +78,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         identifier,
         images.map((image) => image.originalUrl ?? null),
         readMessages()(msg("Open original")),
+        handsOffToBrowser(presented),
       );
     } else {
       const { uri, name, sourceIdentifier, webLink } = presented;

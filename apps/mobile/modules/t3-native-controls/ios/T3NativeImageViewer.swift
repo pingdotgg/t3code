@@ -24,6 +24,10 @@ final class T3NativeImageViewer: NSObject {
   private var currentIndex = 0
   private var controller: T3ImageViewerController?
   private var finished = false
+  /// A lone image opened from a web link: a page or HTTP error in its place closes the viewer
+  /// with the mismatch, and JS opens the link in the browser.
+  private var handsOffMismatch = false
+  private var failure: Error?
 
   init(identifier: String, sources: T3PresentationSources, sourceIdentifiers: [String],
        onFinish: @escaping () -> Void, completion: @escaping (Error?) -> Void) {
@@ -36,7 +40,8 @@ final class T3NativeImageViewer: NSObject {
   }
 
   func present(urls: [URL?], titles: [String], originalUrls: [URL?], openOriginalLabel: String,
-               selectedIndex: Int, from presenter: UIViewController) {
+               webLink: Bool, selectedIndex: Int, from presenter: UIViewController) {
+    handsOffMismatch = webLink && urls.count == 1
     self.urls = urls
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
@@ -70,6 +75,11 @@ final class T3NativeImageViewer: NSObject {
     load(index, retry: false)
   }
 
+  private func handOff() {
+    failure = T3NativeFilePresentation.webLinkMismatch
+    dismiss()
+  }
+
   func dismiss() {
     guard !finished else { return }
     guard let controller else { finish(); return }
@@ -99,7 +109,8 @@ final class T3NativeImageViewer: NSObject {
     loads[index] = Task { @MainActor [self] in
       defer { loads[index] = nil }
       do {
-        let file = try await T3NativeFilePresentation.prepareFile(url: url, title: title)
+        let file = try await T3NativeFilePresentation.prepareFile(
+          url: url, title: title, webLink: handsOffMismatch)
         guard !finished, !Task.isCancelled else { Self.remove(file); return }
         if let previous = files[index] { Self.remove(previous) }
         files[index] = file
@@ -107,7 +118,12 @@ final class T3NativeImageViewer: NSObject {
         if isNearCurrent(index) { decode(index) }
       } catch {
         guard !finished, !Task.isCancelled else { return }
-        controller?.setFailed(at: index, retryable: true)
+        let mismatch = T3NativeFilePresentation.webLinkMismatch as NSError
+        if handsOffMismatch, (error as NSError).domain == mismatch.domain, (error as NSError).code == mismatch.code {
+          handOff()
+        } else {
+          controller?.setFailed(at: index, retryable: true)
+        }
       }
     }
   }
@@ -160,7 +176,12 @@ final class T3NativeImageViewer: NSObject {
           Self.remove(file)
           files[index] = nil
         }
-        controller?.setFailed(at: index, retryable: true)
+        // The server answered, and not with an image.
+        if handsOffMismatch, !isSVG {
+          handOff()
+        } else {
+          controller?.setFailed(at: index, retryable: true)
+        }
       }
     }
     decodes[index] = task
@@ -178,7 +199,7 @@ final class T3NativeImageViewer: NSObject {
     for file in files.compactMap({ $0 }) { Self.remove(file) }
     files.removeAll()
     controller = nil
-    DispatchQueue.main.async { [completion] in completion(nil) }
+    DispatchQueue.main.async { [completion, failure] in completion(failure) }
     // After queueing the completion, so a new presentation JS starts on seeing this lands behind it.
     onFinish()
   }

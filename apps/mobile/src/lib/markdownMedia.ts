@@ -162,7 +162,16 @@ export function resolveMarkdownMediaPreview(
         };
   return kind === "video"
     ? { kind, source: { type: "media", name, mimeType, ...target, actionsSource } }
-    : { kind, source: { kind, name, ...target, actionsSource } };
+    : {
+        kind,
+        source: {
+          kind,
+          name,
+          ...target,
+          ...(kind === "image" && media.access === "direct" ? { webLink: true } : {}),
+          actionsSource,
+        },
+      };
 }
 
 type MarkdownMediaPreview = NonNullable<ReturnType<typeof resolveMarkdownMediaPreview>>;

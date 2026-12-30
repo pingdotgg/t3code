@@ -16,6 +16,10 @@ const harness = vi.hoisted(() => ({
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
   previews: [] as unknown[],
+  imageFails: false,
+  fetch: vi.fn<(uri: string) => Promise<{ ok: boolean }>>(),
+  openExternalUrl: vi.fn<(url: string) => Promise<boolean>>(),
+  ResponseMismatch: class ResponseMismatch extends Error {},
   mounts: 0,
   presentationFinished: false,
 }));
@@ -31,7 +35,10 @@ vi.mock("../../lib/attachmentDownload", () => ({
   downloadAttachmentForPreview: harness.download,
   nativeViewerErrorMessage: () => "",
   shareLocalAttachment: vi.fn(),
+  FileResponseMismatchError: harness.ResponseMismatch,
+  isFileResponseMismatch: (error: unknown) => error instanceof harness.ResponseMismatch,
 }));
+vi.mock("expo/fetch", () => ({ fetch: harness.fetch }));
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
@@ -48,7 +55,10 @@ vi.mock("./ControlPill", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../../lib/openExternalUrl", () => ({
+  tryOpenExternalUrl: harness.openExternalUrl,
+  tryOpenWebLink: vi.fn(),
+}));
 vi.mock("react-native-pdf-jsi", () => ({
   default: () => <p>Project manual</p>,
 }));
@@ -92,6 +102,7 @@ vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
 vi.mock("react-native", () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
   Platform: { OS: "android", Version: 35 },
+  Pressable: ({ children }: { children: ReactNode }) => children,
   View: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
@@ -100,6 +111,7 @@ vi.mock("react-native-image-viewing", () => ({
     images: readonly { uri?: string }[];
     imageIndex: number;
     HeaderComponent?: ComponentType<{ imageIndex: number }>;
+    FailedComponent?: ComponentType<{ imageIndex: number }>;
   }) {
     useState(() => harness.mounts++);
     harness.previews.push({
@@ -109,9 +121,11 @@ vi.mock("react-native-image-viewing", () => ({
     });
     const [index, setIndex] = useState(props.imageIndex);
     const Header = props.HeaderComponent;
-    if (!Header) return null;
+    const Failed = harness.imageFails ? props.FailedComponent : undefined;
+    if (!Header) return Failed ? <Failed imageIndex={index} /> : null;
     return (
       <>
+        {Failed ? <Failed imageIndex={index} /> : null}
         <Header imageIndex={index} />
         {props.images.map(({ uri }, imageIndex) => (
           <button key={uri} data-page={imageIndex} onClick={() => setIndex(imageIndex)} />
@@ -271,6 +285,46 @@ it("gives each page the web address its image was written with, not the signed o
       expect.not.objectContaining({ originalUrl: expect.anything() }),
     ],
   });
+});
+
+it.each([
+  ["a lone linked image that fails to load and whose server answers", true, 1, true, true],
+  ["a lone linked image that loads", false, 1, true, false],
+  ["a lone linked image that fails while the server is unreachable", true, 1, false, false],
+  ["a failed image in a gallery", true, 2, true, false],
+])("hands %s to the browser: %s", async (_case, fails, pages, answers, handedOff) => {
+  const page = "https://example.org/full.png";
+  const linked: FilePreviewItem = {
+    kind: "image",
+    uri: page,
+    webLink: true,
+    actionsSource: {
+      reference: { kind: "url", url: page },
+      uri: page,
+      name: "full.png",
+      mimeType: "image/png",
+    },
+  };
+  const sibling: FilePreviewItem = { kind: "image", uri: "https://example.org/other.png" };
+  harness.imageFails = fails;
+  harness.openExternalUrl.mockReset().mockResolvedValue(true);
+  harness.fetch.mockReset();
+  if (answers) harness.fetch.mockResolvedValue({ ok: false });
+  else harness.fetch.mockRejectedValue(new Error("offline"));
+  try {
+    await using preview = await openGallery(
+      linked,
+      pages === 1 ? [linked] : [linked, sibling],
+      false,
+    );
+    await act(async () => {});
+
+    expect(harness.openExternalUrl.mock.calls).toEqual(handedOff ? [[page, "markdown-link"]] : []);
+    expect(preview.onRequestClose).toHaveBeenCalledTimes(handedOff ? 1 : 0);
+    expect(harness.alert).not.toHaveBeenCalled();
+  } finally {
+    harness.imageFails = false;
+  }
 });
 
 it("closes the preview when the selected image cannot be resolved", async () => {
