@@ -186,11 +186,25 @@ path once a signed-in provider offers such a model or the pill is opened again, 
 request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
 the work the thread has. An utterance the thread was given any part of stays the thread's.
 
-Neither side knows what the other did, so each move tells it. To the session goes what was last said
-in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
-question asked there is the user's own word for that step. To the thread goes every finished request
-nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
-an utterance whole.
+Neither side knows what the other did, so each move tells it. To the session goes what was said in
+the thread, in order and with its age: a "yes" to a question asked there is the user's own word for
+that step. Nothing in it says which request an answer is for, so the model reads all of them. Only
+Stop ends such a question, never time, so every new chat and call gets the talk again, with what the
+user said since, or it would take an answered question for an open one. To the thread goes every
+finished request nobody decided on, with what bubbles took on from the same words and what the user
+closed or stopped, as the thread gets an utterance whole. A request whose answer nobody could read
+is kept until one can be read or the thread takes it. When it is older than the half minute a model
+hears, both are told its age.
+
+That talk is one log, trimmed only from its oldest end, so an answer never goes before its question.
+A later version of a line keeps its place, or a yes would answer what was asked after it. A line is
+left out of a question only when the question holds those same words and the thread asked nothing
+after them. The helpers don't end an utterance at Stop, and the server doesn't cut one there: drafts
+are shorter than what was heard, and recognition merges and rewrites words, so a cut can lose a
+"don't". Whoever decides gets all of it, with what had been heard as Stop came. The server lets a
+word of it approve a step only when everything heard before Stop still stands in front of it. Words
+said before Stop but first recognized after it, while the user talks on, can't be told apart from
+new ones and count as new.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
@@ -271,7 +285,9 @@ before the handler):
   the decision read is newer than that moment, there is no old yes to mistake for this one, so it
   counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
   question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
-  be of older words that are gone; before either, a first request may be misquoted. What a step
+  be of older words that are gone; before either, a first request may be misquoted. That
+  leniency, and the one for no quote, are the fallback's: from the call only words that are found
+  approve, whatever their case and punctuation. What a step
   uses up is the words that approved it: a quote found in another utterance than theirs is a new
   yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
   both sent without a question. A spoken yes answers what was asked for before it, so it uses up
