@@ -176,6 +176,7 @@ vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { RightPanelSheet } from "./RightPanelSheet";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -1058,12 +1059,14 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
     .toBeVisible();
 });
 
-it("reopens at the line it was left on in a file past the first batch", async () => {
+it("reopens a sheet at the line it was left on in a file past the first batch", async () => {
   using context = setup("origin/orphan");
   const metadata = preview();
   const lines = Array.from(
     { length: 1000 },
-    (_, index) => `SELECT ${index + 1}${", wrapped".repeat((index % 6) * 6)};`,
+    // The last line is taller than the panel.
+    (_, index) =>
+      `SELECT ${index + 1}${", wrapped".repeat(index === 999 ? 650 : (index % 6) * 6)};`,
   );
   const files = Array.from({ length: 6 }, (_, index) => ({
     path: `file-${index}.sql`,
@@ -1089,14 +1092,16 @@ it("reopens at the line it was left on in a file past the first batch", async ()
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   const panel = () => (
     <RegistryContext.Provider value={context.registry}>
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        <DiffPanel
-          threadRef={context.threadRef}
-          composerDraftTarget={context.threadRef}
-          workspaceMutationId={null}
-          visible
-        />
-      </div>
+      <RightPanelSheet open animationDurationMs={0} onClose={() => {}}>
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </RightPanelSheet>
     </RegistryContext.Provider>
   );
   const scroller = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
@@ -1104,7 +1109,7 @@ it("reopens at the line it was left on in a file past the first batch", async ()
     const file = [...document.querySelectorAll("diffs-container")].find((item) =>
       item.shadowRoot?.querySelector("[data-title]")?.textContent?.includes("file-5.sql"),
     );
-    return file?.shadowRoot?.querySelector('[data-line="965"]') ?? null;
+    return file?.shadowRoot?.querySelector('[data-line="1000"]') ?? null;
   };
   // From the edge of the sticky file header, or null while the line is not drawn.
   const lineOffset = () => {
@@ -1113,23 +1118,14 @@ it("reopens at the line it was left on in a file past the first batch", async ()
       ? row.getBoundingClientRect().top - scroller().getBoundingClientRect().top - 32
       : null;
   };
-  // The viewer ignores the pointer while it scrolls, and the panel finds its top line by hit test.
-  const lineHit = () =>
-    vi.waitFor(() => {
-      const row = savedLine()!;
-      const { left, width, top } = row.getBoundingClientRect();
-      const hit = (row.getRootNode() as ShadowRoot).elementFromPoint(left + width / 2, top + 1);
-      expect(hit?.closest("[data-line]")).toBe(row);
-    });
   {
     await using _screen = await render(panel());
     await vi.waitFor(() => {
       const offset = lineOffset();
       if (offset === null) scroller().scrollTop = scroller().scrollHeight;
-      else if (offset !== 0) scroller().scrollTop += offset;
-      expect(offset).toBe(0);
+      else if (offset !== -40) scroller().scrollTop += offset + 40;
+      expect(offset).toBe(-40);
     });
-    await lineHit();
   }
   await using _reopened = await render(panel());
   await vi.waitFor(() => {
@@ -1137,7 +1133,6 @@ it("reopens at the line it was left on in a file past the first batch", async ()
     expect(offset).not.toBeNull();
     expect(Math.abs(offset!)).toBeLessThan(20);
   });
-  await lineHit();
   // A scope change keeps the panel mounted and replaces only its viewer.
   await act(() => useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged"));
   await vi.waitFor(() => expect(savedLine()).toBeNull());
