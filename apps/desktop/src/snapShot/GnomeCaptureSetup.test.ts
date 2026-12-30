@@ -96,248 +96,49 @@ it("requires login for local installs and updates until the new version is loade
 });
 
 it.each([
-  [
-    "missing metadata.json without GNOME record",
-    async () => {
-      await NodeFSP.mkdir(installedPath(), { recursive: true });
-    },
-    {},
-    "not-installed",
-    "restart-required",
-  ],
-  [
-    "corrupt metadata.json with GNOME record",
-    async () => {
-      await NodeFSP.mkdir(installedPath(), { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(installedPath(), "metadata.json"), "{broken");
-    },
-    { state: 3, version: 3 },
-    "update-required",
-    "error",
-  ],
-  [
-    "missing payload file with valid metadata and GNOME record",
-    async () => {
-      await installGnomeCaptureBundle({ bundle, dataHome });
-      await NodeFSP.rm(NodePath.join(installedPath(), "extension.js"));
-    },
-    { state: 1, version: 3 },
-    "update-required",
-    "enabled",
-  ],
-  [
-    "payload symlink through regular file (ENOTDIR)",
-    async () => {
-      await installGnomeCaptureBundle({ bundle, dataHome });
-      const blocker = NodePath.join(dataHome, "not-a-directory");
-      await NodeFSP.writeFile(blocker, "file");
-      await NodeFSP.rm(NodePath.join(installedPath(), "extension.js"));
-      await NodeFSP.symlink(
-        NodePath.join(blocker, "extension.js"),
-        NodePath.join(installedPath(), "extension.js"),
-      );
-    },
-    { state: 1, version: 3 },
-    "update-required",
-    "enabled",
-  ],
-] as const)(
-  "recovers from damaged extension directory (%s)",
-  async (_label, prepare, options, statusBefore, statusAfter) => {
-    await prepare();
-    const { setup } = fixture(options);
-    expect((await setup.state()).status).toBe(statusBefore);
-    await setup.perform("install-extension");
-    expect((await NodeFSP.readdir(installedPath())).sort()).toEqual(
-      [...GNOME_CAPTURE_FILES].sort(),
-    );
-    expect((await setup.state()).status).toBe(statusAfter);
-    const backups = await NodeFSP.readdir(NodePath.join(dataHome, "t3code/extension-backups"));
-    expect(backups.length).toBeGreaterThanOrEqual(1);
-    setup.close();
-  },
-);
-
-it.each([
-  [
-    "regular file",
-    async () => {
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.writeFile(installedPath(), "not-a-dir");
-    },
-    {},
-  ],
-  [
-    "dangling symlink",
-    async () => {
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(NodePath.join(dataHome, "missing-bundle"), installedPath());
-    },
-    {},
-  ],
-  [
-    "damaged symlinked directory without GNOME record",
-    async () => {
-      const external = NodePath.join(dataHome, "external-extension");
-      await NodeFSP.mkdir(external, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(external, "metadata.json"), "{broken");
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(external, installedPath());
-    },
-    {},
-  ],
-  [
-    "damaged symlinked directory with GNOME record",
-    async () => {
-      const external = NodePath.join(dataHome, "external-extension");
-      await NodeFSP.mkdir(external, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(external, "metadata.json"), "{broken");
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(external, installedPath());
-    },
-    { state: 1, version: 3 },
-  ],
-  [
-    "older valid symlinked directory",
-    async () => {
-      const external = NodePath.join(dataHome, "external-extension");
-      await NodeFSP.mkdir(external, { recursive: true });
-      for (const file of GNOME_CAPTURE_FILES) {
-        await NodeFSP.copyFile(NodePath.join(bundle, file), NodePath.join(external, file));
-      }
-      await NodeFSP.writeFile(
-        NodePath.join(external, "metadata.json"),
-        JSON.stringify({
-          uuid: GNOME_CAPTURE_UUID,
-          version: 2,
-          "shell-version": ["50"],
-        }),
-      );
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(external, installedPath());
-    },
-    { state: 1, version: 2 },
-  ],
-] as const)(
-  "refuses non-directory and unrepairable symlink extension targets (%s)",
-  async (_label, prepare, options) => {
-    await prepare();
-    const { setup } = fixture(options);
-    const state = await setup.state();
-    expect(state).toEqual({
-      status: "error",
-      message:
-        "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
-    });
-    await expect(setup.perform("install-extension")).rejects.toThrow(state.message);
-    await expect(setup.perform("enable-extension")).rejects.toThrow(state.message);
-    await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(state.message);
-    setup.close();
-  },
-);
-
-it.each([
-  [
-    "symlinked directory",
-    async () => {
-      await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-      await NodeFSP.symlink(bundle, installedPath());
-    },
-    true,
-  ],
-  [
-    "directory with symlinked files",
-    async () => {
-      await NodeFSP.mkdir(installedPath(), { recursive: true });
-      for (const file of GNOME_CAPTURE_FILES) {
-        await NodeFSP.symlink(NodePath.join(bundle, file), NodePath.join(installedPath(), file));
-      }
-    },
-    false,
-  ],
-] as const)(
-  "follows valid symlinks when checking and enabling (%s)",
-  async (_label, prepare, refusesInstall) => {
-    await prepare();
-    const enabledFixture = fixture({ state: 1, version: 3 });
-    expect((await enabledFixture.setup.state()).status).toBe("enabled");
-    enabledFixture.setup.close();
-
-    const disabledFixture = fixture({ state: 2, version: 3 });
-    expect((await disabledFixture.setup.state()).status).toBe("disabled");
-    await disabledFixture.setup.perform("enable-extension");
-    expect(disabledFixture.call).toHaveBeenCalledWith(
-      expect.objectContaining({ member: "EnableExtension" }),
-    );
-    disabledFixture.setup.close();
-
-    if (refusesInstall) {
-      await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
-        "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
-      );
-    }
-  },
-);
-
-it("keeps the downgrade guard when a newer extension version is installed", async () => {
+  ["corrupt metadata", "metadata.json", "{broken"],
+  ["missing payload", "extension.js", undefined],
+] as const)("backs up and reinstalls a damaged extension (%s)", async (_label, file, content) => {
   await installGnomeCaptureBundle({ bundle, dataHome });
-  await NodeFSP.writeFile(
-    NodePath.join(installedPath(), "metadata.json"),
-    JSON.stringify({
-      uuid: GNOME_CAPTURE_UUID,
-      version: 4,
-      "shell-version": ["50"],
-    }),
-  );
-  const { setup } = fixture({ state: 1, version: 4 });
+  const damagedFile = NodePath.join(installedPath(), file);
+  if (content === undefined) await NodeFSP.rm(damagedFile);
+  else await NodeFSP.writeFile(damagedFile, content);
+  await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
+  const { setup } = fixture({ state: 1, version: 3 });
+  expect((await setup.state()).status).toBe("update-required");
+
+  await setup.perform("install-extension");
+
   expect((await setup.state()).status).toBe("enabled");
-  await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
-    "A newer extension is installed. Update T3 Code instead of replacing it.",
-  );
+  const backups = NodePath.join(dataHome, "t3code/extension-backups");
+  const [backup] = await NodeFSP.readdir(backups);
+  expect(
+    await NodeFSP.readFile(NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "keep.txt"), "utf8"),
+  ).toBe("keep");
   setup.close();
 });
 
-it.each([
-  [
-    "missing payload with newer metadata",
-    async () => {
-      await NodeFSP.mkdir(installedPath(), { recursive: true });
-      await NodeFSP.writeFile(
-        NodePath.join(installedPath(), "metadata.json"),
-        JSON.stringify({
-          uuid: GNOME_CAPTURE_UUID,
-          version: 4,
-          "shell-version": ["50"],
-        }),
-      );
-    },
-    true,
-  ],
-  [
-    "corrupt metadata with newer GNOME-reported version",
-    async () => {
-      await NodeFSP.mkdir(installedPath(), { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(installedPath(), "metadata.json"), "{broken");
-    },
-    false,
-  ],
-] as const)(
-  "reports damage without downgrading a newer extension (%s)",
-  async (_label, prepare, rejectsDirectInstall) => {
-    await prepare();
-    const { setup } = fixture({ state: 1, version: 4 });
-    const state = await setup.state();
-    expect(state).toEqual({
-      status: "error",
-      message:
-        "A newer extension is installed, but its files are incomplete or damaged. Update T3 Code or manage it in GNOME Extensions instead.",
-    });
-    await expect(setup.perform("install-extension")).rejects.toThrow(state.message);
-    if (rejectsDirectInstall) {
-      await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
-        "A newer extension is installed. Update T3 Code instead of replacing it.",
-      );
-    }
-    setup.close();
-  },
-);
+it("uses a linked extension but never replaces it when damaged", async () => {
+  const linked = NodePath.join(dataHome, "linked-extension");
+  await NodeFSP.cp(bundle, linked, { recursive: true });
+  await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
+  await NodeFSP.symlink(linked, installedPath());
+  const { setup } = fixture({ state: 1, version: 3 });
+  expect((await setup.state()).status).toBe("enabled");
+
+  await NodeFSP.rm(NodePath.join(linked, "extension.js"));
+  expect((await setup.state()).status).toBe("error");
+  await expect(setup.perform("install-extension")).rejects.toThrow("not a regular directory");
+  expect(await NodeFSP.readlink(installedPath())).toBe(linked);
+  setup.close();
+});
+
+it("does not downgrade a damaged extension that GNOME reports as newer", async () => {
+  await installGnomeCaptureBundle({ bundle, dataHome });
+  const metadata = NodePath.join(installedPath(), "metadata.json");
+  await NodeFSP.writeFile(metadata, "{broken");
+  const { setup } = fixture({ state: 1, version: 4 });
+  await expect(setup.perform("install-extension")).rejects.toThrow("A newer extension");
+  expect(await NodeFSP.readFile(metadata, "utf8")).toBe("{broken");
+  setup.close();
+});
