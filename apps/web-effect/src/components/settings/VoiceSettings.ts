@@ -2090,7 +2090,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                     : null,
                   cleanup
                     ? DeviceRow(h, lock, {
-                        id: "speech-correction-word",
+                        id: speechLoading ? undefined : "speech-correction-word",
                         title: m(msg("Correction cue")),
                         description: m(
                           msg("The phrase you say to fix a mistake, like “scratch that”."),
