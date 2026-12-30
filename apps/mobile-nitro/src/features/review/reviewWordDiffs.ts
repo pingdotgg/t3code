@@ -1,7 +1,5 @@
 import { diffWordsWithSpace } from "diff";
 
-import type { ReviewHighlightedToken } from "./reviewHighlightedToken.types.ts";
-
 interface ReviewDiffOperation {
   readonly value: string;
   readonly added?: true;
@@ -84,35 +82,6 @@ function mergeNearbyRanges(
   return merged;
 }
 
-function appendTokenSegment(
-  target: ReviewHighlightedToken[],
-  source: ReviewHighlightedToken,
-  content: string,
-  diffHighlight: boolean,
-): void {
-  if (content.length === 0) {
-    return;
-  }
-
-  const previous = target.at(-1);
-  if (
-    previous &&
-    previous.color === source.color &&
-    previous.fontStyle === source.fontStyle &&
-    previous.diffHighlight === diffHighlight
-  ) {
-    previous.content += content;
-    return;
-  }
-
-  target.push({
-    content,
-    color: source.color,
-    fontStyle: source.fontStyle,
-    diffHighlight,
-  });
-}
-
 export function computeWordAltDiffRanges(input: {
   readonly deletionLine: string;
   readonly additionLine: string;
@@ -184,83 +153,4 @@ export function computeWordAltDiffRanges(input: {
     deletion: mergeNearbyRanges(spansToRanges(deletionSpans)),
     addition: mergeNearbyRanges(spansToRanges(additionSpans)),
   };
-}
-
-export function applyDiffRangesToTokens(
-  tokens: ReadonlyArray<ReviewHighlightedToken>,
-  ranges: ReadonlyArray<ReviewDiffHighlightRange>,
-): ReadonlyArray<ReviewHighlightedToken> {
-  if (tokens.length === 0 || ranges.length === 0) {
-    return tokens;
-  }
-
-  const nextTokens: ReviewHighlightedToken[] = [];
-  let tokenOffset = 0;
-  let rangeIndex = 0;
-
-  tokens.forEach((token) => {
-    const tokenStart = tokenOffset;
-    const tokenEnd = tokenStart + token.content.length;
-    tokenOffset = tokenEnd;
-
-    if (token.content.length === 0) {
-      nextTokens.push(token);
-      return;
-    }
-
-    while (rangeIndex < ranges.length && ranges[rangeIndex]!.end <= tokenStart) {
-      rangeIndex += 1;
-    }
-
-    if ((ranges[rangeIndex]?.start ?? Number.POSITIVE_INFINITY) >= tokenEnd) {
-      nextTokens.push(token.diffHighlight ? { ...token, diffHighlight: false } : token);
-      return;
-    }
-
-    let cursor = tokenStart;
-    let localRangeIndex = rangeIndex;
-
-    while ((ranges[localRangeIndex]?.start ?? Number.POSITIVE_INFINITY) < tokenEnd) {
-      const range = ranges[localRangeIndex];
-      if (!range) {
-        break;
-      }
-
-      if (range.start > cursor) {
-        appendTokenSegment(
-          nextTokens,
-          token,
-          token.content.slice(cursor - tokenStart, range.start - tokenStart),
-          false,
-        );
-      }
-
-      const highlightedStart = Math.max(cursor, range.start);
-      const highlightedEnd = Math.min(tokenEnd, range.end);
-
-      if (highlightedEnd > highlightedStart) {
-        appendTokenSegment(
-          nextTokens,
-          token,
-          token.content.slice(highlightedStart - tokenStart, highlightedEnd - tokenStart),
-          true,
-        );
-      }
-
-      cursor = highlightedEnd;
-      if (range.end <= tokenEnd) {
-        localRangeIndex += 1;
-      } else {
-        break;
-      }
-    }
-
-    if (cursor < tokenEnd) {
-      appendTokenSegment(nextTokens, token, token.content.slice(cursor - tokenStart), false);
-    }
-
-    rangeIndex = localRangeIndex;
-  });
-
-  return nextTokens;
 }

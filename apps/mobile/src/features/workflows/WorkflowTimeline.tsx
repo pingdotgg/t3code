@@ -11,7 +11,7 @@ import {
   type WorkflowFeedRow,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
-import type { WorkflowQuestion } from "@t3tools/contracts";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -136,7 +136,7 @@ function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) 
 }
 
 const VERB_TONE = {
-  working: "text-primary",
+  working: "text-primary-text",
   input: "text-warning-foreground",
   quiet: "text-foreground-muted",
 } as const;

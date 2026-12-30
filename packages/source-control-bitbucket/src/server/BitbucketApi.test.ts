@@ -1,4 +1,5 @@
-import { SecretProviderId, SourceControlProviderKind } from "@t3tools/contracts";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -10,7 +11,10 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -430,14 +434,28 @@ it.effect("prefers an explicit repository and uses context when the repository i
       remoteName: "origin",
       remoteUrl: "alice+ci@bitbucket.org:another/context.git",
     };
-    for (const repository of ["pingdotgg/t3code", "https://bitbucket.org/pingdotgg/t3code.git"]) {
+    for (const repository of [
+      "pingdotgg/t3code",
+      "https://bitbucket.org/pingdotgg/t3code.git",
+      "git@bitbucket.org:pingdotgg/t3code.git",
+    ]) {
       yield* bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository });
+    }
+    for (const repository of [
+      "git@gitlab.com:pingdotgg/t3code.git",
+      "git@bitbucket.org:pingdotgg/t3code/src",
+    ]) {
+      const refused = yield* Effect.flip(
+        bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository }),
+      );
+      assert.strictEqual(refused._tag, "BitbucketRepositoryLocatorError", repository);
     }
     yield* bitbucket.getDefaultBranch({ cwd: "/repo", context });
 
     assert.deepStrictEqual(
       execute.mock.calls.map(([request]) => request.url).toSorted(),
       [
+        "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/another/context",

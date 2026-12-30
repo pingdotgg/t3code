@@ -41,11 +41,12 @@ export function filterPullRequestViewedFiles(
   return keepFiles(parsed, (path) => !hiddenPaths.has(path));
 }
 
-/** Patches to load around `index` (or from the top): the next three files the review will show. */
+/** Patches to load around `index` (or from the top): the next files the review will show. */
 export function shownPatchIndices(
   files: ReadonlyArray<{ readonly path: string }>,
   hideTestFiles: boolean,
   index: number | null,
+  count = 3,
 ): ReadonlyArray<number> {
   const isShown = (position: number) => {
     const file = files[position];
@@ -53,7 +54,7 @@ export function shownPatchIndices(
   };
   if (index !== null && !isShown(index)) return [index];
   const shown: number[] = [];
-  for (let position = index ?? 0; position < files.length && shown.length < 3; position += 1) {
+  for (let position = index ?? 0; position < files.length && shown.length < count; position += 1) {
     if (isShown(position)) shown.push(position);
   }
   return shown;
