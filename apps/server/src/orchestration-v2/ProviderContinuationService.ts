@@ -5,10 +5,8 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -29,12 +27,17 @@ import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
-const storageRetry = Schedule.exponential("1 second").pipe(
-  Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.min(duration, Duration.seconds(5))),
-  ),
-  Schedule.upTo({ duration: Duration.hours(1) }),
-);
+// Providers never repeat a wake, so a full or locked database only delays it.
+const retryRefusedStorage = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.retry(effect, {
+    while: (error) => isStorageUnavailable(Cause.fail(error)),
+    schedule: Schedule.exponential("1 second").pipe(
+      Schedule.modifyDelay(({ duration }) =>
+        Effect.succeed(Duration.min(duration, Duration.seconds(5))),
+      ),
+      Schedule.upTo({ duration: Duration.hours(1) }),
+    ),
+  });
 
 // The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
 function bufferedWakeText(text: string): string {
@@ -179,29 +182,18 @@ export const layer = Layer.effectDiscard(
       );
     });
 
-    // Read before the wake waits behind its thread's earlier ones, so a change meanwhile counts.
-    const readOffered = Effect.fn("ProviderContinuationService.readOffered")(function* (
-      request: ProviderContinuationRequests.ProviderContinuationRequest,
-    ): Effect.fn.Return<Orchestrator.WakeOffered> {
-      const at = yield* DateTime.now;
-      if (request.delegatedCompletion !== undefined) return { at };
-      // Every thread's wakes pass here, so a failed read must not end the loop.
-      const read = yield* Effect.exit(threads.getThreadRecords(request.threadId, []));
-      return Exit.isSuccess(read)
-        ? { at, providerInstanceId: read.value.thread.modelSelection.instanceId }
-        : { at };
-    });
-
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
-        offered: Orchestrator.WakeOffered,
+        isOvertaken: () => boolean,
       ) {
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
         if (request.delegatedCompletion !== undefined) {
           yield* outbox.awaitRestartContinuations(request.threadId);
         }
-        const projection = yield* readContinuation(request);
+        const projection = yield* request.delegatedCompletion === undefined
+          ? retryRefusedStorage(readContinuation(request))
+          : readContinuation(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,
@@ -316,7 +308,7 @@ export const layer = Layer.effectDiscard(
             },
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
-            wakeOffered: offered,
+            isOvertaken,
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
@@ -324,20 +316,18 @@ export const layer = Layer.effectDiscard(
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* Effect.gen(function* () {
           const dispatched = yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch);
-          // The orchestrator drops a wake that a Stop or a provider change overtook.
-          const isDropped =
+          // A Stop can also come after the wake's message is stored; that wake is not dropped.
+          if (
+            isOvertaken() &&
             Option.isSome(dispatched) &&
-            dispatched.value.storedEvents.length > 0 &&
             dispatched.value.storedEvents.every(
               ({ event }) => event.type === "thread.metadata-updated",
-            );
-          if (isDropped) yield* clearWake(request);
+            )
+          ) {
+            yield* clearWake(request);
+          }
         }).pipe(
-          // Providers never repeat a wake, so a full or locked database only delays it.
-          Effect.retry({
-            while: (error) => isStorageUnavailable(Cause.fail(error)),
-            schedule: storageRetry,
-          }),
+          retryRefusedStorage,
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
@@ -353,11 +343,8 @@ export const layer = Layer.effectDiscard(
     );
 
     yield* requests.take.pipe(
-      Effect.flatMap((taken) =>
-        readOffered(taken.request).pipe(Effect.map((offered) => ({ ...taken, offered }))),
-      ),
-      Effect.flatMap(({ request, release, settle, offered }) =>
-        dispatchContinuation(request, offered).pipe(
+      Effect.flatMap(({ request, release, settle, isOvertaken }) =>
+        dispatchContinuation(request, isOvertaken).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               yield* Effect.logWarning("orchestration-v2.provider-continuation.dispatch-failed", {

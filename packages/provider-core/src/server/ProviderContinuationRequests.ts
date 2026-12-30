@@ -40,6 +40,8 @@ export interface TrackedProviderContinuationRequest {
   readonly release: () => void;
   /** The request's dispatch committed or failed. */
   readonly settle: () => void;
+  /** Whether a Stop or a provider switch came after the offer. */
+  readonly isOvertaken: () => boolean;
 }
 
 /** The default drops requests; share the live layer with the worker that drains them. */
@@ -50,6 +52,8 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly track?: (threadId: ThreadId) => () => void;
   /** Ends when the next run on its way for the thread settles. Undefined when there is none. */
   readonly settled?: (threadId: ThreadId) => Effect.Effect<void> | undefined;
+  /** Marks the thread's unsettled requests. Call it under the thread's lock. */
+  readonly overtake?: (threadId: ThreadId) => void;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -59,9 +63,16 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const quiescence = yield* Quiescence;
     const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
-    const open = new Map<ThreadId, { count: number; next: Deferred.Deferred<void> }>();
+    const open = new Map<
+      ThreadId,
+      { count: number; overtakes: number; next: Deferred.Deferred<void> }
+    >();
     const track = (threadId: ThreadId) => {
-      const entry = open.get(threadId) ?? { count: 0, next: Deferred.makeUnsafe<void>() };
+      const entry = open.get(threadId) ?? {
+        count: 0,
+        overtakes: 0,
+        next: Deferred.makeUnsafe<void>(),
+      };
       entry.count += 1;
       open.set(threadId, entry);
       return () => {
@@ -79,7 +90,10 @@ export const layer = Layer.effect(
         return Effect.suspend(() => {
           const release = quiescence.enqueue();
           const settle = track(request.threadId);
-          return Queue.offer(queue, { request, release, settle }).pipe(
+          const entry = open.get(request.threadId);
+          const overtakes = entry?.overtakes;
+          const isOvertaken = () => entry?.overtakes !== overtakes;
+          return Queue.offer(queue, { request, release, settle, isOvertaken }).pipe(
             Effect.onInterrupt(() =>
               Effect.sync(() => {
                 release();
@@ -92,6 +106,10 @@ export const layer = Layer.effect(
       }),
       take: Queue.take(queue),
       track,
+      overtake: (threadId: ThreadId) => {
+        const entry = open.get(threadId);
+        if (entry !== undefined) entry.overtakes += 1;
+      },
       settled: (threadId: ThreadId) => {
         const entry = open.get(threadId);
         return entry === undefined ? undefined : Deferred.await(entry.next);

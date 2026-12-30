@@ -513,7 +513,7 @@ function isPlanningReadFailure(error: unknown) {
     : isProjectionStoreReadError(current);
 }
 
-/** A due usage-limit resume or a notice retries under one ID, so only a lasting refusal may consume it. */
+/** A due usage-limit resume retries under one ID, so only a lasting refusal may consume it. */
 function isTemporaryResumeFailure(error: unknown) {
   let current = error;
   while (
@@ -605,15 +605,13 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
-/** When a provider offered a wake, and for which instance. A later Stop or switch ends the wake. */
-export interface WakeOffered {
-  readonly at: DateTime.Utc;
-  readonly providerInstanceId?: ProviderInstanceId;
-}
 export type MessageDispatchCommand = Extract<
   OrchestrationV2ServerCommand,
   { readonly type: "message.dispatch" }
-> & { readonly wakeOffered?: WakeOffered };
+> & {
+  /** A provider's wake, and whether a Stop or a provider switch came after its offer. */
+  readonly isOvertaken?: () => boolean;
+};
 type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
@@ -4338,6 +4336,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
       );
+      if (queuedRun.providerInstanceId !== projection.thread.providerInstanceId) {
+        continuationRequests.overtake?.(threadId);
+      }
     },
     (effect, threadId, options?) =>
       effect.pipe(
@@ -9386,7 +9387,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (
+      command.isOvertaken?.() === true ||
+      (yield* isStaleQuestionWake(projection, command.messageId, command.notification))
+    ) {
       yield* emit(
         events,
         command,
@@ -9468,33 +9472,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "This thread can no longer be resumed from that run.",
         });
-      }
-    }
-    const wake = command.wakeOffered;
-    if (wake !== undefined) {
-      const { turnItems: stops } = yield* projectionStore
-        .getThreadRecords(command.threadId, ["turnItems"], {
-          turnItemTypes: ["run_interrupt_request"],
-          turnItemStatuses: ["completed"],
-        })
-        .pipe(mapDispatchError(command));
-      if (
-        (wake.providerInstanceId !== undefined &&
-          wake.providerInstanceId !== projection.thread.modelSelection.instanceId) ||
-        stops.some(
-          (stop) => stop.startedAt !== null && DateTime.isGreaterThan(stop.startedAt, wake.at),
-        )
-      ) {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.metadata-updated",
-          threadId: command.threadId,
-          occurredAt: yield* DateTime.now,
-          payload: projection.thread,
-        });
-        return;
       }
     }
     if (command.usageLimitContinuationOfRunId !== undefined) {
@@ -20914,12 +20891,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           // The steer was already accepted. Its pending message drives recovery until
           // a follow-up commits, so a failed plan must not consume its command ID.
-          // Launch notices and provider wakes are retried under the same ID after a failed read.
+          // LaunchNotices retries a notice under the same ID after a failed read, and
+          // ProviderContinuationService a wake after refused storage.
           if (
             command.type === "message.dispatch" &&
             (command.steerFollowUpOfRunId !== undefined ||
-              ((command.notification !== undefined ||
-                command.usageLimitContinuationOfRunId !== undefined) &&
+              (isLaunchCompletion(command) && isPlanningReadFailure(cause)) ||
+              (command.isOvertaken !== undefined &&
+                RunExecutionService.isStorageUnavailable(Cause.fail(cause))) ||
+              (command.usageLimitContinuationOfRunId !== undefined &&
                 isTemporaryResumeFailure(cause)))
           ) {
             return yield* cause;
@@ -21193,7 +21173,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // committed move must drop the launch failure of the workspace it left.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
-    const dispatch = dispatchCommandWithReceipt(...args);
+    const dispatch = dispatchCommandWithReceipt(...args).pipe(
+      Effect.tap((result) =>
+        Effect.sync(() => {
+          if (result.replayed) return;
+          // A Stop with nothing left to interrupt stores no event, but still ends waiting wakes.
+          if (
+            command.type === "thread.stop" ||
+            command.type === "run.interrupt" ||
+            result.storedEvents.some(({ event }) => event.type === "thread.provider-switched")
+          ) {
+            continuationRequests.overtake?.(commandThreadId(command));
+          }
+        }),
+      ),
+    );
     if (command.type !== "thread.stop" && command.type !== "thread.workspace.move") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) => {

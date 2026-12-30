@@ -485,17 +485,6 @@ describe("ProviderContinuationService", () => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const cleared: Array<ThreadId> = [];
       let agentExited = false;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("command:continuation-stopped-run"),
-        threadId: stoppedThreadId,
-        messageId: MessageId.make("message:continuation-stopped-run"),
-        text: "Build it.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
       const offerRefused = Effect.fnUntraced(function* (tid: ThreadId, isCurrent: () => boolean) {
         const refused = yield* Deferred.make<void>();
         yield* requests.offer({
@@ -535,6 +524,7 @@ describe("ProviderContinuationService", () => {
       yield* sql`DROP TRIGGER fail_writes`;
       agentExited = true;
       yield* TestClock.adjust("500 millis");
+      // With no run to interrupt, this Stop stores no event.
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("command:continuation-stop"),
@@ -563,7 +553,7 @@ describe("ProviderContinuationService", () => {
         ["Build finished."],
       );
       assert.lengthOf((yield* orchestrator.getThreadProjection(exitedThreadId)).messages, 0);
-      assert.lengthOf((yield* orchestrator.getThreadProjection(stoppedThreadId)).messages, 1);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(stoppedThreadId)).messages, 0);
       assert.lengthOf((yield* orchestrator.getThreadProjection(switchedThreadId)).messages, 0);
     }).pipe(
       Effect.provide(
