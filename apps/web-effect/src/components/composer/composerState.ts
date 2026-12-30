@@ -769,6 +769,8 @@ export const ComposerModel = Schema.Struct({
   pickerProvider: Schema.NullOr(PickerTab),
   modelIndex: Schema.Number,
   pickerPermissionsOpen: Schema.Boolean,
+  /** A mouse press opened the model picker; its release on the trigger leaves it open. */
+  modelOpenedOnPress: Schema.optional(Schema.Boolean),
   /** Providers whose older models the picker shows. */
   expandedLegacy: Schema.Array(ProviderInstanceId),
   /** Sub-provider sections whose models the picker shows. */
@@ -1329,6 +1331,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   EnteredDropZone: {},
   LeftDropZone: {},
   RequestedOpenPanel: { panel: ComposerPanel },
+  /** apps/web: a mouse press on the closed model picker's trigger opens it before release. */
+  PressedModelTrigger: {},
+  /** The model picker's trigger was clicked while it was open. */
+  ClickedOpenModelTrigger: {},
   HoveredMenuItem: { index: Schema.Number },
   SucceededSearchFiles: { query: Schema.String, entries: Schema.Array(ProjectFileEntry) },
   SucceededSearchThreads: {

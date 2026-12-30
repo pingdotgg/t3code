@@ -424,6 +424,8 @@ export class ComposerApi extends Context.Service<
      * under. Both stay as they are when `to` already holds a draft of its own.
      */
     readonly moveDraft: (from: string, to: string) => Effect.Effect<void>;
+    /** Part of apps/web's draftHasUnsentWork: content, context, review comments or pasted keys. */
+    readonly holdsUnsentWork: (key: string) => Effect.Effect<boolean>;
     /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
      * When storage can't hold them, the draft is kept without them; answers those images' ids.
@@ -766,6 +768,12 @@ const isEmptyDraft = (draft: StoredDraft) =>
 const hasDraftContent = (draft: StoredDraft | null): draft is StoredDraft =>
   draft !== null &&
   (draft.text.trim().length > 0 || draft.attachments.length > 0 || (draft.files ?? []).length > 0);
+
+/** Whether a draft holds anything of the user's that moving or clearing it would lose. */
+const holdsDraft = (registry: AtomRegistry.AtomRegistry | null, key: string) =>
+  hasDraftContent(readStoredDraft(key)) ||
+  !isEmptyDraftContext(readDraftContext(key)) ||
+  (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
 
 const draftImages = (draft: StoredDraft) =>
   draft.attachments.filter((attachment) => attachment.type === "image");
@@ -2718,10 +2726,7 @@ const make = Effect.gen(function* () {
     // apps/web's moveComposerContent: every part of the draft goes, unless `to` holds its own.
     moveDraft: Effect.fn("ComposerApi.moveDraft")(function* (from: string, to: string) {
       const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
-      const holds = (key: string) =>
-        hasDraftContent(readStoredDraft(key)) ||
-        !isEmptyDraftContext(readDraftContext(key)) ||
-        (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
+      const holds = (key: string) => holdsDraft(registry, key);
       if (from === to || !holds(from) || holds(to)) return;
       const draft = readStoredDraft(from);
       if (!moveDraftEntry(from, to)) return;
@@ -2731,6 +2736,10 @@ const make = Effect.gen(function* () {
         moveReviewComments(registry, from, to);
         movePendingKeys(registry, from, to);
       }
+    }),
+    holdsUnsentWork: Effect.fn("ComposerApi.holdsUnsentWork")(function* (key: string) {
+      const registry = Option.getOrNull(yield* Effect.serviceOption(AtomRegistry.AtomRegistry));
+      return holdsDraft(registry, key);
     }),
     persistDraft,
     listStash: readStash,

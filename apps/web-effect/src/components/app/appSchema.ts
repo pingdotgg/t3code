@@ -356,6 +356,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedAddProject: { group: Schema.optional(ThreadGroup) },
   /** "New thread on branch": a draft in that project; `null` is the primary's default. */
   RequestedNewThreadOnBranch: { project: Schema.NullOr(ScopedProjectRef), branch: Schema.String },
+  /** Drafts cleared from storage, as a removed project's; the open one goes home. */
+  ClearedDrafts: { draftIds: Schema.Array(DraftId) },
   /** The thread header's project button: a draft in that project, as apps/web. */
   RequestedNewThreadInProject: {
     project: Schema.NullOr(ScopedProjectRef),

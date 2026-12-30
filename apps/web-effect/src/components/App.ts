@@ -983,6 +983,10 @@ export const AppNoDeps = Html.component({
           ? step
           : step.run(Router.replace(AppRoute, AppRoute.Pair()).pipe(Command.asNoop));
       },
+      ClearedDrafts: ($, { draftIds }) =>
+        $.model.route._tag === "Draft" && draftIds.includes($.model.route.params.draftId)
+          ? $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
+          : $,
       RequestedUseInAnotherApp: ($, { environmentId }) =>
         $.evolve({ useInAnotherApp: { environmentId }, commandPaletteOpen: false }),
       ClosedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: null }),

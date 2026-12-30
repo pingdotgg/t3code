@@ -1281,6 +1281,44 @@ const multipleLabel = (
     : names.join(", ");
 };
 
+/**
+ * apps/web's ProviderModelPicker: a mouse press on the closed picker's trigger opens it at once,
+ * before release. The pointer is captured, so a release over the popup picks no model, and the
+ * trigger takes no focus, so the search field takes it. Keyboard and virtual clicks still open
+ * it on click.
+ */
+export const OpenModelPickerOnPress = Mount.makeStream(
+  "OpenModelPickerOnPress",
+  { args: {} },
+  (node: HTMLButtonElement) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onPointerDown = (event: PointerEvent) => {
+            if (
+              node.disabled ||
+              node.hasAttribute("data-popup-open") ||
+              event.pointerType !== "mouse" ||
+              event.button !== 0 ||
+              // Virtual clicks can send a mouse pointerdown without a physical press.
+              event.buttons !== 1 ||
+              event.pressure <= 0 ||
+              event.ctrlKey
+            ) {
+              return;
+            }
+            node.setPointerCapture(event.pointerId);
+            event.preventDefault();
+            Queue.offerUnsafe(queue, undefined);
+          };
+          node.addEventListener("pointerdown", onPointerDown);
+          return () => node.removeEventListener("pointerdown", onPointerDown);
+        }),
+        (release) => Effect.sync(release),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
 export const ModelPicker = (h: H, options: ModelPickerOptions) => {
   const multiple = options.selectedModels.length > 1;
   const providerOf = (instanceId: string) =>
@@ -1293,14 +1331,21 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
       align: options.resting === true ? "start" : "end",
       sideOffset: 4,
     },
-    onEmit: Popover.events(h, {
-      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "model" }),
-      onClose: () => ComposerMessage.DismissedPanels(),
-    }),
+    onEmit: (event) =>
+      event._tag === "RequestedOpen"
+        ? ComposerMessage.RequestedOpenPanel({ panel: "model" })
+        : event._tag === "RequestedClose"
+          ? event.reason === "trigger-press"
+            ? ComposerMessage.ClickedOpenModelTrigger()
+            : ComposerMessage.DismissedPanels()
+          : undefined,
     view: (popover) =>
       h.div.class("contents").children(
         popover
           .trigger({ element: h.button.attr("type", "button") })
+          .onMount(
+            OpenModelPickerOnPress({}).pipe(Mount.map(() => ComposerMessage.PressedModelTrigger())),
+          )
           .attr(
             "aria-label",
             multiple
