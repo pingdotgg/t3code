@@ -1128,3 +1128,35 @@ it.effect("a kept recording is taken once: a second Retry of it has nothing to t
     assert.lengthOf(server.voice.transcriptions, 1);
   }).pipe(Effect.provide(playComposer())),
 );
+
+it.effect(
+  "a Steer while dictating waits for the transcript and keeps that first choice, as apps/web [#68157]",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+      });
+      yield* play.mounted(MountPromptEditor, edited("Also"));
+      yield* play.click(startVoice);
+      yield* speak;
+      const release = microphone.holdNextStop();
+      // Steer stops the recording and waits for its transcript.
+      yield* play.click(HtmlLocator.role("button", { name: "Steer message" }));
+      assert.lengthOf(yield* sentMessages, 0);
+      // A Queue pressed while it waits doesn't change what the first press chose.
+      const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+      yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Queue message" }));
+      assert.lengthOf(yield* sentMessages, 0);
+      yield* release;
+      yield* expectDraft(play, "");
+      const sent = yield* sentMessages;
+      assert.deepStrictEqual(
+        sent.map((message) => [message.text, message.deliveryIntent, message.dispatchMode.type]),
+        [["Also hello world", "steer", "start_immediately"]],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
