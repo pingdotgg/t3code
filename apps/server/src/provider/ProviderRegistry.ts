@@ -1276,7 +1276,7 @@ export const layer = Layer.effect(
           ),
         );
         const unhydratedNewlyAdded = newlyAdded.filter(([instanceId, instance]) => {
-          if (previousSubs.has(instanceId) || hydratedInstances.has(instance)) {
+          if (hydratedInstances.has(instance)) {
             return false;
           }
           const existing = currentByInstance.get(instanceId);
@@ -1286,8 +1286,8 @@ export const layer = Layer.effect(
           | ReadonlyMap<ProviderInstanceId, ServerProvider>
           | undefined;
         if (unhydratedNewlyAdded.length > 0) {
-          const hydratedAwaitingSeeds: Array<ServerProvider> = [];
-          const hydratedCompletedSeeds: Array<ServerProvider> = [];
+          const hydratedAwaitingSeeds: Array<readonly [ProviderInstance, ServerProvider]> = [];
+          const hydratedCompletedSeeds: Array<readonly [ProviderInstance, ServerProvider]> = [];
           yield* Effect.forEach(
             unhydratedNewlyAdded,
             ([, instance]) =>
@@ -1310,28 +1310,35 @@ export const layer = Layer.effect(
                 if (awaitingFirstCheck) {
                   awaitingInitialCheckInstances.add(instance);
                   if (hydrated !== undefined) {
-                    hydratedAwaitingSeeds.push(hydrated);
+                    hydratedAwaitingSeeds.push([instance, hydrated] as const);
                   }
                 } else if (hydrated !== undefined) {
-                  hydratedCompletedSeeds.push(hydrated);
+                  hydratedCompletedSeeds.push([instance, hydrated] as const);
                 }
               }).pipe(Effect.ignoreCause({ log: true })),
             { concurrency: "unbounded", discard: true },
           );
-          if (hydratedAwaitingSeeds.length > 0) {
-            yield* upsertProviders(hydratedAwaitingSeeds, {
+          const currentAwaitingSeeds = (yield* Effect.filter(hydratedAwaitingSeeds, ([instance]) =>
+            isCurrentInstance(instance),
+          )).map(([, provider]) => provider);
+          if (currentAwaitingSeeds.length > 0) {
+            yield* upsertProviders(currentAwaitingSeeds, {
               persist: false,
               replace: true,
               publish: true,
             });
           }
-          if (hydratedCompletedSeeds.length > 0) {
-            const seededProviders = yield* upsertProviders(hydratedCompletedSeeds, {
+          const currentCompletedSeeds = (yield* Effect.filter(
+            hydratedCompletedSeeds,
+            ([instance]) => isCurrentInstance(instance),
+          )).map(([, provider]) => provider);
+          if (currentCompletedSeeds.length > 0) {
+            const seededProviders = yield* upsertProviders(currentCompletedSeeds, {
               persist: false,
               replace: true,
               publish: false,
             });
-            const completedSeedIds = new Set(hydratedCompletedSeeds.map(snapshotInstanceKey));
+            const completedSeedIds = new Set(currentCompletedSeeds.map(snapshotInstanceKey));
             unpublishedSeededByInstance = new Map(
               seededProviders
                 .filter((provider) => completedSeedIds.has(snapshotInstanceKey(provider)))
@@ -1340,8 +1347,12 @@ export const layer = Layer.effect(
           }
         }
 
+        const activeNewlyAdded: Array<readonly [ProviderInstanceId, ProviderInstance]> = [];
         // Subscribe before reading so a probe completing mid-sync is observed by at least one path.
-        for (const [, instance] of newlyAdded) {
+        for (const entry of newlyAdded) {
+          const [, instance] = entry;
+          if (!(yield* isCurrentInstance(instance))) continue;
+          activeNewlyAdded.push(entry);
           const source = buildSnapshotSource(instance);
           // Stamped on arrival: a slow cache write holds up the consumer, not the order.
           const updates = yield* source.streamChanges.pipe(
@@ -1366,7 +1377,7 @@ export const layer = Layer.effect(
         yield* Effect.yieldNow;
 
         yield* Effect.forEach(
-          newlyAdded,
+          activeNewlyAdded,
           ([, instance]) =>
             Effect.gen(function* () {
               // Keep hydrated status until this instance's first check publishes a result.
@@ -1423,8 +1434,10 @@ export const layer = Layer.effect(
         });
 
         const nextSubs = new Map(carriedOver);
-        for (const [instanceId, instance] of newlyAdded) {
-          nextSubs.set(instanceId, instance);
+        for (const [instanceId, instance] of activeNewlyAdded) {
+          if (yield* isCurrentInstance(instance)) {
+            nextSubs.set(instanceId, instance);
+          }
         }
         yield* Ref.set(liveSubsRef, nextSubs);
 
