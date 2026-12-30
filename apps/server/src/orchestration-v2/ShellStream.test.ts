@@ -371,7 +371,7 @@ describe("guardShellChains", () => {
     }),
   );
 
-  it.effect("restores a trimmed root for a pinned idle subagent, but not for a side chat", () =>
+  it.effect("restores a trimmed root for a pinned idle subagent or side chat", () =>
     Effect.gen(function* () {
       const pinned = { ...thread("direct", "root"), pinnedAt: DateTime.makeUnsafe(0) };
       expect(yield* run([snapshotOf(4, []), updated(pinned, 5), updated(pinned, 121)])).toEqual({
@@ -386,7 +386,11 @@ describe("guardShellChains", () => {
         ...pinned,
         lineage: { ...pinned.lineage, relationshipToParent: "fork" as const, sideChat: true },
       };
-      expect(yield* run([updated(sideChat, 5)])).toEqual({ loads: 0, sent: ["direct@5"] });
+      expect(yield* run([updated(sideChat, 5)])).toEqual({ loads: 1, sent: ["snapshot@120"] });
+      expect(yield* run([updated(root, 4), updated(sideChat, 5)])).toEqual({
+        loads: 0,
+        sent: ["root@4", "direct@5"],
+      });
     }),
   );
 

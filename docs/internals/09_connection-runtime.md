@@ -71,7 +71,7 @@ active connections stay manageable without extending the credential's lifetime.
   listed ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
   client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
   authoritative snapshot in place of the child. A resumed stream trusts only the root, and not for
-  a pinned subagent, whose settled root may have been left out while the subagent was idle.
+  a pinned child, whose settled root may have been left out before the pin.
 
 ## Machines that are often offline
 
