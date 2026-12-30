@@ -949,14 +949,19 @@ export const make = Effect.gen(function* () {
           trigger: "settle",
           observeCompletion: {},
           // The shell can take long to start: the thread may be reopened, moved or deleted by then,
-          // or another thread may work in the worktree again.
-          canWriteCommand: projections.getShellSnapshot({ worktreePath }).pipe(
-            Effect.map((current) => {
+          // or another thread may work in the worktree again. A move drops the queued row, also when the
+          // thread moves back. Read it first, so a newer settlement's row meets a newer snapshot.
+          canWriteCommand: Effect.all([
+            pendingSettleScripts.isPersisted(threadId),
+            projections.getShellSnapshot({ worktreePath }),
+          ]).pipe(
+            Effect.map(([persisted, current]) => {
               if (verdict === "expired") return false;
               const settled = [...current.threads, ...current.archivedThreads].find(
                 ({ id }) => id === threadId,
               );
               const stale =
+                !persisted ||
                 settled?.settledOverride !== "settled" ||
                 toMillis(settled.settledAt) !== settledAtMs ||
                 worktreeUsedByOtherThread(threadId, current);
