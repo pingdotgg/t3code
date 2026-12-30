@@ -29,6 +29,10 @@ export interface IssuesOptions {
   readonly credentials?: Readonly<
     Record<string, { readonly account: string; readonly scopes: ReadonlyArray<IssueTrackerScope> }>
   >;
+  /** The people the tracker can assign, by login; julius, theo and maria unless set. */
+  readonly people?: ReadonlyArray<string>;
+  /** The tracker lists people this many at a time and searches the rest; all at once unless set. */
+  readonly peoplePage?: number;
 }
 
 const VIEWER = "julius";
@@ -156,9 +160,19 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
     }),
   );
   answer(ctx.host, WS_METHODS.issuesComments, () => ({ comments: [], nextCursor: null }));
-  answer(ctx.host, WS_METHODS.issuesCandidates, () => ({
+  const people = (options.people ?? ["julius", "theo", "maria"]).map((login) => ({
+    ...actor(login),
+    id: login,
+  }));
+  const paged = options.peoplePage !== undefined && people.length > options.peoplePage;
+  // Only the first page is listed; the tracker's own search reaches every page.
+  answer(ctx.host, WS_METHODS.issuesCandidates, ({ query }) => ({
     labels: memoryLabelCandidates,
-    assignees: ["julius", "theo", "maria"].map((login) => ({ ...actor(login), id: login })),
+    assignees:
+      query === undefined
+        ? people.slice(0, paged ? options.peoplePage : undefined)
+        : people.filter((person) => person.login.toLowerCase().includes(query.toLowerCase())),
+    ...(paged ? { assigneeSearch: true } : {}),
     truncated: false,
   }));
   // The server's threads that link the issue.
