@@ -1013,10 +1013,37 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     val bar = AndroidNavigationChrome.bottomBar?.get()?.takeIf { it.isShown } ?: return
     snackbar.anchorView = bar
     snackbar.animationMode = Snackbar.ANIMATION_MODE_SLIDE
-    val params = view.layoutParams as? FrameLayout.LayoutParams ?: return
     val fab = AndroidNavigationChrome.composeFab?.get()?.takeIf { it.isShown && it.isLaidOut }
     if (fab == null && bar.width == root.width) return
 
+    // Material adds anchor and inset offsets to the attached params. Start from fresh margins each time.
+    val original = view.layoutParams as? FrameLayout.LayoutParams ?: return
+    snackbar.setAnchorViewLayoutListenerEnabled(true)
+    fun place() = placeSnackbar(snackbar, root, bar, fab, FrameLayout.LayoutParams(original))
+    place()
+    val resize = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+      if (l != oldL || t != oldT || r != oldR || b != oldB) place()
+    }
+    bar.addOnLayoutChangeListener(resize)
+    fab?.addOnLayoutChangeListener(resize)
+    snackbar.addCallback(
+      object : Snackbar.Callback() {
+        override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+          bar.removeOnLayoutChangeListener(resize)
+          fab?.removeOnLayoutChangeListener(resize)
+        }
+      },
+    )
+  }
+
+  private fun placeSnackbar(
+    snackbar: Snackbar,
+    root: View,
+    bar: View,
+    fab: View?,
+    params: FrameLayout.LayoutParams,
+  ) {
+    val view = snackbar.view
     val density = view.resources.displayMetrics.density
     val inset = (8 * density).toInt()
     val gap = (12 * density).toInt()
@@ -1045,12 +1072,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         params.leftMargin = start - safeLeft + gap
         params.bottomMargin = centerToBar - view.measuredHeight / 2
       } else {
-        snackbar.anchorView = fab
         // Material stacks a multiline message above its action only for a positive threshold.
         snackbar.setMaxInlineActionWidth(1)
         // Sliding a full-width action up from the bottom would cross Compose during entry.
         snackbar.animationMode = Snackbar.ANIMATION_MODE_FADE
-        params.bottomMargin = gap
+        // Keep the same anchor across resizes, even when the snackbar moves above Compose.
+        params.bottomMargin = barTop - at[1] + gap
       }
     }
     view.layoutParams = params
