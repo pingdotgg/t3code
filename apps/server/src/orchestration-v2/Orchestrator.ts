@@ -5209,7 +5209,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return parentRun.id;
   });
 
-  /** Drops results a thread owes no more to the run that waits for them. */
+  /** Drops results a thread owes no more to the run that waits for them. Its command has the span. */
   const dropDelegatedResults = Effect.fnUntraced(function* (input: {
     readonly command: OrchestrationV2ServerCommand;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
@@ -12915,7 +12915,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * Records work a child thread does for its parent: the parent lists it and hears how it ends. A
-   * parent that has not run yet owns no wake until it does.
+   * parent that has not run yet owns no wake until it does. Untraced: its command has the span.
    */
   const emitChildTask = Effect.fnUntraced(function* (input: {
     readonly command: OrchestrationV2ServerCommand;
@@ -13219,6 +13219,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       now: message.createdAt,
     });
   });
+
+  // The captain helpers from here to `captainRunning` are untraced: each is a step of the command
+  // that calls it, whose span covers them.
 
   /**
    * Moves a thread, and the threads that work for it, to another place in the tree. `nestedIds` are

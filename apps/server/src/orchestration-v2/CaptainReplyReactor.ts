@@ -103,6 +103,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  // Also untraced: it mostly sleeps, and the message it sends has its own span.
   const handleMove: CaptainReplyReactor["Service"]["handleMove"] = Effect.fnUntraced(
     function* (event) {
       if (!isUntoldMove(event)) return;

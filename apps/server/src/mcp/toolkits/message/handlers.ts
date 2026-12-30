@@ -22,6 +22,7 @@ const unreadFromUser = Effect.fn("MessageToolkit.unreadFromUser")(function* (thr
   );
 });
 
+/** Untraced: a check at the start of each tool call, which has the span. */
 const requireCaptain = Effect.fnUntraced(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "This tool");
