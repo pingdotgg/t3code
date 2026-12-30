@@ -33,15 +33,13 @@ import {
   unavailable,
   validateThreadWaitTimeoutMs,
 } from "../mcp/threadAccess.ts";
+import * as SpawnGroup from "../mcp/spawnGroup.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 type Scope = McpInvocationContext.McpInvocationScope;
-export interface CallOptions {
-  readonly launchGroup?: ThreadGroup | undefined;
-  readonly questionCursor?: string | undefined;
-}
 
 /**
  * Runs T3 MCP tools in a linked environment for an agent here. The tool's own
@@ -61,7 +59,6 @@ export class PeerForwarding extends Context.Service<
       tool: T,
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
-      options?: CallOptions,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
     /** `t3_thread_read` there. */
     readonly readThread: (
@@ -191,7 +188,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    options?: CallOptions,
+    questionCursor?: string,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -218,16 +215,32 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    return yield* peers.call({
+    const send = (launchGroup?: ThreadGroup) =>
+      peers.call({
+        environmentId,
+        tool: toolName,
+        launchGroup,
+        questionCursor,
+        arguments: args,
+        limits,
+        ...(sender === undefined ? {} : { sender }),
+        success: success as Schema.Decoder<A>,
+      });
+    if (toolName !== "t3_thread_launch" || !caller || args.delegatedFrom || args.workflowRun)
+      return yield* send(scope.launchGroup);
+    return yield* SpawnGroup.launchLinked(
+      scope,
+      threads,
+      caller.id,
       environmentId,
-      tool: toolName,
-      launchGroup: options?.launchGroup,
-      questionCursor: options?.questionCursor,
-      arguments: args,
-      limits,
-      ...(sender === undefined ? {} : { sender }),
-      success: success as Schema.Decoder<A>,
-    });
+      send,
+      (threadId, group) =>
+        call({ ...scope, launchGroup: group }, ThreadToolkit.tools.t3_thread_group, environmentId, {
+          threadId,
+          action: "group",
+          group,
+        }),
+    );
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
@@ -273,7 +286,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      { questionCursor },
+      questionCursor,
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -290,19 +303,11 @@ const make = Effect.gen(function* () {
       : undefined;
   };
 
-  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params, options) => {
+  const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(
-        scope,
-        tool.name,
-        tool.parametersSchema,
-        tool.successSchema,
-        environmentId,
-        args,
-        options,
-      );
+      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -310,15 +315,10 @@ const make = Effect.gen(function* () {
     > = tool.name === "t3_thread_wait"
       ? (validateThreadWaitTimeoutMs((params as OrchestratorMcpThreadWaitInput).timeoutMs).pipe(
           Effect.flatMap((timeoutMs) =>
-            waitForThread(
-              scope,
-              environmentId,
-              {
-                ...(params as OrchestratorMcpThreadWaitInput),
-                timeoutMs,
-              },
-              options?.questionCursor,
-            ),
+            waitForThread(scope, environmentId, {
+              ...(params as OrchestratorMcpThreadWaitInput),
+              timeoutMs,
+            }),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined

@@ -35,6 +35,8 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
+  type ThreadGroup,
+  sameThreadGroup,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
@@ -631,6 +633,15 @@ export interface ThreadManagementServiceShape {
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
   readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  readonly confirmLaunchGroup: (
+    commandId: CommandId,
+    thread: OrchestrationV2ThreadProjection["thread"],
+    sender: OrchestrationV2LinkedSender,
+    group: ThreadGroup,
+  ) => Effect.Effect<
+    Orchestrator.OrchestratorV2DispatchResult | null,
+    Orchestrator.OrchestratorV2Error
+  >;
   readonly needsGroupConfirmation: (
     threadId: ThreadId,
     commandId: CommandId,
@@ -849,6 +860,37 @@ const make = Effect.gen(function* () {
       Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
+
+  const confirmLaunchGroup = Effect.fn("ThreadManagement.confirmLaunchGroup")(function* (
+    commandId: CommandId,
+    thread: OrchestrationV2ThreadProjection["thread"],
+    sender: OrchestrationV2LinkedSender,
+    group: ThreadGroup,
+  ) {
+    const origin = thread.launchedFrom;
+    if (origin?.threadId !== sender.threadId || origin.environmentId !== sender.environmentId)
+      return null;
+    const current = thread.group ?? null;
+    // A replay may carry a different proposal. Only replace the original creation group.
+    if (!sameThreadGroup(current, group)) {
+      const creation = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: thread.id,
+          eventType: "thread.created",
+        })
+        .pipe(Stream.runHead);
+      const event = Option.getOrUndefined(creation)?.event;
+      if (event?.type !== "thread.created" || !sameThreadGroup(event.payload.group, current))
+        return null;
+    }
+    return yield* orchestrator.dispatch({
+      type: "thread.group.set",
+      commandId,
+      threadId: thread.id,
+      group,
+      expectedGroup: current,
+    });
+  });
 
   const needsGroupConfirmation: ThreadManagementServiceShape["needsGroupConfirmation"] = (
     threadId,
@@ -3035,6 +3077,7 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,
+    confirmLaunchGroup,
     needsGroupConfirmation,
     recordGroupConfirmation,
     waitForThread,

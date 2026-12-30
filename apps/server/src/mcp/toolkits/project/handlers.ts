@@ -60,7 +60,6 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -70,7 +69,6 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
-import { ThreadToolkit } from "../thread/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
@@ -727,58 +725,22 @@ const launchesThread = McpToolAccess.startsThreads(
 );
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
-  t3_thread_launch: McpToolAccess.aroundForwarding(
+  t3_thread_launch: McpToolAccess.afterForwarding(
     launchesThread,
-    (input, environmentId, forward) =>
+    (input, environmentId, launched) =>
       Effect.gen(function* () {
-        const { scope, threads, caller } = yield* loadCaller();
-        const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-        const launched = yield* caller &&
-        Option.isSome(forwarding) &&
-        !input.delegatedFrom &&
-        !input.workflowRun
-          ? SpawnGroup.launchLinked(
-              scope,
-              threads,
-              caller.id,
-              environmentId,
-              (launchGroup) => forward({ launchGroup }),
-              (threadId, group) =>
-                forwarding.value.call(
-                  scope,
-                  ThreadToolkit.tools.t3_thread_group,
-                  environmentId,
-                  {
-                    threadId,
-                    action: "group",
-                    group,
-                  },
-                  { launchGroup: group },
-                ),
-              (threadId) =>
-                forwarding.value
-                  .readThread(scope, environmentId, {
-                    threadId,
-                    limit: 1,
-                    runLimit: 1,
-                    maxCharsPerItem: 1,
-                  })
-                  .pipe(Effect.map(({ thread }) => thread.group)),
-            )
-          : forward();
+        const { scope, caller } = yield* loadCaller();
         if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
-          yield* (yield* LaunchNotices.LaunchNotices)
-            .watch({
-              callerId: caller.id,
-              environmentId,
-              threadId: launched.threadId,
-              projectId: launched.projectId,
-              runId: launched.runId,
-              link: launched.link ?? null,
-            })
-            .pipe(Effect.ignore);
+          yield* (yield* LaunchNotices.LaunchNotices).watch({
+            callerId: caller.id,
+            environmentId,
+            threadId: launched.threadId,
+            projectId: launched.projectId,
+            runId: launched.runId,
+            link: launched.link ?? null,
+          });
         return withOutsideNext(scope, launched, environmentId);
-      }),
+      }).pipe(Effect.orElseSucceed(() => launched)),
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

@@ -689,52 +689,15 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       const threads = yield* ThreadManagement.ThreadManagementService;
       yield* setGroup(parent, null);
-      let sentGroup: ThreadGroup | undefined;
-      yield* SpawnGroup.launchLinked(
-        agent(true),
-        threads,
-        parent,
-        EnvironmentId.make("environment:laptop"),
-        (group) =>
-          Effect.sync(() => {
-            sentGroup = group;
-            return { threadId: ThreadId.make("thread:lost-confirmation") };
-          }),
-        () => Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" })),
-        () => Effect.succeed(sentGroup),
-      );
-      assert.isDefined(sentGroup);
-      assert.deepEqual(yield* groupOf(parent), sentGroup);
-      yield* setGroup(parent, null);
-      // The worker survived a lost launch reply. The retry proposes a different group,
-      // and its first confirmation never reaches the worker.
-      let remoteGroup: ThreadGroup | undefined = sentGroup;
-      let attempts = 0;
-      yield* SpawnGroup.launchLinked(
-        agent(true),
-        threads,
-        parent,
-        EnvironmentId.make("environment:laptop"),
-        () => Effect.succeed({ threadId: ThreadId.make("thread:replayed-worker") }),
-        (_, group) =>
-          Effect.suspend(() => {
-            if (++attempts === 1)
-              return Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }));
-            remoteGroup = group;
-            return Effect.void;
-          }),
-        () => Effect.succeed(remoteGroup),
-      );
-      assert.notEqual(remoteGroup?.id, sentGroup?.id);
-      assert.deepEqual(yield* groupOf(parent), remoteGroup);
-      yield* setGroup(parent, null);
-      const lost = PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" });
+      // A replay can find a worker in a previous proposal. A disconnect cannot lose the run
+      // or prevent the next retry from joining it. A later manual removal must stick.
       const running = {
-        threadId: ThreadId.make("thread:lost-readback"),
-        runId: RunId.make("run:lost-readback"),
+        threadId: ThreadId.make("thread:replayed"),
+        runId: RunId.make("run:replayed"),
       };
+      let remoteGroup: ThreadGroup | undefined = moved;
       let offline = true;
-      const retryDisconnected = () =>
+      const replay = () =>
         SpawnGroup.launchLinked(
           agent(true),
           threads,
@@ -743,49 +706,42 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           () => Effect.succeed(running),
           (_, group) =>
             Effect.suspend(() => {
-              if (offline) return Effect.fail(lost);
+              if (offline)
+                return Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }));
               remoteGroup = group;
               return Effect.void;
             }),
-          () => (offline ? Effect.fail(lost) : Effect.succeed(remoteGroup)),
         );
-      assert.deepEqual(yield* retryDisconnected(), running);
-      const waitingGroup = yield* groupOf(parent);
-      assert.isNotNull(waitingGroup);
-      assert.notEqual(waitingGroup?.id, remoteGroup?.id);
+      assert.deepEqual(yield* replay(), running);
+      const waiting = yield* groupOf(parent);
+      assert.isNotNull(waiting);
+      assert.notEqual(waiting?.id, remoteGroup.id);
       offline = false;
-      assert.deepEqual(yield* retryDisconnected(), running);
-      assert.deepEqual(remoteGroup, waitingGroup);
+      assert.deepEqual(yield* replay(), running);
+      assert.deepEqual(remoteGroup, waiting);
       remoteGroup = undefined;
-      yield* retryDisconnected();
+      yield* replay();
       assert.isUndefined(remoteGroup);
       yield* setGroup(parent, null);
-      const proposed = yield* Deferred.make<ThreadGroup | undefined>();
-      const release = yield* Deferred.make<void>();
-      const confirmed = yield* Deferred.make<ThreadGroup>();
-      const pending = yield* SpawnGroup.launchLinked(
+      yield* SpawnGroup.launchLinked(
         agent(true),
         threads,
         parent,
         EnvironmentId.make("environment:laptop"),
-        (group) =>
+        (suggested) =>
           Effect.gen(function* () {
-            yield* Deferred.succeed(proposed, group);
-            yield* Deferred.await(release);
+            const local = yield* launch(agent(true), "Local beside a linked launch");
+            assert.isDefined(suggested);
+            assert.deepEqual(yield* groupOf(local), suggested);
+            yield* setGroup(parent, moved);
             return { threadId: ThreadId.make("thread:pending") };
           }),
-        (_, group) => Deferred.succeed(confirmed, group),
-        () => Effect.die("Successful confirmation needs no read"),
-      ).pipe(Effect.forkChild);
-      const suggested = yield* Deferred.await(proposed);
-      assert.isDefined(suggested);
-      const local = yield* launch(agent(true), "Local beside a linked launch");
-      assert.deepEqual(yield* groupOf(local), suggested);
-      yield* setGroup(parent, moved);
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(pending);
-      assert.isTrue(yield* Deferred.isDone(confirmed));
-      assert.deepEqual(yield* Deferred.await(confirmed), moved);
+        (_, group) =>
+          Effect.sync(() => {
+            remoteGroup = group;
+          }),
+      );
+      assert.deepEqual(remoteGroup, moved);
       assert.deepEqual(yield* groupOf(parent), moved);
 
       // Removing the parent while the worker starts also survives a retry of that launch.
@@ -797,7 +753,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           EnvironmentId.make("environment:laptop"),
           () => beforeReply.pipe(Effect.as({ threadId: ThreadId.make("thread:parent-removed") })),
           () => Effect.die("A removed parent must not move its worker"),
-          () => Effect.die("A removed parent needs no read"),
         );
       yield* delayed(setGroup(parent, null).pipe(Effect.orDie));
       assert.isNull(yield* groupOf(parent));
@@ -806,15 +761,22 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, moved);
 
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
+      const startLinked = <E>(
+        service: typeof threads,
+        id: string,
+        confirm: (group: ThreadGroup) => Effect.Effect<unknown, E>,
+      ) =>
+        SpawnGroup.launchLinked(
+          agent(true),
+          service,
+          parent,
+          EnvironmentId.make("environment:laptop"),
+          () => Effect.succeed({ threadId: ThreadId.make(id) }),
+          (_, group) => confirm(group),
+        );
       let joins = 0;
       const linked = (join: Effect.Effect<void, string>) =>
-        SpawnGroup.groupSpawnedThread(
-          agent(true),
-          threads,
-          parent,
-          () => Effect.suspend(() => (joins++, join)),
-          "environment:laptop:thread:remote",
-        );
+        startLinked(threads, "remote", () => Effect.suspend(() => (joins++, join)));
       yield* linked(Effect.void);
       yield* linked(Effect.void);
       assert.equal(joins, 1);
@@ -833,30 +795,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           ),
       };
       assert.isNotNull(yield* groupOf(parent));
-      yield* SpawnGroup.groupSpawnedThread(agent(true), asOldSubagent, parent, () =>
-        Effect.sync(() => void joins++),
-      );
+      yield* startLinked(asOldSubagent, "subagent", () => Effect.sync(() => void joins++));
       assert.equal(joins, 1);
       // A machine that cannot group the new thread leaves an ungrouped parent ungrouped.
       yield* setGroup(parent, null);
-      yield* SpawnGroup.groupSpawnedThread(
-        agent(true),
-        threads,
-        parent,
-        () => Effect.fail("unsupported"),
-        "environment:laptop:thread:old-peer",
-      );
+      yield* startLinked(threads, "old-peer", () => Effect.fail("unsupported"));
       assert.equal(yield* groupOf(parent), null);
       // A launch that joins the new group while the refusal is on its way keeps the parent in it,
       // also when the user has taken the new thread out since.
       const asked = yield* Deferred.make<void>();
       const refusal = yield* Deferred.make<void, string>();
-      const refused = yield* SpawnGroup.groupSpawnedThread(
-        agent(true),
-        threads,
-        parent,
-        () => Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(refusal))),
-        "environment:laptop:thread:slow-peer",
+      const refused = yield* startLinked(threads, "slow-peer", () =>
+        Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(refusal))),
       ).pipe(Effect.forkChild);
       yield* Deferred.await(asked);
       const beside = yield* launch(agent(true), "Worker beside a refusal");
@@ -888,24 +838,13 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
               ),
             ),
       };
-      const refusedAgain = yield* SpawnGroup.groupSpawnedThread(
-        agent(true),
-        threads,
-        parent,
-        () =>
-          Deferred.succeed(askedAgain, undefined).pipe(
-            Effect.andThen(Deferred.await(refusalAgain)),
-          ),
-        "environment:laptop:thread:slow-peer-again",
+      const refusedAgain = yield* startLinked(threads, "slow-peer-again", () =>
+        Deferred.succeed(askedAgain, undefined).pipe(Effect.andThen(Deferred.await(refusalAgain))),
       ).pipe(Effect.forkChild);
       yield* Deferred.await(askedAgain);
       let joinedGroup: ThreadGroup | undefined;
-      const lateClaim = yield* SpawnGroup.groupSpawnedThread(
-        agent(true),
-        slowToReply,
-        parent,
-        (group) => Effect.sync(() => void (joinedGroup = group)),
-        "environment:laptop:thread:late-claim",
+      const lateClaim = yield* startLinked(slowToReply, "late-claim", (group) =>
+        Effect.sync(() => void (joinedGroup = group)),
       ).pipe(Effect.forkChild);
       yield* Deferred.await(claimed);
       yield* Deferred.fail(refusalAgain, "unsupported");
