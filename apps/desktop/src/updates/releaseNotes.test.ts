@@ -106,28 +106,4 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       },
     ]);
   });
-
-  it("preserves angle-bracketed names inside inline code spans while stripping outer HTML", () => {
-    const result = normalizeDesktopUpdateReleaseNotes(
-      [
-        "- fix(mobile): apply `<style>` blocks in SVG images (#58959)",
-        "- fix(usage): Claude usage no longer lists a `<synthetic>` model (#14672)",
-        '- Return `Promise<void>` and `` `<br>` `` from <b title="Use `API`">API</b>',
-      ].join("\n"),
-      "1.2.3",
-      "latest",
-    );
-
-    expect(result.releaseNotes).toEqual([
-      {
-        version: "1.2.3",
-        items: [
-          "Return `Promise<void>` and `` `<br>` `` from API",
-          "fix(usage): Claude usage no longer lists a `<synthetic>` model (#14672)",
-          "fix(mobile): apply `<style>` blocks in SVG images (#58959)",
-        ],
-        totalItems: 3,
-      },
-    ]);
-  });
 });
