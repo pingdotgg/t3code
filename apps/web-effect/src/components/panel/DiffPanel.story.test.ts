@@ -378,6 +378,42 @@ it("a thread's Diff opens on the selection apps/web's store keeps for it", () =>
   }
 });
 
+it("a turn apps/web saved with a reveal id string still opens, as apps/web (#68498)", () => {
+  const threadKey = scopedThreadKey({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  // apps/web now names each file reveal with a UUID; older saves hold a number.
+  const values = new Map([
+    [
+      "t3code:diff-panel-state:v1",
+      JSON.stringify({
+        state: {
+          byThreadKey: {
+            [threadKey]: {
+              kind: "turn",
+              turnId: "run-2",
+              filePath: "src/app.ts",
+              revealRequestId: "0b6c2f6e-4d1a-4c55-9d0e-2a3c1f7e9b10",
+            },
+          },
+          branchBaseRefByThreadKey: {},
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      }),
+    ],
+  ]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = start(props);
+    s.keepPending("gitDiff");
+    assert.strictEqual(s.model.pendingRun, "run-2");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("a turn apps/web kept by its run shows once the turns load, else the latest turn", () => {
   const threadKey = scopedThreadKey({
     environmentId: props.environmentId,
