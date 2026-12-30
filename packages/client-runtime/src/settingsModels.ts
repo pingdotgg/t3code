@@ -97,18 +97,26 @@ export function describeModelSetting(
     const note = savedModelNote(target, key, saved.instanceId, resolve);
     return note === null ? [] : [{ label: target.label, note }];
   });
+  const byNote = new Map<string, Set<string>>();
+  for (const { label, note } of notes) {
+    byNote.set(note, (byNote.get(note) ?? new Set()).add(label));
+  }
   const noted = notes[0];
   return {
     selection: saved,
     unset: false,
     value:
-      findModel(findProvider(first.providers, saved.instanceId), saved.model)?.name ?? saved.model,
+      targets.reduce<string | undefined>(
+        (found, target) =>
+          found ?? findModel(findProvider(target.providers, saved.instanceId), saved.model)?.name,
+        undefined,
+      ) ?? saved.model,
     note:
       noted === undefined
         ? null
-        : notes.length === targets.length
+        : notes.length === targets.length && byNote.size === 1
           ? noted.note
-          : `${noted.label}: ${noted.note}`,
+          : [...byNote].map(([note, labels]) => `${[...labels].join(", ")}: ${note}`).join(" · "),
   };
 }
 

@@ -84,4 +84,65 @@ describe("a model setting over several environments", () => {
       describeDefault([chosen, target("Studio", { defaultModelSelection: selection }, [])]).note,
     ).toMatch(/^Studio: /);
   });
+
+  it("resolves the model display name across targets when the first lacks it", () => {
+    const withProvider = target("Studio", { defaultModelSelection: selection });
+    const loading = target("Laptop", { defaultModelSelection: selection }, null);
+    const missing = target("Laptop", { defaultModelSelection: selection }, []);
+    const withoutModel = target("Laptop", { defaultModelSelection: selection }, [
+      { ...provider, models: [] },
+    ]);
+
+    expect(describeModelSetting([loading, withProvider], "defaultModelSelection")).toMatchObject({
+      value: "Claude Opus",
+      note: null,
+    });
+    expect(describeModelSetting([missing, withProvider], "defaultModelSelection")).toMatchObject({
+      value: "Claude Opus",
+      note: "Laptop: This provider is not available on this environment.",
+    });
+    expect(
+      describeModelSetting([withoutModel, withProvider], "defaultModelSelection"),
+    ).toMatchObject({
+      value: "Claude Opus",
+      note: null,
+    });
+  });
+
+  it("reports every failing target and labels differing failure reasons", () => {
+    const ok = target("Laptop", { defaultModelSelection: selection });
+    const disabled = (label: string) =>
+      target(label, {
+        defaultModelSelection: selection,
+        providerInstances: { [claude]: { driver: provider.driver, enabled: false } },
+      });
+    const missing = (label: string) => target(label, { defaultModelSelection: selection }, []);
+    const describeDefault = (targets: ReadonlyArray<ModelSettingTarget>) =>
+      describeModelSetting(targets, "defaultModelSelection");
+
+    // Subset fails for the same reason -> group labels concisely.
+    expect(describeDefault([ok, disabled("Studio"), disabled("Mini")]).note).toBe(
+      "Studio, Mini: Claude is turned off.",
+    );
+    // Duplicate labels for the same reason (e.g. two checkouts on one host) deduplicate.
+    expect(describeDefault([ok, disabled("Studio"), disabled("Studio")]).note).toBe(
+      "Studio: Claude is turned off.",
+    );
+    // Subset fails for different reasons -> keep every target and reason inline.
+    expect(describeDefault([ok, disabled("Studio"), missing("Mini")]).note).toBe(
+      "Studio: Claude is turned off. · Mini: This provider is not available on this environment.",
+    );
+    // All targets fail for different reasons -> keep labels and every reason.
+    expect(describeDefault([disabled("Laptop"), missing("Studio")]).note).toBe(
+      "Laptop: Claude is turned off. · Studio: This provider is not available on this environment.",
+    );
+    // Shared and distinct reasons across targets -> group shared labels while keeping each reason.
+    expect(describeDefault([disabled("Laptop"), missing("Studio"), disabled("Mini")]).note).toBe(
+      "Laptop, Mini: Claude is turned off. · Studio: This provider is not available on this environment.",
+    );
+    // All targets fail for the same reason -> omit redundant labels.
+    expect(describeDefault([disabled("Laptop"), disabled("Studio")]).note).toBe(
+      "Claude is turned off.",
+    );
+  });
 });
