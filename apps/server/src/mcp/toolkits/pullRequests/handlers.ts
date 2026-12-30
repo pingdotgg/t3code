@@ -14,7 +14,6 @@ import {
   type PullRequestDetail,
   type PullRequestDiffResult,
   type PullRequestRef,
-  type PullRequestReviewCommentDraft,
   type PullRequestCheck,
   type PullRequestReviewThread,
   type PullRequestState,
@@ -54,7 +53,6 @@ import {
 } from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
-import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
 import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
@@ -85,7 +83,6 @@ import {
   PullRequestNothingToDoError,
   type PullRequestReadSection,
   type ReadPullRequestResult,
-  type ReviewLineComment,
   type ThreadPullRequestInput,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,
@@ -160,8 +157,6 @@ const listCursors = {
 /** Keeps one conversation page near the size of a capped CI log. */
 const CONVERSATION_PAGE_CHARS = 32_000;
 const THREAD_COMMENT_PAGES = 4;
-/** Diff pages searched for review comment lines; a PR past this is too big to review by line. */
-const REVIEW_DIFF_PAGES = 10;
 
 function readComment(comment: PullRequestActivity["comments"][number], full: boolean) {
   // Only a bot's comment on the PR itself is a status report. Its reviews and threads hold findings.
@@ -772,55 +767,6 @@ const make = Effect.gen(function* () {
           : Effect.succeed({ id: match.id, kind: match.kind });
       }),
     );
-
-  /** Line comments placed by the PR's diff, which says whether each line was added, removed, or kept. */
-  const reviewComments = Effect.fn("PullRequestsToolkit.reviewComments")(function* (
-    ref: PullRequestRef,
-    comments: ReadonlyArray<ReviewLineComment>,
-  ) {
-    const placed = new Map<ReviewLineComment, PullRequestReviewCommentDraft>();
-    // Comments whose end line some page showed, so a failure names the line that is missing.
-    const lineShown = new Set<ReviewLineComment>();
-    const unplaced = () => comments.filter((comment) => !placed.has(comment));
-    let cursor: string | undefined;
-    for (let page = 0; page < REVIEW_DIFF_PAGES && unplaced().length > 0; page += 1) {
-      const diff = yield* pullRequests
-        .diff({ ...ref, ...(cursor === undefined ? {} : { cursor }) })
-        .pipe(Effect.mapError(forgeFailure));
-      const pending = unplaced();
-      const locate = reviewPositionsInPatch(diff.patch, pending);
-      for (const comment of pending) {
-        const side = comment.side ?? "new";
-        const end = locate(comment.path, comment.line, side);
-        const start =
-          comment.startLine === undefined
-            ? undefined
-            : locate(comment.path, comment.startLine, side);
-        if (end !== null) lineShown.add(comment);
-        if (end === null || start === null) continue;
-        placed.set(comment, {
-          path: comment.path,
-          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
-          position: end.position,
-          ...(start === undefined ? {} : { startPosition: start.position }),
-          body: comment.body,
-        });
-      }
-      if (diff.nextCursor === null) break;
-      cursor = diff.nextCursor;
-    }
-    const missing = unplaced()[0];
-    if (missing !== undefined) {
-      const missingLine =
-        missing.startLine !== undefined && lineShown.has(missing)
-          ? missing.startLine
-          : missing.line;
-      return yield* new PullRequestForgeError({
-        detail: `${missing.path} line ${missingLine} (${missing.side ?? "new"} side) is not in this PR's diff. Comment on a changed line or one shown around it.`,
-      });
-    }
-    return comments.map((comment) => placed.get(comment)!);
-  });
 
   const branchTarget = (
     thread: OrchestrationV2ThreadShell,
@@ -1777,13 +1723,12 @@ const make = Effect.gen(function* () {
           });
         }
         const { target, ref } = yield* locate(input);
-        const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
-          .submitReview({
+          .submitLineReview({
             ...ref,
             verdict: input.verdict,
             body: input.body ?? "",
-            comments,
+            comments: input.comments ?? [],
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),

@@ -157,6 +157,7 @@ export function pullRequestServiceTestLayer(
     comment: unused("PullRequestService.comment"),
     updateComment: unused("PullRequestService.updateComment"),
     submitReview: unused("PullRequestService.submitReview"),
+    submitLineReview: unused("PullRequestService.submitLineReview"),
     replyToThread: unused("PullRequestService.replyToThread"),
     setThreadResolution: unused("PullRequestService.setThreadResolution"),
     respondToThread: unused("PullRequestService.respondToThread"),

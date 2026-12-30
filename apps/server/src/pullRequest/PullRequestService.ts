@@ -120,6 +120,8 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import * as LineReview from "./pullRequestLineReview.ts";
+import type { PullRequestLineReviewInput } from "./pullRequestLineReview.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -349,6 +351,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
       input: PullRequestSubmitReviewInput,
+    ) => Effect.Effect<void, PullRequestError>;
+    /** Submits a review whose comments name a line and side, placed on the PR's diff. */
+    readonly submitLineReview: (
+      input: PullRequestLineReviewInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly replyToThread: (
       input: PullRequestThreadReplyInput,
@@ -5348,6 +5354,25 @@ const make = Effect.gen(function* () {
 
   const writeToThread = invalidatedByMutation(respondToThread);
 
+  const submitLineReview: PullRequestService["Service"]["submitLineReview"] = Effect.fn(
+    "PullRequestService.submitLineReview",
+  )(function* (input) {
+    const checksLines =
+      input.comments.length > 0 &&
+      (yield* requireProject(input).pipe(
+        Effect.map((project) => project.api.capabilities.review.checksLines === true),
+        Effect.orElseSucceed(() => false),
+      ));
+    return yield* LineReview.submitLineReview(
+      {
+        checksLines,
+        diff: credentialCached(diff),
+        submitReview: invalidatedByMutation(submitReview),
+      },
+      input,
+    );
+  });
+
   return PullRequestService.of({
     withSharedProjectReads,
     routing,
@@ -5365,6 +5390,7 @@ const make = Effect.gen(function* () {
     summary: credentialCached(summary),
     batchesReads,
     mergeLandsStack,
+    submitLineReview,
     stack: credentialCached(stack),
     linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
