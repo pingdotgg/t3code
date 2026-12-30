@@ -1787,12 +1787,15 @@ const layerMessages = Layer.effect(
   Effect.map(MessageStorage.MessageStorage, (storage) =>
     MessageStorage.MessageStorage.of({
       ...storage,
-      saveReply: (reply) =>
+      saveReply: Effect.fn("Workflows.saveReply")((reply) =>
         reply.reply._tag === "WithExit" &&
         Exit.isFailure(reply.reply.exit) &&
-        /^Entity type '.*' not registered$/.test(text(Cause.squash(reply.reply.exit.cause)))
+        /^Entity type 'Workflow\/.*' not registered$/.test(
+          text(Cause.squash(reply.reply.exit.cause)),
+        )
           ? Effect.void
           : storage.saveReply(reply),
+      ),
     }),
   ),
 ).pipe(Layer.provide(SqlMessageStorage.layer));
