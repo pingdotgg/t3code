@@ -389,6 +389,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           | "activeRunId"
           | "activityRunStatus"
           | "lastErrorClass"
+          | "lastErrorCode"
           | "usageLimitResetAt"
         > = {
           status: "running",
@@ -568,6 +569,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           shellState = {
             status: "failed",
             lastErrorClass: "usage_limit",
+            lastErrorCode: "refusal",
             usageLimitResetAt: "2099-01-01T00:00:00.000Z",
             latestRunId: activeRunId,
             activeRunId: null,
@@ -579,6 +581,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             lastErrorClass: "usage_limit",
             usageLimitResetAt: "2099-01-01T00:00:00.000Z",
           });
+          // A linked environment's workflow step decides by the code whether to try again.
+          expect(failed.thread.lastErrorCode).toBeUndefined();
+          const linked = yield* service.readThread(
+            { ...makeScope(), thread: undefined },
+            { threadId: parentThreadId },
+          );
+          expect((yield* encodeThreadRead(linked)).thread.lastErrorCode).toBe("refusal");
 
           currentRuns = [makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" })];
           shellState = {

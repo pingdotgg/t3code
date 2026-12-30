@@ -42,7 +42,11 @@ import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import {
+  type PreviewAutomationConsoleEntry,
+  PreviewAutomationError,
+  type PreviewAutomationNetworkEntry,
+} from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -641,6 +645,8 @@ const MAX_SNAPSHOT_VISIBLE_TEXT_CHARS = 8_000;
 const SNAPSHOT_TEXT_FLOOR_CHARS = 2_000;
 const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
+// Per list, the failures that outlast page text and the ARIA tree above their floor.
+const RESERVED_SNAPSHOT_FAILURES = 5;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -667,8 +673,8 @@ type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
   readonly visibleText: string;
-  readonly consoleEntries: ReadonlyArray<unknown>;
-  readonly networkEntries: ReadonlyArray<unknown>;
+  readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: ReadonlyArray<unknown>;
   readonly [key: string]: unknown;
 };
@@ -730,29 +736,42 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     visibleText: cutText(metadata.visibleText, visibleTextChars),
     ...lists,
   });
+  const consoleLevel = (level: string) =>
+    bounded.consoleEntries.filter((entry) => entry.level === level);
+  const reserved = new Set<unknown>([
+    // Errors come last so that warnings never take their place.
+    ...[...consoleLevel("warning"), ...consoleLevel("error")].slice(-RESERVED_SNAPSHOT_FAILURES),
+    ...bounded.networkEntries
+      .filter((entry) => entry.failed || (entry.status ?? 0) >= 400)
+      .slice(-RESERVED_SNAPSHOT_FAILURES),
+  ]);
+  const isSpare = (entry: unknown) => !reserved.has(entry);
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
     // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
     const key =
-      shedOrder.find((candidate) => lists[candidate].length > 0) ??
+      shedOrder.find((candidate) => lists[candidate].some(isSpare)) ??
       (visibleTextChars > SNAPSHOT_TEXT_FLOOR_CHARS
         ? "visibleText"
         : ariaTreeChars > SNAPSHOT_TEXT_FLOOR_CHARS
           ? "accessibilityTree"
-          : visibleTextChars > 0
-            ? "visibleText"
-            : ariaTreeChars > 0
-              ? "accessibilityTree"
-              : undefined);
+          : (shedOrder.find((candidate) => lists[candidate].length > 0) ??
+            (visibleTextChars > 0
+              ? "visibleText"
+              : ariaTreeChars > 0
+                ? "accessibilityTree"
+                : undefined)));
     if (key === undefined) break;
     if (key === "visibleText") {
       visibleTextChars = halveToFloor(visibleTextChars);
     } else if (key === "accessibilityTree") {
       ariaTreeChars = halveToFloor(ariaTreeChars);
     } else {
-      const keep = Math.floor(lists[key].length / 2);
-      dropped[key] += lists[key].length - keep;
-      lists[key] = keep === 0 ? [] : lists[key].slice(-keep);
+      const spare = lists[key].filter(isSpare);
+      const candidates = spare.length > 0 ? spare : lists[key];
+      const shed = new Set(candidates.slice(0, Math.ceil(candidates.length / 2)));
+      dropped[key] += shed.size;
+      lists[key] = lists[key].filter((entry) => !shed.has(entry));
     }
     text = encodeJsonText(value());
   }
@@ -1276,7 +1295,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "run_scheduled_task_now",
 ]);
 
-/** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
+/** Tool actions that hand work over with a result that names no thread; the input does. */
 const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   t3_queue: new Set(["edit", "promote_to_steer"]),
   t3_pending_request: new Set(["respond"]),
@@ -1391,17 +1410,18 @@ const withToolAnalytics =
           args: unknown,
           result: McpSchema.CallToolResult | undefined,
           durationMs: number,
-          declared: string | undefined,
+          failure: ToolFailures.ToolCallFailure,
         ) {
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
-          const outcome = toolOutcome(result, declared);
+          const outcome = toolOutcome(result, failure.code);
           // Client credentials (no calling thread) report an unknown caller.
-          const invocation = Option.getOrUndefined(
+          const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-          )?.thread;
+          );
+          const invocation = scope?.thread;
           if (
             invocation !== undefined &&
             "errorCode" in outcome &&
@@ -1413,6 +1433,11 @@ const withToolAnalytics =
               outcome.errorCode,
               yield* Clock.currentTimeMillis,
             );
+          }
+          // Keep feedback deduplication stable. Only the invocation event gets the finer code.
+          if (failure.stage !== undefined && outcome.errorCode === "orchestration_error") {
+            const route = failure.linked || scope?.client?.linked ? "linked" : "local";
+            outcome.errorCode = `orchestration_error_${route}_${failure.stage}`;
           }
           // Agents call status, read, and preview tools in tight loops, so an
           // event per successful call floods analytics. Only failures count there.
@@ -1456,7 +1481,7 @@ const withToolAnalytics =
             yield* analytics.value.record("mcp.tool.invoked", properties);
           }
         },
-        (effect, _tool, _args, _result, _durationMs, _declared) => effect.pipe(Effect.ignoreCause),
+        (effect, _tool, _args, _result, _durationMs, _failure) => effect.pipe(Effect.ignoreCause),
       );
     const recordingServer = McpServer.McpServer.of({
       ...server,
@@ -1467,20 +1492,18 @@ const withToolAnalytics =
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (payload) {
               const startedAt = yield* Clock.currentTimeMillis;
-              const failure: { code?: string } = {};
+              const failure: ToolFailures.ToolCallFailure = {};
               return yield* options.handle(payload).pipe(
                 Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.onExit((exit) => {
                   const result = exit._tag === "Success" ? exit.value : undefined;
                   // A call that asks for input is retried with it, and that call is the one counted.
                   if (isInputRequired(result)) return Effect.void;
-                  const declared =
-                    failure.code ??
-                    (exit._tag === "Failure" ? exitFailureCode(exit.cause) : undefined);
+                  if (exit._tag === "Failure") failure.code ??= exitFailureCode(exit.cause);
                   // Handoff tools look up threads to record; the response must not wait on them.
                   return Clock.currentTimeMillis.pipe(
                     Effect.flatMap((endedAt) =>
-                      record(options.tool.name, payload, result, endedAt - startedAt, declared),
+                      record(options.tool.name, payload, result, endedAt - startedAt, failure),
                     ),
                     Effect.forkDetach,
                     Effect.asVoid,

@@ -8,8 +8,8 @@ with UIKit/AndroidX hosts. It will supersede `apps/mobile`, so every mobile chan
 
 Layout follows `apps/mobile`, and the colors come from its generated theme. `t3nitro://` links
 (`t3nitro-dev://` for Debug) open the RN app's paths that have a screen here. App preferences (theme,
-follow-up, project grouping) live in `preferences.json` in the cache directory, since the RN app keeps
-them outside client-runtime too.
+follow-up, project grouping) live in `preferences.json` in the documents directory, since the RN app
+keeps them outside client-runtime too.
 
 Native modules in `Modules/`:
 

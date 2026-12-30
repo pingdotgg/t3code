@@ -42,7 +42,9 @@ export interface SideChatParentPanel {
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
-  thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  thread: {
+    readonly lineage: Pick<OrchestrationV2ThreadShell["lineage"], "sideChat" | "parentThreadId">;
+  } | null,
   fromPopout: boolean,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;

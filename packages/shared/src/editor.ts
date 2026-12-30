@@ -221,6 +221,16 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           }
         }
       }
+    } else if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      for (const name of names) {
+        for (const root of roots) {
+          const install = path.join(root, name);
+          // Each candidate costs several stats, so skip channels that are not installed.
+          if (!(yield* fs.exists(install).pipe(Effect.orElseSucceed(() => false)))) continue;
+          candidates.push(path.join(install, "bin", "zed.exe"), path.join(install, "zed.exe"));
+        }
+      }
     } else {
       const name =
         editor.id === "vscode"
@@ -235,12 +245,6 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           path.join(root, name, "bin", `${command}.cmd`),
           path.join(root, name, "bin/code.cmd"),
         );
-        if (editor.id === "zed") {
-          candidates.push(
-            path.join(root, name, "bin", "zed.exe"),
-            path.join(root, name, "zed.exe"),
-          );
-        }
       }
     }
   } else if (platform === "linux") {
