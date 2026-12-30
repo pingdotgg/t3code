@@ -5,6 +5,8 @@ export interface ParsedIncomingShare {
   readonly fingerprint: string;
   readonly text: string;
   readonly fileURLs: ReadonlyArray<string>;
+  /** Files over the attachment limit, which native code did not keep. */
+  readonly oversizedNames: ReadonlyArray<string>;
   readonly allFileURIs: ReadonlyArray<string>;
 }
 
@@ -40,8 +42,11 @@ export function parseIncomingSharePayloads(
   if (payloads.length === 0) return null;
   const text = sharedTextFromPayloads(payloads);
   const allFileURIs: string[] = [];
+  const oversizedNames: string[] = [];
   for (const payload of payloads) {
-    if (
+    if (payload.shareType === "too-large") {
+      oversizedNames.push(payload.originalName);
+    } else if (
       payload.shareType === "image" ||
       payload.shareType === "video" ||
       payload.shareType === "audio" ||
@@ -51,11 +56,12 @@ export function parseIncomingSharePayloads(
       if (uri) allFileURIs.push(uri);
     }
   }
-  if (!text && allFileURIs.length === 0) return null;
+  if (!text && allFileURIs.length === 0 && oversizedNames.length === 0) return null;
   return {
     fingerprint: incomingShareFingerprint(payloads),
     text,
     fileURLs: allFileURIs.slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1),
+    oversizedNames,
     allFileURIs,
   };
 }

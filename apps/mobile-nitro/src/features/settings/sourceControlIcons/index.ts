@@ -3,6 +3,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import azuredevops from "./azure-devops.svg";
 import bitbucket from "./bitbucket.svg";
+import bitbucketdatacenter from "./bitbucket-data-center.svg";
 import cursororigin from "./cursor-origin.svg";
 import forgejo from "./forgejo.svg";
 import gitcafe from "./gitcafe.svg";
@@ -11,11 +12,14 @@ import gitlab from "./gitlab.svg";
 import tanstacksource from "./tanstack-source.svg";
 import trackerjira from "./tracker-jira.svg";
 import trackerlinear from "./tracker-linear.svg";
+import vcsgit from "./vcs-git.svg";
+import vcsjj from "./vcs-jj.svg";
 
-/** Host kinds, and `tracker-<kind>` for issue trackers. A tinted mark is drawn as a mask. */
+/** Host kinds, `vcs-<kind>` for version control systems, and `tracker-<kind>` for issue trackers. A tinted mark is drawn as a mask. */
 export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: boolean }> = {
   "azure-devops": { image: azuredevops, tinted: false },
   bitbucket: { image: bitbucket, tinted: false },
+  "bitbucket-data-center": { image: bitbucketdatacenter, tinted: false },
   "cursor-origin": { image: cursororigin, tinted: true },
   forgejo: { image: forgejo, tinted: false },
   gitcafe: { image: gitcafe, tinted: false },
@@ -24,4 +28,6 @@ export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: bo
   "tanstack-source": { image: tanstacksource, tinted: true },
   "tracker-jira": { image: trackerjira, tinted: true },
   "tracker-linear": { image: trackerlinear, tinted: true },
+  "vcs-git": { image: vcsgit, tinted: false },
+  "vcs-jj": { image: vcsjj, tinted: false },
 };
