@@ -286,6 +286,10 @@ function OpenContentSearchDialog(props: {
         placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+            event.preventBaseUIHandler();
+            return;
+          }
           const { index } = selection.getState();
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();

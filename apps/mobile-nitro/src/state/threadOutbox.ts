@@ -1,6 +1,7 @@
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { visibleThreadRefs } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -37,7 +38,11 @@ import { OutboxPairings } from "../connection/storage.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  SavedDraftAttachment,
+} from "./attachmentCache.ts";
 import { unsentAttachmentsAtom, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
@@ -150,20 +155,34 @@ const sendableChatsAtom = Atom.make((get) => {
   );
 });
 
-/** The chats the outbox is sending now; the list shows them as launching threads. */
-export const launchingChatsAtom = Atom.make((get) => {
+/** Failed sends per chat. Not reactive: write it before the atom change that shows it. */
+const attempts = new Map<MessageId, number>();
+
+/** The chats the outbox may send now, first sends and retries alike, hidden threads included. */
+const dispatchableChatsAtom = Atom.make((get) => {
   const retrying = get(retryingAtom);
   return get(sendableChatsAtom).filter(
     (chat) => retrying[chat.messageId] !== true && get(environmentReadyAtom(chat.environmentId)),
   );
-}).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
+}).pipe(Atom.withLabel("nitro:thread-outbox:dispatchable"));
+
+/**
+ * The chats on their first send; the list shows them as launching threads. A retry stays in its
+ * Unsent row, so the rows below do not move on every attempt.
+ */
+export const launchingChatsAtom = Atom.make((get) =>
+  visibleThreadRefs(
+    get(dispatchableChatsAtom),
+    get(environmentThreadShells.hiddenThreadKeysAtom),
+  ).filter((chat) => !attempts.has(chat.messageId)),
+).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
-/** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
+/** apps/mobile's "Unsent" rows: queued chats waiting or being retried, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
-  return get(threadOutboxAtom)
+  return visibleThreadRefs(get(threadOutboxAtom), get(environmentThreadShells.hiddenThreadKeysAtom))
     .filter((chat) => !sending.has(chat.messageId))
     .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
@@ -230,6 +249,7 @@ const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) 
   scopedThreadKey({ environmentId: chat.environmentId, threadId: chat.threadId });
 
 function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
+  void keepAttachmentFiles(chats.flatMap((chat) => chat.attachments));
   // Keys first: setting the outbox can drain and deliver synchronously, publishing a newer list.
   appAtomRegistry.set(undeliveredThreadKeysAtom, new Set(chats.map(chatThreadKey)));
   appAtomRegistry.set(threadOutboxAtom, chats);
@@ -263,7 +283,6 @@ function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string
   });
 }
 
-const attempts = new Map<MessageId, number>();
 const inFlight = new Set<MessageId>();
 
 /**
@@ -552,7 +571,7 @@ export function startThreadOutbox(): Promise<boolean> {
         },
         { immediate: true },
       );
-      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+      appAtomRegistry.subscribe(dispatchableChatsAtom, drain, { immediate: true });
       return true;
     },
     () => {
