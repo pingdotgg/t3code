@@ -3,14 +3,16 @@ import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import { makeStreamingTextSource, type StreamingTextSource } from "../streamingText.ts";
+import {
+  makeStreamingTextSource,
+  setStreamingTextSource,
+  type StreamingTextSource,
+} from "../streamingText.ts";
 
 export interface ProviderTextDeltaUpdate {
   readonly turnId: string;
   readonly itemId: string;
   readonly text: string;
-  /** Set while `text` is exactly the deltas appended so far. */
-  readonly source?: StreamingTextSource;
   readonly completed: boolean;
   readonly discarded?: true;
   readonly interrupted?: true;
@@ -74,14 +76,15 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             if (action === "skip") continue;
             matchedKeys.push(key);
             const discarded = action === "discard";
-            updates.push({
+            const update: ProviderTextDeltaUpdate = {
               turnId: message.turnId,
               itemId: message.itemId,
               text: discarded ? "" : message.text,
               completed: options.completed,
-              ...(discarded ? { discarded: true as const } : { source: message.source }),
+              ...(discarded ? { discarded: true as const } : {}),
               ...(action === "interrupt" ? { interrupted: true as const } : {}),
-            });
+            };
+            updates.push(setStreamingTextSource(update, message.source));
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
           yield* options.releaseSchedule === true
