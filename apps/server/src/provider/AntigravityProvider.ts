@@ -62,10 +62,15 @@ const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
-// Never relabel existing windows when the profile gains or loses an address.
-const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
+// Never relabel existing windows or a refusal when the profile gains or loses an address.
+const isOtherAccount = (
+  { draft, ineligible }: AntigravityProviderState,
+  email: string | undefined,
+) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
-  (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
+  (draft.auth.email !== undefined ||
+    !!draft.usageLimits?.windows.length ||
+    ineligible !== undefined);
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -262,7 +267,18 @@ interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly supportsAudioInput: boolean;
+  /** Google's reason for refusing the signed-in account, from the last quota read. */
+  readonly ineligible: string | undefined;
 }
+
+// The registry turns a restarted warning into its saved ready state, so a refusal is an error.
+// A failed health check or a sign-out outranks it.
+const publishedDraft = (state: AntigravityProviderState): ServerProviderDraft =>
+  state.ineligible === undefined ||
+  state.draft.status === "error" ||
+  state.draft.auth.status === "unauthenticated"
+    ? state.draft
+    : { ...state.draft, status: "error", message: state.ineligible };
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
   "AntigravityProbeIncompatibility",
@@ -272,6 +288,8 @@ export class AntigravityProbeIncompatibility extends Schema.TaggedError<Antigrav
 type AntigravityUsageResult = ServerProviderUsageLimits & {
   /** Present on successful quota reads, even when agy could not identify the account. */
   readonly cliEmail?: string | undefined;
+  /** Google's reason for refusing the account. The limits are then unavailable with it. */
+  readonly ineligible?: string | undefined;
 };
 
 interface AntigravityProviderOptions {
@@ -360,6 +378,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     draft: initialDraft,
     authRevision: 0,
     supportsAudioInput: false,
+    ineligible: undefined,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -396,7 +415,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
   });
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
+    Effect.flatMap((state) => options.stampIdentity(publishedDraft(state))),
   );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
@@ -437,11 +456,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((result: AntigravityUsageResult) =>
           SubscriptionRef.update(metadata, (state) => {
-            const { cliEmail, ...probed } = result;
+            const { cliEmail, ineligible, ...probed } = result;
+            // A read that failed for another reason, such as a timeout, does not lift a refusal.
+            if (state.ineligible !== undefined && probed.unavailable?.reason === "probeFailed")
+              return state;
             const { draft } = state;
             const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
             return {
               ...state,
+              ineligible,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
               draft: {
@@ -474,6 +497,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
+    // While a refusal stands, the limits carry its message, so they go with it.
+    yield* SubscriptionRef.updateSome(metadata, (state) =>
+      state.ineligible === undefined
+        ? Option.none()
+        : Option.some({
+            ...state,
+            ineligible: undefined,
+            draft: { ...state.draft, usageLimits: undefined },
+          }),
+    );
     if (options.clearUsage) yield* options.clearUsage;
   });
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
@@ -520,7 +553,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
+    const accountChanged = isOtherAccount(before, email);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -556,7 +589,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation ||
-            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
+            (draft.usageLimits?.windows.length && isOtherAccount(state, email))
               ? undefined
               : draft.usageLimits,
           ...(missingInstallation
@@ -594,7 +627,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (initialized && (discarded || !(yield* PublishingUsage))) {
       yield* refreshUsage(!accountChanged);
     }
-    return yield* options.stampIdentity(next.draft);
+    return yield* options.stampIdentity(publishedDraft(next));
   });
 
   const resolveMaintenance =
@@ -622,11 +655,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         // Enrichment retains the published windows. Let the health check publish a new
         // identity and its windows together.
         Stream.runForEach(
-          Effect.fnUntraced(function* ({ draft }) {
+          Effect.fnUntraced(function* (state) {
             const published = yield* getPublished;
-            if (published.usageLimits?.windows.length && published.auth.email !== draft.auth.email)
+            if (
+              published.usageLimits?.windows.length &&
+              published.auth.email !== state.draft.auth.email
+            )
               return;
-            yield* publishSnapshot(yield* options.stampIdentity(draft));
+            yield* publishSnapshot(yield* options.stampIdentity(publishedDraft(state)));
           }),
         ),
       ),
@@ -657,7 +693,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
+    const accountChanged = isOtherAccount(before, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -677,6 +713,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const next = {
         authRevision: state.authRevision + 1,
         supportsAudioInput,
+        ineligible: state.ineligible,
         draft: {
           ...draft,
           installed: true,
@@ -696,7 +733,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
           supportedRuntimeModes,
           supportsTextGeneration,
-          ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
+          ...(isOtherAccount(state, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
                 workspaceSnapshots: [
@@ -813,6 +850,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       {
         authRevision: state.authRevision + 1,
         supportsAudioInput: false,
+        ineligible: undefined,
         draft: {
           ...state.draft,
           auth: {
