@@ -175,6 +175,7 @@ const makeHarness = (
               },
               kill: () => {
                 killed = true;
+                exit?.({ exitCode: 1, signal: null });
               },
               onData: (callback) => {
                 data = callback;
@@ -328,10 +329,16 @@ it.effect(
 it.effect("cancels the login PTY and rejects further terminal input", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(terminalMethod);
-    const flow = yield* h.controller.start("owner");
+    let released = false;
+    const flow = yield* h.controller.start(
+      "owner",
+      Effect.sync(() => {
+        released = h.killed();
+      }),
+    );
     yield* h.phase("waiting");
     yield* h.controller.cancel("owner", flow.flowId!);
-    assert.isTrue(h.killed());
+    assert.isTrue(released);
     assert.deepEqual(h.started, []);
     assert.deepEqual(h.changed, []);
     assert.strictEqual(
