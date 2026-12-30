@@ -1,4 +1,4 @@
-import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
 
 import gtConfig from "../../gt.config.json";
 
@@ -11,7 +11,7 @@ export function resolveWebLocaleSelection(
   // Packaged desktop pins `navigator.languages` to en-US; the OS list matches the native menus.
   systemLocales: ReadonlyArray<string> = [],
 ) {
-  const catalogLocale = resolveLocale(
+  const { catalogLocale, formattingLocale: regionalLocale } = resolveLocaleSelection(
     language,
     systemLocales.length > 0 ? systemLocales : browserLocales,
     SUPPORTED_LOCALES,
@@ -20,6 +20,7 @@ export function resolveWebLocaleSelection(
   // Undefined formats with the host locale: "system", and English over a regional English browser.
   const keepEnglishRegion =
     language === DEFAULT_LOCALE && /^en(?:-|$)/i.test(browserLocales[0] ?? "");
-  const formattingLocale = language === catalogLocale && !keepEnglishRegion ? language : undefined;
+  const formattingLocale =
+    language === catalogLocale && !keepEnglishRegion ? regionalLocale : undefined;
   return { catalogLocale, formattingLocale };
 }
