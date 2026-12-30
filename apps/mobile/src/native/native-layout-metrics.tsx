@@ -1,5 +1,5 @@
 import { createContext, use, useState, type ReactNode } from "react";
-import { Platform } from "react-native";
+import { Dimensions, Platform } from "react-native";
 import { deriveDeviceType, isDuoDevice, type DeviceType } from "../lib/device-type";
 import type { NativeLayoutMetrics } from "../lib/reserved-regions";
 import { NativeLayoutObserver } from "./NativeLayoutObserver";
@@ -72,6 +72,21 @@ export function useNativeLayoutMetricsDeadline() {
 
 export function useNativeColumnLayoutMetrics() {
   return use(NativeColumnLayoutMetricsContext);
+}
+
+let mainColumnTop: { readonly windowWidth: number; readonly top: number } | null = null;
+
+/** Not state: only screens that mount later read it, and pushes change the column's metrics. */
+export function rememberMainColumnTop(top: number) {
+  mainColumnTop = { windowWidth: Dimensions.get("window").width, top };
+}
+
+/**
+ * The top safe area of the workspace's first column, whose bar is as tall as a page's. A pushed
+ * screen starts with its parent's insets, which lack the bar, until its own are measured.
+ */
+export function readMainColumnTop(): number {
+  return mainColumnTop?.windowWidth === Dimensions.get("window").width ? mainColumnTop.top : 0;
 }
 
 export function useDeviceType() {

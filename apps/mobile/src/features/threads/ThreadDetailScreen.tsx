@@ -151,7 +151,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
+import { useBarOverlap, useSteadyContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -1329,8 +1329,7 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  // The screen safe area already includes the iOS bar before the native header measurement arrives.
-  const draftHeaderInset = useContentTopInset();
+  const draftHeaderInset = useSteadyContentTopInset();
   const draftViewportHeight = screenAreaHeight - draftHeaderInset - liveKeyboardHeight;
   // A draft's popovers need a host that reaches above the composer to receive gestures. The host
   // pads itself by this much and an equal negative margin keeps it out of the draft's space.

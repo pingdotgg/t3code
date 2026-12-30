@@ -58,6 +58,8 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
 /** Keep outgoing screens until UIKit completes its pop, as required by v5. */
 export function V5CardStackView(
   props: V5StackViewProps & {
+    /** This stack is the workspace itself, not one presented over it. */
+    readonly workspaceRoot?: boolean;
     readonly onRootVisibilityChange?: (visible: boolean) => void;
     /** The card native Back is popping, which the router still shows until the pop finishes. */
     readonly onNativePopChange?: (key: string | null) => void;
@@ -272,6 +274,7 @@ export function V5CardStackView(
                     }
                   />
                   <NativeColumnContent
+                    main={props.workspaceRoot === true && index === 0}
                     backgroundColor={StyleSheet.flatten(options.contentStyle)?.backgroundColor}
                     insetHorizontally={
                       (options as AppNativeStackNavigationOptions).nativeContentInsetHorizontally
