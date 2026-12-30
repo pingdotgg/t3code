@@ -471,18 +471,19 @@ const spentPools = new WeakMap<ReadonlyArray<UsageLimitSourceSnapshot>, Map<stri
 
 function hubPoolSpentUntil(
   route: string,
+  driverKind: ProviderDriverKind,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   model: string,
 ): number {
   const hubs = sources.filter((hub) => hub.kind === "cliproxy" && hub.endpoint === route);
   // An account T3 Code cannot read may still serve the model.
   if (hubs.some((hub) => hub.error || hub.unreadProviders?.length)) return 0;
-  const routes = hubRoutes(hubs, "codex", model);
+  const routes = hubRoutes(hubs, driverKind, model);
   let until = Number.POSITIVE_INFINITY;
   for (const hub of hubs) {
     for (const { driver, usageLimits } of hub.accounts.filter(routes)) {
       // Only a Codex reading says whether a full allowance still serves requests.
-      if (driver !== "codex" || usageLimits.unavailable) return 0;
+      if (driver !== driverKind || usageLimits.unavailable) return 0;
       // A failed read retains the last good bars for display.
       if (Date.parse(usageLimits.checkedAt) < Date.parse(hub.checkedAt)) return 0;
       const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
@@ -521,7 +522,8 @@ export function hubPoolExhausted(
   const route = provider.auth.endpoint + (auth[codexHubPath] ?? "");
   const key = `${route}\n${model}`;
   let until = pools.get(key);
-  if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(route, sources, model)));
+  if (until === undefined)
+    pools.set(key, (until = hubPoolSpentUntil(route, provider.driver, sources, model)));
   return now < until;
 }
 
