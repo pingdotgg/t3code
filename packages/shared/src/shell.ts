@@ -798,12 +798,14 @@ export function readEnvValue(
 ): string | undefined {
   if (platform !== "win32") return env[name];
   const target = name.toUpperCase();
-  const keys = Object.keys(env);
-  for (let index = keys.length - 1; index >= 0; index -= 1) {
-    const key = keys[index]!;
-    if (key.toUpperCase() === target) return env[key];
+  // Match Node's Windows child_process precedence: first case-insensitive match in UTF-16 code unit order.
+  let matchedKey: string | undefined;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === target && (matchedKey === undefined || key < matchedKey)) {
+      matchedKey = key;
+    }
   }
-  return undefined;
+  return matchedKey === undefined ? undefined : env[matchedKey];
 }
 
 function readEnvPath(
