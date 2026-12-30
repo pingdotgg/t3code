@@ -3786,6 +3786,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation: "GitVcsDriver.checkpoints.listCheckpointRefs",
         cwd,
         args: ["for-each-ref", "--format=%(committerdate:unix) %(refname)", `${prefix}*`],
+        // A cut-off list would pass for one without the ref the caller looks for.
+        outputMode: "error",
       }).pipe(
         Effect.map(({ stdout }) =>
           stdout
