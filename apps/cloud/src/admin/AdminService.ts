@@ -123,6 +123,7 @@ import {
   orgBudgets,
   orgPolicies,
   orgSettings,
+  orgSkills,
   sharedThreadSnapshots,
   teamMembers,
   teams,
@@ -1240,6 +1241,14 @@ export const layer = Layer.effect(
           }
 
           const ended = await deleteCredentials(tx, userId);
+          // Their name leaves these rows with the account. In one order for everyone, or that could
+          // deadlock with a team that is deleted meanwhile.
+          await tx
+            .select({ id: orgSkills.id })
+            .from(orgSkills)
+            .where(or(eq(orgSkills.createdByUserId, userId), eq(orgSkills.updatedByUserId, userId)))
+            .orderBy(asc(orgSkills.id))
+            .for("update");
           const handedOver = await handOver(
             tx,
             userId,

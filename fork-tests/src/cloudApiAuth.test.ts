@@ -44,4 +44,5 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "DELETE /v1/orgs/:orgId/shared-threads/:snapshotId",
   ]);
   expect(guarded).toContain("GET /v1/orgs/:orgId/issues/stream");
+  expect(guarded).toContain("GET /v1/orgs/:orgId/skills");
 });

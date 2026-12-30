@@ -20,8 +20,11 @@ import {
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "./baseSchemas.ts";
 import {
+  CABRICODE_ORG_SKILL_CONTENT_MAX_BYTES,
+  CABRICODE_ORG_SKILL_SLUG,
   CabriCodeAuthError,
   CabriCodeBudgetScopeType,
   CabriCodeBudgetSpend,
@@ -37,6 +40,9 @@ import {
   CabriCodeOrgRole,
   CabriCodeOrgTheme,
   CabriCodeOrgThemeId,
+  CabriCodeOrgSkill,
+  CabriCodeOrgSkillKind,
+  CabriCodeOrgSkillModelPolicy,
   CabriCodeRateLimitError,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
@@ -885,6 +891,66 @@ export const CabriCodeWorkspaceDefaultsUpdateInput = Schema.Struct({
 export type CabriCodeWorkspaceDefaultsUpdateInput =
   typeof CabriCodeWorkspaceDefaultsUpdateInput.Type;
 
+// Org skills
+
+export const CabriCodeAdminOrgSkill = Schema.Struct({
+  ...CabriCodeOrgSkill.fields,
+  orgId: CabriCodeOrgId,
+  /** Off takes it from every machine at its next sync. */
+  enabled: Schema.Boolean,
+  /** Null once that account is gone. */
+  createdByUserId: Schema.NullOr(Schema.String),
+  updatedByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+});
+export type CabriCodeAdminOrgSkill = typeof CabriCodeAdminOrgSkill.Type;
+
+export const CabriCodeAdminOrgSkillQuery = Schema.Struct({
+  kind: Schema.optional(CabriCodeOrgSkillKind),
+  teamId: Schema.optional(TrimmedNonEmptyString),
+  enabled: Schema.optional(Schema.Boolean),
+  /** Matches part of the name, the slug, or the description. */
+  query: Schema.optional(Schema.String.check(Schema.isMaxLength(320))),
+});
+export type CabriCodeAdminOrgSkillQuery = typeof CabriCodeAdminOrgSkillQuery.Type;
+
+const utf8 = new TextEncoder();
+const orgSkillFields = {
+  slug: Schema.String.check(Schema.isPattern(CABRICODE_ORG_SKILL_SLUG)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  kind: CabriCodeOrgSkillKind,
+  content: Schema.String.check(
+    Schema.isPattern(/\S/),
+    Schema.makeFilter(
+      (text) =>
+        utf8.encode(text).byteLength <= CABRICODE_ORG_SKILL_CONTENT_MAX_BYTES ||
+        "must be at most 128 KiB",
+    ),
+  ),
+};
+const orgSkillOptions = {
+  description: Schema.optional(TrimmedString.check(Schema.isMaxLength(500))),
+  /** Null for the whole org. */
+  teamId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Replaced as a whole. */
+  modelPolicy: Schema.optional(Schema.NullOr(CabriCodeOrgSkillModelPolicy)),
+  enabled: Schema.optional(Schema.Boolean),
+};
+
+/** For the whole org and enabled, unless it says otherwise. */
+export const CabriCodeAdminOrgSkillCreateInput = Schema.Struct({
+  ...orgSkillFields,
+  ...orgSkillOptions,
+});
+export type CabriCodeAdminOrgSkillCreateInput = typeof CabriCodeAdminOrgSkillCreateInput.Type;
+
+/** What is left out stays as it is. */
+export const CabriCodeAdminOrgSkillUpdateInput = Schema.Struct({
+  ...Struct.map(orgSkillFields, Schema.optional),
+  ...orgSkillOptions,
+});
+export type CabriCodeAdminOrgSkillUpdateInput = typeof CabriCodeAdminOrgSkillUpdateInput.Type;
+
 // Environments and grants
 
 /** An org's machine gets another owner when its owner goes; a personal one ends with them. */
@@ -1376,6 +1442,7 @@ const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
 const McpServerParams = { ...OrgParams, serverId: TrimmedNonEmptyString };
 const BudgetParams = { ...OrgParams, budgetId: TrimmedNonEmptyString };
 const OrgThemeParams = { ...OrgParams, themeId: CabriCodeOrgThemeId };
+const OrgSkillParams = { ...OrgParams, skillId: TrimmedNonEmptyString };
 const WebhookParams = { webhookId: TrimmedNonEmptyString };
 const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
@@ -2069,6 +2136,40 @@ const OrgThemesGroup = HttpApiGroup.make("orgThemesAdmin")
       .middleware(CabriCodeAdminReadAuth),
   );
 
+/** Conflicts are a suspended org or a taken slug. */
+const OrgSkillsAdminGroup = HttpApiGroup.make("orgSkillsAdmin")
+  .add(
+    HttpApiEndpoint.post("create", "/v1/admin/orgs/:orgId/skills", {
+      params: OrgParams,
+      payload: CabriCodeAdminOrgSkillCreateInput,
+      success: CabriCodeAdminOrgSkill,
+      error: GuardedErrors,
+      // A misspelled rule of the model policy must not be dropped in silence.
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.patch("update", "/v1/admin/orgs/:orgId/skills/:skillId", {
+      params: OrgSkillParams,
+      payload: CabriCodeAdminOrgSkillUpdateInput,
+      success: CabriCodeAdminOrgSkill,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/skills/:skillId", {
+      params: OrgSkillParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/orgs/:orgId/skills", {
+      params: OrgParams,
+      query: CabriCodeAdminOrgSkillQuery,
+      success: Schema.Struct({ skills: Schema.Array(CabriCodeAdminOrgSkill) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -2085,6 +2186,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OrgPolicyGroup,
   McpCatalogGroup,
   OrgThemesGroup,
+  OrgSkillsAdminGroup,
   WebhooksGroup,
   AdminTokensGroup,
   ScimTokensGroup,

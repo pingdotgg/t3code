@@ -1,5 +1,6 @@
 import {
   BarChart3Icon,
+  BookOpenIcon,
   Building2Icon,
   CircleDotIcon,
   KeyRoundIcon,
@@ -59,6 +60,12 @@ const PAGES = [
     label: "Appearance",
     icon: PaletteIcon,
     keywords: "themes colors branding dark light vs code import layout models defaults picker",
+  },
+  {
+    to: "/skills",
+    label: "Skills",
+    icon: BookOpenIcon,
+    keywords: "prompts prompt library agent profiles teams share",
   },
   {
     to: "/users",

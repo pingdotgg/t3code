@@ -19,6 +19,7 @@ import type {
   CabriCodeBudgetScopeType,
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
+  CabriCodeOrgSkillKind,
   CabriCodeSharedThreadContent,
   CabriCodeSharedThreadVisibility,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -525,6 +526,39 @@ export const orgBudgets = pgTable(
       sql`${table.monthlyUsdLimitMicros} is not null or ${table.monthlyTokenLimit} is not null`,
     ),
     check("cabricode_org_budgets_warn_at", sql`${table.warnAtPercent} between 1 and 99`),
+  ],
+);
+
+/** The skills, prompts and agent profiles that an org shares with its people and machines. */
+export const orgSkills = pgTable(
+  "cabricode_org_skills",
+  {
+    id: id(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** Null for the whole org. Never `set null`: a team's skills must not outlive it as the org's. */
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "cascade" }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    kind: text("kind").notNull().$type<CabriCodeOrgSkillKind>(),
+    content: text("content").notNull(),
+    /** `CabriCodeOrgSkillModelPolicy` as JSON. */
+    modelPolicyJson: text("model_policy_json"),
+    version: integer("version").notNull().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_org_skills_org_slug_uidx").on(table.orgId, table.slug),
+    index("cabricode_org_skills_team").on(table.teamId),
+    check("cabricode_org_skills_kind", sql`${table.kind} in ('skill', 'prompt', 'agent_profile')`),
+    check("cabricode_org_skills_slug", sql`${table.slug} ~ '^[a-z0-9][a-z0-9-]{0,62}$'`),
+    check("cabricode_org_skills_content", sql`octet_length(${table.content}) <= 131072`),
   ],
 );
 

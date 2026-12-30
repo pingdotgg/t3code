@@ -185,6 +185,19 @@ An organization's owners and admins set what people start with under **Appearanc
 
 Under **Models**, list the models to show first and the ones to leave out of the model picker, and choose what new threads start with. Threads that already use a hidden model keep it. To forbid a provider, use a [policy](#manage-your-machines-with-a-policy).
 
+## Share skills and prompts
+
+Under **Skills** in the dashboard, an organization's owners and admins keep skills, prompts, and agent profiles for everyone, or for one team.
+
+Every linked machine copies the enabled ones to `~/.cabricode/userdata/org-skills/<organization>/` within 5 minutes, each in its own folder with a `SKILL.md`, `PROMPT.md`, or `PROFILE.md`. `manifest.json` there lists them all.
+
+- Agents don't load these files by themselves. Mention a file in your prompt, or link its folder to where your agent looks for skills, for example `~/.claude/skills`.
+- A machine gets what is for the whole organization and for its owner's teams. An org-owned machine also gets what is for the teams it is shared with.
+- Edit them in the dashboard only: the next change replaces what you edit on a machine.
+- Don't put secrets in them. They are plain text on every machine that gets them.
+- The model policy is a note for whoever uses the entry. CabriCode doesn't enforce it.
+- Deleting a team deletes its skills. Unlinking a machine, or suspending the organization, removes the copy.
+
 ## Keep shared machines when people leave
 
 A machine belongs to whoever linked it, and stops working in the organization when they leave. For a build server or another shared machine, open **Environments** in the dashboard, choose **Ownership**, and set it to **Org-owned**. When its owner leaves, it then goes to another owner of the organization, or to an admin if there is none, and everyone else keeps their access.
@@ -235,7 +248,7 @@ Your receiver should check each request before it trusts it:
 
 A delivery that fails is tried five times in about 13 minutes. After that, choose **Replay** within 30 days.
 
-**A compliance token** lets a tool read the audit log, environments, members, policies, or usage, and change nothing:
+**A compliance token** lets a tool read the audit log, environments, members, policies and skills, or usage, and change nothing:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \

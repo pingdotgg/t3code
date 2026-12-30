@@ -178,6 +178,14 @@ export const orgThemesQuery = (orgId: CabriCodeOrgId) =>
       callAdmin((client) => client.orgThemesAdmin.get({ params: { orgId } }), signal),
   });
 
+export const orgSkillsQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["org-skills", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.orgSkillsAdmin.list({ params: { orgId }, query: {} }), signal),
+    select: ({ skills }) => skills,
+  });
+
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
   queryOptions({
     queryKey: ["environments", query],

@@ -1,0 +1,545 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "7db844b6-9cea-4784-ae57-c6db1a83a3d0",
+  "prevIds": ["79e281d1-1ef4-4751-87e4-e672fb09c32a"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_org_skills"],
+      "writes": [
+        "s|tbl|public.cabricode_org_skills",
+        "n|tbl|public.cabricode_org_skills",
+        "e|tbl|public.cabricode_org_skills",
+        "n|rel|public.cabricode_org_skills",
+        "n|type|public.cabricode_org_skills",
+        "n|rel|public.cabricode_org_skills_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_org_skills",
+        "cabricode_org_skills_org_slug_uidx"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_org_skills_org_slug_uidx",
+        "n|idx|public.cabricode_org_skills_org_slug_uidx",
+        "e|idx|public.cabricode_org_skills_org_slug_uidx",
+        "n|rel|public.cabricode_org_skills_org_slug_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.org_id",
+        "n|col|public.cabricode_org_skills.slug"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": ["index", "public", "cabricode_org_skills", "cabricode_org_skills_team"],
+      "writes": [
+        "s|idx|public.cabricode_org_skills_team",
+        "n|idx|public.cabricode_org_skills_team",
+        "e|idx|public.cabricode_org_skills_team",
+        "n|rel|public.cabricode_org_skills_team"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.team_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_skills"],
+      "writes": [
+        "s|fk|public.cabricode_org_skills.cabricode_org_skills_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_org_skills.cabricode_org_skills_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_org_skills.cabricode_org_skills_org_id_organization_id_fkey",
+        "n|con|public.cabricode_org_skills.cabricode_org_skills_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_skills"],
+      "writes": [
+        "s|fk|public.cabricode_org_skills.cabricode_org_skills_team_id_cabricode_teams_id_fkey",
+        "n|fk|public.cabricode_org_skills.cabricode_org_skills_team_id_cabricode_teams_id_fkey",
+        "e|fk|public.cabricode_org_skills.cabricode_org_skills_team_id_cabricode_teams_id_fkey",
+        "n|con|public.cabricode_org_skills.cabricode_org_skills_team_id_cabricode_teams_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|tbl|public.cabricode_teams",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.team_id",
+        "n|col|public.cabricode_teams.id",
+        "e|uniqueness|public.cabricode_teams.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_skills"],
+      "writes": [
+        "s|fk|public.cabricode_org_skills.cabricode_org_skills_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_skills.cabricode_org_skills_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_skills.cabricode_org_skills_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_skills.cabricode_org_skills_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_skills"],
+      "writes": [
+        "s|fk|public.cabricode_org_skills.cabricode_org_skills_updated_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_skills.cabricode_org_skills_updated_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_skills.cabricode_org_skills_updated_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_skills.cabricode_org_skills_updated_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_skills",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_skills.updated_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_org_skills",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "team_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "slug",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "description",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "content",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "model_policy_json",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "version",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "1",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "updated_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_org_slug_uidx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "slug",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_team",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "team_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_team_id_cabricode_teams_id_fkey",
+        "nameExplicit": false,
+        "columns": ["team_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_teams",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_updated_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["updated_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_kind",
+        "value": "\"kind\" in ('skill', 'prompt', 'agent_profile')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_slug",
+        "value": "\"slug\" ~ '^[a-z0-9][a-z0-9-]{0,62}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_skills",
+        "name": "cabricode_org_skills_content",
+        "value": "octet_length(\"content\") <= 131072",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

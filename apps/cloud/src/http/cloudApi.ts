@@ -37,6 +37,7 @@ import * as IssueAccess from "../issues/IssueAccess.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
+import * as OrgSkills from "../skills/OrgSkills.ts";
 import { neverCache } from "./relayApi.ts";
 
 /** Resolves the caller's credential again: false once it stopped standing for them. */
@@ -431,6 +432,17 @@ const layerOrgWorkspaceDefaults = HttpApiBuilder.group(
   }),
 );
 
+const layerOrgSkills = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "orgSkillsClient",
+  Effect.fnUntraced(function* (handlers) {
+    const orgSkills = yield* OrgSkills.OrgSkills;
+    return handlers.handle("list", ({ params }) =>
+      asCaller((caller) => orgSkills.listVisible(caller, params.orgId)),
+    );
+  }),
+);
+
 const layerSharedThreads = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreads",
@@ -483,6 +495,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerUsageReports,
     layerBudgetStatus,
     layerOrgWorkspaceDefaults,
+    layerOrgSkills,
     layerSharedThreads,
     layerSharedThreadReader,
   ]),

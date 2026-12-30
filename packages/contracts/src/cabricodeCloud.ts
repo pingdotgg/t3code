@@ -753,6 +753,54 @@ export const CabriCodeOrgWorkspaceDefaults = Schema.Struct({
 });
 export type CabriCodeOrgWorkspaceDefaults = typeof CabriCodeOrgWorkspaceDefaults.Type;
 
+// Org skills
+
+/** Of the content as UTF-8. */
+export const CABRICODE_ORG_SKILL_CONTENT_MAX_BYTES = 128 * 1024;
+/** Machines name a folder after it, so it never has a dot or a slash. */
+export const CABRICODE_ORG_SKILL_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export const CabriCodeOrgSkillKind = Schema.Literals(["skill", "prompt", "agent_profile"]);
+export type CabriCodeOrgSkillKind = typeof CabriCodeOrgSkillKind.Type;
+
+const SkillModelName = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
+const SkillModelNames = Schema.Array(SkillModelName).check(Schema.isMaxLength(100));
+/** For whoever invokes the skill. Neither the cloud nor the sync enforces it. */
+export const CabriCodeOrgSkillModelPolicy = Schema.Struct({
+  allowedModels: Schema.optional(SkillModelNames),
+  blockedModels: Schema.optional(SkillModelNames),
+  preferredModel: Schema.optional(SkillModelName),
+  preferredProvider: Schema.optional(SkillModelName),
+});
+export type CabriCodeOrgSkillModelPolicy = typeof CabriCodeOrgSkillModelPolicy.Type;
+
+/** What a member and a linked machine see of a skill. */
+export const CabriCodeOrgSkill = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** Null for the whole org. */
+  teamId: Schema.NullOr(Schema.String),
+  /** Unique in the org. A plain string: whoever builds a path from it checks it again. */
+  slug: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  kind: CabriCodeOrgSkillKind,
+  /** Markdown. */
+  content: Schema.String,
+  modelPolicy: Schema.NullOr(CabriCodeOrgSkillModelPolicy),
+  /** Goes up with every change to what the skill says, but not with its team or `enabled`. */
+  version: PositiveInt,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeOrgSkill = typeof CabriCodeOrgSkill.Type;
+
+export const CabriCodeOrgSkillList = Schema.Struct({
+  /** Changes with the list: a machine that has this one already writes nothing. */
+  digest: TrimmedNonEmptyString,
+  /** By slug, and only those that are enabled. */
+  skills: Schema.Array(CabriCodeOrgSkill),
+});
+export type CabriCodeOrgSkillList = typeof CabriCodeOrgSkillList.Type;
+
 const OrgParams = { orgId: CabriCodeOrgId };
 const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
@@ -1004,6 +1052,17 @@ const OrgWorkspaceDefaultsGroup = HttpApiGroup.make("orgWorkspaceDefaults")
   )
   .middleware(CabriCodeCloudAuth);
 
+/** For a member with a session or an API key, and for the org's own machines. */
+const OrgSkillsClientGroup = HttpApiGroup.make("orgSkillsClient")
+  .add(
+    HttpApiEndpoint.get("list", "/v1/orgs/:orgId/skills", {
+      params: OrgParams,
+      success: CabriCodeOrgSkillList,
+      error: ApiKeyReadErrors,
+    }),
+  )
+  .middleware(CabriCodeCloudAuth);
+
 const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
   .add(
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
@@ -1049,6 +1108,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   UsageReportsGroup,
   BudgetsClientGroup,
   OrgWorkspaceDefaultsGroup,
+  OrgSkillsClientGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
 );

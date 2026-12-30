@@ -325,7 +325,7 @@ export function TeamsPanel({
                       variant="danger"
                       disabled={readOnly}
                       title={`Delete ${team.name}?`}
-                      description="Everything granted to it is revoked, and connections to those environments end. Its members stay in the organization."
+                      description="Its skills are deleted, everything granted to it is revoked, and connections to those environments end. Its members stay in the organization."
                       successMessage="Team deleted"
                       onConfirm={() => {
                         // Closed first: the refresh that follows would ask for a deleted team's members.
