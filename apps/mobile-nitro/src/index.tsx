@@ -16,6 +16,7 @@ import {
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
+import { readPreferencesFile } from "./state/preferencesFile.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -57,6 +58,9 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
     );
   }
 }
+
+// Started ahead of the modules below, so it is done by the time they need it.
+void readPreferencesFile();
 
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
@@ -181,7 +185,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
           cloudFallbackTimer = setTimeout(triggerCloudStart, 250);
         }
         // Before the first render, so Chats lays out its shelves and filters once.
-        (await import("./state/preferences.ts")).loadPreferences();
+        await (await import("./state/preferences.ts")).loadPreferences();
         const { App } = await import("./App.tsx");
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
