@@ -95,10 +95,11 @@ it("requires login for local installs and updates until the new version is loade
   setup.close();
 });
 
-async function damage(content: string) {
+async function damage(content: string | undefined, file = "metadata.json") {
   await installGnomeCaptureBundle({ bundle, dataHome });
-  const path = NodePath.join(installedPath(), "metadata.json");
-  await NodeFSP.writeFile(path, content);
+  const path = NodePath.join(installedPath(), file);
+  if (content === undefined) await NodeFSP.rm(path);
+  else await NodeFSP.writeFile(path, content);
   return path;
 }
 
@@ -110,16 +111,19 @@ it.each([
     {},
   ],
   ["metadata with an empty field GNOME requires", { name: "" }, {}],
+  ["missing payload GNOME failed to load", "extension.js", { state: 3, version: 3 }],
 ] as const)("backs up and reinstalls a damaged extension (%s)", async (_label, change, options) => {
-  const file = "metadata.json";
+  const file = change === "extension.js" ? change : "metadata.json";
   const content =
-    typeof change === "string"
-      ? change
-      : JSON.stringify({
-          ...JSON.parse(await NodeFSP.readFile(NodePath.join(bundle, file), "utf8")),
-          ...change,
-        });
-  const damaged = await damage(content);
+    change === "extension.js"
+      ? undefined
+      : typeof change === "string"
+        ? change
+        : JSON.stringify({
+            ...JSON.parse(await NodeFSP.readFile(NodePath.join(bundle, file), "utf8")),
+            ...change,
+          });
+  const damaged = await damage(content, file);
   await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
   const { setup } = fixture(options);
   expect((await setup.state()).status).toBe("update-required");
@@ -143,6 +147,21 @@ it("keeps a running damaged extension enabled and never replaces it", async () =
   expect((await setup.state()).status).toBe("enabled");
   await expect(setup.perform("install-extension")).rejects.toThrow("is running");
   expect(await NodeFSP.readFile(damaged, "utf8")).toBe(JSON.stringify({ version: 2 }));
+  setup.close();
+});
+
+it("shows GNOME's error for an intact extension that failed to load", async () => {
+  await installGnomeCaptureBundle({ bundle, dataHome });
+  const { setup } = fixture({ state: 3, version: 3, error: "boom" });
+  expect(await setup.state()).toEqual({ status: "error", message: "boom" });
+  setup.close();
+});
+
+it("does not downgrade a newer extension with a missing payload", async () => {
+  await damage(undefined, "extension.js");
+  const { setup } = fixture({ state: 3, version: 4 });
+  await expect(setup.perform("install-extension")).rejects.toThrow("A newer extension");
+  expect(await NodeFSP.readdir(installedPath())).not.toContain("extension.js");
   setup.close();
 });
 

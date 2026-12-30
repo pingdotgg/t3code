@@ -60,6 +60,15 @@ async function readInstalledMetadata(dataHome: string) {
   return { complete: isMetadata(json), version: hasVersion(json) ? json.version : undefined };
 }
 
+async function isPayloadIncomplete(dataHome: string) {
+  const files = await Promise.all(
+    GNOME_CAPTURE_FILES.map((name) =>
+      NodeFSP.stat(NodePath.join(installedPath(dataHome), name)).catch(ignoreMissing),
+    ),
+  );
+  return files.some((file) => !file?.isFile());
+}
+
 const NEWER_MESSAGE = "A newer extension is installed. Update T3 Code instead of replacing it.";
 
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
@@ -190,17 +199,16 @@ export class GnomeCaptureSetup {
         status: "enabled",
         message: "The T3 Code extension is running. Active-window snapshots are available.",
       } as const;
-      if (installed && !installed.complete) {
-        // What GNOME already loaded keeps running until the next login, and can still be disabled.
-        if (running) return enabled;
-        if (Math.max(installed.version ?? 0, info.version?.value ?? 0) > bundled.version)
-          return { status: "error", message: NEWER_MESSAGE };
-        return {
-          status: "update-required",
-          message:
-            "The installed extension is incomplete or damaged. Reinstall it, then sign out and back in.",
-        };
-      }
+      const damaged = () =>
+        Math.max(installed?.version ?? 0, info.version?.value ?? 0) > bundled.version
+          ? ({ status: "error", message: NEWER_MESSAGE } as const)
+          : ({
+              status: "update-required",
+              message:
+                "The installed extension is incomplete or damaged. Reinstall it, then sign out and back in.",
+            } as const);
+      // What GNOME already loaded keeps running until the next login, and can still be disabled.
+      if (installed && !installed.complete) return running ? enabled : damaged();
       const installedVersion = installed?.version ?? info.version?.value ?? 0;
       if (installedVersion < bundled.version)
         return {
@@ -221,13 +229,17 @@ export class GnomeCaptureSetup {
             "GNOME has disabled user extensions. Turn on Extensions in the GNOME Extensions app, then check again. T3 Code will not enable your other extensions for you.",
         };
       if (running) return enabled;
-      if (info.state?.value === 3 || info.state?.value === 4)
+      if (info.state?.value === 3 || info.state?.value === 4) {
+        // Settings refreshes on every window focus, so look at the payload only once GNOME has
+        // failed to load it.
+        if (await isPayloadIncomplete(this.paths.dataHome)) return damaged();
         return {
           status: "error",
           message:
             info.error?.value ||
             "GNOME could not load the extension. Check GNOME Extensions for details, or sign out and back in.",
         };
+      }
       return {
         status: "disabled",
         message:
