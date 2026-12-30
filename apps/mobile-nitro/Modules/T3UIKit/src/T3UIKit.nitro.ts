@@ -340,6 +340,9 @@ export declare class T3UIKit extends HybridObject {
    */
   setFocusedTextSelection(start: number, end: number): void;
 
+  /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
+  reducesMotion(): boolean;
+
   /** Whether any native List is currently being dragged or decelerating. */
   isListScrolling(): boolean;
 
