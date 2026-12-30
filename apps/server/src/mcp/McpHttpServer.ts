@@ -629,6 +629,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           }),
       }),
       Effect.map((response) => trackToolReplies(response, pending)),
+      Effect.map((response) =>
+        admitted.launchGroup
+          ? HttpServerResponse.setHeader(
+              response,
+              McpInvocationContext.LAUNCH_GROUP_HEADER,
+              "guarded",
+            )
+          : response,
+      ),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>

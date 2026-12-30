@@ -215,11 +215,12 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    const send = (launchGroup?: ThreadGroup) =>
+    const send = (launchGroup?: ThreadGroup, onGuardedGroup?: () => void) =>
       peers.call({
         environmentId,
         tool: toolName,
         launchGroup,
+        onGuardedGroup,
         questionCursor,
         arguments: args,
         limits,
@@ -227,7 +228,7 @@ const make = Effect.gen(function* () {
         success: success as Schema.Decoder<A>,
       });
     if (toolName !== "t3_thread_launch" || !caller || args.delegatedFrom || args.workflowRun)
-      return yield* send(scope.launchGroup);
+      return yield* send();
     return yield* SpawnGroup.launchLinked(
       scope,
       threads,
@@ -235,10 +236,14 @@ const make = Effect.gen(function* () {
       environmentId,
       send,
       (threadId, group) =>
-        call({ ...scope, launchGroup: group }, ThreadToolkit.tools.t3_thread_group, environmentId, {
-          threadId,
-          action: "group",
-          group,
+        peers.call({
+          environmentId,
+          limits,
+          ...(sender ? { sender } : {}),
+          tool: "t3_thread_group",
+          launchGroup: group,
+          arguments: { threadId, action: "group", group },
+          success: ThreadToolkit.tools.t3_thread_group.successSchema,
         }),
     );
   });

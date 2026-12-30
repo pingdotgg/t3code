@@ -46,6 +46,7 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly launchGroup?: ThreadGroup | undefined;
+      readonly onGuardedGroup?: (() => void) | undefined;
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -368,6 +369,8 @@ const make = Effect.gen(function* () {
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
+      if (response.headers[McpInvocationContext.LAUNCH_GROUP_HEADER] === "guarded")
+        input.onGuardedGroup?.();
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),

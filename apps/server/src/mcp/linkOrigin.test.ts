@@ -20,7 +20,10 @@ import {
   type ThreadGroup,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
-import type { OrchestratorMcpThreadListResult } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadListResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
@@ -29,6 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -466,6 +470,15 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         assert.isFalse((yield* confirm(worker)).isError);
         assert.deepEqual((yield* threads.getThreadShell(worker))?.group, claimed);
 
+        // A later move of the parent does not move an already confirmed worker on replay.
+        assert.isTrue(
+          (yield* call({ ...peer, launchGroup: original }, "t3_thread_group", {
+            action: "group",
+            threadId: worker,
+            group: original,
+          })).isError,
+        );
+        assert.deepEqual((yield* threads.getThreadShell(worker))?.group, claimed);
         const iconRemoved = yield* start("icon-removed", {
           ...claimed,
           icon: { kind: "lucide", name: "rocket", color: "violet" },
@@ -689,39 +702,63 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       const threads = yield* ThreadManagement.ThreadManagementService;
       yield* setGroup(parent, null);
-      // A replay can find a worker in a previous proposal. A disconnect cannot lose the run
-      // or prevent the next retry from joining it. A later manual removal must stick.
-      const running = {
-        threadId: ThreadId.make("thread:replayed"),
-        runId: RunId.make("run:replayed"),
-      };
+      // The launch already succeeded. A guarded peer can repair the same worker on replay,
+      // even if confirmation was cancelled, timed out or returned an unreadable success.
       let remoteGroup: ThreadGroup | undefined = moved;
-      let offline = true;
-      const replay = () =>
-        SpawnGroup.launchLinked(
-          agent(true),
-          threads,
-          parent,
-          EnvironmentId.make("environment:laptop"),
-          () => Effect.succeed(running),
-          (_, group) =>
-            Effect.suspend(() => {
-              if (offline)
-                return Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }));
-              remoteGroup = group;
-              return Effect.void;
-            }),
-        );
-      assert.deepEqual(yield* replay(), running);
-      const waiting = yield* groupOf(parent);
-      assert.isNotNull(waiting);
-      assert.notEqual(waiting?.id, remoteGroup.id);
-      offline = false;
-      assert.deepEqual(yield* replay(), running);
-      assert.deepEqual(remoteGroup, waiting);
-      remoteGroup = undefined;
-      yield* replay();
-      assert.isUndefined(remoteGroup);
+      for (const failure of ["interrupt", "timeout", "malformed", "legacy"]) {
+        yield* setGroup(parent, null);
+        const running = {
+          threadId: ThreadId.make(`thread:${failure}`),
+          runId: RunId.make(`run:${failure}`),
+        };
+        const started = yield* Deferred.make<void>();
+        let attempts = 0;
+        const replay = () =>
+          SpawnGroup.launchLinked(
+            agent(true),
+            threads,
+            parent,
+            EnvironmentId.make("environment:laptop"),
+            (_, guarded) =>
+              Effect.sync(() => {
+                if (failure !== "legacy") guarded?.();
+                return running;
+              }),
+            (_, group) =>
+              Effect.gen(function* () {
+                if (++attempts > 1) {
+                  remoteGroup = group;
+                  return;
+                }
+                yield* Deferred.succeed(started, undefined);
+                if (failure === "legacy") {
+                  remoteGroup = undefined;
+                  return yield* PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" });
+                }
+                if (failure === "malformed") {
+                  remoteGroup = group;
+                  return yield* new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: "Unreadable reply",
+                  });
+                }
+                return yield* Effect.never;
+              }),
+          );
+        const pending = yield* replay().pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        if (failure === "interrupt") yield* Fiber.interrupt(pending);
+        else {
+          if (failure === "timeout") yield* TestClock.adjust("3 seconds");
+          assert.deepEqual(yield* Fiber.join(pending), running);
+        }
+        assert.isNotNull(yield* groupOf(parent));
+        assert.deepEqual(yield* replay(), running);
+        if (failure === "legacy") {
+          assert.equal(attempts, 1);
+          assert.isUndefined(remoteGroup);
+        } else assert.deepEqual(remoteGroup, yield* groupOf(parent));
+      }
       yield* setGroup(parent, null);
       yield* SpawnGroup.launchLinked(
         agent(true),

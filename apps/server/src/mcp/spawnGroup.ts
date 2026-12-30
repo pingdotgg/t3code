@@ -5,7 +5,8 @@ import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts/base
 import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
+import * as Exit from "effect/Exit";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 
 import {
@@ -14,7 +15,6 @@ import {
   LaunchGroupFactory,
 } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { isPeerTransportFailure } from "../peer/PeerMcpClient.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];
@@ -129,6 +129,7 @@ export const besideLinkedLaunches = <A, E, R>(
     (batch) => leaveBatch(threads, parentId, batch),
   );
 
+const isUncertain = Schema.is(Schema.Struct({ code: Schema.Literal("orchestration_error") }));
 const isLaunch = Schema.is(Schema.Struct({ threadId: ThreadId }));
 
 /**
@@ -140,7 +141,7 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
   threads: Threads,
   parentId: ThreadId,
   environmentId: EnvironmentId,
-  forward: (group?: ThreadGroup) => Effect.Effect<A, E, R>,
+  forward: (group?: ThreadGroup, onGuardedGroup?: () => void) => Effect.Effect<A, E, R>,
   confirm: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
 ) {
   if (!scope.threadGroups) return yield* forward();
@@ -155,20 +156,21 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           .pipe(Effect.orElseSucceed(() => null));
         if (!parent || !canShareGroup(parent)) return yield* forward();
         const group = parent.group ?? (proposal.group ??= newGroupFor(parent));
-        const result = yield* forward(group);
-        if (!isLaunch(result)) return result;
-        // Only retry the guarded group write. A failed confirmation cannot fail a launch.
-        yield* groupInBatch(
-          batch,
-          threads,
-          parentId,
-          (current) =>
-            confirm(result.threadId, current).pipe(
-              Effect.catchIf(isPeerTransportFailure, () => confirm(result.threadId, current)),
-            ),
-          `${environmentId}:${result.threadId}`,
-          parent.group == null && batch.proposal === proposal,
-        );
+        let guarded = false;
+        const result = yield* forward(group, () => {
+          guarded = true;
+        });
+        if (isLaunch(result)) {
+          yield* groupInBatch(
+            batch,
+            threads,
+            parentId,
+            (current) => confirm(result.threadId, current),
+            `${environmentId}:${result.threadId}`,
+            parent.group == null ? proposal : undefined,
+            guarded,
+          );
+        }
         return result;
       }),
     (batch) => leaveBatch(threads, parentId, batch),
@@ -181,9 +183,9 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   parentId: ThreadId,
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once: string,
-  canCreate: boolean,
+  proposal: Batch["proposal"] | undefined,
+  guarded: boolean,
 ) {
-  const proposal = batch.proposal;
   const groupOfParent = threads.getThreadShell(parentId).pipe(
     Effect.map((parent) => parent?.group ?? undefined),
     Effect.orElseSucceed(() => undefined),
@@ -193,7 +195,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   if (parent === null || !canShareGroup(parent)) return;
   // A delayed reply must not regroup a parent the user removed. Record the no-op
   // with the same command id so retrying this launch cannot regroup it either.
-  const made = parent.group || !canCreate ? undefined : (proposal.group ??= newGroupFor(parent));
+  const made = parent.group || proposal !== batch.proposal ? undefined : proposal.group;
   let group = parent.group ?? made;
   // Not interruptible, so a cancelled launch still records the group that it made.
   const claim = yield* threads
@@ -220,8 +222,8 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       ),
       Effect.uninterruptible,
     );
-  const replay = claim === "seen";
-  if (replay && !parent.group) return;
+  // Legacy peers assign a fresh command id to each write, so a replay could undo manual removal.
+  if (claim === "seen" && (!guarded || !parent.group)) return;
   if (claim === "lost") {
     // Another launch or the user changed the parent's group first. The new thread follows it.
     // An unchanged group was refused for another reason, such as Thread groups turned off.
@@ -231,19 +233,19 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   }
   if (group === undefined) return;
   const used = group;
-  const confirmation = CommandId.make(`spawn-group:confirm:${once}:${used.id}`);
-  if (replay && !(yield* threads.needsGroupConfirmation(parentId, confirmation))) return;
-  const outcome = yield* joinChild(used).pipe(
-    Effect.onInterrupt(() =>
+  // Grouping must not hold a successful launch open. A timeout, cancellation or unreadable
+  // reply may follow a committed write, so only definite refusals allow rollback.
+  yield* joinChild(used).pipe(
+    Effect.timeoutOption("3 seconds"),
+    Effect.onExit((exit) =>
       Effect.sync(() => {
-        batch.joined.add(used.id);
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) {
+          batch.joined.add(used.id);
+          return;
+        }
+        if (isUncertain(Cause.squash(exit.cause))) batch.joined.add(used.id);
       }),
     ),
-    Effect.result,
+    Effect.ignore,
   );
-  // A lost reply may follow a successful write. Only a definite refusal permits rollback.
-  const unknown = Result.isFailure(outcome) && isPeerTransportFailure(outcome.failure);
-  if (Result.isSuccess(outcome) || unknown) batch.joined.add(used.id);
-  if (replay || unknown)
-    yield* threads.recordGroupConfirmation(parentId, confirmation, !unknown).pipe(Effect.ignore);
 });

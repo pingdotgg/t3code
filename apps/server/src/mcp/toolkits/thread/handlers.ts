@@ -565,7 +565,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       yield* threadGroupsOn;
       const { threads, projection, scope } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const current = projection.thread.group ?? null;
       if (input.action === "group" && !input.group) {
         return yield* new OrchestratorMcpFailure({
@@ -578,7 +577,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const result =
           sender && sameThreadGroup(scope.launchGroup, input.group)
             ? yield* threads
-                .confirmLaunchGroup(common.commandId, projection.thread, sender, scope.launchGroup)
+                .confirmLaunchGroup(projection.thread, sender, scope.launchGroup)
                 .pipe(Effect.mapError(dispatchFailure))
             : null;
         if (result) return { sequence: result.sequence };
@@ -593,6 +592,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const icon =
         input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads
