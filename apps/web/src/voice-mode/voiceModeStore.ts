@@ -19,7 +19,7 @@ import { getMessages, msg } from "gt-react";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readAloudController } from "../speech/readAloud";
+import { loadSystemVoices, readAloudController } from "../speech/readAloud";
 import type { VoiceInputSession } from "../speech/voiceInputSession";
 import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
@@ -42,8 +42,6 @@ export type VoiceModeHost = {
 const TICK_MS = 250;
 // The completed run's reply can reach the thread detail a moment after its status.
 const REPLY_WAIT_MS = 10_000;
-// Browsers fill the system voice list shortly after load, not on the first call.
-const VOICES_WAIT_MS = 1_500;
 
 // A thread can be open in two composers at once, such as a side chat and the main view.
 const hosts = new Map<string, ReadonlyArray<VoiceModeHost>>();
@@ -231,28 +229,15 @@ function waitForReply(ref: ScopedThreadRef, runId: string) {
   });
 }
 
-function systemVoicesReady(): Promise<boolean> {
-  if (typeof speechSynthesis === "undefined") return Promise.resolve(false);
-  if (speechSynthesis.getVoices().length > 0) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      speechSynthesis.removeEventListener("voiceschanged", onChange);
-      resolve(speechSynthesis.getVoices().length > 0);
-    };
-    const onChange = () => {
-      if (speechSynthesis.getVoices().length > 0) finish();
-    };
-    speechSynthesis.addEventListener("voiceschanged", onChange);
-    const timer = setTimeout(finish, VOICES_WAIT_MS);
-  });
-}
-
 /** The user's Read Aloud settings, or the system voice when Read Aloud is off; null without either. */
 async function readingSettings(): Promise<ReadAloudSettings | null> {
   const settings = getClientSettings().readAloud;
   if (settings.provider !== "off") return settings;
-  return (await systemVoicesReady()) ? { ...settings, provider: "system", voice: "" } : null;
+  if (typeof speechSynthesis === "undefined") return null;
+  await loadSystemVoices();
+  return speechSynthesis.getVoices().length > 0
+    ? { ...settings, provider: "system", voice: "" }
+    : null;
 }
 
 let speakSettings: ReadAloudSettings | null = null;
