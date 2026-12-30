@@ -2700,6 +2700,7 @@ const make = Effect.gen(function* () {
               messageRunIds: resultRunIds,
               turnItemRunIds: resultRunIds,
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+              steersAfterReplies: true,
             })
             .pipe(Effect.mapError(threadManagementFailure));
     const resultText = (run: OrchestrationV2Run) =>
@@ -4747,6 +4748,7 @@ const make = Effect.gen(function* () {
               messageRunIds: [run.id],
               turnItemRunIds: [run.id],
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+              steersAfterReplies: true,
             })
             .pipe(Effect.mapError(threadRecordFailure("acknowledge")));
           if (

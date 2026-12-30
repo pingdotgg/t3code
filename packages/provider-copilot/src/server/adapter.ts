@@ -1392,6 +1392,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const settleSteer = (
         turn: ActiveTurn,
         messageId: ProviderAdapter.ProviderAdapterTurnMessage["messageId"],
+        atPromptStart = false,
       ) => {
         turn.unreadSteers.delete(messageId);
         return emit({
@@ -1401,6 +1402,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           runId: turn.input.runId,
           messageId,
           status: "completed",
+          ...(atPromptStart ? { atPromptStart: true } : {}),
         });
       };
 
@@ -1532,7 +1534,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               return;
             }
             const steer = [...turn.unreadSteers].find((messageId) => messageId === clientTurnId);
-            return steer === undefined ? undefined : yield* settleSteer(turn, steer);
+            return steer === undefined ? undefined : yield* settleSteer(turn, steer, true);
           }
           case "assistant.idle":
             // Work begun before the prompt ends with its own idle.

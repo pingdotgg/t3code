@@ -353,6 +353,7 @@ const make = Effect.gen(function* () {
             messageRunIds: [run.id],
             turnItemRunId: run.id,
             turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            steersAfterReplies: true,
             providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
           })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));

@@ -217,10 +217,9 @@ export function withExecutedModelNote(
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
 export const PROVIDER_STOP_REASON_SIGNAL = "provider-stop-reason";
 
-/** Turn item types `subagentResultForRun` reads; load at least these for its projection. */
+/** Turn item types `subagentResultForRun` reads. Load them with the `steersAfterReplies` filter. */
 export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   "assistant_message",
-  "user_message",
   "error",
   "system_notice",
   "run_interrupt_result",
@@ -352,12 +351,16 @@ export function subagentResultForRun(
 
 type AssistantItem = Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }>;
 
-/** The last reply before each message steered into the run, unless it only narrates progress. */
+/**
+ * The last reply before each message steered into the run, unless it only narrates progress. The
+ * `steersAfterReplies` filter has already left out steers that arrived during later work.
+ */
 function answersBeforeSteers(
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
   run: OrchestrationV2Run,
   last: AssistantItem,
 ): ReadonlyArray<AssistantItem> {
+  if (!turnItems.some((item) => item.type === "user_message" && item.runId === run.id)) return [];
   const answers: AssistantItem[] = [];
   let reply: AssistantItem | undefined;
   for (const item of turnItems
@@ -374,8 +377,9 @@ function answersBeforeSteers(
     } else if (item.type === "user_message") {
       if (
         reply !== undefined &&
-        reply.phase !== "commentary" &&
-        (isSubstantiveReply(reply) || !looksLikeInterimNarration(reply.text))
+        (reply.phase === "final_answer" ||
+          (reply.phase !== "commentary" &&
+            (isSubstantiveReply(reply) || !looksLikeInterimNarration(reply.text))))
       )
         answers.push(reply);
       reply = undefined;

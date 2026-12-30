@@ -781,6 +781,27 @@ describe("CopilotAdapter", () => {
         ),
     );
 
+    it.effect("places a steer where Copilot read it, after the reply it was still writing", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              if (message.prompt === "Work") session.readPrompt(message);
+            },
+          });
+          const turn = yield* thread.startTurn("Work");
+          const messageId = yield* turn.steer("Also this");
+          copilot.session.say("First answer");
+          copilot.session.emit("user.message", { content: "Also this", clientTurnId: messageId });
+          copilot.session.say("Second answer");
+          copilot.session.idle();
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          const [steer] = harness.eventsOf("steer.updated");
+          assert.deepEqual([steer?.status, steer?.atPromptStart], ["completed", true]);
+        }),
+      ),
+    );
+
     it.effect.each([
       "before send",
       "before acknowledgement",

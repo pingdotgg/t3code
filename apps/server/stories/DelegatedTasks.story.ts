@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -70,6 +70,51 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /TESTS_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
+  it.effect("[#69153] a steered child reports the answer it gave before the steer", () => {
+    const parent = Thread.ref("steered-answer-parent");
+    const child = Thread.ref("steered-answer-child");
+    const steerChild = (text: string) => [
+      Story.when(Thread.steer(child, text)),
+      Story.call(Provider.steerTurn, { threadId: child }),
+      Story.succeed(Provider.steerTurn),
+    ];
+    return story(
+      Story.runningTurn(parent, "delegate a check"),
+      Story.when(Thread.delegate(parent, "which Node?", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "Starting step 0.")),
+      Story.emit(
+        Provider.turnItem(child, {
+          id: "node-version",
+          type: "command_execution",
+          status: "completed",
+          input: "node --version",
+        }),
+      ),
+      ...steerChild("be brief"),
+      Story.emit(
+        Provider.turnItem(child, {
+          id: "node-answer",
+          type: "assistant_message",
+          status: "completed",
+          phase: "final_answer",
+          messageId: MessageId.make("node-answer"),
+          text: "I'm running Node.js 22.14.0.",
+          streaming: false,
+        }),
+      ),
+      ...steerChild("and the package manager?"),
+      Story.emit(Provider.assistantMessage(child, "pnpm 10.")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /22\.14\.0[\s\S]*pnpm 10\./),
+      Story.projection(parent, (p) => {
+        assert.notInclude(p.subagents[0]?.result ?? "", "Starting step 0.");
+      }),
       Story.emit(Provider.turnCompleted(parent)),
     );
   });

@@ -21,7 +21,6 @@ import * as DateTime from "effect/DateTime";
 
 import {
   delegatedTaskProgress,
-  SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -479,10 +478,7 @@ it("keeps the answer a task gave before a steered message in the same run", () =
     {
       ...projection,
       messages: artifacts.map(({ message }) => message),
-      // Callers load only these types, so the steer has to be among them.
-      turnItems: artifacts
-        .map(({ turnItem }) => turnItem)
-        .filter(({ type }) => SUBAGENT_RESULT_TURN_ITEM_TYPES.some((loaded) => loaded === type)),
+      turnItems: artifacts.map(({ turnItem }) => turnItem),
     },
     run,
   );
