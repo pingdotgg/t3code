@@ -1377,30 +1377,57 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const canReusePullRequestBranch = Effect.fn("GitManager.canReusePullRequestBranch")(function* (
+    cwd: string,
+    pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
+  ) {
+    // A PR within the parent repository can share its head name with a branch tracking our fork.
+    if (pullRequest.isCrossRepository) return false;
+    const remote = yield* gitCore.readConfigValue(cwd, `branch.${pullRequest.headBranch}.remote`);
+    if (remote === null) return true;
+
+    // Compare Git's fetch URL after insteadOf expansion, including SSH host aliases.
+    const result = yield* gitCore.execute({
+      operation: "GitManager.preparePullRequestThread.remoteUrl",
+      cwd,
+      args: ["remote", "get-url", "--", remote],
+      allowNonZeroExit: true,
+    });
+    const url = result.exitCode === 0 ? result.stdout.trim() : "";
+    const key = pullRequestRepositoryKey(pullRequest.url);
+    const provider = sourceControlDefinitions.recognizeRemote(url);
+    if (!key || !provider || provider.kind === "unknown") {
+      const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
+      const headRemote =
+        repository === null
+          ? yield* gitCore.resolvePrimaryRemoteName(cwd)
+          : yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository).pipe(
+              Effect.orElseSucceed(() => null),
+            );
+      return remote === headRemote;
+    }
+    if (matchesPullRequestRepository(url, key)) return true;
+    if (!isSshRemoteUrl(url)) return false;
+
+    const owner = yield* changeRequestProvider(cwd, pullRequest.url);
+    if (owner.kind !== provider.kind || !owner.resolveRemoteWebHost) return false;
+    const host = yield* owner
+      .resolveRemoteWebHost({
+        cwd,
+        context: { provider, remoteName: remote, remoteUrl: url },
+        resolveContext: (input) =>
+          sourceControlProviders.resolveHandle(input).pipe(Effect.map((handle) => handle.context)),
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    const path = parseRepositoryNameWithOwnerFromRemoteUrl(url, owner);
+    return (
+      host !== null && path !== null && matchesPullRequestRepository(`https://${host}/${path}`, key)
+    );
+  });
+
   const resolvePullRequestWorktreeBranch = Effect.fn("GitManager.resolvePullRequestWorktreeBranch")(
     function* (cwd: string, pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo) {
-      // A PR within the parent repository can share its head name with a branch tracking our fork.
-      if (!pullRequest.isCrossRepository) {
-        const branch = pullRequest.headBranch;
-        const remote = yield* gitCore.readConfigValue(cwd, `branch.${branch}.remote`);
-        if (remote === null) return branch;
-
-        const url = yield* readRemoteUrl(cwd, remote);
-        const key = pullRequestRepositoryKey(pullRequest.url);
-        if (url && key && sourceControlDefinitions.recognizeRemote(url)) {
-          if (matchesPullRequestRepository(url, key)) return branch;
-        } else {
-          const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
-          const headRemote =
-            repository === null
-              ? yield* gitCore.resolvePrimaryRemoteName(cwd)
-              : yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository).pipe(
-                  Effect.orElseSucceed(() => null),
-                );
-          if (remote === headRemote) return branch;
-        }
-      }
-
+      if (yield* canReusePullRequestBranch(cwd, pullRequest)) return pullRequest.headBranch;
       const refs = yield* gitCore.execute({
         operation: "GitManager.preparePullRequestThread.localBranches",
         cwd,

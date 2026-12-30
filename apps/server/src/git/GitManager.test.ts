@@ -5585,6 +5585,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["push", "-u", "fork-seed", "feature/pr-fork"]);
         yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-fork"]);
         yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Private change"]);
+        const privateHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         yield* runGit(repoDir, ["checkout", "main"]);
 
         const { manager } = yield* makeManager({
@@ -5624,6 +5625,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             "feature/pr-fork@{upstream}",
           ])).stdout.trim(),
         ).toBe("origin/feature/pr-fork");
+        expect((yield* runGit(repoDir, ["rev-parse", "feature/pr-fork"])).stdout.trim()).toBe(
+          privateHead,
+        );
         expect(result.worktreePath).not.toBeNull();
         const upstreamRef = (yield* runGit(result.worktreePath as string, [
           "rev-parse",
@@ -5672,6 +5676,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["commit", "-m", "Pushed PR commit"]);
         yield* runGit(repoDir, ["push", "-u", "origin", "feature/pr-existing"]);
         if (localBranch === "ahead") {
+          yield* runGit(repoDir, ["config", `url.${remoteDir}.insteadOf`, "gh:team/repo"]);
+          yield* runGit(repoDir, ["remote", "set-url", "origin", "gh:team/repo"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
           yield* runGit(repoDir, ["commit", "-m", "My unpublished commit"]);
