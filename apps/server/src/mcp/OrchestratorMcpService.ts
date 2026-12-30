@@ -214,6 +214,10 @@ const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
+  { thread: "child", eventType: "run.created" },
+  { thread: "child", eventType: "thread.metadata-updated" },
+  { thread: "child", eventType: "thread.settled" },
+  { thread: "child", eventType: "thread.archived" },
   { thread: "child", eventType: "subagent.updated" },
   { thread: "child", eventType: "provider-thread.updated" },
   { thread: "child", eventType: "runtime-request.updated" },

@@ -814,6 +814,45 @@ it.effect("an endpoint without usage windows holds the refused model to its rese
       assert.deepEqual(started, ["endpoint"]);
       yield* TestClock.adjust(1);
       assert.deepEqual(started, ["endpoint", "cooling"]);
+
+      // A success from before a second refusal cannot clear the route's original deadline.
+      const startedAt = yield* DateTime.now;
+      yield* TestClock.adjust(1);
+      yield* launches.observe(
+        endpoint.instanceId,
+        {
+          id: TurnItemId.make("undated"),
+          providerThreadId,
+          startedAt,
+          updatedAt: yield* DateTime.now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: false,
+            resetAt: null,
+          },
+        },
+        { timedRetries: new Map(), model: "other" },
+      );
+      yield* launches.finish(RunAttemptId.make("earlier"), true, {
+        instanceId: endpoint.instanceId,
+        model: "other",
+        startedAt,
+        isUsageLoginCurrent: () => true,
+      });
+      yield* TestClock.adjust("2 seconds");
+      const attempt = launches.acquire(
+        endpoint.instanceId,
+        threadId,
+        RunAttemptId.make("retry"),
+        { capacity: 4, release: Effect.void },
+        "other",
+      );
+      assert.deepInclude(yield* Effect.flip(attempt), {
+        resetAt: DateTime.formatIso(DateTime.add(now, { days: 3 })),
+      });
     }).pipe(
       Effect.provide(
         DelegateLaunches.layer.pipe(

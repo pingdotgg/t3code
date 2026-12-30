@@ -188,6 +188,7 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     const env = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+      CLAUDE_CODE_OAUTH_TOKEN: "synthetic-secret-oauth",
     };
     const launchArgs = `--settings '${JSON.stringify({
       env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },

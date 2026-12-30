@@ -2002,6 +2002,8 @@ const make = Effect.gen(function* () {
               ? ([
                   "run.created",
                   "thread.metadata-updated",
+                  "thread.settled",
+                  "thread.archived",
                   "subagent.updated",
                   "provider-thread.updated",
                 ] as const)

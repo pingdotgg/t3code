@@ -1051,6 +1051,11 @@ const make = Effect.gen(function* () {
       ) {
         recordModel(model, { ...quota, model });
       } else if (quota) {
+        if (!quota.reset && model && auth?.endpoint && !modelCooldown && !restoring) {
+          const route = account.modelResets.get(model);
+          if (route?.model === model && quota.at > route.at)
+            account.modelResets.set(model, { ...route, at: quota.at });
+        }
         const previous = account.quota;
         if (!previous) account.quota = quota;
         else if (previous.reset || quota.reset) {
