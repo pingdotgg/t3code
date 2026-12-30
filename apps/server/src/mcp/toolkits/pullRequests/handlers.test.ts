@@ -395,9 +395,10 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("only tells a checks-only watcher to act immediately on passing checks", () =>
+    it.effect("only advises immediate action when registration accounts for the pass", () =>
       Effect.gen(function* () {
         const url = "https://github.com/t3tools/t3code/pull/7";
+        let recorded = false;
         const harness = yield* makeHarness({
           setWatching: () =>
             Effect.succeed({
@@ -408,13 +409,16 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
               watching: true,
               wasWatching: false,
               checksState: "passing",
+              ...(recorded && { actOnPassingChecks: true as const }),
             }),
         });
         const merge = yield* harness.call("watch_pull_request", { url, until: "merged" });
         expect(merge.checksState).toBe("passing");
         expect(merge.next).toBeUndefined();
-        const checks = yield* harness.call("watch_pull_request", { url });
-        expect(checks.next).toContain("no wake");
+        recorded = true;
+        const restarted = yield* harness.call("watch_pull_request", { url, until: "merged" });
+        expect(restarted.next).toContain("no wake");
+        expect(restarted).not.toHaveProperty("actOnPassingChecks");
       }),
     );
 

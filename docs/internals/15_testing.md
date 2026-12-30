@@ -36,8 +36,6 @@ Keep `apps/server/` tests grouped by kind and named in `PascalCase` so duplicate
   - `it.skip` and friends need a tracking issue on the line above: `// quarantine: #1234 <why>`.
   - Lint enforces this: `t3code/no-test-timeout-or-unreasoned-skip`, `t3code/no-frame-waits-in-browser-tests`, `t3code/no-wall-clock-in-tests`, `t3code/no-real-time-wait-in-tests`, `t3code/no-polling-loop-in-tests`.
 
-For PR watches, run `vp test run apps/server/src/orchestration-v2/PullRequestWatchReactor.test.ts`. The active-turn cases verify that a watch until merge queues an existing CI result once, starts the follow-up after the turn ends, and waits when CI is still pending. A test that only changes CI after registration misses the case where the host sends no further update.
-
 ## Web browser tests
 
 - Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. `t3code/require-disposable-render` errors on the old patterns.
