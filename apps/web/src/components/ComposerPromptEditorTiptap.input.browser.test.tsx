@@ -676,6 +676,23 @@ it("keeps a pasted web link beside an imported thread chip", async () => {
   );
 });
 
+it("keeps pasted HTML links when list items start with their own list marker character", async () => {
+  await using screen = await mountEditor("", true);
+  const { editor } = screen;
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "1. 10 tips for TypeScript\n2. 2026 roadmap");
+    clipboardData.setData(
+      "text/html",
+      '<ol><li><a href="https://example.com/tips">10 tips for TypeScript</a></li><li><a href="https://example.com/roadmap">2026 roadmap</a></li></ol>',
+    );
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(
+    "1. [10 tips for TypeScript](https://example.com/tips)\n2. [2026 roadmap](https://example.com/roadmap)",
+  );
+});
+
 async function focusAt(editor: Editor, position: number | "end") {
   // ProseMirror rewrites the DOM caret 20ms after focus. Run that now, or it
   // can undo the first key before ProseMirror reads the native move.

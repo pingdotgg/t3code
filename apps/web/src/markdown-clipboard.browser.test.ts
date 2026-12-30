@@ -99,6 +99,51 @@ describe("restoring pasted Markdown links", () => {
       expected: "• [Docs](https://example.com/docs)\n• [Site](https://example.com/site)",
     },
     {
+      case: "links in numbered list items starting with their own marker digit",
+      plain: "1. 10 tips for TypeScript\n2. 2026 roadmap\n10. 100% coverage",
+      html: '<ol><li><a href="https://example.com/tips">10 tips for TypeScript</a></li><li><a href="https://example.com/roadmap">2026 roadmap</a></li><li><a href="https://example.com/coverage">100% coverage</a></li></ol>',
+      expected:
+        "1. [10 tips for TypeScript](https://example.com/tips)\n2. [2026 roadmap](https://example.com/roadmap)\n10. [100% coverage](https://example.com/coverage)",
+    },
+    {
+      case: "links in bulleted list items starting with their own marker character",
+      plain: "- -v flag\n- --help",
+      html: '<ul><li><a href="https://example.com/v">-v flag</a></li><li><a href="https://example.com/help">--help</a></li></ul>',
+      expected: "- [-v flag](https://example.com/v)\n- [--help](https://example.com/help)",
+    },
+    {
+      case: "links in list items whose own text repeats the plain-text list marker",
+      plain: "1. 1. First step\n2. 2. Second step",
+      html: '<ol><li><a href="https://example.com/1">1. First step</a></li><li><a href="https://example.com/2">2. Second step</a></li></ol>',
+      expected:
+        "1. [1. First step](https://example.com/1)\n2. [2. Second step](https://example.com/2)",
+    },
+    {
+      case: "links in list items whose own text starts with a marker when plain text omits markers",
+      plain: "1. First step\n2. Second step",
+      html: '<ul><li><a href="https://example.com/1">1. First step</a></li><li><a href="https://example.com/2">2. Second step</a></li></ul>',
+      expected: "[1. First step](https://example.com/1)\n[2. Second step](https://example.com/2)",
+    },
+    {
+      case: "links when an item text is a marker prefix or splits across inline elements",
+      plain: "1. 1\n2. 20 tricks",
+      html: '<ol><li><a href="https://example.com/one">1</a></li><li><strong>2</strong><a href="https://example.com/tricks">0 tricks</a></li></ol>',
+      expected: "1. [1](https://example.com/one)\n2. 2[0 tricks](https://example.com/tricks)",
+    },
+    {
+      case: "links in nested lists with a partial first item and trailing parent text",
+      plain: "10 Parent\n  - -v Child\n  After",
+      html: '<ol><li><a href="https://example.com/parent">10 Parent</a><ul><li><a href="https://example.com/child">-v Child</a></li></ul><a href="https://example.com/after">After</a></li></ol>',
+      expected:
+        "[10 Parent](https://example.com/parent)\n  - [-v Child](https://example.com/child)\n  [After](https://example.com/after)",
+    },
+    {
+      case: "links when a dash item without a marker precedes a bulleted item on the next line",
+      plain: "-\n- Docs",
+      html: '<ul><li><a href="https://example.com/dash">-</a></li><li><a href="https://example.com/docs">Docs</a></li></ul>',
+      expected: "[-](https://example.com/dash)\n- [Docs](https://example.com/docs)",
+    },
+    {
       case: "links beside SVG metadata and icon-only anchors",
       plain: "Read the docs",
       html: '<p>Read the <a href="https://example.com/icon"><svg><title>Edit</title></svg></a><a href="https://example.com/docs">docs<svg><title>External link</title><desc>Opens in new tab</desc><metadata>rdf</metadata><path d="M0 0"/></svg></a></p>',
@@ -116,8 +161,26 @@ describe("restoring pasted Markdown links", () => {
       html: '<style>title.shown{display:inline}</style><div><title class="shown">See</title> <a href="https://example.com/docs">Docs</a></div>',
       expected: "See [Docs](https://example.com/docs)",
     },
+    {
+      case: "links in full-document HTML when list items start with their own marker digit",
+      plain: "1. 10 tips",
+      html: '<html><head><title>Tips</title></head><body><ol><li><a href="https://example.com/tips">10 tips</a></li></ol></body></html>',
+      expected: "1. [10 tips](https://example.com/tips)",
+    },
+    {
+      case: "links when a plain-text list marker is followed by a line break",
+      plain: "1.\n10 tips",
+      html: '<ol><li><a href="https://example.com/tips">10 tips</a></li></ol>',
+      expected: "1.\n[10 tips](https://example.com/tips)",
+    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
+  });
+
+  it("falls back to plain text without hanging when a long ambiguous list disagrees with HTML", () => {
+    const plain = `${Array.from({ length: 80 }, () => "- -").join("\n")}\n- plain-only`;
+    const html = `<ul>${Array.from({ length: 80 }, () => '<li><a href="https://example.com">-</a></li>').join("")}<li><a href="https://example.com/end">html-only</a></li></ul>`;
+    expect(restorePastedMarkdownLinks(plain, html)).toBe(plain);
   });
 });
 

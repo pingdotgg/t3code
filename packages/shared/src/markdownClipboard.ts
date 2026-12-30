@@ -373,7 +373,119 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
   measureBareLink = measure;
 }
 
+// Matches BMP non-whitespace list markers only, so marker[0].length equals its \S count.
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
+const MAX_LIST_MARKER_BACKTRACK_STATES = 100_000;
+
+interface PastedTextNode {
+  readonly chars: string;
+  readonly href: string | undefined;
+}
+
+interface PastedTextSegment {
+  chars: string;
+  readonly canSkipMarker: boolean;
+  readonly nodes: PastedTextNode[];
+}
+
+/**
+ * Maps each HTML text segment to its starting index in `plainPositions`, allowing each list item
+ * to skip a synthesized plain-text list marker even when the item's own text starts with the same
+ * character(s) as the marker.
+ */
+function matchPastedSegments(
+  plain: string,
+  plainPositions: readonly number[],
+  segments: readonly PastedTextSegment[],
+): number[] | null {
+  const segmentCount = segments.length;
+  const totalPlain = plainPositions.length;
+  const htmlOffset = new Array<number>(segmentCount + 1);
+  htmlOffset[0] = 0;
+  for (let i = 0; i < segmentCount; i++) {
+    htmlOffset[i + 1] = htmlOffset[i]! + segments[i]!.chars.length;
+  }
+  const totalHtml = htmlOffset[segmentCount]!;
+  const totalExtra = totalPlain - totalHtml;
+  if (totalExtra < 0) return null;
+
+  const matchedStart = new Array<number>(segmentCount);
+  const matchesAt = (chars: string, p: number): boolean => {
+    if (p + chars.length > totalPlain) return false;
+    for (let i = 0; i < chars.length; i++) {
+      if (plain[plainPositions[p + i]!] !== chars[i]) return false;
+    }
+    return true;
+  };
+
+  if (totalExtra === 0) {
+    let p = 0;
+    for (let s = 0; s < segmentCount; s++) {
+      const chars = segments[s]!.chars;
+      if (!matchesAt(chars, p)) return null;
+      matchedStart[s] = p;
+      p += chars.length;
+    }
+    return matchedStart;
+  }
+
+  const candidatesFor = (s: number, p: number): number[] => {
+    const seg = segments[s]!;
+    const remainingExtra = totalPlain - p - (totalHtml - htmlOffset[s]!);
+    if (remainingExtra < 0) return [];
+    let skipP: number | null = null;
+    let horizontalSpaceAfter = false;
+    if (seg.canSkipMarker && remainingExtra > 0 && p < totalPlain) {
+      LIST_MARKER.lastIndex = plainPositions[p]!;
+      const marker = LIST_MARKER.exec(plain);
+      if (marker && marker[0].length <= remainingExtra) {
+        const after = plain[LIST_MARKER.lastIndex];
+        horizontalSpaceAfter = after !== "\n" && after !== "\r";
+        const candidate = p + marker[0].length;
+        if (matchesAt(seg.chars, candidate)) skipP = candidate;
+      }
+    }
+    const keepOk = matchesAt(seg.chars, p);
+    const candidates: number[] = [];
+    if (horizontalSpaceAfter) {
+      if (skipP !== null) candidates.push(skipP);
+      if (keepOk) candidates.push(p);
+    } else {
+      if (keepOk) candidates.push(p);
+      if (skipP !== null) candidates.push(skipP);
+    }
+    return candidates;
+  };
+
+  const stride = totalExtra + 1;
+  const failed = new Set<number>();
+  const stateKey = (s: number, p: number) => s * stride + (p - htmlOffset[s]!);
+  const stack: Array<{ s: number; p: number; candidates: number[]; nextIndex: number }> = [
+    { s: 0, p: 0, candidates: candidatesFor(0, 0), nextIndex: 0 },
+  ];
+
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.nextIndex >= frame.candidates.length) {
+      failed.add(stateKey(frame.s, frame.p));
+      if (failed.size > MAX_LIST_MARKER_BACKTRACK_STATES) return null;
+      stack.pop();
+      continue;
+    }
+    const chosenP = frame.candidates[frame.nextIndex++]!;
+    matchedStart[frame.s] = chosenP;
+    const nextS = frame.s + 1;
+    const nextP = chosenP + segments[frame.s]!.chars.length;
+    if (nextS === segmentCount) {
+      if (nextP === totalPlain) return matchedStart;
+      continue;
+    }
+    if (failed.has(stateKey(nextS, nextP))) continue;
+    stack.push({ s: nextS, p: nextP, candidates: candidatesFor(nextS, nextP), nextIndex: 0 });
+  }
+
+  return null;
+}
 
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
 export function restorePastedMarkdownLinks(
@@ -436,46 +548,61 @@ export function restorePastedMarkdownLinks(
 
   // Match visible characters in order. The plain rendition owns line breaks and spacing.
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const seenItems = new Set<Element>();
+  const segments: PastedTextSegment[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const chars = (node.textContent ?? "").replace(/\s+/g, "");
+    if (!chars) continue;
+    const item = node.parentElement?.closest("li") ?? null;
+    const startsListItem = item !== null && !seenItems.has(item);
+    if (item !== null) seenItems.add(item);
+    const entry: PastedTextNode = { chars, href: destinations.get(node) };
+    const previous = segments.at(-1);
+    if (!startsListItem && previous) {
+      previous.chars += chars;
+      previous.nodes.push(entry);
+    } else {
+      segments.push({ chars, canSkipMarker: startsListItem, nodes: [entry] });
+    }
+  }
+  if (segments.length === 0) return plain;
+
+  const plainPositions: number[] = [];
   const characters = /\S/g;
-  const markedItems = new Set<Element>();
+  for (let match = characters.exec(plain); match; match = characters.exec(plain)) {
+    plainPositions.push(match.index);
+  }
+
+  const matchedStart = matchPastedSegments(plain, plainPositions, segments);
+  if (matchedStart === null) {
+    // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+    return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+      ? restorePastedMarkdownLinks(plain, html, true)
+      : plain;
+  }
+
   const parts: string[] = [];
   let resultEnd = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let start: number | undefined;
-    let end = 0;
-    const item = node.parentElement?.closest("li");
-    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
-      let match = characters.exec(plain);
-      // List markers are not HTML text, but some apps write them into the plain text.
-      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
-        LIST_MARKER.lastIndex = match.index;
-        if (LIST_MARKER.test(plain)) {
-          characters.lastIndex = LIST_MARKER.lastIndex;
-          match = characters.exec(plain);
-        }
-      }
-      if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) {
-        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
-        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
-          ? restorePastedMarkdownLinks(plain, html, true)
-          : plain;
-      }
-      start ??= match.index;
-      end = match.index + 1;
+  for (let s = 0; s < segments.length; s++) {
+    let p = matchedStart[s]!;
+    for (const node of segments[s]!.nodes) {
+      const start = plainPositions[p]!;
+      const end = plainPositions[p + node.chars.length - 1]! + 1;
+      p += node.chars.length;
+      if (node.href === undefined) continue;
+      const label = plain.slice(start, end);
+      if (autolinksBare(label, node.href, () => plain.slice(end))) continue;
+      const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
+      parts.push(
+        prefix,
+        label.replace(/\S(?:[^\n]*\S)?/g, (line) =>
+          markdownAnchor(escapeProse(line), node.href!, false),
+        ),
+      );
+      resultEnd = end;
     }
-    const href = destinations.get(node);
-    if (href === undefined || start === undefined) continue;
-    const label = plain.slice(start, end);
-    if (autolinksBare(label, href, () => plain.slice(end))) continue;
-    const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
-    parts.push(
-      prefix,
-      label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
-    );
-    resultEnd = end;
   }
-  if (characters.exec(plain) || parts.length === 0) return plain;
+  if (parts.length === 0) return plain;
   return parts.join("") + plain.slice(resultEnd);
 }
 
