@@ -2,7 +2,10 @@ import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts/settings";
 import { availableAccountSelection, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -52,6 +55,7 @@ function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: numbe
 export function hasPotentialSameModelAccount(
   thread: ProjectionStore.LimitRecoveryRow,
   providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettingsValue,
   nowMs: number,
 ): boolean {
   const source = providers.find(
@@ -68,6 +72,7 @@ export function hasPotentialSameModelAccount(
       provider.instanceId !== source.instanceId &&
       provider.driver === source.driver &&
       provider.enabled &&
+      resolveProjectProviderInstanceEnabled(settings, thread.projectId, provider.instanceId) &&
       provider.installed &&
       provider.auth.status !== "unauthenticated" &&
       provider.models.some((model) => model.slug === sourceModel) &&
@@ -213,7 +218,7 @@ const makeSweep = Effect.gen(function* () {
         switchAccounts &&
         switchCommand === null &&
         canSwitchAccount(thread, nowMs) &&
-        hasPotentialSameModelAccount(thread, providers, nowMs)
+        hasPotentialSameModelAccount(thread, providers, preferences, nowMs)
       ) {
         acted = true;
         continue;

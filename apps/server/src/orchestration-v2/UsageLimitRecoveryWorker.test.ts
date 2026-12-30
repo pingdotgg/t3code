@@ -501,16 +501,41 @@ describe("limitSwitchCommand", () => {
             windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
           },
         })),
+        settings,
         nowMs,
       ),
     );
     assert.isTrue(
-      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(justLimited, providers, nowMs),
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers,
+        settings,
+        nowMs,
+      ),
     );
     assert.isTrue(
       UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
         justLimited,
         [providers[0]!, { ...providers[1]!, usageLimits: undefined }],
+        settings,
+        nowMs,
+      ),
+    );
+    // An account the project turned off cannot take the thread over.
+    assert.isFalse(
+      UsageLimitRecoveryWorker.hasPotentialSameModelAccount(
+        justLimited,
+        providers,
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [justLimited.projectId]: {
+              providerInstances: {
+                [ProviderInstanceId.make("claude_personal")]: { enabled: false },
+              },
+            },
+          },
+        },
         nowMs,
       ),
     );
