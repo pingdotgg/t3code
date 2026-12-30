@@ -1929,6 +1929,10 @@ interface CodexMcpServerNames {
   readonly sharesComputerUse?: boolean;
 }
 
+/**
+ * Computer Use asks for consent on every click, and Codex fails a tool call on a shared MCP
+ * connection after 10 input rounds (openai/codex#65306). `config/read` reports the sharing default.
+ */
 const sharesComputerUseConnection = Schema.is(
   Schema.Struct({
     features: Schema.Struct({ mcp_connection_sharing: Schema.Literal(true) }),
