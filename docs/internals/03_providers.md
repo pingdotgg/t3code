@@ -115,7 +115,7 @@ Traps that have broken multiple adapters:
   report after T3's turn settles. Route subagent updates by subagent (not active run), request
   continuations when needed, and report pending background work so idle cleanup does not kill the
   session. A detached server the agent started, such as a dev server or a database, also ends with the
-  provider process, and no provider reports it. Check for a listening one before any optional
+  provider process (a shared one ends with its last thread), and no provider reports it. Check for a listening one before any optional
   process replacement.
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
