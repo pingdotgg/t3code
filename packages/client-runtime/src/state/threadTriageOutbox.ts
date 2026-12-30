@@ -9,7 +9,6 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
@@ -24,11 +23,7 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import {
-  EMPTY_SHELL_STATE,
-  type EnvironmentShells,
-  type EnvironmentShellState,
-} from "./environmentShells.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -156,29 +151,6 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             : stored,
         ).pipe(Effect.ignore);
 
-  // Counts each thread's settles and snoozes that the server may have taken.
-  const sends = new Map<string, number>();
-  const sendsKey = (thread: ScopedThreadRef, type: PendingThreadTriage["action"]["type"]) =>
-    JSON.stringify([thread.environmentId, thread.threadId, type]);
-  /** Sends, then forgets `commandId`, and only then counts: an undo sees the entry or the count. */
-  const sendAndCount = <A, E, R>(
-    thread: ScopedThreadRef,
-    type: PendingThreadTriage["action"]["type"],
-    commandId: CommandId | undefined,
-    send: Effect.Effect<A, E, R>,
-  ) =>
-    send.pipe(
-      Effect.tap(() => forget(commandId)),
-      Effect.onExit((exit) =>
-        Effect.sync(() => {
-          if (Exit.isSuccess(exit) || !isUnavailable(Cause.squash(exit.cause))) {
-            const key = sendsKey(thread, type);
-            sends.set(key, (sends.get(key) ?? 0) + 1);
-          }
-        }),
-      ),
-    );
-
   // What the current live replay read first; a change stored after that needs a new replay.
   const replayed = new Map<EnvironmentId, ReadonlySet<CommandId>>();
   // The live shell is the server's state: it wins over a change made against an older one.
@@ -240,10 +212,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
                   );
             });
             if (!present) return "skip" as const;
-            const sent = yield* Effect.exit(
-              sendAndCount(entry, entry.action.type, entry.commandId, input.send(entry)),
-            );
-            if (Exit.isSuccess(sent) || isTransient(sent.cause)) return "done" as const;
+            const sent = yield* Effect.exit(input.send(entry));
+            if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
           }
           yield* forget(entry.commandId);
           return "done" as const;
@@ -320,21 +290,13 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     ),
   ).pipe(Effect.forkScoped);
 
-  // An earlier press can still be waiting for the lane when undo runs. Its
-  // command ID is only allocated if the send fails offline.
-  type PendingWrite = { commandId?: CommandId };
-  const pendingWrites = new Set<PendingWrite>();
-
   const queue = Effect.fn("ThreadTriageOutbox.queue")(function* (
     environmentId: EnvironmentId,
     thread: OrchestrationV2ThreadShell,
     action: PendingThreadTriage["action"],
     queuedAt: DateTime.Utc,
-    maybeSent: boolean,
-    write: PendingWrite,
   ) {
     const commandId = CommandId.make(yield* random.uuidV4());
-    write.commandId = commandId;
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
@@ -350,52 +312,36 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
               action,
               queuedAt,
               seen: seenState(thread),
-              attempted:
-                maybeSent ||
-                current.some(
-                  (entry) =>
-                    sameThread(entry) &&
-                    entry.action.type === action.type &&
-                    entry.attempted !== false,
-                ),
+              attempted: current.some(
+                (entry) =>
+                  sameThread(entry) &&
+                  entry.action.type === action.type &&
+                  entry.attempted !== false,
+              ),
             },
           ];
     });
     return stored.some((entry) => entry.commandId === commandId) ? commandId : undefined;
   });
 
-  /** Joins the thread's lane at the press, so a later press stays behind it while `first` runs. */
-  const joinLane = <A, E, R, B, E2, R2>(
-    thread: ScopedThreadRef,
-    first: Effect.Effect<A, E, R>,
-    inLane: (value: A) => Effect.Effect<B, E2, R2>,
-  ) =>
-    Effect.flatMap(Effect.forkChild(first, { startImmediately: true }), (fiber) =>
-      input.runInLane(thread, Effect.flatMap(Fiber.join(fiber), inLane)),
-    );
-
-  const sendOrQueue = Effect.fn("ThreadTriageOutbox.sendOrQueue")(function* <
+  /** Sends `send`, or queues the action on the device when its environment is not connected. */
+  const queueWhenOffline = Effect.fn("ThreadTriageOutbox.queueWhenOffline")(function* <
     A extends { readonly sequence: number },
     E,
     R,
-  >(
-    thread: ScopedThreadRef,
-    action: PendingThreadTriage["action"],
-    send: Effect.Effect<A, E, R>,
-    seen: EnvironmentShellState,
-    sendsAtPress: number | undefined,
-    write: PendingWrite,
-  ) {
-    const snapshot = Option.getOrNull(seen.snapshot);
+  >(thread: ScopedThreadRef, action: PendingThreadTriage["action"], send: Effect.Effect<A, E, R>) {
+    const queuedAt = yield* DateTime.now;
+    // Read before sending: the change is judged against what the user saw when acting.
+    const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
-    // Once sent, the server has a newer decision than the action queued before.
-    return yield* sendAndCount(thread, action.type, priorCommandId, send).pipe(
+    const sendOrQueue = send.pipe(
+      // The server now has a newer decision than the action queued before this send.
+      Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
           Effect.gen(function* () {
-            const queuedAt = yield* DateTime.now;
             if (
               snapshot === null ||
               row === undefined ||
@@ -403,11 +349,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             ) {
               return yield* unavailable;
             }
-            // A replay ahead in the lane may have sent the same change since the press.
-            const maybeSent = sends.get(sendsKey(thread, action.type)) !== sendsAtPress;
-            const queued = yield* Effect.exit(
-              queue(thread.environmentId, row, action, queuedAt, maybeSent, write),
-            );
+            const queued = yield* Effect.exit(queue(thread.environmentId, row, action, queuedAt));
             if (Exit.isFailure(queued) || queued.value === undefined) return yield* unavailable;
             // If the shell turned live before this local write landed, wake its replay now.
             const restarts = replayRestarts.get(thread.environmentId);
@@ -421,27 +363,13 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           }),
       ),
     );
+    // Stored before its place in the thread's order is free, so an undo behind it finds it.
+    return yield* input.runInLane(thread, sendOrQueue);
   });
 
-  /** Sends `send`, or queues the action on the device when its environment is not connected. */
-  const queueWhenOffline = <A extends { readonly sequence: number }, E, R>(
-    thread: ScopedThreadRef,
-    action: PendingThreadTriage["action"],
-    send: Effect.Effect<A, E, R>,
-  ) =>
-    Effect.suspend(() => {
-      const sendsAtPress = sends.get(sendsKey(thread, action.type));
-      const write = {};
-      pendingWrites.add(write);
-      // The shell is read at the press: the change is judged against what the user saw when acting.
-      return joinLane(thread, shellState(thread.environmentId), (seen) =>
-        sendOrQueue(thread, action, send, seen, sendsAtPress, write),
-      ).pipe(Effect.ensuring(Effect.sync(() => pendingWrites.delete(write))));
-    });
-
   /**
-   * Removes matching queued changes at the press, so neither a replay ahead in the lane nor a
-   * reload can send them. The lane decides the rest: offline, a change never attempted on the wire
+   * Removes matching queued changes from storage first so replay skips them, and again in the
+   * thread's order for one stored while this waited. Offline, a change never attempted on the wire
    * returns `cancelledOnDevice`. Once attempted or while live, the server is asked too.
    */
   const cancelQueued = Effect.fn("ThreadTriageOutbox.cancelQueued")(function* <
@@ -453,48 +381,39 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     cancels: PendingThreadTriage["action"]["type"],
     send: Effect.Effect<A, E, R>,
   ) {
-    const earlier = [...pendingWrites];
-    let priorCommandId: CommandId | undefined;
+    const live = (yield* shellState(thread.environmentId)).status === "live";
+    const isTarget = (entry: PendingThreadTriage) =>
+      entry.environmentId === thread.environmentId &&
+      entry.threadId === thread.threadId &&
+      entry.action.type === cancels;
+    const pressedAt = yield* DateTime.now;
     let removed = false;
     let attempted = false;
-    const remove = (atPress: boolean) =>
+    const remove = (isEarlier: (entry: PendingThreadTriage) => boolean) =>
       update((stored) => {
-        // After the first read, only an earlier local press can add an eligible ID.
-        // Another tab's later write must survive both removal and successful send.
-        const eligible = stored.filter(
-          (entry) =>
-            entry.environmentId === thread.environmentId &&
-            entry.threadId === thread.threadId &&
-            (atPress || earlier.some((write) => write.commandId === entry.commandId)),
-        );
-        const matching = eligible.filter((entry) => entry.action.type === cancels);
-        if (matching.length === 0) {
-          priorCommandId = eligible[0]?.commandId ?? priorCommandId;
-          return stored;
-        }
+        const matching = stored.filter((entry) => isTarget(entry) && isEarlier(entry));
+        if (matching.length === 0) return stored;
         removed = true;
-        // An entry stored by an older version has no mark and may have been sent.
         attempted ||= matching.some((entry) => entry.attempted !== false);
         return stored.filter((entry) => !matching.includes(entry));
       });
-    const key = sendsKey(thread, cancels);
-    const sendsAtPress = sends.get(key);
-    const cancelInLane = Effect.gen(function* () {
-      yield* remove(false);
-      const live = (yield* shellState(thread.environmentId)).status === "live";
-      const cancelledOnDevice = removed && !attempted && sends.get(key) === sendsAtPress;
-      if (cancelledOnDevice && !live) return CANCELLED_ON_DEVICE;
-      return yield* send.pipe(
-        Effect.tap(() => forget(priorCommandId)),
-        // Only a never-sent entry can be treated as cancelled when the send cannot reach the server.
-        Effect.catchIf(
-          (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
-          (unavailable) =>
-            cancelledOnDevice ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable),
-        ),
-      );
-    });
-    return yield* joinLane(thread, remove(true), () => cancelInLane);
+    yield* remove(() => true);
+    if (removed && !attempted && !live) return CANCELLED_ON_DEVICE;
+    const priorCommandId = (yield* pendingFor(thread))?.commandId;
+    // A change pressed after this undo, such as in another tab, stays.
+    const cancelOrSend = remove((entry) =>
+      DateTime.isLessThanOrEqualTo(entry.queuedAt, pressedAt),
+    ).pipe(
+      Effect.andThen(send),
+      Effect.tap(() => forget(priorCommandId)),
+      // Only a never-sent entry can be treated as cancelled when the send cannot reach the server.
+      Effect.catchIf(
+        (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
+        (unavailable) =>
+          removed && !attempted ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable),
+      ),
+    );
+    return yield* input.runInLane(thread, cancelOrSend);
   });
 
   /** The environment's queued changes, then each change; they are sent while its shell is live. */
