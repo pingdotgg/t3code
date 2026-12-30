@@ -7,6 +7,8 @@ describe("resolveWebLocaleSelection", () => {
     ["system", ["zh-TW", "en-GB"], "en", undefined],
     ["de", ["en-US"], "de", "de-US"],
     ["en", ["fi-FI"], "en", "en-FI"],
+    ["system", ["fi-FI"], "en", "en-FI"],
+    ["system", ["fi"], "en", undefined],
   ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
     expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
       catalogLocale: catalog,
@@ -27,6 +29,17 @@ describe("resolveWebLocaleSelection", () => {
     expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"])).toEqual({
       catalogLocale: "de",
       formattingLocale: "de-FR",
+    });
+  });
+
+  it("desktop English keeps the OS region despite the pinned en-US browser list", () => {
+    expect(resolveWebLocaleSelection("en", ["en-US"], ["fi-FI"])).toEqual({
+      catalogLocale: "en",
+      formattingLocale: "en-FI",
+    });
+    expect(resolveWebLocaleSelection("en", ["en-GB"], [])).toEqual({
+      catalogLocale: "en",
+      formattingLocale: undefined,
     });
   });
 });
