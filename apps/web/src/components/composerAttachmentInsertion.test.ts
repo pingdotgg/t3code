@@ -8,9 +8,12 @@ import {
   formatInlineContextReference,
   insertInlineContextReference,
   leadingBoundary,
+  withTrailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { ComposerMarkdownSourceExtension } from "@t3tools/client-runtime/composer-editor/markdown-source";
+import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
+import { inlineMarkdownUnitMarks } from "@t3tools/client-runtime/composer-editor/rich-text";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -224,4 +227,83 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
   }
+});
+
+it("keeps bold text bold after pasting an image before its shown closing delimiter", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**bold**` as source; place it before the closing `**`.
+    editor.commands.setTextSelection(10);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("next"));
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **bold ${ref}** next`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual(["bold ", "composer-context-reference"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("puts a chip's trailing space after the closing delimiter it would split", () => {
+  const ref = formatInlineContextReference(image);
+  for (const [prompt, at, result] of [
+    ["hi **bold**", 9, `hi **bold ${ref}** `],
+    ["hi **bold** more", 9, `hi **bold ${ref}** more`],
+    ["**bold *it***", 10, `**bold *it ${ref}*** `],
+    ["~~gone~~, next", 6, `~~gone ${ref}~~ , next`],
+    ["hi\n*it*\nbye", 6, `hi\n*it ${ref}* \nbye`],
+  ] as const) {
+    expect(insertInlineContextReference(prompt, at, image).prompt, prompt).toBe(result);
+  }
+  expect(insertInlineContextReference("hi **bold**", 9, image).cursor).toBe(
+    `hi **bold ${ref}** `.length,
+  );
+  // Still an ordinary space where nothing closes: globs, openers, code and unpaired runs.
+  for (const [prompt, at] of [
+    ["*.ts and *.tsx", 9],
+    ["a **bold** b", 2],
+    ["2 * 3", 2],
+    ["`a*b*`", 4],
+    ["```md\n**bold**\n```", 12],
+    ["**bold", 0],
+  ] as const) {
+    expect(withTrailingBoundary(prompt, { start: at, end: at }, "x"), prompt).toEqual({
+      text: "x ",
+      end: at,
+      closer: "",
+    });
+  }
+});
+
+it("keeps a file link a chip and its span styled when inserted before a closing delimiter", () => {
+  const prompt = "hi **bold @a**";
+  const edit = withTrailingBoundary(prompt, { start: 10, end: 12 }, "[a.md](a.md)");
+  const next = `${prompt.slice(0, 10)}${edit.text}${prompt.slice(edit.end)}next`;
+  expect(next).toBe("hi **bold [a.md](a.md)** next");
+  expect(collectComposerPromptInlineTokens(next)).toMatchObject([
+    { type: "mention", value: "a.md" },
+  ]);
+  expect(inlineMarkdownUnitMarks(next)[next.indexOf("[")]).toEqual(["bold"]);
 });

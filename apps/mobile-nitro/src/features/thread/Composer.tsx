@@ -1,4 +1,7 @@
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  withTrailingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -930,11 +933,19 @@ export const Composer = memo(function Composer(props: {
           ))
       )
         return false;
+      const edit =
+        typeof replacement === "string"
+          ? { text: replacement, end: menuTrigger.rangeEnd }
+          : withTrailingBoundary(
+              draftRef.current,
+              { start: menuTrigger.rangeStart, end: menuTrigger.rangeEnd },
+              replacement.chip,
+            );
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
-        menuTrigger.rangeEnd,
-        replacement,
+        edit.end,
+        edit.text,
       );
       replaceDraft(result.text, result.cursor);
       return true;
@@ -1022,9 +1033,13 @@ export const Composer = memo(function Composer(props: {
           if (latestDraftKey.current !== key) return;
           const current = draftRef.current;
           const position = current === captured ? at : current.length;
-          const text = `${leadingBoundary(current, position)}${reference} `;
+          const { text, end } = withTrailingBoundary(
+            current,
+            { start: position, end: position },
+            `${leadingBoundary(current, position)}${reference}`,
+          );
           latestReplaceDraft.current(
-            current.slice(0, position) + text + current.slice(position),
+            current.slice(0, position) + text + current.slice(end),
             position + text.length,
           );
         },
@@ -1074,9 +1089,13 @@ export const Composer = memo(function Composer(props: {
         if (references.length === 0 || latestDraftKey.current !== key) return;
         const current = draftRef.current;
         const position = current === removed ? caret : current.length;
-        const text = `${leadingBoundary(current, position)}${references.join(" ")} `;
+        const { text, end } = withTrailingBoundary(
+          current,
+          { start: position, end: position },
+          `${leadingBoundary(current, position)}${references.join(" ")}`,
+        );
         latestReplaceDraft.current(
-          current.slice(0, position) + text + current.slice(position),
+          current.slice(0, position) + text + current.slice(end),
           position + text.length,
         );
       })
@@ -1793,9 +1812,12 @@ export const Composer = memo(function Composer(props: {
     }
     const current = draftRef.current;
     const range = selection.current ?? { start: current.length, end: current.length };
-    const prefix = leadingBoundary(current, range.start);
-    const inserted = `${prefix}${serializeAssistantCitation(citation)} `;
-    const next = current.slice(0, range.start) + inserted + current.slice(range.end);
+    const { text: inserted, end } = withTrailingBoundary(
+      current,
+      range,
+      `${leadingBoundary(current, range.start)}${serializeAssistantCitation(citation)}`,
+    );
+    const next = current.slice(0, range.start) + inserted + current.slice(end);
     if (!assistantCitationDraftWithinLimit(next)) {
       void showAlert(
         m(msg("Could not add quote")),

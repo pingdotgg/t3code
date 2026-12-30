@@ -200,9 +200,10 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
+/** A `chip` is followed by a space, placed after a closing delimiter the space would split. */
 export type ComposerMenuEdit = (
   trigger: ComposerTrigger,
-  replacement: string,
+  replacement: string | { readonly chip: string },
   expectedDraftKey?: string,
 ) => boolean;
 /** Replaces the open trigger once its results settled, unless an edit came first. */
@@ -495,7 +496,7 @@ function modelItems(
   }));
 }
 
-function replacementFor(item: CommandItem): string {
+function replacementFor(item: CommandItem): Parameters<ComposerMenuEdit>[1] {
   switch (item.type) {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
@@ -504,7 +505,7 @@ function replacementFor(item: CommandItem): string {
     case "pull-request":
       return "";
     case "path":
-      return `${serializeComposerFileLink(item.path)} `;
+      return { chip: serializeComposerFileLink(item.path) };
     case "skill":
       return `$${item.skill.name} `;
     case "provider-slash-command":
@@ -1018,7 +1019,7 @@ function MenuPopover(props: {
       );
       return;
     }
-    props.onEdit(trigger, `${formatComposerContextReference(record)} `);
+    props.onEdit(trigger, { chip: formatComposerContextReference(record) });
   };
   const select = (item: CommandItem) => {
     switch (item.type) {

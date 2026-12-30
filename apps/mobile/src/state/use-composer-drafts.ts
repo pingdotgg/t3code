@@ -1,6 +1,9 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  withTrailingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
   type AttachmentAddition,
@@ -501,8 +504,17 @@ function draftWithInsertedContext(
 ): ComposerDraft | null {
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
-  const after = draft.text.slice(end);
-  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(before + after, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
+  const leading = `${/^\s/.test(content.text) ? "" : leadingBoundary(before + draft.text.slice(end), start)}${content.text}`;
+  const chip = /\s$/.test(content.text)
+    ? null
+    : withTrailingBoundary(draft.text, { start, end }, leading);
+  const after = draft.text.slice(chip?.end ?? end);
+  const insertion =
+    chip === null
+      ? leading
+      : after.length === 0 || !/^\s/.test(after)
+        ? chip.text
+        : chip.text.slice(0, -1);
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -1637,20 +1649,26 @@ export function setComposerDraftText(draftKey: string, value: string): void {
 
 export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
   const target = captureComposerDraftInsertion(draftKey);
-  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)} `;
-  const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
-  if (!assistantCitationDraftWithinLimit(text)) return false;
-  insertComposerDraftText(draftKey, value, target);
+  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)}`;
+  // The separating space adds one character wherever it lands.
+  if (!assistantCitationDraftWithinLimit(`${target.text}${value} `)) return false;
+  insertComposerDraftText(draftKey, value, target, { chip: true });
   return true;
 }
 
+/** A `chip` gets its separating space, after a closing delimiter the space would split. */
 export function insertComposerDraftText(
   draftKey: string,
-  value: string,
+  inserted: string,
   target: ComposerDraftInsertion,
+  options?: { chip: boolean },
 ): void {
   const draft = getComposerDraftSnapshot(draftKey);
-  const { start, end } = contextInsertionRange(draftKey, draft, target);
+  const range = contextInsertionRange(draftKey, draft, target);
+  const { start } = range;
+  const { text: value, end } = options?.chip
+    ? withTrailingBoundary(draft.text, range, inserted)
+    : { text: inserted, end: range.end };
   const text = draft.text.slice(0, start) + value + draft.text.slice(end);
   const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
   setComposerDraftText(draftKey, text);

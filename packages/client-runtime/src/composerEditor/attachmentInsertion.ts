@@ -73,12 +73,10 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
+      const selectionEnd = flatToMarkdown(map, pmToFlat(map, to));
       const edit = inlineContextReferenceReplacement(
         map.value,
-        {
-          start: flatToMarkdown(map, pmToFlat(map, from)),
-          end: flatToMarkdown(map, pmToFlat(map, to)),
-        },
+        { start: flatToMarkdown(map, pmToFlat(map, from)), end: selectionEnd },
         references,
       );
       const { parent, parentOffset } = editor.state.doc.resolve(from);
@@ -101,12 +99,24 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
         content.unshift(editor.schema.text(" ", sourceMarks));
-      const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const toPm = (offset: number) => flatToPm(map, markdownToFlat(map, offset));
+      const replaceEnd = toPm(edit.end);
+      const keepsCloser = acceptsReference && edit.closer !== "";
+      if (keepsCloser) content.pop();
       const tr = editor.state.tr;
       // Below a divider the caret is already on its own line, which the Markdown leaves out.
       if (parent.isTextblock && parentOffset > 0 && acceptsReference && edit.text.startsWith("\n"))
         tr.split(from);
-      tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);
+      tr.replaceWith(tr.mapping.map(from), tr.mapping.map(keepsCloser ? to : replaceEnd), content);
+      if (keepsCloser) {
+        // The closing delimiter stays where it is, parsed or shown; its space follows it.
+        const closerEnd = toPm(selectionEnd + edit.closer.length);
+        tr.replaceWith(
+          tr.mapping.map(closerEnd, 1),
+          tr.mapping.map(replaceEnd, 1),
+          editor.schema.text(" "),
+        );
+      }
       const end = tr.mapping.map(replaceEnd, 1);
       if (editor.state.selection.from === from && editor.state.selection.to === to) {
         tr.setSelection(Selection.near(tr.doc.resolve(end), -1));

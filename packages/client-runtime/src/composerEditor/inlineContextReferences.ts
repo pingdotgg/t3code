@@ -120,18 +120,58 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
+/** The delimiter run at `at` that closes a styled span, which a space typed before it would split. */
+function closingDelimiterAt(prompt: string, at: number): string {
+  if (prompt[at] !== "*" && prompt[at] !== "~") return "";
+  const lineStart = prompt.lastIndexOf("\n", at - 1) + 1;
+  if (at === 0 || at === lineStart) return "";
+  const lineEnd = prompt.indexOf("\n", at);
+  const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+  const marks = inlineMarkdownUnitMarks(line);
+  const from = at - lineStart;
+  let to = from;
+  while (marks[to] === null && (line[to] === "*" || line[to] === "~")) to += 1;
+  let before = from - 1;
+  while (before >= 0 && marks[before] === null) before -= 1;
+  let after = to;
+  while (after < line.length && marks[after] === null) after += 1;
+  const outer = marks[after] ?? [];
+  if (
+    to === from ||
+    !marks[before]?.some((mark) => !outer.includes(mark)) ||
+    isInsideMarkdownCode(prompt, lineStart)
+  ) {
+    return "";
+  }
+  return line.slice(from, to);
+}
+
+/**
+ * `inserted` with the space that separates it from what follows, and the end of the range it
+ * replaces. A space before a closing `**` would stop it closing, so there it goes after the run.
+ */
+export function withTrailingBoundary(
+  prompt: string,
+  range: { start: number; end: number },
+  inserted: string,
+): { text: string; end: number; closer: string } {
+  const closer = closingDelimiterAt(prompt, range.end);
+  return { text: `${inserted}${closer} `, end: range.end + closer.length, closer };
+}
+
 export function inlineContextReferenceReplacement(
   prompt: string,
   selection: { start: number; end: number },
   references: ReadonlyArray<ComposerContextReference>,
-): { start: number; end: number; text: string } {
+): { start: number; end: number; text: string; closer: string } {
   const start = Math.max(0, Math.min(prompt.length, Math.floor(selection.start)));
   const end = Math.max(start, Math.min(prompt.length, Math.floor(selection.end)));
-  return {
-    start,
-    end: prompt[end] === " " ? end + 1 : end,
-    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")} `,
-  };
+  const edit = withTrailingBoundary(
+    prompt,
+    { start, end },
+    `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")}`,
+  );
+  return { ...edit, start, end: prompt[edit.end] === " " ? edit.end + 1 : edit.end };
 }
 
 export function insertInlineContextReference(

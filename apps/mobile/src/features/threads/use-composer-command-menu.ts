@@ -1,4 +1,5 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { withTrailingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
@@ -302,6 +303,19 @@ export function buildComposerModelItems(
   }));
 }
 
+function replaceTriggerWithChip(
+  text: string,
+  trigger: Pick<ComposerTrigger, "rangeStart" | "rangeEnd">,
+  chip: string,
+) {
+  const edit = withTrailingBoundary(
+    text,
+    { start: trigger.rangeStart, end: trigger.rangeEnd },
+    chip,
+  );
+  return replaceTextRange(text, trigger.rangeStart, edit.end, edit.text);
+}
+
 export function resolveComposerCommandSelection(input: {
   readonly draftMessage: string;
   readonly trigger: Pick<ComposerTrigger, "rangeStart" | "rangeEnd">;
@@ -310,7 +324,7 @@ export function resolveComposerCommandSelection(input: {
   const { draftMessage, trigger, item } = input;
   let replacement = "";
   if (item.type === "path") {
-    replacement = `${serializeComposerFileLink(item.path)} `;
+    return replaceTriggerWithChip(draftMessage, trigger, serializeComposerFileLink(item.path));
   } else if (item.type === "skill") {
     replacement = `$${item.skill.name} `;
   } else if (item.type === "slash-command") {
@@ -835,12 +849,7 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const result = replaceTextRange(
-        text,
-        active.rangeStart,
-        active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
-      );
+      const result = replaceTriggerWithChip(text, active, formatComposerContextReference(record));
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
         const draft = getComposerDraftSnapshot(ownerKey);
@@ -870,12 +879,7 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const result = replaceTextRange(
-        text,
-        active.rangeStart,
-        active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
-      );
+      const result = replaceTriggerWithChip(text, active, formatComposerContextReference(record));
       onChangeDraftMessage(result.text);
       if (!alreadyAttached) {
         const draft = getComposerDraftSnapshot(ownerKey);
@@ -905,12 +909,7 @@ export function useComposerCommandMenu({
         );
         return;
       }
-      const result = replaceTextRange(
-        text,
-        active.rangeStart,
-        active.rangeEnd,
-        `${formatComposerContextReference(record)} `,
-      );
+      const result = replaceTriggerWithChip(text, active, formatComposerContextReference(record));
       onChangeDraftMessage(result.text);
       const draft = getComposerDraftSnapshot(ownerKey);
       setComposerDraftContext(ownerKey, {

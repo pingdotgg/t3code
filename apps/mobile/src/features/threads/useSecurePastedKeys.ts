@@ -84,11 +84,12 @@ export function useSecurePastedKeys(input: {
     if (operation.signal.aborted) return;
     if (references.length > 0) {
       const prefix = leadingBoundary(removed, caret);
-      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
-        text: removed,
-        start: caret,
-        end: caret,
-      });
+      insertComposerDraftText(
+        draftKey,
+        `${prefix}${references.join(" ")}`,
+        { text: removed, start: caret, end: caret },
+        { chip: true },
+      );
     }
     if (failed) {
       Dialog.alert(
