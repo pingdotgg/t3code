@@ -472,4 +472,25 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toHaveLength(1);
     }),
   );
+
+  it.effect("the shelf counts older threads only once their environment can load them", () =>
+    Effect.gen(function* () {
+      const { atoms, registry, setShell } = yield* makeAtoms();
+      const scope = { environmentId, projectIds: null };
+      const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
+      const shelf = atoms.shelfAtom([{ scope, pages: 0 }]);
+      registry.mount(shelf);
+      const unloaded = () =>
+        unloadedOlderSettledCount({
+          olderSettled: (id) => registry.get(shelf).get(id)?.older ?? null,
+          scopes: [scope],
+          threads: [],
+        });
+
+      setShell({ snapshot, status: "cached", generation: 0 });
+      expect(unloaded()).toBe(0);
+      setShell({ snapshot, status: "live", generation: 1 });
+      expect(unloaded()).toBe(30);
+    }),
+  );
 });
