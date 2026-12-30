@@ -76,6 +76,9 @@ const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 // An agent that always reports one model should stop costing a startup every 30 seconds.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
+// ACP agents restore with session/load, but the cold start still costs tens of seconds. Keep a
+// viewed thread's process warm like the Codex and Claude drivers do.
+const VIEWED_IDLE_TIMEOUT_MS = 8 * 60 * 1_000;
 
 const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
   reason: AcpRegistryOperationError["reason"],
@@ -711,6 +714,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
+      viewedIdlePolicy: () => ({ timeoutMs: VIEWED_IDLE_TIMEOUT_MS, invalidated: Effect.never }),
       planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
       loadModule: () => import("./adapter.ts"),
       create: ({ AcpRegistryAdapterDriver }) =>
