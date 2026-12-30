@@ -526,20 +526,24 @@ const holdActiveOrg = async (tx: CloudDatabase, orgId: string) =>
       .for("share")
   ).length > 0;
 
-/** Adds the account just created to the org its provider names, unless that was suspended since. */
+/**
+ * Adds the account just created to the org its provider names, unless that was suspended since.
+ * Returns the org it joined.
+ */
 export const autoProvision = (
   db: CloudDatabase,
   userId: string,
   { providerId, autoProvision: target }: SsoSignIn,
   headers: AuditHeaders,
-) =>
+): Promise<string | undefined> =>
   db.transaction(async (tx) => {
-    if (!target || !(await holdActiveOrg(tx, target.orgId))) return;
+    if (!target || !(await holdActiveOrg(tx, target.orgId))) return undefined;
     await addMember(
       tx,
       { ...target, userId },
       { actorUserId: userId, headers, metadata: { ssoProviderId: providerId } },
     );
+    return target.orgId;
   });
 
 /**

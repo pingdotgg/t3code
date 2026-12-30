@@ -29,12 +29,7 @@ import {
   lockMembers,
   selectOrgIdsOf,
 } from "../auth/memberships.ts";
-import {
-  createOrganization,
-  highestOrgRole,
-  holdsRole,
-  isActiveUser,
-} from "../auth/organizations.ts";
+import { highestOrgRole, holdsRole, isActiveUser } from "../auth/organizations.ts";
 import { domainClaim } from "../auth/sso.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -815,8 +810,8 @@ export const layer = Layer.effect(
               .returning({ id: user.id });
             if (created.length === 0) throw taken("An account with this address exists already.");
             await saveExternalId(tx, userId, changes.externalId);
-            if (orgId === null) await createOrganization(tx, { name, ownerUserId: userId });
-            else if (!active) await tx.insert(scimDeactivations).values({ orgId, userId });
+            if (orgId !== null && !active)
+              await tx.insert(scimDeactivations).values({ orgId, userId });
             await audit(tx, caller, {
               action: "scim.user_provisioned",
               targetType: "user",

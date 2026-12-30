@@ -6,7 +6,12 @@ import {
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { session as sessionTable, user as userTable } from "../persistence/auth-schema.ts";
+import {
+  member,
+  organization,
+  session as sessionTable,
+  user as userTable,
+} from "../persistence/auth-schema.ts";
 import { auditLogs, orgSettings } from "../persistence/schema.ts";
 import {
   type Cloud,
@@ -418,6 +423,66 @@ describe("host requests", () => {
     expect((await early.approve()).status).toBe(200);
     await demand(1);
     expect(await early.link()).toMatchObject(refusal);
+  });
+
+  it("are refused to someone who may link in none of their orgs, who gets none either", async () => {
+    const orgs = async () => (await cloud.db.select().from(organization)).length;
+    const refusal = {
+      status: 403,
+      json: {
+        _tag: "RelayEnvironmentConnectNotAuthorizedError",
+        policyCode: "LINKING_ORG_REQUIRED",
+        detail: "You must belong to an active organization with permission to link machines.",
+      },
+    };
+    const capabilities = {
+      notificationsEnabled: false,
+      liveActivitiesEnabled: false,
+      managedTunnelsEnabled: true,
+    };
+    const loner = await cloud.signUpAlone("Loner");
+    const viewer = await cloud.signUpAlone("Watcher");
+    const setRole = (role: string) =>
+      cloud.db.update(member).set({ role }).where(eq(member.userId, viewer.id));
+    await cloud.join(ada, viewer, "viewer");
+    const before = await orgs();
+    for (const user of [loner, viewer]) {
+      const challenge = () =>
+        user.api("POST", "/v1/client/environment-link-challenges", capabilities);
+      expect(await challenge()).toMatchObject(refusal);
+      expect(await user.api("GET", "/v1/environments")).toMatchObject({
+        status: 200,
+        json: { environments: [] },
+      });
+      await cloud.db
+        .update(userTable)
+        .set({ emailVerified: true })
+        .where(eq(userTable.id, user.id));
+      const machine = makeMachine();
+      const { requestId } = (await ask(machine, user.email)).json;
+      const approval = await user.api("POST", `/v1/client/host-requests/${requestId}/approve`, {
+        hostKeyThumbprint: hostKeyThumbprint(machine.publicKeyPem)!,
+      });
+      expect(approval).toMatchObject(refusal);
+      expect(await auditOf(requestId)).toEqual([]);
+    }
+
+    // Demoted between the challenge and the link, on a machine that is new or linked already.
+    await setRole("member");
+    const linked = makeMachine();
+    await cloud.link(viewer, linked);
+    for (const machine of [makeMachine(), linked]) {
+      await setRole("member");
+      const { challenge } = (
+        await viewer.api("POST", "/v1/client/environment-link-challenges", capabilities)
+      ).json;
+      await setRole("viewer");
+      const proof = machine.linkProof(challenge);
+      expect(
+        await viewer.api("POST", "/v1/client/environment-links", { ...capabilities, proof }),
+      ).toMatchObject(refusal);
+    }
+    expect(await orgs()).toBe(before);
   });
 
   it("record who rejected them", async () => {

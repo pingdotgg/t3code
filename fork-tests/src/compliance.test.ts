@@ -131,6 +131,8 @@ describe("a compliance token", () => {
   });
 
   it("stays in its org", async () => {
+    // So that there is something to see in the other one.
+    await newToken(outsider, outsider.orgId);
     const mine = await newToken(owner, owner.orgId);
     for (const path of [
       `audit-logs?orgId=${outsider.orgId}`,

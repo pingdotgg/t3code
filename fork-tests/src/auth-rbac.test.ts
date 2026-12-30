@@ -825,7 +825,7 @@ describe("an open instance", () => {
     );
     const inOrg = { org_id: owner.orgId, actor_user_id: owner.id };
     const expected = [
-      { action: "user.created", ...inOrg, target_id: owner.id },
+      { action: "user.created", org_id: null, actor_user_id: owner.id, target_id: owner.id },
       { action: "session.created", actor_user_id: owner.id },
       { action: "invitation.created", ...inOrg },
       { action: "invitation.accepted", org_id: owner.orgId, actor_user_id: user.id },

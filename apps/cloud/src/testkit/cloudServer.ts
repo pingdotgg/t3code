@@ -31,11 +31,14 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import { eq } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { WebSocket } from "ws";
 
+import { createOrganization } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
+import { session } from "../persistence/auth-schema.ts";
 import * as Server from "../server.ts";
 import { layerDb, TEST_CONFIG } from "./cloudDb.ts";
 
@@ -401,7 +404,8 @@ export const startCloud = async (
       });
   };
 
-  const signUp = async (name: string, headers: Record<string, string> = {}) => {
+  /** Belongs to no org, like everyone who signs up, so `orgId` holds nothing. */
+  const signUpAlone = async (name: string, headers: Record<string, string> = {}) => {
     const email = `${name.toLowerCase()}@example.com`;
     const anonymous = client({ origin: "http://app.test", ...headers });
     const reply = await anonymous("POST", "/api/auth/sign-up/email", {
@@ -413,6 +417,19 @@ export const startCloud = async (
     return signedIn(reply.headers["set-auth-token"] as string, reply.json.user.id, email);
   };
 
+  /** Signs up and owns an org named after them, active in their session. */
+  const signUp = async (name: string, headers?: Record<string, string>) => {
+    const user = await signUpAlone(name, headers);
+    const org = await db.transaction((tx) =>
+      createOrganization(tx, { name, ownerUserId: user.id }),
+    );
+    await db
+      .update(session)
+      .set({ activeOrganizationId: org.id })
+      .where(eq(session.userId, user.id));
+    return { ...user, orgId: org.id as string };
+  };
+
   const signedIn = async (sessionToken: string, id: string, email: string) => {
     const auth = client({ authorization: `Bearer ${sessionToken}`, origin: "http://app.test" });
     const { token: jwt } = (await auth("GET", "/api/auth/token")).json as { token: string };
@@ -420,7 +437,7 @@ export const startCloud = async (
     const { orgs } = (await api("GET", "/v1/orgs")).json as {
       orgs: ReadonlyArray<{ id: string; name: string; role: string }>;
     };
-    return { id, email, sessionToken, jwt, auth, api, orgId: orgs[0]!.id };
+    return { id, email, sessionToken, jwt, auth, api, orgId: orgs[0]?.id as string };
   };
   type User = Awaited<ReturnType<typeof signedIn>>;
 
@@ -537,6 +554,7 @@ export const startCloud = async (
     send,
     client,
     signUp,
+    signUpAlone,
     signedIn,
     exchange,
     dpopClient,

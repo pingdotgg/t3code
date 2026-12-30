@@ -14,7 +14,7 @@ import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Checkbox, Field, Input, NameField } from "../components/ui/field";
+import { Field, Input, NameField } from "../components/ui/field";
 import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { ORG_ROLES } from "../lib/access";
@@ -43,7 +43,6 @@ export const createUser = (fields: FormData) => {
         ...(orgId !== "" && {
           orgId: CabriCodeOrgId.make(orgId),
           role: isNewUserRole(role) ? role : "member",
-          createPersonalOrg: fields.get("createPersonalOrg") !== null,
         }),
       },
     }),
@@ -101,12 +100,11 @@ function OrganizationFields() {
         />
         <Select label="Role in it" name="role" defaultValue="member" options={NEW_USER_ROLES} />
       </div>
-      {orgId === null ? (
+      {orgId === null && (
         <p className="text-xs text-muted-foreground">
-          They get a personal workspace organization of their own.
+          No organization is created automatically. Pick an organization now, or invite them to one
+          later.
         </p>
-      ) : (
-        <Checkbox name="createPersonalOrg" label="Also create a personal workspace organization" />
       )}
       {orgs.isError && <ErrorNotice error={orgs.error} />}
     </>

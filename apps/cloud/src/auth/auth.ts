@@ -39,14 +39,7 @@ import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
 import { isMfaEnabled, mfaSignIn, type SecondFactor, withholdSession } from "./mfa.ts";
 import { findRefusingOrgs, findSignIn, orgPolicyError } from "./orgAccessPolicy.ts";
-import {
-  createDefaultScope,
-  ensureDefaultOrg,
-  findDefaultOrg,
-  holdsRole,
-  isActiveUser,
-  parseRoles,
-} from "./organizations.ts";
+import { findDefaultOrg, holdsRole, isActiveUser, parseRoles } from "./organizations.ts";
 import { API_KEYS_DISABLED } from "./orgSettings.ts";
 import { samlSso } from "./samlSso.ts";
 import {
@@ -81,13 +74,13 @@ export const trustedOrigins = (
 const linked = <P>(plugin: P) => plugin as P & Omit<BetterAuthPlugin, "endpoints">;
 
 /**
- * Better Auth's own endpoints that `/v1/admin` and `/v1/account` replace. They skip the locks
- * behind the last owner and superadmin, leave tunnels and grants open, and some write no audit
- * entry. Some also hand out session tokens, or leave API keys and machines signed in, and
- * `verify-password` tells whether a guess is right, past our limit and without an audit entry.
+ * Better Auth's own endpoints that `/v1/admin` and `/v1/account` replace. They let anyone create an
+ * org, skip the locks behind the last owner and superadmin, leave tunnels, grants, and API keys
+ * open, or hand out session tokens. Some write no audit entry, and `verify-password` tells
+ * whether a guess is right, past our limit.
  */
 const REPLACED_PATH =
-  /^\/api\/auth\/(admin|organization\/(update-member-role|remove-member|delete|leave)|change-password|verify-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
+  /^\/api\/auth\/(admin|organization\/(create|update-member-role|remove-member|delete|leave)|change-password|verify-password|list-sessions|revoke-session|revoke-sessions|revoke-other-sessions)(\/|$)/;
 
 /** It becomes a segment of the policy's address, where `..` would lead elsewhere. */
 const ORG_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/;
@@ -136,6 +129,7 @@ const selectPendingInvitations = (db: CloudDatabase, match: SQL) => {
   return db
     .select({
       id: invitation.id,
+      orgId: invitation.organizationId,
       email: invitation.email,
       role: invitation.role,
       expiresAt: invitation.expiresAt,
@@ -178,7 +172,6 @@ const PASSWORD_PATHS = new Set(["/sign-in/email", "/sign-up/email", "/mfa/comple
 
 /** Organization endpoints that name no org, or where the active one is not what they act on. */
 const IGNORES_ACTIVE_ORG = new Set([
-  "/organization/create",
   "/organization/check-slug",
   "/organization/list",
   "/organization/list-user-invitations",
@@ -311,8 +304,10 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly actorUserId: string | undefined;
   readonly sessionId: string | undefined;
   readonly activeOrganizationId: string | null;
-  /** The instance admin invited this address, which vouches that it belongs to the invitee. */
-  invitedByAdmin?: boolean;
+  /**
+   * Where the instance admin invited this address to, which vouches that it belongs to the invitee.
+   */
+  adminInvitedToOrgId?: string;
   /** The provider that vouched for the person signing in, and what it says of them. */
   sso?: SsoSignIn;
   /** What they gave besides their password. */
@@ -443,11 +438,7 @@ export const makeAuth = (
         const request = auditedRequest.getStore();
         const text = (value: unknown) => (typeof value === "string" ? value : "");
         const slug: unknown =
-          ctx.path === "/organization/create"
-            ? ctx.body?.slug
-            : ctx.path === "/organization/update"
-              ? ctx.body?.data?.slug
-              : undefined;
+          ctx.path === "/organization/update" ? ctx.body?.data?.slug : undefined;
         if (typeof slug === "string" && !ORG_SLUG.test(slug)) {
           throw new APIError("BAD_REQUEST", { message: "Invalid organization slug." });
         }
@@ -522,12 +513,12 @@ export const makeAuth = (
         if (!isSignUp) return;
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
         const invitation = invitationId ? await findPendingInvitation(db, invitationId) : undefined;
-        // Anyone may invite any address to their own org, so only an instance admin's invitation
+        // An org's owners and admins may invite any address, so only an instance admin's invitation
         // verifies the address, and lets in someone who has no account yet.
         const invitedByAdmin =
           invitation?.email.trim().toLowerCase() === email.trim().toLowerCase() &&
           isSuperadmin(invitation?.inviterRole);
-        if (request) request.invitedByAdmin = invitedByAdmin;
+        if (request && invitedByAdmin) request.adminInvitedToOrgId = invitation.orgId;
         if (!invitedByAdmin && !config.allowPublicSignup) {
           throw new APIError("FORBIDDEN", {
             code: "INVITATION_REQUIRED",
@@ -550,17 +541,17 @@ export const makeAuth = (
       user: {
         create: {
           before: async () =>
-            auditedRequest.getStore()?.invitedByAdmin
+            auditedRequest.getStore()?.adminInvitedToOrgId
               ? { data: { emailVerified: true } }
               : undefined,
           after: async (user, ctx) => {
-            const orgId = await ensureDefaultOrg(db, user);
             const request = auditedRequest.getStore();
-            if (request?.sso) await autoProvision(db, user.id, request.sso, request.headers);
+            const joinedOrgId =
+              request?.sso && (await autoProvision(db, user.id, request.sso, request.headers));
             await audit(
               {
                 action: "user.created",
-                orgId,
+                orgId: joinedOrgId ?? request?.adminInvitedToOrgId ?? null,
                 actorUserId: ctx?.context.session?.user.id ?? user.id,
                 targetType: "user",
                 targetId: user.id,
@@ -604,7 +595,7 @@ export const makeAuth = (
             const request = auditedRequest.getStore();
             // Before the browser gets the session, so that it never has a role someone lost.
             if (request?.sso) await applyGroups(db, session.userId, request.sso, request.headers);
-            // Not in `before`: a sign-up opens its session before the user's own org exists.
+            // Not in `before`: a sign-up opens its session before their provider's org has them.
             const activeOrganizationId = await findDefaultOrg(db, session.userId);
             await db
               .update(authSchema.session)
@@ -684,6 +675,8 @@ export const makeAuth = (
     plugins: [
       organization({
         roles: { ...defaultRoles, viewer: memberAc },
+        // Only a superadmin does, through `/v1/admin/orgs`.
+        allowUserToCreateOrganization: false,
         // Its issues and linked machines would go with it. Suspending the org is reversible.
         disableOrganizationDeletion: true,
         invitationExpiresIn: 7 * 24 * 60 * 60,
@@ -697,16 +690,6 @@ export const makeAuth = (
           },
         },
         organizationHooks: {
-          afterCreateOrganization: async ({ organization: org, user }) => {
-            await createDefaultScope(db, org);
-            await audit({
-              action: "organization.created",
-              orgId: org.id,
-              actorUserId: user.id,
-              targetType: "organization",
-              targetId: org.id,
-            });
-          },
           afterUpdateOrganization: async ({ organization: org, user }) => {
             if (org === null) return;
             await audit({

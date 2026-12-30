@@ -583,14 +583,10 @@ describe("managing accounts", () => {
     // A password keeps the spaces it was typed with.
     const typed = { email: " bob@example.test ", name: "Bob", password: " secret 1 " };
     await page.mutate(() => createUser(formOf({ ...typed, orgId: "org_acme", role: "admin" })));
-    await page.mutate(() =>
-      createUser(formOf({ ...typed, orgId: "org_acme", role: "admin", createPersonalOrg: "on" })),
-    );
     await page.mutate(() => createUser(formOf({ ...typed, orgId: "", role: "admin" })));
     const sent = { email: "bob@example.test", name: "Bob", password: " secret 1 " };
     expect(cloud.to("POST /v1/admin/users").map(({ body }) => body)).toEqual([
-      { ...sent, orgId: "org_acme", role: "admin", createPersonalOrg: false },
-      { ...sent, orgId: "org_acme", role: "admin", createPersonalOrg: true },
+      { ...sent, orgId: "org_acme", role: "admin" },
       sent,
     ]);
 

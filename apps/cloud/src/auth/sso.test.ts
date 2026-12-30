@@ -138,8 +138,15 @@ const auditOf = (targetId: string) =>
 describe("someone without an account", () => {
   it("gets one only when a superadmin invited their address", async () => {
     await refused(person("ada"), "invitation_required");
-    // Anyone may invite any address to an org of their own.
-    const [own] = await membershipsOf(await newUser("inviter"));
+    // An org's owner may invite any address to it.
+    const invited = await root.api("POST", "/v1/admin/orgs", { name: "Theirs" });
+    await root.api("POST", "/v1/admin/users", {
+      email: "inviter@example.com",
+      name: "inviter",
+      password: PASSWORD,
+      orgId: invited.json.id,
+      role: "owner",
+    });
     const signedIn = await cloud.client({ origin: "http://app.test" })(
       "POST",
       "/api/auth/sign-in/email",
@@ -151,14 +158,14 @@ describe("someone without an account", () => {
         "/api/auth/organization/invite-member",
         { email: "ada@example.com", role: "member", organizationId },
       );
-    const theirs = await invite(signedIn.headers["set-auth-token"] as string, own!.orgId);
+    const theirs = await invite(signedIn.headers["set-auth-token"] as string, invited.json.id);
     expect(theirs.status, theirs.text).toBe(200);
     await refused(person("ada"), "invitation_required");
     expect((await invite(root.sessionToken, root.orgId)).status).toBe(200);
     const { error, user: ada } = await signIn(person("ada"));
     expect(error).toBeNull();
     expect(ada).toMatchObject({ email: "ada@example.com" });
-    expect(await membershipsOf(ada!.id)).toMatchObject([{ role: "owner" }]);
+    expect(await membershipsOf(ada!.id)).toEqual([]);
   });
 
   it("joins the provider's org when the account is created, and not again", async () => {
@@ -166,7 +173,10 @@ describe("someone without an account", () => {
     const { error, user: grace } = await signIn(person("grace"));
     expect(error).toBeNull();
     const joined = { orgId: root.orgId, role: "admin" };
-    expect(await membershipsOf(grace!.id)).toContainEqual(joined);
+    expect(await membershipsOf(grace!.id)).toEqual([joined]);
+    expect(await auditOf(grace!.id)).toContainEqual(
+      expect.objectContaining({ action: "user.created", orgId: root.orgId }),
+    );
     expect(await auditOf(grace!.id)).toContainEqual(
       expect.objectContaining({
         action: "member.added",
@@ -178,7 +188,7 @@ describe("someone without an account", () => {
       .delete(member)
       .where(and(eq(member.userId, grace!.id), eq(member.organizationId, root.orgId)));
     expect((await signIn(person("grace"))).user?.id).toBe(grace!.id);
-    expect(await membershipsOf(grace!.id)).not.toContainEqual(joined);
+    expect(await membershipsOf(grace!.id)).toEqual([]);
   });
 
   it("is not let in by an org that is suspended", async () => {

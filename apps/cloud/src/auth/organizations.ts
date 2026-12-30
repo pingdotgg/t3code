@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { CabriCodeIssueScopeKey, CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, desc, eq, isNull, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, eq, isNull, or, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
 import { member, organization, session, user } from "../persistence/auth-schema.ts";
@@ -35,7 +35,7 @@ export const holdsRole = (roles: SQLWrapper, role: SQLWrapper | string) =>
 export const isActiveUser: SQL = sql`(${user.banned} is not true or ${user.banExpires} <= ${utcNow})`;
 
 /** `Acme Web` becomes `ACME`; a key taken by another org gets a suffix. */
-export async function createDefaultScope(
+async function createDefaultScope(
   db: CloudDatabase,
   org: { readonly id: string; readonly name: string },
 ): Promise<void> {
@@ -71,7 +71,10 @@ export const toSlug = (name: string) =>
     .slice(0, 40)
     .replace(/^-|-$/g, "");
 
-/** Creates an org with its owner and first issue scope. Call inside a transaction. */
+/**
+ * Creates an org with its owner and first issue scope. Call inside a transaction. Only first-run
+ * setup and a superadmin may: nobody gets an org by signing up or by linking a machine.
+ */
 export async function createOrganization(
   tx: CloudDatabase,
   input: { readonly name: string; readonly ownerUserId: string },
@@ -94,17 +97,17 @@ export async function createOrganization(
   return org;
 }
 
-/** Among the orgs that match and are not suspended: one the user owns, or else the oldest. */
+/** The oldest of the user's orgs that match and are not suspended. */
 const selectDefaultOrg = (db: CloudDatabase, userId: string | SQLWrapper, match?: SQL) =>
   db
     .select({ orgId: member.organizationId })
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
     .where(and(eq(member.userId, userId), isNull(organization.suspendedAt), match))
-    .orderBy(desc(holdsRole(member.role, "owner")), asc(member.createdAt), asc(member.id))
+    .orderBy(asc(member.createdAt), asc(member.id))
     .limit(1);
 
-/** What a new session has active. Not everyone owns an org, so any they belong to will do. */
+/** What a new session has active; undefined for someone who is in no org yet. */
 export const findDefaultOrg = async (
   db: CloudDatabase,
   userId: string,
@@ -128,29 +131,14 @@ export const resetActiveOrg = async (
 
 const LINKING_ROLES = ["owner", "admin", "member"];
 
-/**
- * Where the user's machines are linked when no org is active. Only someone who may link in none
- * gets an org of their own.
- */
-export async function ensureDefaultOrg(
+/** Where the user's machines are linked when no org is active; undefined if they may link in none. */
+export const findLinkingOrg = async (
   db: CloudDatabase,
-  user: { readonly id: string; readonly name: string },
-): Promise<string> {
-  const find = async (tx: CloudDatabase) => {
-    const mayLink = or(...LINKING_ROLES.map((role) => holdsRole(member.role, role)));
-    return (await selectDefaultOrg(tx, user.id, mayLink))[0]?.orgId;
-  };
-  const existing = await find(db);
-  if (existing !== undefined) return existing;
-  return db.transaction(async (tx) => {
-    // Two first requests of one user must not create two orgs.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${user.id}, 1))`);
-    return (
-      (await find(tx)) ??
-      (await createOrganization(tx, { name: user.name || "Personal", ownerUserId: user.id })).id
-    );
-  });
-}
+  userId: string,
+): Promise<string | undefined> => {
+  const mayLink = or(...LINKING_ROLES.map((role) => holdsRole(member.role, role)));
+  return (await selectDefaultOrg(db, userId, mayLink))[0]?.orgId;
+};
 
 /** The org a session has active, if the user may add machines to it now. */
 export async function findActiveOrg(

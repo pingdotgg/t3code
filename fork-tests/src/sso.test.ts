@@ -82,8 +82,8 @@ const refuse = async (who: Person, error: string) => {
   expect(await signIn(who)).toEqual({ error, userId: null });
   expect(await instance.rows(`select id from "user" order by id`)).toEqual(usersBefore);
 };
-const newUser = async (name: string) => {
-  const input = { email: `${name}@example.com`, name, password: PASSWORD };
+const newUser = async (name: string, joins: object = {}) => {
+  const input = { email: `${name}@example.com`, name, password: PASSWORD, ...joins };
   return (await done(root.api("POST", "/v1/admin/users", input))).json.id as string;
 };
 const roleIn = async (orgId: string, userId: string) =>
@@ -112,7 +112,8 @@ describe("a provider lets in", () => {
   });
 
   it("someone a superadmin invited, and not someone anybody else did", async () => {
-    await newUser("inviter");
+    const { id: orgId } = (await done(root.api("POST", "/v1/admin/orgs", { name: "Side" }))).json;
+    await newUser("inviter", { orgId, role: "owner" });
     const inviter = await instance.signIn("inviter@example.com");
     const invite = (by: CloudUser) =>
       done(
@@ -127,8 +128,8 @@ describe("a provider lets in", () => {
     await invite(root);
     const { error, userId } = await signIn(person("grace"));
     expect(error).toBeNull();
-    // The invitation is still theirs to accept.
-    expect(await roleIn(root.orgId, userId!)).toBeUndefined();
+    // The invitation is still theirs to accept, and they get no org of their own meanwhile.
+    expect(await instance.rows(`select id from member where user_id = '${userId}'`)).toEqual([]);
   });
 
   it("everyone of its domain once it adds them to an org, unless that is suspended", async () => {
@@ -136,7 +137,11 @@ describe("a provider lets in", () => {
     await update({ autoProvisionOrgId: orgId, defaultRole: "admin" });
     const { error, userId } = await signIn(person("linus"));
     expect(error).toBeNull();
-    expect(await roleIn(orgId, userId!)).toBe("admin");
+    expect(
+      await instance.rows(
+        `select organization_id as org, role from member where user_id = '${userId}'`,
+      ),
+    ).toEqual([{ org: orgId, role: "admin" }]);
 
     await done(root.api("POST", `/v1/admin/orgs/${orgId}/suspend`, {}));
     await refuse(person("late"), "invitation_required");

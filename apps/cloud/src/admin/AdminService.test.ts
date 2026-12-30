@@ -614,7 +614,7 @@ describe("a suspended organization", () => {
 });
 
 describe("users", () => {
-  it("are created with their own org, and join another", async () => {
+  it("are created in the org that is named", async () => {
     const input = { email: "Made@Example.com", name: "Made", password: PASSWORD };
     const created = await root.api("POST", "/v1/admin/users", { ...input, orgId, role: "admin" });
     expect(created.json).toMatchObject({
@@ -622,7 +622,7 @@ describe("users", () => {
       name: "Made",
       instanceRole: "user",
       banned: false,
-      orgCount: 2,
+      orgCount: 1,
     });
     expect((await root.api("POST", "/v1/admin/users", input)).status).toBe(409);
     const signIn = await signInAs("made@example.com");
@@ -633,7 +633,7 @@ describe("users", () => {
     );
     expect(await memberOf(orgId, made)).toMatchObject({ role: "admin" });
     const orgs = (await made.api("GET", "/v1/orgs")).json.orgs as Array<{ role: string }>;
-    expect(orgs.map(({ role }) => role).toSorted()).toEqual(["admin", "owner"]);
+    expect(orgs.map(({ role }) => role)).toEqual(["admin"]);
     const audited = await auditOf(made.id);
     expect(audited.map(({ action }) => action)).toEqual(
       expect.arrayContaining(["user.created", "member.added"]),
@@ -646,20 +646,16 @@ describe("users", () => {
     expect((await listUsers("query=b%40example.com")).items).toEqual([]);
   });
 
-  it("can be created without an org of their own, in the one they join", async () => {
-    const input = { email: "org-only@example.com", name: "Nora", password: PASSWORD };
-    const alone = { ...input, createPersonalOrg: false };
-    for (const body of [alone, { ...alone, orgId: null }]) {
-      expect(await root.api("POST", "/v1/admin/users", body)).toMatchObject({
-        status: 400,
-        json: { detail: "Select an organization when skipping personal workspace creation." },
-      });
-    }
-    const created = await root.api("POST", "/v1/admin/users", { ...alone, orgId });
-    expect(created.json).toMatchObject({ email: input.email, orgCount: 1 });
+  it("can be created without an org", async () => {
+    const input = { email: "nora@example.com", name: "Nora", password: PASSWORD };
+    const before = await cloud.db.select({ id: organization.id }).from(organization);
+    const created = await root.api("POST", "/v1/admin/users", input);
+    expect(created.json).toMatchObject({ email: input.email, orgCount: 0 });
+    expect(await cloud.db.select({ id: organization.id }).from(organization)).toHaveLength(
+      before.length,
+    );
     expect(await auditOf(created.json.id)).toMatchObject([
-      { action: "user.created", orgId, metadata: { joinedOrgId: orgId, role: "member" } },
-      { action: "member.added", orgId },
+      { action: "user.created", orgId: null, metadata: { email: input.email } },
     ]);
     const signIn = await signInAs(input.email);
     const guest = await cloud.signedIn(
@@ -668,7 +664,8 @@ describe("users", () => {
       input.email,
     );
     const { session: current } = (await guest.auth("GET", "/api/auth/get-session")).json;
-    expect(current.activeOrganizationId).toBe(orgId);
+    expect(current.activeOrganizationId).toBeNull();
+    expect(guest.orgId).toBeUndefined();
   });
 
   it("get a new password from a superadmin, which signs them out everywhere", async () => {

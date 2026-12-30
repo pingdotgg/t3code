@@ -440,11 +440,9 @@ export const CabriCodeAdminUserCreateInput = Schema.Struct({
   email: Email,
   name: ShortName,
   password: CabriCodeNewPassword,
-  /** Also joins this org, as `role`. */
+  /** Joins this org, as `role`. Without one they belong to no org until somebody adds them. */
   orgId: Schema.optional(Schema.NullOr(CabriCodeOrgId)),
   role: Schema.optional(Schema.Literals(["owner", "admin", "member"])),
-  /** On unless it is false, which needs an `orgId`: everyone belongs somewhere. */
-  createPersonalOrg: Schema.optional(Schema.Boolean),
 });
 export type CabriCodeAdminUserCreateInput = typeof CabriCodeAdminUserCreateInput.Type;
 
