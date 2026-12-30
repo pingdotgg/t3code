@@ -1487,6 +1487,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("acknowledges only new Codex results in T3's active threads", () =>
+    Effect.gen(function* () {
+      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+        client: { onTurnStart: () => Effect.void },
+      });
+      const threadId = nativeThreadId();
+      const receipt = (id: string, firstUnread: unknown) =>
+        controller.emitNotification("thread/readState/changed", {
+          threadId: id,
+          readState: { firstUnread, revision: "r1" },
+        });
+      const result = { type: "turn", turnId: "earlier" };
+      yield* receipt(threadId, result);
+      yield* thread.startTurn("Hello");
+      yield* receipt("unrelated", result);
+      yield* receipt(threadId, { type: "threadStart" });
+      yield* receipt(threadId, result);
+      yield* receipt(threadId, null);
+      const method = "thread/readState/update";
+      assert.deepEqual(
+        controller.requests().filter((r) => r.method === method),
+        [{ method, params: { threadId, expectedRevision: "r1", operation: { type: "read" } } }],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // Pull request watch updates and delegated task results wake the parent this way.
   it.effect("marks a T3 notification wake as not typed by the user", () =>
     Effect.gen(function* () {
