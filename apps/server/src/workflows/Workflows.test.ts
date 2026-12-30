@@ -1386,6 +1386,15 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         yield* workflows.waitFor(other.runId, atVerdict);
         const address = { workflow: "review", channel: "other" };
         assert.equal(yield* workflows.signal(address, { merge: false }, { id: "s2" }), "buffered");
+        // Kept for no time at all, a first send no run waits for is still not an error.
+        assert.equal(
+          yield* workflows.signal(
+            { workflow: "review", channel: "nobody" },
+            { merge: true },
+            { id: "brief", ttl: 0 },
+          ),
+          "buffered",
+        );
         assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
         const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
         assert.equal(otherDone.result, "2 checks, merge: true");
