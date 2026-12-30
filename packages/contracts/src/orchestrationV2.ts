@@ -994,6 +994,11 @@ export const OrchestrationV2Run = Schema.Struct({
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  /**
+   * The selection a steer last handed this run. On a live turn `modelSelection` stays the one
+   * the turn started with, which model switch dividers measure from.
+   */
+  steeredModelSelection: Schema.optional(ModelSelection),
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),

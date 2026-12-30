@@ -2288,6 +2288,243 @@ it.effect("a peer follow-up's question wakes the parent only once the parent joi
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
+it.effect("a delegated task shows the model a live steer or a later run switched it to", () => {
+  const quiescence = Quiescence.makeController();
+  const otherInstanceId = ProviderInstanceId.make("claude-other");
+  const otherAdapter: typeof adapter = {
+    ...adapter,
+    instanceId: otherInstanceId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+  };
+  const layer = makeTestLayer(undefined, liveSessionAdapter, otherAdapter).pipe(
+    Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const parentThreadId = ThreadId.make("thread:task-model-parent");
+    const modes = { runtimeMode: "full-access", interactionMode: "default" } as const;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-task-model-parent"),
+      threadId: parentThreadId,
+      projectId: ProjectId.make("project:task-model"),
+      title: "Parent",
+      modelSelection,
+      ...modes,
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-task-model-parent"),
+      threadId: parentThreadId,
+      messageId: MessageId.make("message:task-model-parent"),
+      text: "Delegate the proof",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-task-model"),
+      parentThreadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Capture the proof",
+      modelSelection,
+      ...modes,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const readTask = Effect.gen(function* () {
+      const parent = yield* projections.getThreadRecords(parentThreadId, [
+        "subagents",
+        "turnItems",
+      ]);
+      const item = parent.turnItems.find((row) => row.type === "subagent");
+      return { task: parent.subagents[0]!, item: item?.type === "subagent" ? item : undefined };
+    });
+    const delegated = (yield* readTask).task;
+    const childThreadId = delegated.childThreadId!;
+    const child = yield* projections.getThreadProjection(childThreadId);
+    const childRun = child.runs[0]!;
+    const rootNode = child.nodes.find((node) => node.id === childRun.rootNodeId)!;
+    const attempt = child.attempts.find((row) => row.id === childRun.activeAttemptId)!;
+
+    // A live provider turn for the steer to join.
+    const now = yield* DateTime.now;
+    const sessionId = ProviderSessionId.make("session:task-model");
+    const providerThreadId = ProviderThreadId.make("provider-thread:task-model");
+    const turnId = ProviderTurnId.make("provider-turn:task-model");
+    yield* providerSessions.open({
+      threadId: childThreadId,
+      providerSessionId: sessionId,
+      modelSelection,
+      runtimePolicy: { cwd: process.cwd(), ...modes },
+    });
+    const seed = { threadId: childThreadId, occurredAt: now } as const;
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:session"),
+      type: "provider-session.attached",
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:provider-thread"),
+      type: "provider-thread.updated",
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: sessionId,
+        appThreadId: childThreadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: adapter.driver,
+          nativeId: "native:task-model",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const runningRun = {
+      ...childRun,
+      providerThreadId,
+      status: "running",
+      startedAt: now,
+    } satisfies OrchestrationV2Run;
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:node"),
+      type: "node.updated",
+      payload: { ...rootNode, status: "running", providerThreadId, providerTurnId: turnId },
+    });
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:attempt"),
+      type: "run-attempt.updated",
+      payload: {
+        ...attempt,
+        providerThreadId,
+        providerTurnId: turnId,
+        status: "running",
+        startedAt: now,
+      },
+    });
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: turnId,
+        providerThreadId,
+        nodeId: rootNode.id,
+        runAttemptId: attempt.id,
+        nativeTurnRef: { driver: adapter.driver, nativeId: "turn:task-model", strength: "strong" },
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const readRun = projections
+      .getThreadRecords(childThreadId, ["runs"])
+      .pipe(Effect.map(({ runs }) => runs.find((run) => run.id === childRun.id)!));
+    const writeRun = (id: string, payload: OrchestrationV2Run) =>
+      eventSink
+        .write({
+          events: [
+            {
+              ...seed,
+              id: EventId.make(`event:task-model:${id}`),
+              type: "run.updated",
+              runId: payload.id,
+              payload,
+            },
+          ],
+        })
+        .pipe(Effect.andThen(quiescence.awaitIdle));
+    yield* writeRun("running", runningRun);
+
+    const steered = { instanceId, model: "gpt-5.2-codex" };
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("steer-task-model"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:task-model-steer"),
+      text: "Use the other model",
+      attachments: [],
+      modelSelection: steered,
+      dispatchMode: { type: "steer_active", targetRunId: childRun.id },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* quiescence.awaitIdle;
+    const during = yield* readTask;
+    assert.equal(during.task.status, "running");
+    assert.equal(during.task.model, steered.model);
+    assert.deepEqual(during.task.modelSelection, steered);
+    // Model switch dividers in the child still measure from the model the turn started with.
+    assert.deepEqual((yield* readRun).modelSelection, modelSelection);
+
+    // A lifecycle writer's copy of the run predates the steer.
+    yield* writeRun("stale", runningRun);
+    assert.deepEqual((yield* readRun).steeredModelSelection, steered);
+
+    // A later run of the task on another provider instance takes the record over.
+    const otherSelection = { instanceId: otherInstanceId, model: "claude-sonnet-4-6" };
+    yield* projections.apply({
+      ...seed,
+      id: EventId.make("event:task-model:other-run"),
+      type: "run.created",
+      payload: {
+        ...runningRun,
+        id: RunId.make("run:task-model:other"),
+        ordinal: 2,
+        providerInstanceId: otherInstanceId,
+        modelSelection: otherSelection,
+        userMessageId: MessageId.make("message:task-model-other"),
+        activeAttemptId: null,
+        rootNodeId: null,
+      },
+    });
+    yield* writeRun("completed", { ...runningRun, status: "completed", completedAt: now });
+    const after = yield* readTask;
+    assert.equal(after.task.status, "running");
+    assert.deepEqual(after.task.modelSelection, otherSelection);
+    assert.equal(after.task.providerInstanceId, otherInstanceId);
+    assert.equal(after.task.driver, otherAdapter.driver);
+    assert.equal(after.item?.providerInstanceId, otherInstanceId);
+    assert.equal(after.item?.driver, otherAdapter.driver);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("a delegated question reads neither the parent's nor the task's old records", () => {
   const parentThreadId = ThreadId.make("thread:answered-question-parent");
   const decodedParentRuns: Array<OrchestrationV2Run["status"]> = [];

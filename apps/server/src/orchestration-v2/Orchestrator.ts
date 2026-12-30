@@ -8677,6 +8677,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
+      // The run keeps the selection it started with; a task this run does shows the steer's.
+      if (
+        steerCarriesSelection &&
+        !providerInstanceChanged &&
+        !modelSelectionsEqual(
+          targetRun.steeredModelSelection ?? targetRun.modelSelection,
+          input.modelSelection,
+        )
+      ) {
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: input.command.threadId,
+          runId: targetRun.id,
+          providerInstanceId: targetRun.providerInstanceId,
+          occurredAt: now,
+          payload: { ...targetRun, steeredModelSelection: input.modelSelection },
+        });
+      }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
       if (
         steerCarriesSelection &&
@@ -8958,6 +8976,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: input.messageId,
       status: "starting",
       contextHandoffId: restartHandoff?.id ?? targetRun.contextHandoffId,
+      ...(selectionChanged || targetRun.steeredModelSelection !== undefined
+        ? { steeredModelSelection: input.modelSelection }
+        : {}),
     };
     const nextAttempt: OrchestrationV2RunAttempt = {
       id: nextAttemptId,
@@ -19378,6 +19399,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     });
 
+  /**
+   * A task shows the model doing it: the run that took it over, or the selection a steer handed
+   * that run. Callers hold the parent thread's dispatch lock.
+   */
+  const recordTaskRunModel = Effect.fn("Orchestrator.recordTaskRunModel")(function* (
+    task: OrchestrationV2Subagent,
+    run: OrchestrationV2Run,
+  ) {
+    const modelSelection = run.steeredModelSelection ?? run.modelSelection;
+    const sameInstance = task.providerInstanceId === modelSelection.instanceId;
+    if (
+      sameInstance &&
+      (task.modelSelection === undefined
+        ? task.model === modelSelection.model
+        : modelSelectionsEqual(task.modelSelection, modelSelection))
+    )
+      return task;
+    const driver = sameInstance
+      ? task.driver
+      : yield* providerAdapters.get(modelSelection.instanceId).pipe(
+          Effect.map((adapter) => adapter.driver),
+          Effect.catchCause(() => Effect.succeed(task.driver)),
+        );
+    const { turnItems } = yield* projectionStore.getThreadRecords(task.threadId, ["turnItems"], {
+      turnItemNodeIds: [task.id],
+      turnItemTypes: ["subagent"],
+    });
+    const item = turnItems.find((row) => row.type === "subagent" && row.subagentId === task.id);
+    const now = yield* DateTime.now;
+    // The model a router ran instead belongs to the selection it was reported for.
+    const { executedModel, ...recorded } = task;
+    const updated: OrchestrationV2Subagent = {
+      ...recorded,
+      ...(executedModel !== undefined && sameInstance && task.model === modelSelection.model
+        ? { executedModel }
+        : {}),
+      driver,
+      providerInstanceId: modelSelection.instanceId,
+      model: modelSelection.model,
+      modelSelection,
+      updatedAt: now,
+    };
+    const scope = {
+      threadId: task.threadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver,
+      providerInstanceId: modelSelection.instanceId,
+      occurredAt: now,
+    };
+    yield* writeSystemEvents([
+      { ...scope, type: "subagent.updated", payload: updated },
+      ...(item?.type === "subagent"
+        ? [
+            {
+              ...scope,
+              type: "turn-item.updated" as const,
+              payload: {
+                ...item,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                updatedAt: now,
+              },
+            },
+          ]
+        : []),
+    ]);
+    return updated;
+  });
+
   const finalizeAppOwnedSubagent = Effect.fn("Orchestrator.finalizeAppOwnedSubagent")(function* (
     childThreadId: ThreadId,
     options?: { readonly settledContinuationOf?: RunId; readonly syncRunId?: RunId },
@@ -19401,7 +19492,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         transfer.sourceThreadId === childThreadId &&
         transfer.targetThreadId === parentThreadId,
     );
-    const openTasks = parent.subagents.filter(
+    let openTasks = parent.subagents.filter(
       (task) =>
         task.origin === "app_owned" &&
         task.childThreadId === childThreadId &&
@@ -19416,6 +19507,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       },
     );
+    const taskIdOf = (run: OrchestrationV2Run) => run.delegatedTaskId ?? forkedFrom.nodeId;
+    const syncRun =
+      options?.syncRunId === undefined
+        ? undefined
+        : childControls.runs.find((run) => run.id === options.syncRunId);
+    const task =
+      syncRun === undefined
+        ? undefined
+        : openTasks.find((candidate) => candidate.id === taskIdOf(syncRun));
+    if (syncRun !== undefined && task !== undefined) {
+      // The run that took the task over since, else the one this update is about.
+      const taskRun = childControls.runs.reduce<OrchestrationV2Run | undefined>(
+        (latest, run) =>
+          taskIdOf(run) === task.id &&
+          (run.status === "starting" || run.status === "running" || run.status === "waiting") &&
+          (latest === undefined || run.ordinal > latest.ordinal)
+            ? run
+            : latest,
+        undefined,
+      );
+      const modelRun = taskRun ?? (syncRun.startedAt === null ? undefined : syncRun);
+      if (modelRun !== undefined) {
+        const recorded = yield* recordTaskRunModel(task, modelRun);
+        openTasks = openTasks.map((candidate) => (candidate === task ? recorded : candidate));
+      }
+    }
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
     for (const task of openTasks) {
       // A cancelled task does not wait for the work its cancel is stopping.
@@ -21678,6 +21795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (String(stored.commandId).startsWith("command:runtime-reconcile:")) return held;
         return (
           held ||
+          run.steeredModelSelection !== undefined ||
           (run.delegatedTaskId !== undefined &&
             (run.status === "queued" || run.status === "starting" || run.status === "waiting")) ||
           run.status === "completed" ||
