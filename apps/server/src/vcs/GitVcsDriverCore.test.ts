@@ -11918,6 +11918,33 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("fetches the worktree base when a submodule commit cannot be fetched", () =>
+      Effect.gen(function* () {
+        const submodule = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submodule);
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submodule).href, "shared"]);
+        yield* git(cwd, ["commit", "-m", "add submodule"]);
+        const localHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        // The remote moves the submodule to a commit its repository does not have.
+        yield* git(cwd, ["update-index", "--cacheinfo", `160000,${localHead},shared`]);
+        yield* git(cwd, ["commit", "-m", "move submodule"]);
+        const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* git(remote, ["clone", "--bare", cwd, "."]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["reset", "--hard", localHead]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        assert.deepEqual(yield* driver.fetchWorktreeBaseCommit({ cwd, refName: initialBranch }), {
+          commitSha: remoteHead,
+          remoteRefName: `origin/${initialBranch}`,
+        });
+      }).pipe(withGitFileProtocol),
+    );
+
     it.effect("fetches the selected worktree base for Changes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
