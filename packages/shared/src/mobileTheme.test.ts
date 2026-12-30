@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getMobileThemeVariables, isDarkThemeColor, themeColorWithAlpha } from "./mobileTheme.ts";
+import {
+  getCustomMobileThemeVariables,
+  getMobileThemeColors,
+  getMobileThemeVariables,
+  isDarkThemeColor,
+  themeColorWithAlpha,
+} from "./mobileTheme.ts";
 
 describe("themeColorWithAlpha", () => {
   it.each([
@@ -41,5 +47,13 @@ describe("isDarkThemeColor", () => {
     expect(isDarkThemeColor(getMobileThemeVariables("t3-code", "dark")["--color-sheet"])).toBe(
       true,
     );
+  });
+});
+
+describe("getCustomMobileThemeVariables", () => {
+  it("keeps text light on a dark theme with a translucent white surface", () => {
+    const colors = { ...getMobileThemeColors("t3-code", "dark"), surface: "oklch(1 0 0 / 0.08)" };
+    const variables = getCustomMobileThemeVariables(colors, "dark");
+    expect(isDarkThemeColor(variables["--color-foreground-muted"])).toBe(false);
   });
 });
