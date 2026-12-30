@@ -74,11 +74,14 @@ interface RenderedDocument extends Omit<FindDocument, "count"> {
   readonly segments: readonly string[];
   readonly sourceLength: number;
 }
+/** The host files a scan looked up, and whether each existed. */
+type KnownFiles = ReadonlyMap<string, boolean>;
 type CompletedScans = Map<
   string,
   {
     sequence: number;
     documents: readonly FindDocument[];
+    files: KnownFiles;
   }
 >;
 // Segments may retain slices of their source text, so the budget includes both.
@@ -88,6 +91,7 @@ interface RenderedSnapshot {
         key: string;
         sequence: number;
         documents: readonly RenderedDocument[];
+        files: KnownFiles;
       }
     | undefined;
 }
@@ -349,6 +353,20 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
         )
       : null;
+  const fileExists = (hostPath: string) =>
+    statHostPath === null
+      ? Effect.succeed(false)
+      : Effect.map(statHostPath(hostPath), (found) => found !== null);
+  /** Whether a file was created or deleted since a scan. No thread event reports that. */
+  const filesChanged = (files: KnownFiles) =>
+    Effect.map(
+      Effect.forEach(
+        files,
+        ([hostPath, existed]) => Effect.map(fileExists(hostPath), (exists) => exists !== existed),
+        { concurrency: 8 },
+      ),
+      (changes) => changes.includes(true),
+    );
   // Chat shows inline code as written when it names a file this host does not have.
   const missingInlineCodeFiles = Effect.fnUntraced(function* (
     text: string,
@@ -364,7 +382,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       Effect.fnUntraced(function* (span) {
         const hostPath = inlineCodeHostPath(span, host);
         if (hostPath === null) return [];
-        const exists = known.get(hostPath) ?? (yield* statHostPath(hostPath)) !== null;
+        const exists = known.get(hostPath) ?? (yield* fileExists(hostPath));
         known.set(hostPath, exists);
         return exists ? [] : [span];
       }),
@@ -531,7 +549,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
-        return { result: resultForSelection(selected, cached.documents, cached.sequence) };
+        return {
+          result: resultForSelection(selected, cached.documents, cached.sequence),
+          files: cached.files,
+        };
       }
       const documentKey = yield* encodeCacheKey({
         threadId,
@@ -543,7 +564,14 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       });
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence)
-        return { rendered: rendered.documents, cwd, sequence, cacheKey, documentKey };
+        return {
+          rendered: rendered.documents,
+          files: rendered.files,
+          cwd,
+          sequence,
+          cacheKey,
+          documentKey,
+        };
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       // Only fetch output for likely visuals. The full payload can include the entire HTML source.
@@ -636,7 +664,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
-        const data = yield* snapshot(input, scans, renderedSnapshot);
+        const cachedData = yield* snapshot(input, scans, renderedSnapshot);
+        const stale = cachedData.files !== undefined && (yield* filesChanged(cachedData.files));
+        if (stale) {
+          scans.clear();
+          renderedSnapshot.current = undefined;
+        }
+        const data = stale ? yield* snapshot(input, scans, renderedSnapshot) : cachedData;
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey } = data;
         const payloads = data.payloads ?? [];
@@ -745,7 +779,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
-        const knownFiles = new Map<string, boolean>();
+        const knownFiles = new Map(data.files);
         // Read once per scan, and only when a message names a file the host does not have.
         const changedFiles = yield* Effect.cached(
           cwd === undefined
@@ -802,7 +836,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
               0,
             ) <= 2_097_152
-              ? { key: documentKey, sequence, documents: ordered }
+              ? { key: documentKey, sequence, documents: ordered, files: knownFiles }
               : undefined;
           scans.delete(cacheKey);
           scans.set(cacheKey, {
@@ -810,6 +844,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             documents: ordered.map(
               ({ segments: _segments, sourceLength: _sourceLength, ...document }) => document,
             ),
+            files: knownFiles,
           });
           if (scans.size > 8) {
             const oldest = scans.keys().next().value;

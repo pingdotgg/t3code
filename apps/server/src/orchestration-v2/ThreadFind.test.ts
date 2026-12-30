@@ -906,6 +906,13 @@ describe("V2 thread find", () => {
       assert.equal(yield* count(`${dir}/real.md`, true), 0);
       assert.equal(yield* count("src/a.ts", true), 0);
 
+      // Creating or deleting a file does not change the thread, but it changes what chat shows.
+      assert.equal(yield* count(`${dir}/planned.md`, true), 1);
+      yield* fs.writeFileString(`${dir}/planned.md`, "planned");
+      assert.equal(yield* count(`${dir}/planned.md`, true), 0);
+      yield* fs.remove(`${dir}/planned.md`);
+      assert.equal(yield* count(`${dir}/planned`, true), 1);
+
       // Chat keeps the link of a file the thread deleted, so find counts its label.
       const created = thread(threadId, projectId);
       if (created.type !== "thread.created") return;
