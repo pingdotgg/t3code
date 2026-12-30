@@ -5578,6 +5578,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
     const server = NodeHttp.createServer((request, response) => {
       const path = request.url ?? "";
+      if (path.startsWith("/renamed/")) {
+        response.writeHead(301, { Location: path.replace("/renamed/", "/fork/") }).end();
+        return;
+      }
       const push = path.startsWith("/fork/web.git/");
       const login = push ? "publisher" : accepted;
       if (request.headers.authorization !== "Basic " + btoa(login + ":secret")) {
@@ -5691,6 +5695,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* git.pushCurrentBranch(cwd, "main", { remoteName: url });
         expect(authenticatedPushes).toContain("/fork/web.git/info/refs?service=git-receive-pack");
       }),
+  );
+
+  it.effect("never lets Git's own login answer a push that a renamed repository redirects", () =>
+    Effect.gen(function* () {
+      const { cwd, url, helper, authenticatedPushes } = yield* authenticatedRemote("work");
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const renamed = url.replace("/acme/", "/renamed/");
+      yield* git.registerCredentialHelper(
+        Effect.succeed((target) => Effect.succeed(target === renamed ? helper("publisher") : null)),
+      );
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", renamed]);
+      yield* git.pushCurrentBranch(cwd, "main", { remoteName: "origin" });
+      expect(authenticatedPushes).toHaveLength(1);
+
+      // Several push URLs can need several logins, so there the redirect itself is refused.
+      yield* runGit(cwd, ["config", "--replace-all", "credential.helper", helper("publisher")]);
+      const other = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "set-url", "--add", "--push", "origin", other]);
+      yield* Effect.flip(git.pushCurrentBranch(cwd, "main", { remoteName: "origin" }));
+      expect(authenticatedPushes).toHaveLength(1);
+    }),
   );
 
   it.effect(

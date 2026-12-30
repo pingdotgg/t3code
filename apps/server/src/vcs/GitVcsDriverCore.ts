@@ -2073,13 +2073,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : result.stdout.trimEnd().split(/\r?\n/);
     if (direct && urls.length !== 1) return yield* lookupFailed();
     const credentials = [];
-    for (const url of new Set(urls)) {
+    const targets = new Set(urls);
+    for (const url of targets) {
       const command = yield* helper(url, push).pipe(
         Effect.catch(({ account }) =>
           push ? Effect.fail(lookupFailed(account)) : Effect.succeed(null),
         ),
       );
-      if (command) credentials.push({ url, helper: command, push });
+      if (!command) continue;
+      // GitHub redirects a renamed repository, and Git then asks for a login at the new path,
+      // which must not be answered by another account. Several push URLs can need several logins,
+      // so their redirects are refused instead.
+      if (push && targets.size === 1)
+        credentials.push({ url: new URL(url).origin, helper: command, push });
+      credentials.push({ url, helper: command, push, refuseRedirect: push && targets.size > 1 });
     }
     return credentials;
   });
@@ -2130,6 +2137,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (useOverride) {
           for (const credential of yield* remoteCredentials(input)) {
             const key = `credential.${credential.url}.helper`;
+            if (credential.refuseRedirect) {
+              const redirects = `http.${credential.url}.followRedirects`;
+              Object.assign(serverEnv, gitConfigEnv(serverEnv, redirects, "false", hostPlatform));
+            }
             // Clear inherited helpers first so the active login cannot answer ahead of the override.
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, credential.helper, hostPlatform));
