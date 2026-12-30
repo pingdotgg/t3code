@@ -85,6 +85,7 @@ import * as LinuxBrowserSecret from "./preview/BrowserImport/LinuxBrowserSecret.
 import * as AppleSpeech from "./speech/AppleSpeech.ts";
 import * as BrowserSession from "./preview/BrowserSession.ts";
 import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
+import * as DesktopTandem from "./tandem/DesktopTandem.ts";
 import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewPasskeys from "./preview/Passkeys.ts";
@@ -250,6 +251,7 @@ const layerDesktopBackend = DesktopBackendPool.layer.pipe(
     DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopLowPowerMode.layer)),
   ),
   Layer.provideMerge(layerDesktopShellEnvironment),
+  Layer.provideMerge(DesktopTandem.layer),
   Layer.provideMerge(layerDesktopWindow),
 );
 

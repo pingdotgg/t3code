@@ -34,6 +34,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
   desktopBrowserFd: Schema.optionalKey(PositiveInt),
   desktopBrowserControlFd: Schema.optionalKey(PositiveInt),
+  // Set where the desktop app draws Tandem's pill and cards; see TandemSurfaceOp.
+  desktopTandemFd: Schema.optionalKey(PositiveInt),
+  desktopTandemControlFd: Schema.optionalKey(PositiveInt),
   resourceMonitorPath: Schema.optionalKey(TrimmedNonEmptyString),
   desktopControlHelperPath: Schema.optionalKey(TrimmedNonEmptyString),
 });

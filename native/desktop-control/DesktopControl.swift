@@ -723,6 +723,8 @@ struct DesktopControlHelper {
     }
     Thread.detachNewThread {
       while let line = readLine() { lines.add(line) }
+      // The server is gone, and a batch it left running must not keep the call.
+      DispatchQueue.main.async { launcher.call.close() }
       lines.close()
     }
     Thread.detachNewThread {

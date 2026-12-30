@@ -24,6 +24,8 @@
     "./tandem-voice": "./src/tandemVoice.ts",
     "./tandem-tasks": "./src/tandemTasks.ts",
     "./tandem-board": "./src/tandemBoard.ts",
+    "./tandem-pill": "./src/tandemPill.ts",
+    "./tandem-card-placement": "./src/tandemCardPlacement.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",

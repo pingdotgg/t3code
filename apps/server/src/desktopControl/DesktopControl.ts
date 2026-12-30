@@ -83,6 +83,7 @@ import * as TandemTurns from "./TandemTurns.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import { makeReplyVoice } from "./TandemReplyVoice.ts";
 import * as TandemVoice from "./TandemVoice.ts";
+import * as TandemSurface from "./TandemSurface.ts";
 import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
 import * as LocalSpeechSynthesis from "../speech/LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
@@ -426,6 +427,8 @@ export class MacHelper extends Context.Service<
     readonly prompts: Stream.Stream<PillEvent>;
     /** The helper ended without being asked to, as on a crash. */
     readonly exits: Stream.Stream<void>;
+    /** The helper is gone, by itself or ended by the server. */
+    readonly gone?: Stream.Stream<void>;
     /** What the helper sends the click finder while the mic is on. */
     readonly frames: Stream.Stream<StreamEvent>;
     /** Frames a second to stream while listening; 0 streams none. */
@@ -494,7 +497,9 @@ export class MacHelper extends Context.Service<
       mood: TandemSessionPill.PillMood,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** For the cluster call, whose connection the helper holds; absent where it can't. */
-    readonly call?: (line: TandemCallSource.CallLine) => Effect.Effect<void>;
+    readonly call?: (
+      line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine,
+    ) => Effect.Effect<void>;
     /** How the agent cursor looks: a TandemCursorStyle and a `#rrggbb` colour. */
     readonly cursor: (
       style: TandemCursorStyle,
@@ -2081,7 +2086,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
     yield* Ref.set(pillOpen, true);
     const info = yield* ready;
-    if (!info.screenRecording) return;
+    // It can have closed while the helper was busy.
+    if (!info.screenRecording || !(yield* Ref.get(pillOpen))) return;
     const index = displayOf(info.displays, info.pointer);
     const display = info.displays[index === -1 ? 0 : index];
     if (display === undefined) return;
@@ -2151,6 +2157,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.map(({ front }) => (front === null ? undefined : `Front app: ${front.name}`)),
       Effect.orElseSucceed(() => undefined),
     ),
+    watch: watchScreen().pipe(Effect.ignore),
     listen: helper.listening,
     mood: helper.sessionPill ?? (() => Effect.void),
     reply: Effect.fnUntraced(function* (text, subjectChanged) {
@@ -2168,7 +2175,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     toThread: Effect.fnUntraced(function* (text) {
       yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) });
     }),
-    call: helper.call && { send: helper.call, gone: helper.exits },
+    call: helper.call && { send: helper.call, gone: helper.gone ?? helper.exits },
   });
   yield* helper.prompts.pipe(
     Stream.runForEach((event) =>
@@ -2757,11 +2764,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         : yield* live.resolveHandoff(caller.threadId, text);
     // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
     const liveTalking = call !== null || (yield* live?.isActive ?? Effect.succeed(false));
-    // Windows has no pill: a reply there is only heard, and fails as before when it can't be.
-    const pill = platform === "darwin";
     const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
       const cards = yield* cardsNow;
+      // Windows shows replies only on the live session's cards. Without them a reply there is only
+      // heard, and fails when it can't be.
+      const pill = platform === "darwin" || cards !== undefined;
       // The live session with voice on says things instead of writing them, unless it can't.
       const said =
         cards !== undefined && (yield* tandemVoice.state).enabled
@@ -2843,8 +2851,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     sleeping = false,
   ) {
     yield* admit(caller);
-    yield* ready;
     const live = sessionPill !== undefined && (yield* sessionPill.session.on) ? sessionPill : null;
+    // The session turns the microphone off without waiting for a batch.
+    if (live === null || on) yield* ready;
     if (sleeping && live === null) {
       return yield* unavailable(
         "Tandem can only sleep while its live session is on (Settings > Tandem). Turn listening off instead.",
@@ -2976,6 +2985,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const gone = yield* PubSub.unbounded<void>();
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
   const cardEvents = yield* PubSub.unbounded<TandemSessionHelperEvent>();
@@ -3005,7 +3015,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   });
 
   const end = (running: Running) =>
-    Ref.set(current, Option.none()).pipe(Effect.andThen(Scope.close(running.scope, Exit.void)));
+    Ref.set(current, Option.none()).pipe(
+      Effect.andThen(PubSub.publish(gone, undefined)),
+      Effect.andThen(Scope.close(running.scope, Exit.void)),
+    );
 
   const start = Effect.gen(function* () {
     const executable = yield* resolve;
@@ -3149,6 +3162,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             Option.isSome(now) && now.value.scope === scope
               ? Ref.set(current, Option.none()).pipe(
                   Effect.andThen(PubSub.publish(exits, undefined)),
+                  Effect.andThen(PubSub.publish(gone, undefined)),
                 )
               : Effect.void,
           ),
@@ -3374,7 +3388,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   // No id and no reply, and read at once: a request can be running for a while.
   const call = Effect.fn("MacHelper.call")(
-    function* (line: TandemCallSource.CallLine) {
+    function* (line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine) {
       const running = yield* Ref.get(current);
       if (Option.isNone(running)) return;
       const text = yield* encodeRequest(line);
@@ -3395,7 +3409,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.flatMap(done),
     );
 
-  return MacHelper.of({
+  const helper = MacHelper.of({
     info,
     capture,
     act,
@@ -3406,6 +3420,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     stops: Stream.fromPubSub(stops),
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
+    gone: Stream.fromPubSub(gone),
     frames: Stream.fromPubSub(frames),
     stream,
     openLauncher,
@@ -3426,6 +3441,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ack,
     ...(platform === "darwin" ? { cards, sessionPill, call } : {}),
   });
+  const surface = windows ? yield* TandemSurface.attached : undefined;
+  return surface === undefined ? helper : yield* TandemSurface.drawnBy(helper, surface);
 });
 
 export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());

@@ -73,6 +73,22 @@ def nudge_mouse(dx, dy):
     return INPUT(type=0, u=_INPUTUNION(mi=MOUSEINPUT(dx=dx, dy=dy, dwFlags=0x0001)))
 
 
+TANDEM_WINDOWS = '''
+import tkinter as tk
+root = tk.Tk()
+root.title("Notes")
+root.geometry("400x400+100+200")
+tk.Text(root).pack()
+top = tk.Toplevel(root)
+top.title("Tandem")
+top.geometry("300x100+600+150")
+top.attributes("-topmost", True)
+tk.Entry(top).pack(fill="both", expand=True)
+root.after(1000, lambda: print("ready", flush=True))
+root.mainloop()
+'''
+
+
 class Helper:
     def __init__(self, exe):
         self.proc = subprocess.Popen(
@@ -179,6 +195,27 @@ def main(exe):
     )
     check("type, press, scroll and click run", [r["status"] for r in typed["results"]] == ["done"] * 4, str(typed))
     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+
+    # Tandem's own windows are drawn by the desktop app: on top, titled "Tandem".
+    windows = subprocess.Popen([sys.executable, "-c", TANDEM_WINDOWS], stdout=subprocess.PIPE, text=True)
+    try:
+        check("the test's windows open", windows.stdout.readline().strip() == "ready")
+        notes, tandem = {"x": 300, "y": 400}, {"x": 700, "y": 200}
+        for at in (notes, tandem):
+            helper.call("act", steps=[{"kind": "click", "at": at, "button": "left", "count": 1}, {"kind": "wait", "seconds": 0.5}], generation=0)
+        title = ctypes.create_unicode_buffer(64)
+        user32.GetWindowTextW(user32.GetForegroundWindow(), title, 64)
+        check("Tandem's window has the keyboard", title.value == "Tandem", title.value)
+        front = helper.call("info")["front"]
+        check("the front app is the user's, not Tandem", front and front["name"].endswith("Notes"), str(front))
+        for step in [{"kind": "type", "text": "yes\n"}, {"kind": "press", "keyCode": 36, "flags": 0}, {"kind": "hold", "keyCode": 0, "flags": 0}]:
+            kept = helper.call("act", steps=[step], generation=0)
+            check(f"{step['kind']} never goes to Tandem", kept["results"][0]["status"] == "failed", str(kept))
+        helper.call("act", steps=[{"kind": "click", "at": notes, "button": "left", "count": 1}, {"kind": "wait", "seconds": 0.5}], generation=0)
+        wrote = helper.call("act", steps=[{"kind": "type", "text": "hello"}], generation=0)
+        check("typing goes on in the user's app", wrote["results"][0]["status"] == "done", str(wrote))
+    finally:
+        windows.kill()
 
     held = helper.call("act", steps=[{"kind": "hold", "flags": 0x20000}, {"kind": "wait", "seconds": 0.2}], generation=0)
     check("hold shift runs and lets go at the batch end", [r["status"] for r in held["results"]] == ["done", "done"] and not (user32.GetAsyncKeyState(0x10) & 0x8000), str(held))

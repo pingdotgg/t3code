@@ -57,6 +57,8 @@ export interface Words {
   readonly typed: boolean;
   /** How long ago the microphone last heard a voice, as speech recognition runs behind. */
   readonly quietMs?: number;
+  /** This Mac's count of the utterance's versions; the call counts its own. */
+  readonly rev?: number | undefined;
   /** Set when the cluster call heard them, and so decides on them. */
   readonly call?: TandemCallSource.HeardByCall | undefined;
 }
@@ -114,7 +116,7 @@ export class TandemSession extends Context.Service<
     readonly boards: Stream.Stream<TandemBoard>;
     readonly outputs: Stream.Stream<SessionOutput>;
     /** The cluster call, for a pill whose helper can hold its connection. */
-    readonly call?: Pick<TandemCallSource.CallSource, "warm" | "take" | "lines" | "gone">;
+    readonly call?: Pick<TandemCallSource.CallSource, "take" | "lines" | "gone">;
   }
 >()("t3/desktopControl/TandemSession") {}
 
@@ -141,6 +143,10 @@ export const make = Effect.gen(function* () {
   const told = yield* Ref.make(TandemRelevance.NOTHING_TOLD);
   /** When the utterance being said began. */
   const speech = yield* Ref.make({ id: "", startedAt: 0 });
+  /** The newest version taken of each utterance, by who counted it. */
+  const versions = yield* Ref.make<
+    ReadonlyArray<{ readonly key: string; readonly rev: number; readonly final: boolean }>
+  >([]);
   /** The last change worth a decision. */
   const worth = yield* Ref.make({ id: "", rev: 0 });
   const asked = yield* Ref.make<TandemReading.Asked | undefined>(undefined);
@@ -540,9 +546,27 @@ export const make = Effect.gen(function* () {
     event: (event) => onCall(event),
   });
 
+  /** The helper sends a version again until it is told of its arrival, by then perhaps an old one. */
+  const isOld = (words: Words, path: TandemBoard["path"]) => {
+    const rev = words.call?.rev ?? words.rev;
+    if (rev === undefined) return Effect.succeed(false);
+    const key = `${words.call?.callId ?? "mac"} ${words.id}`;
+    return Ref.modify(versions, (all) => {
+      const last = all.find((one) => one.key === key);
+      if (last !== undefined && (rev < last.rev || (rev === last.rev && last.final))) {
+        return [true, all];
+      }
+      // The pill's thread sorts out the versions it is given itself.
+      if (path === "thread") return [false, all];
+      const others = all.filter((one) => one !== last);
+      return [false, [...others.slice(-50), { key, rev, final: words.final }]];
+    });
+  };
+
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
-    // Asleep, nothing said goes any further, not even into memory.
     const { board } = yield* SubscriptionRef.get(state);
+    if (yield* isOld(words, board.path)) return true;
+    // Asleep, nothing said goes any further, not even into memory.
     if (!words.typed && board.listening === "sleeping") return true;
     const at = yield* Clock.currentTimeMillis;
     const { startedAt: began } = yield* Ref.updateAndGet(speech, (now) =>

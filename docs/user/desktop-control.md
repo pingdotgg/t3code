@@ -15,7 +15,9 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Tandem also works in The Hub desktop app on Windows, on by default in **Settings → Labs → Tandem**, with no permissions to grant. Agents look at the screen, then click, type, scroll, drag, hold keys, press shortcuts and open apps by their Start menu name, using your real mouse pointer. When they type Command shortcuts such as Command-C, Windows gets Control-C. Press Escape twice quickly to stop them, or move your mouse to take it back. When the agent finishes, the pointer goes back to where you left it.
 
-The pill, voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you ask Tandem from a thread in The Hub.
+Voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you usually ask Tandem from a thread in The Hub.
+
+To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**, which needs the desktop app. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. It can't listen yet, so its microphone stays off.
 
 ## Ask from the pill
 
@@ -120,7 +122,7 @@ Either way, what you say is kept in memory only, never in a thread or a log. If 
 
 **Tandem voice** picks who speaks: **Apple** (your Mac's system voice, set in System Settings → Accessibility → Spoken Content) or **Kokoro**, a more natural voice that runs on your own computer, starts in about half a second, and sends nothing anywhere. The first time you choose Kokoro it downloads about 230 MB; until that finishes, a Mac keeps using Apple's voice. Pick a Kokoro voice and speed, and use **Preview** to hear it.
 
-On Windows, Kokoro is the only voice, and replies are heard rather than shown, since there is no pill.
+On Windows, Kokoro is the only voice, and replies are heard rather than shown, unless the live session is on.
 
 ## Talk with Gemini Live (optional)
 

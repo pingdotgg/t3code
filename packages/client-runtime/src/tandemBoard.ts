@@ -13,7 +13,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./state/runtime.ts";
-import { hasTandemPill, isTandemEnabled } from "./tandemSettings.ts";
+import { hasTandemLiveSession, hasTandemPill, isTandemEnabled } from "./tandemSettings.ts";
 
 /** Tandem's live session on one environment: its board, and what a user can do to work on it. */
 export function createTandemBoardAtoms<R, E>(
@@ -42,7 +42,13 @@ export function createTandemBoardAtoms<R, E>(
 export const hasTandemBoard = (
   config: Pick<ServerConfig, "featureFlags" | "settings" | "environment"> | null | undefined,
 ): boolean =>
-  isTandemEnabled(config) && hasTandemPill(config) && config?.settings.tandemLiveSession === true;
+  isTandemEnabled(config) &&
+  hasTandemLiveSession(config) &&
+  config?.settings.tandemLiveSession === true;
+
+/** Whether there is a pill on this server's screen to open. */
+export const showsTandemPill = (config: Parameters<typeof hasTandemBoard>[0]): boolean =>
+  hasTandemPill(config) || hasTandemBoard(config);
 
 /** Who hears the user and decides what their words mean. */
 export const tandemPathLabel = (path: TandemSessionPath): string | Msg => {
