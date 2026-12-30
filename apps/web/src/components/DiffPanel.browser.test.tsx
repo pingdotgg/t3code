@@ -176,6 +176,7 @@ vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
+import { RightPanelSheet } from "./RightPanelSheet";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -1027,8 +1028,7 @@ it("hides Latest turn in the diff scope menu until a turn completes", async () =
     .toBeVisible();
 });
 
-it("reopens at the line it was left on in a file past the first batch", async () => {
-  using context = setup("origin/orphan");
+function setupLongWrappedFiles(context: ReturnType<typeof setup>) {
   const metadata = preview();
   const lines = Array.from(
     { length: 1000 },
@@ -1056,6 +1056,11 @@ it("reopens at the line it was left on in a file past the first batch", async ()
     );
   }
   useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+}
+
+it("reopens at the line it was left on in a file past the first batch", async () => {
+  using context = setup("origin/orphan");
+  setupLongWrappedFiles(context);
   const panel = () => (
     <RegistryContext.Provider value={context.registry}>
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
@@ -1115,5 +1120,79 @@ it("reopens at the line it was left on in a file past the first batch", async ()
     const offset = lineOffset();
     expect(offset).not.toBeNull();
     expect(Math.abs(offset!)).toBeLessThan(20);
+  });
+});
+
+it.each([
+  { left: "at a line in a sheet", sheet: true, path: "file-5.sql", line: 900, offset: 32 },
+  {
+    left: "with a file header below the top",
+    sheet: false,
+    path: "file-1.sql",
+    line: 1,
+    offset: 52,
+  },
+])("reopens where it was left $left", async ({ sheet, path, line, offset }) => {
+  using context = setup("origin/orphan");
+  setupLongWrappedFiles(context);
+  const diff = (
+    <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+      <DiffPanel
+        threadRef={context.threadRef}
+        composerDraftTarget={context.threadRef}
+        workspaceMutationId={null}
+        visible
+      />
+    </div>
+  );
+  const panel = () => (
+    <RegistryContext.Provider value={context.registry}>
+      {sheet ? (
+        <RightPanelSheet open animationDurationMs={0} onClose={() => {}}>
+          {diff}
+        </RightPanelSheet>
+      ) : (
+        diff
+      )}
+    </RegistryContext.Provider>
+  );
+  const scroller = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  const fileTop = (element: Element) =>
+    element.getBoundingClientRect().top - scroller().getBoundingClientRect().top;
+  const file = () =>
+    [...document.querySelectorAll("diffs-container")].find((item) =>
+      item.shadowRoot?.querySelector("[data-title]")?.textContent?.includes(path),
+    );
+  // The file itself for its header, else the line; null while it is not drawn.
+  const distance = () => {
+    const target = line === 1 ? file() : file()?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+    return target ? fileTop(target) - (line === 1 ? offset - 32 : offset) : null;
+  };
+  {
+    await using _screen = await render(panel());
+    await vi.waitFor(
+      () => {
+        const left = distance();
+        if (left === null) {
+          const end = scroller().scrollHeight - scroller().clientHeight;
+          scroller().scrollTop = scroller().scrollTop >= end - 1 ? 0 : scroller().scrollTop + 2000;
+        } else if (Math.abs(left) >= 1) scroller().scrollTop += left;
+        expect(left).not.toBeNull();
+        expect(Math.abs(left!)).toBeLessThan(1);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    // The panel finds its top line by hit test, which the viewer blocks while it scrolls.
+    await vi.waitFor(() => {
+      const bounds = scroller().getBoundingClientRect();
+      const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + 100);
+      expect(hit?.closest("diffs-container")).not.toBeNull();
+    });
+  }
+  await using _reopened = await render(panel());
+  await vi.waitFor(() => {
+    const back = distance();
+    expect(back).not.toBeNull();
+    expect(Math.abs(back!)).toBeLessThan(60);
   });
 });
