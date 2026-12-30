@@ -399,7 +399,15 @@ export const OpenCodeDriver: ProviderDriver<
           instanceId,
           displayName,
           accentColor,
-          environment,
+          // It merges these over the host's variables, whose PATH lacks the install script's folder.
+          environment: [
+            ...(environment ?? []),
+            ...Object.entries(processEnv).flatMap(([name, value]) =>
+              name.toUpperCase() === "PATH" && value !== undefined
+                ? [{ name, value, sensitive: false }]
+                : [],
+            ),
+          ],
           enabled,
           config: effectiveConfig,
         }),
