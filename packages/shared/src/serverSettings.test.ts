@@ -102,10 +102,8 @@ describe("fallbackTextGenerationModelSelection", () => {
     const hidden = ["claude-haiku-5-5"];
     expect(withoutCodex([], hidden)).toEqual({ instanceId: claude, model: "custom-a" });
     expect(withoutCodex(["custom-a"], hidden)).toEqual({ instanceId: claude, model: "custom-b" });
-    expect(withoutCodex(["custom-a", "custom-b"], hidden)).toEqual({
-      instanceId: claude,
-      model: "claude-haiku-5-5",
-    });
+    // Another provider serves before a hidden model is sent to the gateway.
+    expect(withoutCodex(["custom-a", "custom-b"], hidden)?.instanceId).toBe("cursor");
     expect(withoutCodex([], [])).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
   });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".

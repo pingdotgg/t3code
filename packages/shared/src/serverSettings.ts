@@ -81,36 +81,44 @@ export function fallbackTextGenerationModelSelection(
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
+  // A driver default hidden from the picker waits until nothing else qualifies: hiding it is how a
+  // gateway that does not serve it is set up, yet on a standard instance it still works.
   const selectionsFor = (
     instanceId: ProviderInstanceId,
     driver: ProviderDriverKind,
-  ): ReadonlyArray<ModelSelection> => {
+  ): { readonly first: ReadonlyArray<ModelSelection>; readonly lastResort?: ModelSelection } => {
     const instance = providerInstances[instanceId];
-    if (instance && instance.driver !== driver) return [];
+    if (instance && instance.driver !== driver) return { first: [] };
     const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
-    if (!Array.isArray(config?.customModels) || config.customModels.length === 0) {
-      return [driverDefault];
-    }
-    const onThreadDefault = threadDefault?.instanceId === instanceId;
     const defaultHidden =
       options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
         driverDefault.model,
       ) === true;
-    if (!onThreadDefault && !defaultHidden) return [driverDefault];
+    const onThreadDefault = threadDefault?.instanceId === instanceId;
+    if (
+      (!onThreadDefault && !defaultHidden) ||
+      !Array.isArray(config?.customModels) ||
+      config.customModels.length === 0
+    ) {
+      return defaultHidden ? { first: [], lastResort: driverDefault } : { first: [driverDefault] };
+    }
     const customModels = readCustomModelEntries(config.customModels).map((entry) => entry.slug);
     const preferred =
       onThreadDefault && customModels.includes(threadDefault.model) ? [threadDefault] : [];
-    if (!defaultHidden) return [...preferred, driverDefault];
-    // A hidden built-in default is how a gateway that does not serve it is set up, so its own
-    // models go first. Hidden does not mean broken: the built-in still serves when they cannot.
-    return [
-      ...preferred,
-      ...customModels
-        .filter((model) => model !== preferred[0]?.model && model !== driverDefault.model)
-        .map((model) => ({ instanceId, model })),
-      driverDefault,
-    ];
+    // Custom models stay visible even when listed as hidden, as in the clients.
+    if (!defaultHidden || customModels.includes(driverDefault.model)) {
+      return { first: [...preferred, driverDefault] };
+    }
+    return {
+      first: [
+        ...preferred,
+        ...customModels
+          .filter((model) => model !== preferred[0]?.model)
+          .map((model) => ({ instanceId, model })),
+      ],
+      lastResort: driverDefault,
+    };
   };
   const candidates = [
     ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
@@ -122,10 +130,16 @@ export function fallbackTextGenerationModelSelection(
         : [],
     ),
   ];
+  const lastResorts: Array<readonly [ProviderDriverKind, ModelSelection]> = [];
   for (const [instanceId, driver] of candidates) {
-    for (const selection of selectionsFor(instanceId, driver)) {
+    const { first, lastResort } = selectionsFor(instanceId, driver);
+    for (const selection of first) {
       if (isEnabled(instanceId, driver, selection.model)) return selection;
     }
+    if (lastResort) lastResorts.push([driver, lastResort]);
+  }
+  for (const [driver, selection] of lastResorts) {
+    if (isEnabled(selection.instanceId, driver, selection.model)) return selection;
   }
   return null;
 }
