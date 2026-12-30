@@ -820,6 +820,14 @@ it.effect("recovers terminal subagent results until their cross-thread transfer 
       new Set(yield* projections.getUnreadableThreadIds()),
       new Set([parent, completed]),
     );
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE thread_id = ${children[4]!} AND status = 'queued'
+    `;
+    assert.deepEqual(
+      new Set(yield* projections.getRecoveryThreadIds("subagent-results")),
+      new Set([archivedChild]),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -898,6 +906,12 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
       occurredAt: now,
       payload: { ...task, status: "completed", result: "Follow-up result.", completedAt: now },
     });
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_subagents SET payload_json = '{'
+      WHERE subagent_id = ${taskId}
+    `;
     assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
   }).pipe(Effect.provide(layerTest)),
 );
