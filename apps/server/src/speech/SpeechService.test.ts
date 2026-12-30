@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -144,6 +144,16 @@ it.effect(
   },
 );
 
+it.effect("reports a linked path that holds no catalog model", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
   const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
   return Effect.gen(function* () {
@@ -163,6 +173,19 @@ it.effect("sends the chosen language in the spelling the loaded model advertises
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
     native.supportsStreaming = false;
+    // An older model file can claim translation that the catalog knows it cannot do.
+    yield* speech
+      .startStream({
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "fr",
+        speechTranslateToEnglish: true,
+      })
+      .pipe(Effect.scoped);
+    expect(native.begin).toHaveBeenLastCalledWith(
+      { timestamps: "none", language: "fr-FR" },
+      true,
+      "test.gguf",
+    );
     expect(
       yield* speech.transcribe(pcm(), {
         ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,

@@ -1,10 +1,8 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type {
-  DesktopSshEnvironmentTarget,
-  EnvironmentId,
-  ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -59,6 +57,7 @@ import {
   routeEntry,
   signsInThroughConnect,
   sshTargetKey,
+  typedAddressRoute,
 } from "./routes.ts";
 
 export interface PairingConnectionInput {
@@ -399,12 +398,7 @@ const updateBearerConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
-  const route =
-    saved === undefined
-      ? undefined
-      : connectionRoutes(saved).find(
-          (candidate) => candidate.target._tag === "BearerConnectionTarget",
-        );
+  const route = saved === undefined ? undefined : typedAddressRoute(saved);
   const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
   const credential =
     entry?.target._tag === "BearerConnectionTarget"

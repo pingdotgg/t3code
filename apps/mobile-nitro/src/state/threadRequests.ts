@@ -20,13 +20,9 @@ import {
   unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type {
-  EnvironmentId,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
+import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
@@ -51,7 +47,7 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 );
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
-// Stop or expiry sent nothing, so typed answers move to the thread's composer first.
+// Stop, expiry or dismissal sent nothing, so typed answers move to the thread's composer first.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);

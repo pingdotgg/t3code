@@ -1,6 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { type ReactNode, use, useRef, useState } from "react";
-import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,11 +10,13 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
+import { usePageKeyboardHeight } from "../keyboard/usePageKeyboardHeight";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { StoreUpdateToast } from "../app-store/StoreUpdateToast";
 import { FabTopContext } from "./FabScrollContext";
 import { HostPressurePill, type OpenThread } from "./HostPressurePill";
 import {
@@ -25,7 +26,8 @@ import {
 } from "./thread-undo-notice";
 
 /**
- * The bottom notice slot: an undo while one is offered, otherwise the machine load pill.
+ * The bottom notice slot: an undo while one is offered, then the machine load pill, then a store
+ * update.
  * `onClearanceChange` reports how far above the bottom a list must end to stay clear of the
  * pill. The brief undo notice keeps what was reserved, so the list does not jump around it.
  */
@@ -45,7 +47,7 @@ export function ThreadUndoNotice(props: {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
-  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const keyboardHeight = usePageKeyboardHeight();
   const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
@@ -99,6 +101,10 @@ export function ThreadUndoNotice(props: {
   const reportClearance = (measuredHeight?: number) => {
     const height = measuredHeight ?? pillHeight.current;
     props.onClearanceChange(height === null ? 0 : bottom + height + 8);
+  };
+  const reportPillHeight = (height: number) => {
+    pillHeight.current = height;
+    reportClearance();
   };
   const noticeCount = notice?.count ?? 1;
   const undoMessage =
@@ -156,10 +162,8 @@ export function ThreadUndoNotice(props: {
       ) : notice === null ? (
         <HostPressurePill
           onOpenThread={props.onOpenThread}
-          onCollapsedHeightChange={(height) => {
-            pillHeight.current = height;
-            reportClearance();
-          }}
+          onCollapsedHeightChange={reportPillHeight}
+          fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
         />
       ) : (
         <Toast

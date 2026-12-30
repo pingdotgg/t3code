@@ -17,11 +17,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
@@ -32,6 +29,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isPageInView, subscribePageInView } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { textDirection } from "~/textDirection";
@@ -151,7 +149,7 @@ export function CloudEnvironmentConnectRows({
     let active = true;
     // A single row belongs to a view that already listed the machines; listing again empties it.
     if (only !== undefined) return;
-    if (onDiscoveryReady || !refreshWhileEmpty || document.visibilityState === "visible") {
+    if (onDiscoveryReady || !refreshWhileEmpty || isPageInView(window)) {
       void refreshRelayEnvironments().then(() => {
         if (active) onDiscoveryReady?.();
       });
@@ -231,7 +229,7 @@ export function CloudEnvironmentConnectRows({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     let pending = false;
-    const visible = () => document.visibilityState === "visible";
+    const visible = () => isPageInView(window);
     const schedule = () => {
       clearTimeout(timer);
       if (!disposed && visible()) {
@@ -254,12 +252,12 @@ export function CloudEnvironmentConnectRows({
 
     schedule();
     window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const stopWatchingView = subscribePageInView(onVisibilityChange, window);
     return () => {
       disposed = true;
       clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopWatchingView();
     };
   }, [shouldRefreshWhileEmpty]);
 
