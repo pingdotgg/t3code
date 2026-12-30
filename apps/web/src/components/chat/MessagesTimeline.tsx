@@ -1798,7 +1798,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     deferredTurnKey: activeFindDeferredTurnKey,
     entries: timelineEntries,
     container: timelineViewportElement,
-    viewport: attachedViewport,
     query: normalizedFindQuery,
     match: activeFindMatch,
     navigationId: findNavigationId,
