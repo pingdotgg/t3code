@@ -95,7 +95,7 @@ export function useSheetContentBottomInset(): number {
     : Math.max(insets.bottom, 18) + 18;
 }
 
-/** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */
+/** The bottom safe area on Android, where scroll and web views don't inset themselves; 0 on iOS. */
 export function useUnadjustedBottomInset(): number {
   const insets = useSafeAreaInsets();
   return Platform.OS === "android" ? insets.bottom : 0;

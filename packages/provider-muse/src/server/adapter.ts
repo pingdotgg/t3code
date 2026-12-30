@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -20,6 +21,7 @@ import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type { MuseSettings } from "../settings.ts";
+import { TERMINAL_OUTPUT_TAIL_CHARS } from "@t3tools/shared/terminalOutput";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
@@ -122,6 +124,9 @@ export interface MuseAdapterOptions {
   };
 }
 
+const liveCommandTail = (output: string | undefined) =>
+  (output ?? "").slice(-4 * TERMINAL_OUTPUT_TAIL_CHARS);
+
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   providerTurn: OrchestrationV2ProviderTurn;
@@ -131,6 +136,8 @@ interface ActiveTurn {
   readonly ordinals: Map<string, number>;
   readonly started: Map<string, DateTime.Utc>;
   readonly dirty: Set<string>;
+  /** Commands whose viewers hold the output so far. */
+  readonly streamedCommands: Set<string>;
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
@@ -798,6 +805,20 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           },
         });
         yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
+        if (
+          streaming &&
+          turnItem.type === "command_execution" &&
+          turn.streamedCommands.has(item.itemId)
+        ) {
+          yield* emit({
+            type: "command_output.delta",
+            driver: MUSE_PROVIDER,
+            threadId: turnItem.threadId,
+            itemId: turnItem.id,
+            chunk: liveCommandTail(turnItem.output),
+            replace: true,
+          });
+        }
         if (item.kind === "workflow") yield* publishWorkflowAgents(turn, item, base, status);
       });
       const publishWorkflowAgents = Effect.fnUntraced(function* (
@@ -1223,18 +1244,26 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...base,
                 type: "user_input_request",
                 requestId,
-                questions: native.value.questions.map((question) => ({
-                  id: question.id,
-                  header: question.header || "Question",
-                  question: question.question,
-                  options: question.options.map((option) => ({
-                    label: option.label,
-                    description: option.description || option.label,
-                  })),
-                  multiSelect: question.selection.mode === "multiple",
-                  allowCustomAnswer: true,
-                  required: true,
-                })),
+                questions: native.value.questions.map((question) => {
+                  const { mode, maxSelections = 0 } = question.selection;
+                  return {
+                    id: question.id,
+                    header: question.header || "Question",
+                    question: question.question,
+                    options: question.options.map((option) => ({
+                      label: option.label,
+                      description: option.description || option.label,
+                    })),
+                    multiSelect: mode === "multiple",
+                    ...(mode === "multiple" &&
+                    maxSelections > 0 &&
+                    maxSelections < question.options.length
+                      ? { maxSelections }
+                      : {}),
+                    allowCustomAnswer: true,
+                    required: true,
+                  };
+                }),
               };
         // Muse does not propagate allowAll to workflow children; T3 answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
@@ -1465,6 +1494,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             }
             if (item === previous) return;
             turn.items.set(item.itemId, item);
+            if (item.visibleOutput !== previous.visibleOutput && isMuseCommand(item)) {
+              // A stored update repeats the whole output; viewers of the row get only the chunk.
+              const streamed = turn.streamedCommands.has(item.itemId);
+              turn.streamedCommands.add(item.itemId);
+              yield* emit({
+                type: "command_output.delta",
+                driver: MUSE_PROVIDER,
+                threadId: turn.input.threadId,
+                itemId: baseItem(turn, item.itemId, yield* DateTime.now).id,
+                ...(streamed
+                  ? { chunk: delta.delta, snapshot: () => liveCommandTail(item.visibleOutput) }
+                  : { chunk: liveCommandTail(item.visibleOutput), replace: true }),
+              });
+              return;
+            }
             turn.dirty.add(item.itemId);
             if (!turn.flushScheduled) {
               turn.flushScheduled = true;
@@ -1720,6 +1764,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
+            [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
           },
           mcpSession,
         );
@@ -2093,6 +2138,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ordinals: new Map(),
           started: new Map(),
           dirty: new Set(),
+          streamedCommands: new Set(),
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),

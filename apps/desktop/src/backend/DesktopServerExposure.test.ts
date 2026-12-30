@@ -41,12 +41,15 @@ const tailnetNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {
   ],
 };
 
-function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: () => void) {
+function layerMockSpawner(
+  statusJson: string | (() => string) = "{}",
+  onSpawn?: (args: ReadonlyArray<string>) => void,
+) {
   return Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() =>
+    ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
-        onSpawn?.();
+        onSpawn?.((command as unknown as { readonly args: ReadonlyArray<string> }).args);
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -390,6 +393,60 @@ describe("DesktopServerExposure", () => {
       }),
     ),
   );
+
+  it.effect.each([
+    { name: "turned off", changes: [{ enabled: false }], proxyPort: 4173, removed: true },
+    {
+      name: "moved to another port",
+      changes: [{ enabled: true, port: 8443 }],
+      proxyPort: 4173,
+      removed: true,
+    },
+    {
+      name: "turned off and on again",
+      changes: [{ enabled: false }, { enabled: true }],
+      proxyPort: 4173,
+      removed: false,
+    },
+    {
+      name: "turned off while another app holds the route",
+      changes: [{ enabled: false }],
+      proxyPort: 9000,
+      removed: false,
+    },
+  ])("retires the launch's Serve route: $name", ({ changes, proxyPort, removed }) => {
+    const offCommands: Array<ReadonlyArray<string>> = [];
+    // One reply answers both `tailscale status` and `tailscale serve status`.
+    const status = JSON.stringify({
+      Self: { DNSName: "desktop.tail.ts.net." },
+      Web: {
+        "desktop.tail.ts.net:443": {
+          Handlers: { "/": { Proxy: `http://127.0.0.1:${proxyPort}` } },
+        },
+      },
+    });
+    return withHarness(
+      emptyNetworkInterfaces,
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        yield* Effect.forEach(changes, (change) => serverExposure.setTailscaleServeEnabled(change));
+
+        yield* serverExposure.disableRetiredTailscaleServe;
+
+        assert.deepEqual(
+          offCommands,
+          removed ? [["serve", "--https=443", "--set-path=/", "off"]] : [],
+        );
+      }),
+      {},
+      layerMockSpawner(status, (args) => {
+        if (args.includes("off")) offCommands.push(args);
+      }),
+    );
+  });
 
   it.effect("keeps Tailscale-only hosts network-accessible", () =>
     withHarness(

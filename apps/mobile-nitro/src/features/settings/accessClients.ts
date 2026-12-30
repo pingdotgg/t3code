@@ -9,6 +9,7 @@ import {
   hasOpenAccessLinks,
   otherClientsRevocationCopy,
   otherClientsRevocationFailure,
+  refreshAccessEnvironment,
   revokeDevice,
   revokeOnEnvironments,
   waitingDevicesNote,
@@ -42,10 +43,14 @@ export const CLIENT_ICONS: Record<AccessClientRow["deviceType"], string> = {
   unknown: "globe",
 };
 
-export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
-  presentationsAtom: environmentPresentations.presentationsAtom,
+const accessReads = {
   sessionStateAtom: environmentSession.sessionStateAtom,
   accessChanges: authEnvironment.accessChanges,
+};
+
+export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+  presentationsAtom: environmentPresentations.presentationsAtom,
+  ...accessReads,
 });
 
 /** The clients of the environments the Settings filter shows, or of `everywhere`, as one list. */
@@ -95,7 +100,7 @@ export function useForgetEndedPairingLinks(nowMs: number) {
 }
 
 export const refreshAccess = (environmentId: EnvironmentId) =>
-  appAtomRegistry.refresh(authEnvironment.accessChanges({ environmentId, input: null }));
+  refreshAccessEnvironment(appAtomRegistry, accessReads, environmentId);
 
 const revokeChecks = {
   isConnected: (environmentId: EnvironmentId) =>

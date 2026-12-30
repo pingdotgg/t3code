@@ -102,6 +102,33 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
+it("ignores option shortcuts while the prompt stash drawer is open", async () => {
+  const onToggleOption = vi.fn(() => true);
+  const view = (drawerOpen: boolean) => (
+    <>
+      <button type="button" aria-label="Trigger" />
+      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
+      {drawerOpen ? <div data-composer-stash-drawer="true" /> : null}
+      {panel(onToggleOption)}
+    </>
+  );
+  await using screen = await render(view(true));
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  const pressShortcuts = async () => {
+    screen.getByLabelText("Trigger").element().focus();
+    await userEvent.keyboard("1");
+    screen.getByLabelText("Answer").element().focus();
+    await userEvent.keyboard("{Alt>}1{/Alt}");
+  };
+
+  await pressShortcuts();
+  expect(onToggleOption).not.toHaveBeenCalled();
+
+  await screen.rerender(view(false));
+  await pressShortcuts();
+  expect(onToggleOption).toHaveBeenCalledTimes(2);
+});
+
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
   {
     focus: "a file editor",
@@ -229,7 +256,9 @@ it("shows the next question from the top after the previous one was scrolled", a
   );
   await using screen = await render(tallPanel(0));
   await expect.element(screen.getByText("Question 1 text")).toBeVisible();
-  const viewport = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  const optionsViewport = () =>
+    screen.getByRole("group").element().closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  const viewport = optionsViewport();
   expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
   viewport.scrollTop = viewport.scrollHeight;
   expect(viewport.scrollTop).toBeGreaterThan(0);
@@ -237,6 +266,5 @@ it("shows the next question from the top after the previous one was scrolled", a
   await screen.rerender(tallPanel(1));
   await expect.element(screen.getByText("Question 2 text")).toBeInTheDocument();
 
-  const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  expect(current.scrollTop).toBe(0);
+  expect(optionsViewport().scrollTop).toBe(0);
 });
