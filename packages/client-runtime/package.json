@@ -45,6 +45,7 @@
     "./saved-views": "./src/savedViews.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",
+    "./composer-focus-request": "./src/composerFocusRequest.ts",
     "./composer-shortcut-context": "./src/composerShortcutContext.ts",
     "./composer-model-mentions": "./src/composerModelMentions.ts",
     "./contract-labels": "./src/contractLabels.ts",

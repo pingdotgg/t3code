@@ -1,3 +1,4 @@
+import { takeComposerFocusRequest } from "@t3tools/client-runtime/composer-focus-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -597,7 +598,7 @@ const draftLoaders = new Map<
 >();
 const citationInserters = new Map<string, (citation: AssistantCitation) => boolean>();
 
-const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+export const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer if that shows the draft now, else in the saved draft. */
 function writeDraft(composerKey: string, draftKey: string, text: string) {
@@ -926,6 +927,14 @@ export const Composer = memo(function Composer(props: {
     const saved = readComposerDraft(draftKey).text;
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, draftKey]);
+  useEffect(() => {
+    const focusIfRequested = () => {
+      if (!navigation.isFocused() || !takeComposerFocusRequest(composerKey)) return;
+      requestAnimationFrame(() => editor.current?.focus());
+    };
+    focusIfRequested();
+    return navigation.addListener("focus", focusIfRequested);
+  }, [navigation, composerKey]);
   // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
   const shownDraftKey = useRef(draftKey);
   useLayoutEffect(() => {

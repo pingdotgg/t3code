@@ -1,3 +1,4 @@
+import { requestComposerFocus } from "@t3tools/client-runtime/composer-focus-request";
 import { useAtomValue } from "@effect/atom-react";
 import {
   appendPullRequestAgentPrompt,
@@ -31,7 +32,7 @@ import { addPullRequestContext } from "../../state/reviewComments.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
+import { draftKeyOf, queueComposerDraft } from "../thread/Composer.tsx";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import { usePullRequestConnected } from "./pullRequestPermissions.ts";
@@ -184,6 +185,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
     }
     const prompt = appendPullRequestAgentPrompt("", task, terminology);
     if (prompt !== "") queueComposerDraft(ref, prompt);
+    requestComposerFocus(draftKeyOf(ref));
     if (thread === undefined) navigation.push("NewChat");
     else openThread(thread);
   };

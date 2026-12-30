@@ -57,6 +57,7 @@ type RightPanelTerminalProps = Omit<
 >;
 
 interface RightPanelPullRequestProps {
+  readonly onComposerFocusRequest: (canFocus?: () => boolean) => void;
   readonly capabilityKnown: boolean;
   readonly supported: boolean;
   readonly projectId: ProjectId | null;
@@ -346,6 +347,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               surface,
             )}
             composerDraftTarget={props.composerDraftTarget}
+            onComposerFocusRequest={pullRequest.onComposerFocusRequest}
             onBack={pullRequest.onBack}
           />
         </Suspense>
