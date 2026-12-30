@@ -6,6 +6,7 @@ import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
   turnItemFoldReplyEntry,
+  wakeFoldTargets,
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
@@ -36,6 +37,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  collapseWorkEntryWhitespace,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -109,7 +111,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
-import { runStopReasonLabel } from "../contractLabels.ts";
+import { runStopReasonLabel, systemNoticeLabel } from "../contractLabels.ts";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
@@ -355,11 +357,21 @@ export interface ThreadFeedLatestRun {
 const WORK_LOG_LABEL_MAX_LENGTH = 200;
 
 function compactWorkEntryText(value: string): string {
-  return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
+  // Two UTF-16 units per code point plus lookahead for truncate's grapheme boundary.
+  const prefix = value.slice(0, 1_024).replace(/\s+/gu, " ").trim();
+  return truncate(
+    value.length <= 1_024 || prefix.length >= 2 * (WORK_LOG_LABEL_MAX_LENGTH + 1)
+      ? prefix
+      : collapseWorkEntryWhitespace(value),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {
-  return compactWorkEntryText(liveThoughtLine(markdown));
+  return truncate(
+    liveThoughtLine(markdown, undefined, WORK_LOG_LABEL_MAX_LENGTH),
+    WORK_LOG_LABEL_MAX_LENGTH,
+  );
 }
 
 export function workEntryRowLabel(
@@ -746,7 +758,7 @@ function itemSummary(
   locale?: string,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
@@ -866,7 +878,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return systemNoticeLabel(item.message, resolve) || null;
     case "error":
       return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
@@ -991,6 +1003,7 @@ export function formatItemFullDetail(
       .filter(Boolean)
       .join("\n\n");
   }
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   return JSON.stringify(
     {
       visibility: row.visibility,
@@ -1022,7 +1035,7 @@ export function formatItemCopyText(
       ? collectToolFilePaths(item).join("\n") || null
       : item.type === "notification"
         ? item.detail?.trim() || null
-        : formatItemFullDetail(row, item);
+        : formatItemFullDetail(row, item, resolve);
   return [summary, detail, fullDetail]
     .filter(
       (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
@@ -1504,17 +1517,31 @@ export function messageFoldRunId(
   let runlessKey: RunId | null = null;
   const lastSteerIdByRunId = new Map<RunId, string>();
   const foldBackgroundUpdates = foldsBackgroundUpdates(display);
-  const { wakeTargetByRunId } = groupFeedEntriesByRun(
-    // Hiding tool calls can empty a prompt's run, which then takes no wakes.
-    foldBackgroundUpdates ? feed.flatMap((entry) => shownFeedEntry(entry, display) ?? []) : feed,
-    separateSubagentWakeRunIds(latestRun),
+  const separateWakes = separateSubagentWakeRunIds(latestRun);
+  const { groupsByRunId, wakeTargetByRunId: launches } = groupFeedEntriesByRun(
+    feed,
+    separateWakes,
     foldBackgroundUpdates,
   );
-  // A wake that kept its own fold (still live, or a latest run that failed) opens that fold.
-  const foldKey = (runId: RunId) =>
-    presented.some((row) => row.type === "run-fold" && row.runId === runId)
-      ? runId
-      : (wakeTargetByRunId.get(runId) ?? runId);
+  // A wake may have only a post-steer fold, so its run ID need not appear in presented.
+  let targets: ReadonlyMap<RunId, RunId> | undefined;
+  if (launches.size > 0) {
+    const retained = deriveFeedFoldRetainedAssistantIds(
+      groupsByRunId,
+      finalAnswerIds(feed),
+      foldBackgroundUpdates,
+    );
+    targets = feedWakeFoldTargets(groupsByRunId, retained);
+  }
+  // Hiding tool calls can empty a prompt's run, which then takes no monitor wakes.
+  const wakeTargetByRunId = foldBackgroundUpdates
+    ? groupFeedEntriesByRun(
+        feed.flatMap((entry) => shownFeedEntry(entry, display) ?? []),
+        separateWakes,
+        true,
+      ).wakeTargetByRunId
+    : launches;
+  const foldKey = (runId: RunId) => targets?.get(runId) ?? wakeTargetByRunId.get(runId) ?? runId;
   for (const entry of feed) {
     if (entry.type === "message" && entry.message.role === "user") {
       if (entry.id === entryId) return null;
@@ -1624,6 +1651,7 @@ function groupFeedEntriesByRun(
   feed: ReadonlyArray<ThreadFeedEntry>,
   separateWakeRunIds: ReadonlySet<RunId> = new Set(),
   foldBackgroundUpdates = false,
+  foldTargets?: ReadonlyMap<RunId, RunId>,
 ): {
   groupsByRunId: Map<RunId, FeedRunGroup>;
   runlessKey: RunId | null;
@@ -1654,7 +1682,11 @@ function groupFeedEntriesByRun(
     if (entry.type === "message" && entry.message.role === "user") {
       const steerGroup =
         isSteerMessage(entry.message) && entry.message.runId != null
-          ? groupsByRunId.get(wakeTargetByRunId.get(entry.message.runId) ?? entry.message.runId)
+          ? groupsByRunId.get(
+              foldTargets?.get(entry.message.runId) ??
+                wakeTargetByRunId.get(entry.message.runId) ??
+                entry.message.runId,
+            )
           : undefined;
       if (steerGroup && steerGroup.entries.length > 0) {
         // Back-to-back steers split once, after the last of them.
@@ -1682,21 +1714,22 @@ function groupFeedEntriesByRun(
           isMonitorWake(entry.activities[0]?.projectedItem.item)))
     ) {
       wakeTargetByRunId.set(ownRunId, previousKey);
-      wakeEntryIds.add(entry.id);
+      if (foldTargets?.get(ownRunId) !== ownRunId) wakeEntryIds.add(entry.id);
     }
     // Resumed subagents keep their original turn position and fold, leaving later run folds under their own prompts.
     const resolvedRunId =
       responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
         ? responseKey
         : ownRunId;
-    const runId = wakeTargetByRunId.get(resolvedRunId) ?? resolvedRunId;
+    previousKey = wakeTargetByRunId.get(resolvedRunId) ?? resolvedRunId;
     if (
       entry.type === "activity-group" &&
       entry.activities[0]?.projectedItem.item.type === "subagent"
     ) {
-      for (const activity of entry.activities) wakes.record(activity.projectedItem.item, runId);
+      for (const activity of entry.activities)
+        wakes.record(activity.projectedItem.item, previousKey);
     }
-    previousKey = runId;
+    const runId = foldTargets?.get(resolvedRunId) ?? previousKey;
     let group = groupsByRunId.get(runId);
     if (!group) {
       // A prompt starts only its own run. After a gap in the history the run's prompt can
@@ -1719,6 +1752,15 @@ function groupFeedEntriesByRun(
     group.entries.push(entry);
   }
   return { groupsByRunId, runlessKey, wakeTargetByRunId, wakeEntryIds };
+}
+
+function feedWakeFoldTargets(
+  groups: ReadonlyMap<RunId, FeedRunGroup>,
+  retained: ReadonlySet<string>,
+) {
+  return wakeFoldTargets(groups, retained, (entry) =>
+    entry.type === "message" ? (feedEntryToTurnFoldReplyEntries(entry)[0] ?? null) : null,
+  );
 }
 
 function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
@@ -1807,6 +1849,7 @@ function deriveThreadFeedRunFolds(
   runlessWorkActive: boolean,
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
+  foldTargets: ReadonlyMap<RunId, RunId>,
   foldAgents: boolean,
   cutOffRun: CutOffRun | undefined,
   foldBackgroundUpdates: boolean,
@@ -1815,6 +1858,7 @@ function deriveThreadFeedRunFolds(
     feed,
     separateSubagentWakeRunIds(latestRun),
     foldBackgroundUpdates,
+    foldTargets,
   );
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();
@@ -2652,6 +2696,7 @@ export function deriveThreadFeedPresentation(
         isWorking && runlessWorkActive,
         resolve,
         foldRetainedAssistantIds,
+        feedWakeFoldTargets(groupsByRunId, foldRetainedAssistantIds),
         display.hasSubagents === true,
         display.cutOffRun,
         foldBackgroundUpdates,

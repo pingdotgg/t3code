@@ -30,7 +30,7 @@ import {
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { sanitizeBranchFragment } from "@t3tools/shared/git";
+import { decodeGitRemotePathSeparators, sanitizeBranchFragment } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
@@ -491,28 +491,19 @@ function parseBitbucketRepositorySlug(value: string): BitbucketRepositoryLocator
   return workspace && repoSlug ? { workspace, repoSlug } : null;
 }
 
-function requireRepositoryLocator(
-  repository: string,
-): Effect.Effect<BitbucketRepositoryLocator, BitbucketApiError> {
-  const locator = parseBitbucketRepositorySlug(repository);
-  return locator
-    ? Effect.succeed(locator)
-    : Effect.fail(
-        new BitbucketRepositoryLocatorError({
-          repository,
-        }),
-      );
-}
+const SCP_ADDRESS = /^[^-@/\\:\s][^/\\:\s]*@[^@:/]+:(.+)$/;
+// A plain host and exactly `workspace/repository`.
+const SCP_REPOSITORY = /^[^/\\:\s]+@[\w.-]+:\/?[^/]+\/[^/]+\/?$/u;
 
 function parseBitbucketRemoteUrl(remoteUrl: string): BitbucketRepositoryLocator | null {
   const trimmed = remoteUrl.trim();
-  const scpMatch = /^[^-@/\\:\s][^/\\:\s]*@[^@:/]+:(.+)$/.exec(trimmed);
+  const scpMatch = SCP_ADDRESS.exec(trimmed);
   if (scpMatch?.[1]) {
     return parseBitbucketRepositorySlug(scpMatch[1]);
   }
 
   try {
-    return parseBitbucketRepositorySlug(new URL(trimmed).pathname);
+    return parseBitbucketRepositorySlug(new URL(decodeGitRemotePathSeparators(trimmed)).pathname);
   } catch {
     return null;
   }
@@ -720,6 +711,22 @@ export const make = Effect.gen(function* () {
 
   const servesProvider = (provider: SourceControlProviderInfo | null) =>
     provider?.kind === "bitbucket" && servesHost(URL.parse(provider.baseUrl)?.hostname ?? "");
+
+  const requireRepositoryLocator = (
+    repository: string,
+  ): Effect.Effect<BitbucketRepositoryLocator, BitbucketApiError> => {
+    const address = repository.trim();
+    // Split on "/", `git@bitbucket.org:workspace/repo.git` would name the workspace
+    // `git@bitbucket.org:workspace`. An address on a host this API does not serve is refused.
+    const locator = !SCP_ADDRESS.test(address)
+      ? parseBitbucketRepositorySlug(address)
+      : SCP_REPOSITORY.test(address) && servesProvider(recognizeRemoteWith(definition, address))
+        ? parseBitbucketRemoteUrl(address.replace(/\/$/u, ""))
+        : null;
+    return locator
+      ? Effect.succeed(locator)
+      : Effect.fail(new BitbucketRepositoryLocatorError({ repository }));
+  };
 
   const apiUrl = (path: string) => `${config.baseUrl.replace(/\/+$/u, "")}${path}`;
 
@@ -1125,7 +1132,15 @@ export const make = Effect.gen(function* () {
                 host: Option.some("bitbucket.org"),
                 detail: Option.none<string>(),
               })),
-              Effect.catch(() => currentCredential.pipe(Effect.map(authFromCredential))),
+              Effect.catch((error) =>
+                // Only 401 means rejected: a working repository access token gets 403 here.
+                error._tag === "BitbucketAuthenticationError" && error.status === 401
+                  ? Effect.succeed({
+                      ...authFromCredential(credential),
+                      detail: Option.some(error.detail),
+                    })
+                  : currentCredential.pipe(Effect.map(authFromCredential)),
+              ),
             ),
       ),
       Effect.catchTags({
