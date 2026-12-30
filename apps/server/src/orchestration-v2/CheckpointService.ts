@@ -47,9 +47,6 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
-// How long a turn start leaves a repository to another thread's snapshot before taking its own
-// beside it, which has to fit in the rest of the budget.
-const BUSY_REPOSITORY_WAIT = "2 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
 
@@ -445,7 +442,6 @@ export const layer: Layer.Layer<
       workspaceLocks.withLock(cwd, effect);
     // Snapshots only read the folder, each through its own scratch index and refs, so a turn start
     // does not queue behind another thread's. A rewind changes the folder and must exclude both.
-    // Always taken before the workspace lock.
     const repositoryBaselineLocks = yield* KeyedLock.make<string>();
     const withExclusiveWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       repositoryBaselineLocks.withLock(cwd, withWorkspaceLock(cwd, effect));
@@ -742,29 +738,20 @@ export const layer: Layer.Layer<
             if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
-              const snapshot = checkpointStore.captureCheckpoint({
-                cwd,
-                checkpointRef,
-                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-              });
-              // After a short wait, the files the other thread's snapshot stored need no second
-              // write; two at once write them all twice.
-              const busy = (yield* workspaceLocks.activeKeys).includes(cwd);
-              yield* (
-                busy
-                  ? Effect.race(
-                      withWorkspaceLock(cwd, snapshot),
-                      Effect.delay(snapshot, BUSY_REPOSITORY_WAIT),
-                    )
-                  : snapshot
-              ).pipe(
-                Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
-                  Effect.andThen(
-                    Effect.sync(() => oversizedScopes.add(id)),
-                    markRefusedStart(input),
+              yield* checkpointStore
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef,
+                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+                })
+                .pipe(
+                  Effect.tapErrorTag("VcsCheckpointSizeLimitError", () =>
+                    Effect.andThen(
+                      Effect.sync(() => oversizedScopes.add(id)),
+                      markRefusedStart(input),
+                    ),
                   ),
-                ),
-              );
+                );
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }

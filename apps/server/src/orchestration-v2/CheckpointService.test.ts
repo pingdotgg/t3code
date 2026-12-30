@@ -763,7 +763,7 @@ it.effect(
               captureCheckpoint: ({ checkpointRef }) =>
                 Effect.gen(function* () {
                   const first = yield* Deferred.succeed(captureStarted, undefined);
-                  if (first) yield* Effect.sleep("8 seconds");
+                  yield* Effect.sleep(first ? "8 seconds" : "4 seconds");
                   saved.add(checkpointRef);
                   return null;
                 }),
