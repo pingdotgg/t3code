@@ -1053,7 +1053,11 @@ function pendingThreadTitleGenerationEffect(
   commandId: CommandId,
   threadId: ThreadId,
   kind:
-    | { readonly type: "initial"; readonly messageId: MessageId }
+    | {
+        readonly type: "initial";
+        readonly messageId: MessageId;
+        readonly modelSelection: ModelSelection;
+      }
     | { readonly type: "regenerate" },
 ): PendingOrchestrationEffectV2 {
   return {
@@ -9767,6 +9771,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         pendingThreadTitleGenerationEffect(command.commandId, command.threadId, {
           type: "initial",
           messageId: command.messageId,
+          modelSelection: command.modelSelection ?? projection.thread.modelSelection,
         }),
       ]);
       projection = applyToProjection(projection, event);

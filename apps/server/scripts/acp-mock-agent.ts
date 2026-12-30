@@ -26,6 +26,8 @@ const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATE
 const completeFirstPromptOnCancel = process.env.T3_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
 const floodStderr = process.env.T3_ACP_FLOOD_STDERR === "1";
 const hangPromptForever = process.env.T3_ACP_HANG_PROMPT_FOREVER === "1";
+const promptQuotaExceeded = process.env.T3_ACP_PROMPT_QUOTA_EXCEEDED === "1";
+const keepModel = process.env.T3_ACP_KEEP_MODEL === "1";
 const agentVersion = process.env.T3_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
@@ -526,7 +528,7 @@ const program = Effect.gen(function* () {
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
       }
-      if (request.configId === "model" && typeof request.value === "string") {
+      if (request.configId === "model" && typeof request.value === "string" && !keepModel) {
         currentModelId = request.value;
         if (antigravityProfile && antigravityThoughtLevel) {
           currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
@@ -569,6 +571,13 @@ const program = Effect.gen(function* () {
         });
       }
       promptCount += 1;
+      if (promptQuotaExceeded) {
+        return yield* new AcpError.AcpRequestError({
+          code: -32003,
+          errorMessage: "Weekly limit reached",
+          data: { resetsAt: "2026-06-01T00:00:00Z" },
+        });
+      }
 
       if (completeFirstPromptOnCancel && promptCount === 1) {
         yield* send({

@@ -134,7 +134,21 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     }),
   );
 
-  it.effect("names the reason when OpenCode's free usage limit fails the generation", () =>
+  it.effect.each([
+    {
+      type: "provider.free-limit",
+      message:
+        "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+      status: 429,
+      detail: /usage limit/i,
+    },
+    {
+      // claude-agent reports a spent Claude plan untyped, with Claude's own notice.
+      type: "provider.unknown",
+      message: "You've hit your weekly limit · resets 9pm",
+      detail: /^OpenCode could not generate the text\.$/,
+    },
+  ])("reports a spent allowance from $type", ({ detail, ...error }) =>
     Effect.gen(function* () {
       const started = OPENCODE2_TITLE_GENERATION.findIndex(
         (entry) => "label" in entry && entry.label === "session.execution.started",
@@ -157,12 +171,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
                 type: "session.execution.failed",
                 data: {
                   sessionID: sessionId,
-                  error: {
-                    type: "provider.free-limit",
-                    message:
-                      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
-                    status: 429,
-                  },
+                  error,
                 },
                 durable: { aggregateID: sessionId, seq: 3, version: 1 },
               },
@@ -192,8 +201,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
         })
         .pipe(Effect.flip);
-      assert.notEqual(failure.detail, "OpenCode could not generate the text.");
-      assert.match(failure.detail, /usage limit/i);
+      assert.match(failure.detail, detail);
       assert.equal(failure.usageLimited, true);
     }),
   );

@@ -308,6 +308,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
   it.effect.each([
     ["ERROR: You've hit your usage limit. Try again at 3:00 PM.", true],
+    [
+      "ERROR: unexpected status 403 Forbidden: Workspace user has reached their Subscription Sharing usage limit",
+      true,
+    ],
+    ['ERROR: {"error":{"code":"subscription_sharing_usage_limit_exceeded"}}', true],
     ["ERROR: exceeded retry limit, last status: 429 Too Many Requests", undefined],
   ] as const)("tells a spent allowance from a throttle: %s", ([refusal, usageLimited]) =>
     withFakeCodexEnv({ output: "", refusal }, (textGeneration) =>
@@ -321,6 +326,29 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           .pipe(Effect.flip);
         expect(error.usageLimited).toBe(usageLimited);
       }),
+    ),
+  );
+
+  it.effect("refuses a model this account cannot run when the exact model is required", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Live title" }),
+        models: ["gpt-5.6-luna", "gpt-6-astra"],
+        defaultModel: "gpt-6-astra",
+        refusal: "the model was asked",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Describe this change",
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
+              exactModel: true,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toBe("This Codex account cannot run gpt-6-luna.");
+        }),
     ),
   );
 

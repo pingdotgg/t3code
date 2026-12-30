@@ -12,7 +12,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
-import { httpFailureDetail, isServerFault } from "../requestFailure.ts";
+import { httpFailureDetail, isClaudeLimitNotice, isServerFault } from "../requestFailure.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -153,7 +153,10 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
           return Deferred.succeed(outcome, {
             _tag: "failed",
             detail: failedExecutionDetail(event.data.error),
-            usageLimited: SPENT_ALLOWANCE.has(event.data.error.type),
+            usageLimited:
+              SPENT_ALLOWANCE.has(event.data.error.type) ||
+              (event.data.error.type === "provider.unknown" &&
+                isClaudeLimitNotice(event.data.error.message)),
             cause: event.data.error,
           });
         case "session.execution.interrupted":

@@ -631,13 +631,14 @@ describe("ThreadTitleRegenerationService", () => {
 
           const settled = yield* threads.getThreadProjection(threadId);
           assert.equal(settled.thread.title, expectedTitle, key);
-          assert.equal(
-            (yield* outbox.listByCommandId(requestId)).some(
-              (effect) => effect.request.type === "thread-title.generate",
-            ),
-            expectedTitle === seed,
-            key,
-          );
+          const request = (yield* outbox.listByCommandId(requestId)).find(
+            (effect) => effect.request.type === "thread-title.generate",
+          )?.request;
+          assert.equal(request !== undefined, expectedTitle === seed, key);
+          // The request carries the model the message was sent with, so a later switch cannot change it.
+          if (request?.type === "thread-title.generate" && request.kind.type === "initial") {
+            assert.deepEqual(request.kind.modelSelection, modelSelection, key);
+          }
         }
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -716,18 +717,13 @@ describe("ThreadTitleRegenerationService", () => {
 
   it.effect("retries an initial title after a transient failure", () =>
     Effect.gen(function* () {
-      let afterAttempt: Effect.Effect<void> = Effect.void;
       const harness = makeHarness({
         generateTitle: () =>
-          afterAttempt.pipe(
-            Effect.andThen(
-              Effect.fail(
-                new TextGenerationError({
-                  operation: "generateThreadTitle",
-                  detail: "Codex CLI request timed out.",
-                }),
-              ),
-            ),
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Codex CLI request timed out.",
+            }),
           ),
       });
       yield* Effect.gen(function* () {
@@ -744,23 +740,26 @@ describe("ThreadTitleRegenerationService", () => {
         });
         const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
         const messageId = MessageId.make("command:title:timeout:message:message");
-        afterAttempt = threads
-          .dispatch({
-            type: "thread.model-selection.set",
-            commandId: CommandId.make("command:title:timeout:switch"),
-            threadId,
-            modelSelection: { ...modelSelection, model: "gpt-5.1-codex-mini" },
-          })
-          .pipe(Effect.ignore);
+        // The title request can wait for a free slot, and the thread's model can change meanwhile.
+        yield* threads.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make("command:title:timeout:switch"),
+          threadId,
+          modelSelection: { ...modelSelection, model: "gpt-5.1-codex-mini" },
+        });
 
         const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          service.execute({
+            threadId,
+            requestId,
+            kind: { type: "initial", messageId, modelSelection },
+          }),
         );
         yield* TestClock.adjust("1 minute");
         yield* Fiber.join(fiber);
 
         assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
-        // Every attempt names the model the thread started on, whatever it was switched to since.
+        // Every attempt names the model the first message was sent with, not the thread's now.
         assert.deepEqual(
           harness.generateThreadTitle.mock.calls.map(([call]) => call?.usageLimitFallback),
           [modelSelection, modelSelection, modelSelection],

@@ -56,6 +56,8 @@ export interface BranchNameGenerationInput {
   projectId?: ProjectId | null | undefined;
   /** The thread's own model, tried once when `modelSelection`'s provider says its allowance is spent. */
   usageLimitFallback?: ModelSelection | undefined;
+  /** Fail instead of answering with any model other than `modelSelection`'s. */
+  exactModel?: boolean | undefined;
   /** Limits the model's answer, and separately any wait for a provider update. Startup is not counted. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
 }
@@ -79,6 +81,8 @@ export interface ThreadTitleGenerationInput {
   projectId?: ProjectId | null | undefined;
   /** The thread's own model, tried once when `modelSelection`'s provider says its allowance is spent. */
   usageLimitFallback?: ModelSelection | undefined;
+  /** Fail instead of answering with any model other than `modelSelection`'s. */
+  exactModel?: boolean | undefined;
 }
 
 export interface ThreadTitleGenerationResult {

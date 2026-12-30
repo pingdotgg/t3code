@@ -18,6 +18,10 @@ const SERVER_FAULTS = new Set<unknown>([
   "overloaded_error",
   "server_is_overloaded",
 ]);
+/** OpenCode's claude-agent passes on Claude's own notice of a spent plan window. */
+export const isClaudeLimitNotice = (message: string | undefined): message is string =>
+  message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message);
+
 export const isServerFault = (body: string | undefined) =>
   Option.exists(decodeUpstreamError(body), ({ error }) => {
     const reasons = [error.type, error.code];

@@ -645,6 +645,45 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
+  it.live("reports the protocol's quota error, and a model it was told to use exactly", () =>
+    Effect.gen(function* () {
+      const title = (env: Record<string, string>, exactModel?: boolean) =>
+        makeAcpRegistryTextGeneration({
+          instanceId,
+          settings: localMockSettings,
+          environment: {
+            ...process.env,
+            T3_ACP_SESSION_LIFECYCLE: "1",
+            T3_ACP_V2_MANAGEMENT: "1",
+            T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
+            ...env,
+          },
+        }).pipe(
+          Effect.flatMap((textGeneration) =>
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Move session storage from Redis to Postgres",
+              modelSelection: { instanceId, model: "composer-2" },
+              exactModel,
+            }),
+          ),
+        );
+
+      const spent = yield* title({ T3_ACP_PROMPT_QUOTA_EXCEEDED: "1" }).pipe(Effect.flip);
+      expect(spent.usageLimited).toBe(true);
+
+      // An agent that acknowledges the model change but keeps its own still answers ordinary
+      // naming. Asked for exactly that model, it is not prompted.
+      expect((yield* title({ T3_ACP_KEEP_MODEL: "1" })).title).toBe("Migrate Sessions to Postgres");
+      const kept = yield* title(
+        { T3_ACP_KEEP_MODEL: "1", T3_ACP_PROMPT_QUOTA_EXCEEDED: "1" },
+        true,
+      ).pipe(Effect.flip);
+      expect(kept.detail).toBe("The ACP agent did not select composer-2 for this request.");
+      expect((yield* title({}, true)).title).toBe("Migrate Sessions to Postgres");
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it.live("times only the agent's answer, not its startup, against a response timeout", () =>
     Effect.gen(function* () {
       const generateBranchName = (env: Record<string, string>) =>

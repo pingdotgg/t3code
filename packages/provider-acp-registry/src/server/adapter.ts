@@ -38,6 +38,7 @@ import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
+import { ACP_QUOTA_EXCEEDED } from "./quotaError.ts";
 
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -91,8 +92,6 @@ export interface AcpRegistryAdapterOptions {
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
 }
 
-// ACP added this error in schema-v1.36.0 (unstable), after the pinned schema.
-const ACP_QUOTA_EXCEEDED = -32003;
 // Without an offset the time would be read in the server's zone, and Date rolls February 30 into March.
 const hasQuotaReset = Schema.is(
   Schema.Struct({

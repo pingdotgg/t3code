@@ -16,7 +16,7 @@ Click **Test** beside a model picker to verify the key works, or **Show models**
 
 ## When the model's usage limit is reached
 
-If the text generation model's provider reports that its usage limit is spent, T3 Code asks the thread's own model for a new thread's title or branch name instead, once. That request carries only the text of your first message, without attachments or linked issue details. This needs the thread to run on a different provider that is ready and enabled for the project. A temporary rate limit doesn't switch providers, and neither does a limit that Pi, GitHub Copilot, OpenCode 1 or an ACP Registry agent reports, because theirs can't be told from one.
+If the text generation model's provider reports that its usage limit is spent, T3 Code asks the thread's own model for a new thread's title or branch name instead, once. That request carries only the text of your first message, without attachments or linked issue details. This needs the thread to run on a different provider that is ready and enabled for the project. If that provider can't use the thread's exact model for the name, nothing is switched. A temporary rate limit doesn't switch providers, and neither does a limit that Pi, GitHub Copilot or OpenCode 1 reports, because theirs can't be told from one. An ACP Registry agent switches only when it reports the limit with ACP's own quota error.
 
 ## Limitations
 

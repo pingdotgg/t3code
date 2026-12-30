@@ -11,6 +11,7 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
+import { isAcpQuotaExceeded } from "./quotaError.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   makeAcpRegistryManagementRuntime,
@@ -61,7 +62,9 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       );
       const model = request.modelSelection.model;
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
-      if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
+      let applied =
+        model.length === 0 || model === "default" || modelOption?.currentValue === model;
+      if (!applied) {
         const modelState = started.sessionSetupResult.models;
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
@@ -74,14 +77,28 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             yield* runtime.setConfigOption(modelOption.id, model, {
               allowUnlistedValue: isCustomModel,
             });
+            // An agent may acknowledge the change and keep its old model.
+            applied =
+              request.exactModel !== true ||
+              findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue === model;
           }
-        } else if (
-          modelState != null &&
-          modelState.currentModelId !== model &&
-          (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
-        ) {
-          yield* runtime.setSessionModel(model);
+        } else if (modelState != null) {
+          if (modelState.currentModelId === model) {
+            applied = true;
+          } else if (
+            isCustomModel ||
+            modelState.availableModels.some((choice) => choice.modelId === model)
+          ) {
+            yield* runtime.setSessionModel(model);
+            applied = true;
+          }
         }
+      }
+      if (request.exactModel === true && !applied) {
+        return yield* new TextGenerationError({
+          operation: request.operation,
+          detail: `The ACP agent did not select ${model} for this request.`,
+        });
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime
@@ -115,6 +132,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             : new TextGenerationError({
                 operation: request.operation,
                 detail: "The ACP text generation request failed.",
+                ...(isAcpQuotaExceeded(cause) ? { usageLimited: true } : {}),
                 cause,
               }),
         ),

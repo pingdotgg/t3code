@@ -37,7 +37,12 @@ export class ThreadTitleRegenerationService extends Context.Service<
       readonly threadId: ThreadId;
       readonly requestId: CommandId;
       readonly kind:
-        | { readonly type: "initial"; readonly messageId: MessageId }
+        | {
+            readonly type: "initial";
+            readonly messageId: MessageId;
+            /** The model the first message was sent with, tried if the naming model's allowance is spent. */
+            readonly modelSelection?: ModelSelection | undefined;
+          }
         | { readonly type: "regenerate" };
     }) => Effect.Effect<
       void,
@@ -188,8 +193,6 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    // Pinned on the first attempt: a retry must not follow a model the user switched to since.
-    let usageLimitFallback: ModelSelection | undefined;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -269,9 +272,7 @@ const make = Effect.gen(function* () {
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         // A regeneration's message is the whole conversation, which a text-only request cannot carry.
-        ...(input.kind.type === "initial"
-          ? { usageLimitFallback: (usageLimitFallback ??= projection.thread.modelSelection) }
-          : {}),
+        ...(input.kind.type === "initial" ? { usageLimitFallback: input.kind.modelSelection } : {}),
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

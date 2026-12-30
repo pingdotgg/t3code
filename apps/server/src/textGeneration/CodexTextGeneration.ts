@@ -39,6 +39,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+// Codex's wording for a spent plan allowance, then a managed ChatGPT connection's sharing limit by
+// its prose and its codes (see CodexManagedErrors). A throttle reads differently.
+const CODEX_SPENT_ALLOWANCE =
+  /\byou['’]ve hit your usage limit\b|has reached their Subscription Sharing usage limit|\bsubscription_sharing(?:_workplace_individual)?_usage_limit_exceeded\b/i;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 // Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
@@ -267,6 +271,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     modelSelection,
     attachments,
     investigate,
+    exactModel,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
     S["Type"],
     TextGenerationError,
@@ -311,6 +316,12 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         listed.find((candidate) => !candidate.isLegacy)?.slug ??
         listed[0]?.slug ??
         requestedModel;
+      if (exactModel === true && model !== requestedModel) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `This Codex account cannot run ${requestedModel}.`,
+        });
+      }
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
       const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
@@ -434,8 +445,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`
               : `Codex CLI command failed with code ${exitCode}.`,
-          // Codex words a spent plan allowance this way; a throttle reads differently.
-          ...(/\byou['’]ve hit your usage limit\b/i.test(detail) ? { usageLimited: true } : {}),
+          ...(CODEX_SPENT_ALLOWANCE.test(detail) ? { usageLimited: true } : {}),
         });
       }
     });
