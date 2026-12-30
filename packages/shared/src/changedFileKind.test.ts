@@ -43,6 +43,8 @@ describe("classifyChangedFile", () => {
     ["spec/models/user_spec_helper.rb", "tests"],
     ["spec/openapi.yaml", "code"],
     ["spec/dummy/spec/openapi.yaml", "tests"],
+    ["spec/swagger.json", "code"],
+    ["spec/dummy/spec/swagger.json", "tests"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
     ["pnpm-lock.yaml", "generated"],
