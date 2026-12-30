@@ -6,6 +6,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { createCaptureAudioContext } from "../../speech/createCaptureAudioContext";
 import { requestMicrophone } from "../../speech/requestMicrophone";
 import workletUrl from "../../speech/pcmWorklet.ts?worker&url";
 import { VoiceWaveform } from "../chat/VoiceInputPill";
@@ -152,7 +153,7 @@ export function MicrophoneTest({
           { once: true },
         );
       }
-      const context = new AudioContext();
+      const context = createCaptureAudioContext();
       current.context = context;
       await context.audioWorklet.addModule(workletUrl);
       if (capture.current !== current) return;

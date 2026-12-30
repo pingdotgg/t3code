@@ -56,6 +56,7 @@ async function recordingMicrophone(
   setup: {
     muted?: boolean;
     onWorkletLoad?: (track: EventTarget & { muted: boolean }) => void;
+    rejectSinkId?: boolean;
   } = {},
 ) {
   const resources = new DisposableStack();
@@ -65,6 +66,7 @@ async function recordingMicrophone(
     readyState: "live",
   });
   let context: (EventTarget & { state: AudioContextState }) | undefined;
+  const audioContextOptions: unknown[] = [];
   type Port = {
     onmessage?: (event: { data: Float32Array | "stopped" | "sound" | "silence" }) => void;
     postMessage: (message: string) => void;
@@ -78,8 +80,12 @@ async function recordingMicrophone(
       class extends EventTarget {
         state: AudioContextState = "suspended";
         audioWorklet = { addModule: async () => setup.onWorkletLoad?.(track) };
-        constructor() {
+        constructor(options?: unknown) {
           super();
+          audioContextOptions.push(options);
+          if (setup.rejectSinkId && options !== undefined) {
+            throw new TypeError("sinkId is not supported");
+          }
           context = this;
         }
         createMediaStreamSource() {
@@ -131,6 +137,7 @@ async function recordingMicrophone(
   return {
     track,
     context: context!,
+    audioContextOptions,
     onError,
     cancel: capture.cancelRecording,
     recorder: capture.recorder,
@@ -217,4 +224,16 @@ it("stays quiet when its own cleanup closes the audio context", async () => {
   microphone.context.state = "closed";
   microphone.context.dispatchEvent(new Event("statechange"));
   expect(microphone.onError).not.toHaveBeenCalled();
+});
+
+it("uses a silent sink so microphone capture does not depend on the speaker clock, and falls back if unsupported", async () => {
+  using silent = await recordingMicrophone();
+  expect(silent.audioContextOptions).toEqual([{ sinkId: { type: "none" } }]);
+
+  using fallback = await recordingMicrophone({ rejectSinkId: true });
+  expect(fallback.audioContextOptions).toEqual([{ sinkId: { type: "none" } }, undefined]);
+  fallback.speak(800, 0.1);
+  await fallback.recorder.stop();
+  const saved = await fetch(fallback.recorder.uri!).then((response) => response.arrayBuffer());
+  expect(saved.byteLength).toBe(800 * Float32Array.BYTES_PER_ELEMENT);
 });
