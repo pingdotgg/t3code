@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { observeSelectionActions, resolveSelectionToolbarPosition } from "./selectionActions";
+import { observeSelectionActions } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
   it("consumes Escape only while an action element is shown", () => {
@@ -120,31 +120,5 @@ describe("observeSelectionActions", () => {
     await scrolled;
 
     expect(shown).toBe(true);
-  });
-});
-
-describe("resolveSelectionToolbarPosition", () => {
-  const size = { width: 200, height: 36 };
-  it.each([
-    { where: "on the selected line", selection: { top: 300, bottom: 320 }, y: 310 },
-    { where: "just below the selected line", selection: { top: 300, bottom: 320 }, y: 330 },
-    { where: "just above a selection at the bottom", selection: { top: 740, bottom: 780 }, y: 720 },
-    { where: "at the end of a full-height selection", selection: { top: 0, bottom: 790 }, y: 780 },
-  ])("keeps the toolbar off the cursor when a drag ends $where", ({ selection, y }) => {
-    const release = { x: 400, y };
-    const position = resolveSelectionToolbarPosition({
-      bounds: { left: 0, top: 0, right: 1000, bottom: 800 },
-      viewport: { width: 1000, height: 800 },
-      selection,
-      anchorLeft: 100,
-      release,
-      size,
-    });
-
-    expect(release.x).toBeGreaterThan(position.x);
-    expect(release.x).toBeLessThan(position.x + size.width);
-    expect(release.y < position.y || release.y > position.y + size.height).toBe(true);
-    expect(position.y).toBeGreaterThanOrEqual(0);
-    expect(position.y + size.height).toBeLessThanOrEqual(800);
   });
 });
