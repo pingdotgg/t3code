@@ -1,7 +1,8 @@
 import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
-import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -14,7 +15,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -976,6 +977,9 @@ effectIt.effect.each(
       [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
       // Default spawn options leave a dev server in the MCP server's group.
       [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+      // T3 Code starts an MCP server itself where it relays the agent's calls.
+      [4800, { parent: process.pid, group: 4800, command: "node relayed mcp", marked: true }],
+      [4900, { parent: 4800, group: 4800, command: "node server.js", marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -1091,6 +1095,11 @@ effectIt.effect.each(
       if (platform !== "win32") {
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
       }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4800];
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      listeners = [4800, 4900];
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
       // The MCP server exits. Unix reparents its dev server, here to a user service manager.
@@ -1271,7 +1280,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               if (path === "/proc/4242/environ") {
                 return Effect.succeed(
-                  reused ? "PATH=/usr/bin\0" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0`,
+                  reused
+                    ? "PATH=/usr/bin\0"
+                    : `${PortScanner.AGENT_THREAD_ENV}=${threadA}\0T3CODE_LISTENER_OWNER=session-a/load-1\0`,
                 );
               }
               if (path === "/proc/4242/stat") return Effect.succeed("4242 (node) S 1 4242 4242 0");
@@ -1322,7 +1333,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 const rows: Record<string, string> = {
                   "4242": reused
                     ? "4242\t1\t0\t\tnode dev-a.js"
-                    : `4242\t1\t1\t${threadA}\tnode dev-a.js`,
+                    : `4242\t1\t1\t${threadA}\tnode dev-a.js\tsession-a/load-1`,
                   "4243": `4243\t1\t1\t${threadB}\tnode dev-b.js`,
                   "4500": "4500\t1\t0\t\tnginx",
                   "4300": `4300\t${process.pid}\t1\t${cliThread}\tclaude`,
@@ -1347,7 +1358,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               }
               return Effect.succeed(
                 processOutput(
-                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA}`}\n` +
+                  `  4242 1 4242 node dev-a.js ${reused ? "PATH=/usr/bin" : `${PortScanner.AGENT_THREAD_ENV}=${threadA} T3CODE_LISTENER_OWNER=session-a/load-1`}\n` +
                     `  4243 1 4243 node dev-b.js ${PortScanner.AGENT_THREAD_ENV}=${threadB}\n` +
                     "  4500 1 4500 nginx PATH=/usr/bin\n" +
                     `  4300 ${process.pid} 4300 claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
@@ -1374,6 +1385,17 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       // Both threads sharing port 43130 with an unowned listener are still detected.
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadA]))).toBe(true);
       expect(yield* scanner.hasAgentServerForThreads(new Set([threadB]))).toBe(true);
+      // One conversation can have multiple sessions and multiple loads in one session.
+      const owns = (sessionId: string, loadId?: string) =>
+        scanner.hasAgentServerForThreads(new Set([threadA]), { sessionId, loadId });
+      expect(yield* owns("session-a")).toBe(true);
+      expect(yield* owns("session-b")).toBe(false);
+      expect(yield* owns("session-a", "load-1")).toBe(true);
+      expect(yield* owns("session-a", "load-2")).toBe(false);
+      // No owner marker on B. Preserve that server even across an upgrade.
+      expect(
+        yield* scanner.hasAgentServerForThreads(new Set([threadB]), { sessionId: "session-b" }),
+      ).toBe(true);
       // Agent CLI and terminal-owned servers remain excluded.
       expect(yield* scanner.hasAgentServerForThreads(new Set([cliThread]))).toBe(false);
       expect(yield* scanner.hasAgentServerForThreads(new Set([terminalThread]))).toBe(false);

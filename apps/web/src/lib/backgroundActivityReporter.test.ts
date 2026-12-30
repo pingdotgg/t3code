@@ -3,7 +3,9 @@ import {
   EnvironmentRegistry,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import type { ClientActivityReportInput } from "@t3tools/contracts/background";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -75,11 +77,6 @@ describe("layer", () => {
     documentTarget = new EventTarget();
     visibilityState = "visible";
     focused = true;
-    vi.stubGlobal("window", {
-      addEventListener: windowTarget.addEventListener.bind(windowTarget),
-      removeEventListener: windowTarget.removeEventListener.bind(windowTarget),
-      localStorage: { getItem: () => "client", setItem: () => undefined },
-    });
     vi.stubGlobal("document", {
       addEventListener: documentTarget.addEventListener.bind(documentTarget),
       removeEventListener: documentTarget.removeEventListener.bind(documentTarget),
@@ -87,6 +84,12 @@ describe("layer", () => {
         return visibilityState;
       },
       hasFocus: () => focused,
+    });
+    vi.stubGlobal("window", {
+      document,
+      addEventListener: windowTarget.addEventListener.bind(windowTarget),
+      removeEventListener: windowTarget.removeEventListener.bind(windowTarget),
+      localStorage: { getItem: () => "client", setItem: () => undefined },
     });
   });
 
@@ -260,6 +263,46 @@ describe("layer", () => {
           appState: "active",
         });
       }),
+  );
+
+  it.effect("keeps reporting a hidden desktop window as hidden while an agent captures", () =>
+    Effect.gen(function* () {
+      let setHidden: (hidden: boolean) => void = () => {};
+      Object.assign(window, {
+        desktopBridge: {
+          onWindowHiddenStateChange: (listener: typeof setHidden) => {
+            setHidden = listener;
+          },
+        },
+      });
+      vi.resetModules();
+      const reporter = yield* Effect.promise(() => import("./backgroundActivityReporter.ts"));
+      const entries = yield* SubscriptionRef.make(
+        new Map([[EnvironmentId.make("environment-capture-test"), { enabled: true }]]),
+      );
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: () => Effect.void,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      visibilityState = "hidden";
+      focused = false;
+      yield* Layer.build(
+        reporter.layer.pipe(
+          Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+        ),
+      );
+      yield* TestClock.adjust("20 seconds");
+
+      setHidden(true);
+      visibilityState = "visible";
+      documentTarget.dispatchEvent(new Event("visibilitychange"));
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)).toMatchObject({ visible: false, appState: "background" });
+
+      setHidden(false);
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)).toMatchObject({ visible: true, appState: "active" });
+    }),
   );
 
   it.effect(
