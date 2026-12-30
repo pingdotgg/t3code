@@ -58,6 +58,12 @@ const usageLimitCodes = new Set<string>([
   "subscription_sharing_workplace_individual_usage_limit_exceeded",
 ]);
 
+/**
+ * Codex compacts for a smaller model on the model used before it (openai/codex#54423). While that
+ * one is out of quota, every turn on the native thread fails before the selected model is called.
+ */
+export const CODEX_PREVIOUS_MODEL_LIMIT_CODE = "previous_model_usage_limit";
+
 function unwrapError(value: unknown): unknown {
   if (typeof value === "string") {
     try {

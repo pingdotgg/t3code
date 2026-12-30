@@ -646,6 +646,45 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { next: "small-model", leaves: true },
+    { next: "large-model", leaves: false },
+  ])(
+    "[#69024] a native thread its previous model cannot compact is left on $next: $leaves",
+    ({ next, leaves }) => {
+      const thread = Thread.ref("previous-model-limit");
+      const model = (slug: string) => ({
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: slug },
+      });
+      return Story.make({
+        name: "previous-model-limit",
+        defaultModel: model("large-model").modelSelection,
+      })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnRunning(thread, 150_000)),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Switch down", model("small-model"))),
+        Story.turnStarts(thread, "Switch down", { model: "small-model" }),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            code: "previous_model_usage_limit",
+            message: "The previous model reached its usage limit",
+          }),
+        ),
+        Story.when(Thread.send(thread, "Follow-up", model(next))),
+        Story.turnStarts(thread, leaves ? /Baseline[\s\S]*Follow-up$/ : /^Follow-up$/, {
+          model: next,
+        }),
+        Story.projection(thread, ({ providerThreads }) => {
+          assert.equal(
+            /:fresh-\d+$/.test(providerThreads[0]?.nativeThreadRef?.nativeId ?? ""),
+            leaves,
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
     const thread = Thread.ref("inter-thread-receiver");
     const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;

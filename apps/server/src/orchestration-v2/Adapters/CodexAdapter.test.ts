@@ -4976,6 +4976,73 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "gateway-429",
+      previousModel: "large-model",
+      error: {
+        message: "exceeded retry limit, last status: 429 Too Many Requests",
+        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+      },
+      recovers: true,
+    },
+    {
+      name: "plan-limit-on-one-model",
+      previousModel: "large-model",
+      error: {
+        message: "You’ve hit your usage limit for Large. Switch to another model now.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+      recovers: true,
+    },
+    {
+      name: "plan-limit-on-every-model",
+      previousModel: "large-model",
+      error: { message: "You’ve hit your usage limit.", codexErrorInfo: "usageLimitExceeded" },
+      recovers: false,
+    },
+    {
+      name: "same-model",
+      previousModel: CODEX_TEST_MODEL_SELECTION.model,
+      error: {
+        message: "exceeded retry limit, last status: 429 Too Many Requests",
+        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+      },
+      recovers: false,
+    },
+  ])(
+    "[#69024] leaves a session whose previous model has no quota left to compact it ($name)",
+    ({ name, previousModel, error, recovers }) =>
+      Effect.gen(function* () {
+        const { thread } = yield* openCodexHarness({
+          scenario: `previous-model-compaction-${name}`,
+          client: {
+            // Codex 0.180: the compaction never completes, and the prompt is recorded after it.
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: { type: "contextCompaction", id: "opening-compaction" },
+                });
+                yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
+                yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "account/rateLimits/read"
+                ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+                : fallback(),
+          },
+        });
+        const { terminal } = yield* thread.turn("Continue.", { previousModel });
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, recovers ? "provider_error" : "usage_limit");
+        assert.equal(terminal.failure.code === "previous_model_usage_limit", recovers);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
   it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",

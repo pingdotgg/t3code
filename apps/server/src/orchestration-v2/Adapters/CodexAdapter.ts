@@ -32,7 +32,10 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
-import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts";
+import {
+  classifyCodexManagedError,
+  CODEX_PREVIOUS_MODEL_LIMIT_CODE,
+} from "../../provider/CodexManagedErrors.ts";
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
@@ -77,6 +80,7 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  isCompactionCommandMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1582,7 +1586,21 @@ function failureResetAt(
   );
 }
 
+/** Codex names the model in a limit on one model; the plan's own limit blocks every model. */
+function codexLimitSparesOtherModels(
+  failure: OrchestrationV2ProviderFailure,
+  accountLimited: boolean,
+) {
+  return (
+    !accountLimited &&
+    !classifyCodexManagedError(failure.code)?.usageLimit &&
+    (failure.code !== "usageLimitExceeded" || /\busage limit for \S/i.test(failure.message))
+  );
+}
+
 interface ActiveCodexTurnContext extends CodexSteerState {
+  /** The turn failed in the compaction it opened with, before its own model was called. */
+  openingCompactionFailed?: true;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -3048,6 +3066,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
+        const lastUsageModels = new Map<string, string>();
         const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
           const rerouted = reroutedTurnModels.get(nativeTurnId);
           reroutedTurnModels.delete(nativeTurnId);
@@ -6588,6 +6607,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               DateTime.formatIso(yield* DateTime.now),
             );
             context.latestContextUsage = tokenUsage;
+            if (context.subagent === null)
+              lastUsageModels.set(payload.threadId, context.input.modelSelection.model);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -8301,6 +8322,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             };
           }
+          const model = context.input.modelSelection.model;
+          const compactedOn =
+            lastUsageModels.get(context.providerThread.nativeThreadRef?.nativeId ?? "") ??
+            context.input.previousModel;
+          if (
+            context.openingCompactionFailed === true &&
+            compactedOn !== undefined &&
+            compactedOn !== model &&
+            current.status === "failed" &&
+            current.failure.class === "usage_limit" &&
+            !isCompactionCommandMessage({ ...context.input.message, role: "user" }) &&
+            codexLimitSparesOtherModels(
+              current.failure,
+              activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) !==
+                undefined,
+            )
+          ) {
+            const { rateLimited: _rateLimited, ...terminal } = current;
+            current = {
+              ...terminal,
+              failure: makeProviderFailure({
+                class: "provider_error",
+                code: CODEX_PREVIOUS_MODEL_LIMIT_CODE,
+                message: `The previous model, ${compactedOn}, reached its usage limit while Codex was using it to compact this conversation for ${model}. Send your message again to continue on ${model} in a new session with the earlier context.`,
+                retryable: false,
+              }),
+            };
+          }
           yield* emitProviderEvent(current);
           if (current.status === "failed" && current.failure.class === "usage_limit") {
             const item = makeProviderFailureTurnItem({
@@ -8714,6 +8763,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* planDeltas.flushTurn(input.nativeTurnId);
               for (const [key, part] of reasoningParts) {
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
+              }
+              if (
+                input.status === "failed" &&
+                input.context.compactionStartUsage.size > 0 &&
+                input.context.latestContextUsage === undefined
+              ) {
+                input.context.openingCompactionFailed = true;
               }
               // Failed compaction can end the turn without item/completed.
               for (const nativeItemId of input.context.compactionStartUsage.keys()) {
