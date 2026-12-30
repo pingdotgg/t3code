@@ -90,6 +90,7 @@ function project(input: {
   readonly repository?: string;
   readonly provider?: string;
   readonly host?: string;
+  readonly trackedFolders?: OrchestrationProjectShell["trackedFolders"];
 }): OrchestrationProjectShell {
   const host = input.host ?? "github.com";
   return {
@@ -110,6 +111,7 @@ function project(input: {
           },
         }
       : {}),
+    ...(input.trackedFolders === undefined ? {} : { trackedFolders: input.trackedFolders }),
     defaultModelSelection: null,
     scripts: [],
     createdAt: "2026-07-01T00:00:00Z",
@@ -230,6 +232,7 @@ function projectServiceLayer(projects: ReadonlyArray<OrchestrationProjectShell>)
               workspaceRoot: project.workspaceRoot,
               defaultModelSelection: project.defaultModelSelection,
               scripts: project.scripts,
+              trackedFolders: project.trackedFolders ?? [],
               createdAt: project.createdAt,
               updatedAt: project.updatedAt,
             },
@@ -248,6 +251,7 @@ function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
+  readonly repositoryIdentities?: ReadonlyMap<string, RepositoryIdentity>;
   readonly unreadableBindings?: boolean;
 }) {
   return Effect.gen(function* () {
@@ -285,7 +289,7 @@ function makeService(input: {
           Layer.succeed(
             RepositoryIdentityResolver.RepositoryIdentityResolver,
             RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-              resolve: () => Effect.succeed(null),
+              resolve: (cwd) => Effect.succeed(input.repositoryIdentities?.get(cwd) ?? null),
             }),
           ),
         ),
@@ -418,6 +422,93 @@ describe("IssueService", () => {
         _tag: "IssueUnavailableError",
         reason: "tracker-unsupported",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("uses tracked repositories as a multi-repository project's issue scopes", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const listed: string[] = [];
+      const record =
+        (operation: string) =>
+        ({
+          cwd,
+          scope,
+          key,
+        }: {
+          readonly cwd: string;
+          readonly scope: string;
+          readonly key: string;
+        }) =>
+          Effect.sync(() => calls.push(`${operation} ${cwd} ${scope}#${key}`));
+      const secondaryIdentity = project({
+        id: "mobile",
+        repository: "acme/mobile",
+      }).repositoryIdentity!;
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "web",
+            repository: "acme/web",
+            trackedFolders: [{ path: "/w/mobile", name: "Mobile" }],
+          }),
+        ],
+        repositoryIdentities: new Map([["/w/mobile", secondaryIdentity]]),
+        trackers: [
+          fakeTracker({
+            getIssue: (input) =>
+              Effect.sync(() => {
+                calls.push(`detail ${input.cwd} ${input.scope}#${input.key}`);
+                return issue(input.key);
+              }),
+            listIssues: (input) =>
+              Effect.sync(() => {
+                listed.push(`${input.cwd} ${input.scope}`);
+                return { items: [], nextCursor: null };
+              }),
+            comment: record("comment"),
+            update: record("update"),
+            setState: record("state"),
+          }),
+        ],
+      });
+      const secondary = {
+        projectId: "web" as ProjectId,
+        tracker: GITHUB,
+        scope: "acme/mobile",
+        key: "7",
+      };
+      const unrelated = { ...secondary, scope: "acme/other" };
+
+      expect((yield* service.detail(secondary)).writable).toBe(true);
+      expect((yield* service.detail(unrelated)).writable).toBe(false);
+      expect(
+        yield* service.resolveUrl("https://github.com/acme/mobile/issues/7", "web" as ProjectId),
+      ).toMatchObject({ projectId: "web", scope: "acme/mobile", writable: true });
+      expect(
+        (yield* service.list({ projectId: "web" as ProjectId, state: "open" })).scopes?.map(
+          ({ scope }) => scope,
+        ),
+      ).toEqual(["acme/web", "acme/mobile"]);
+      expect(listed.sort()).toEqual(["/w/mobile acme/mobile", "/w/web acme/web"]);
+
+      yield* service.comment({ ...secondary, body: "In tracked repo." });
+      yield* service.update({ ...secondary, title: "Updated" });
+      yield* service.setState({ ...secondary, state: "closed" });
+      const refused = yield* service
+        .comment({ ...unrelated, body: "Out of scope." })
+        .pipe(Effect.result);
+      expect(refused).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "IssueOperationError", reason: "read-only" },
+      });
+      expect(calls).toEqual([
+        "detail /w/mobile acme/mobile#7",
+        "detail /w/web acme/other#7",
+        "comment /w/mobile acme/mobile#7",
+        "update /w/mobile acme/mobile#7",
+        "state /w/mobile acme/mobile#7",
+      ]);
     }).pipe(Effect.scoped),
   );
 
