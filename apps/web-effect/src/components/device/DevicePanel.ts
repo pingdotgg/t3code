@@ -1,3 +1,4 @@
+import { groupDevices } from "@t3tools/client-runtime/state/device";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
@@ -26,7 +27,6 @@ import {
   deviceDiagnostics,
   deviceHubReadiness,
   deviceKey,
-  groupDevices,
   isAndroidDiscoveryUncertain,
 } from "./deviceLogic.ts";
 import { DeviceHostUpdates, DeviceSetup } from "./DeviceSetup.ts";
@@ -488,7 +488,7 @@ export const DevicePanel = Html.component({
       const diagnostics = state ? deviceDiagnostics(state) : [];
       const hostLabel = (hostId: string) =>
         state?.hosts.find((host) => host.id === hostId)?.label ?? m(msg("Device host"));
-      const grouped = state ? groupDevices(state) : [];
+      const grouped = state ? groupDevices(state.devices) : [];
       const stoppable = (state?.devices ?? []).filter(
         (device) => device.booted && !device.physical,
       );
@@ -731,7 +731,7 @@ export const DevicePanel = Html.component({
                 ? h.div.class("w-full space-y-6 text-left").children(
                     grouped.map((group) =>
                       h.section
-                        .key(group.platform)
+                        .key(group.kind)
                         .class("space-y-3")
                         .children(
                           h.div
@@ -741,13 +741,15 @@ export const DevicePanel = Html.component({
                               h.h3
                                 .class("font-medium")
                                 .children(
-                                  group.devices.some((device) => device.physical)
-                                    ? group.platform === "ios"
-                                      ? m(msg("iOS Devices"))
-                                      : m(msg("Android Devices"))
-                                    : group.platform === "ios"
-                                      ? m(msg("iOS Simulators"))
-                                      : m(msg("Android Emulators")),
+                                  group.kind === "running"
+                                    ? m(msg({ context: "device state" })`Running`)
+                                    : group.devices.some((device) => device.physical)
+                                      ? group.kind === "ios"
+                                        ? m(msg("iOS Devices"))
+                                        : m(msg("Android Devices"))
+                                      : group.kind === "ios"
+                                        ? m(msg("iOS Simulators"))
+                                        : m(msg("Android Emulators")),
                                 ),
                             ),
                           h.div

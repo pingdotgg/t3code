@@ -1,6 +1,6 @@
 // Ported from apps/web/src/components/device/{DevicePanel,DeviceSetup,DeviceStreamView,deviceFrameLayout}.
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
-import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts/device";
+import type { DevicePlatform, DeviceServiceState } from "@t3tools/contracts/device";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -8,17 +8,6 @@ export const deviceKey = (device: { readonly hostId: string; readonly id: string
   `${device.hostId}\u0000${device.id}`;
 
 export const platformName = (platform: DevicePlatform) => (platform === "ios" ? "iOS" : "Android");
-
-export function groupDevices(state: DeviceServiceState) {
-  const groups: Array<{ platform: DevicePlatform; devices: DeviceSummary[] }> = [];
-  for (const platform of ["ios", "android"] as const) {
-    const devices = state.devices
-      .filter((device) => device.platform === platform)
-      .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
-    if (devices.length > 0) groups.push({ platform, devices });
-  }
-  return groups;
-}
 
 /** Platforms whose latest listing on a ready host may be missing devices. */
 export const incompleteListings = (

@@ -54,6 +54,14 @@ const devicesApp = (onboardingCompleted: boolean, floating = false) =>
               booted: false,
               physical: false,
             },
+            {
+              id: DeviceId.make("pixel-9"),
+              platform: "android",
+              name: "Pixel 9",
+              version: "Android 16",
+              booted: true,
+              physical: false,
+            },
           ],
         },
       },
@@ -80,6 +88,13 @@ it.effect(
 
       yield* play.expect(Locator.text("iOS Simulators", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Start iPhone SE" })).toExist();
+      // Running devices lead, whatever their platform, as apps/web.
+      assert.deepStrictEqual(
+        Locator.all(play.root.container, Locator.tag("h3")).map((heading) =>
+          Locator.textOf(heading),
+        ),
+        ["Running", "iOS Simulators"],
+      );
       yield* play.click(HtmlLocator.role("button", { name: "Open iPhone 17 Pro" }));
       // The picking tab becomes the device's.
       yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toExist();
