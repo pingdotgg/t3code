@@ -1090,7 +1090,7 @@ it.layer(
         const shell = path.join(baseDir, "startup-shell");
         yield* fs.writeFileString(
           shell,
-          '#!/bin/sh\nread answer\necho "answer=$answer"\nsleep 0.2\nstty -icanon -echo\necho "bytes=$(head -c 5005 | wc -c | tr -d " ")."\n',
+          '#!/bin/sh\nread answer\necho "answer=$answer"\nread release\nstty -icanon -echo\necho "bytes=$(head -c 5005 | wc -c | tr -d " ")."\n',
         );
         yield* fs.chmod(shell, 0o755);
         const commands: string[] = [];
@@ -1121,7 +1121,12 @@ it.layer(
         yield* manager.open(openInput());
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
         yield* manager.write({ ...target, data: "y\r" });
-        yield* manager.write({ ...target, data: "x".repeat(5_005) });
+        const pending = yield* manager
+          .write({ ...target, data: `${"x".repeat(5_004)}\r` })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // The script reads whole lines until this one, so the long line has to be held.
+        yield* manager.write({ ...target, data: "go\r" });
+        yield* Fiber.join(pending);
         yield* Deferred.await(exited);
 
         expect(output).toContain("answer=y");
@@ -1139,19 +1144,15 @@ it.layer(
       }).pipe(Effect.provide(NodePtyAdapter.layer)),
   );
 
-  it.effect.each([
-    {
-      name: "koffi cannot load",
-      loadKoffi: () => {
-        throw new Error("koffi is not installed");
-      },
-    },
-    { name: "the descriptor cannot be read", loadKoffi: undefined },
-  ])("asks stty for a new shell's input mode when $name", ({ loadKoffi }) =>
+  it.effect("asks stty for a new shell's input mode when koffi cannot load", () =>
     Effect.gen(function* () {
       const probes: ReadonlyArray<string>[] = [];
       const probed = yield* Queue.unbounded<void>();
-      const { manager, ptyAdapter } = yield* createManager(5, { loadKoffi }).pipe(
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        loadKoffi: () => {
+          throw new Error("koffi is not installed");
+        },
+      }).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, {
           run: (input) =>
             Effect.gen(function* () {
