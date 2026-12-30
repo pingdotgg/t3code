@@ -4468,19 +4468,18 @@ it.effect(
         const quiet = yield* finishTurn("quiet", { wake: true, otherTask: "quiet-followup" });
         const human = yield* finishTurn("human", { wake: false, otherTask: "delegated" });
 
-        const offered = (threadId: ThreadId) =>
-          manager.subscribePromptSuggestion(threadId).pipe(
-            Stream.filter((suggestion) => suggestion !== null),
-            Stream.runHead,
-            Effect.map((suggestion) => Option.getOrThrow(suggestion).text),
-          );
-        assert.equal(yield* offered(quiet), "quiet");
-        assert.equal(yield* offered(human), "human");
-        // One pump handles the three in order, so the first was decided before the others appeared.
-        assert.deepEqual(
-          yield* manager.subscribePromptSuggestion(waiting).pipe(Stream.runHead),
-          Option.some(null),
+        // One pump handles the three in order, so the last one stored means all are decided.
+        yield* manager.subscribePromptSuggestion(human).pipe(
+          Stream.filter((suggestion) => suggestion !== null),
+          Stream.runHead,
         );
+        const offered = yield* Effect.forEach([waiting, quiet, human], (threadId) =>
+          manager.subscribePromptSuggestion(threadId).pipe(
+            Stream.runHead,
+            Effect.map((suggestion) => Option.getOrNull(suggestion)?.text),
+          ),
+        );
+        assert.deepEqual(offered, [undefined, "quiet", "human"]);
       }).pipe(Effect.provide(layerTest({ state, capabilities: CodexCapabilities })), Effect.scoped);
     }),
 );
