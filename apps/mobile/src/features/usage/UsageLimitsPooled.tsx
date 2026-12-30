@@ -4,6 +4,7 @@ import { useNavigation, type StaticScreenProps } from "@react-navigation/native"
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitNotes } from "@t3tools/client-runtime/state/usage";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
@@ -232,7 +233,7 @@ function PoolWindowRow({
   const m = useMessages();
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
-  const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
+  const segmentWidth = barWidth / Math.max(pool.members.length, 1);
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
@@ -329,13 +330,7 @@ function PoolWindowRow({
       onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
     >
       {pool.columns.map((member, index) => {
-        if (!member.window)
-          return (
-            <View
-              key={member.account.key}
-              className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
-            />
-          );
+        if (!member.window) return null;
         const { account, window } = member;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
@@ -540,6 +535,20 @@ function PoolWindowRow({
       })}
     </View>
   );
+  const notes = usageLimitNotes(pool, m).map(({ label, accounts }) => (
+    <View key={label} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+      <Text className="text-xs text-foreground-muted">{label}</Text>
+      {accounts.map(({ account, index }) => (
+        <Text
+          key={account.key}
+          numberOfLines={1}
+          className="max-w-full text-xs font-t3-medium text-foreground-muted"
+        >
+          {`${index} ${accountName(account, m)}`}
+        </Text>
+      ))}
+    </View>
+  ));
   if (wide) {
     return (
       <View className="flex-row items-center gap-6">
@@ -547,6 +556,7 @@ function PoolWindowRow({
         <View className="min-w-0 flex-1 gap-1">
           {bar}
           {inlineLabels ? null : legend}
+          {notes}
         </View>
       </View>
     );
@@ -556,6 +566,7 @@ function PoolWindowRow({
       {summary}
       {bar}
       {legend}
+      {notes}
     </View>
   );
 }

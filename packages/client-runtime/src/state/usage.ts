@@ -5,6 +5,7 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import type { LimitAccount, LimitPoolWindow } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -19,6 +20,21 @@ import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./ru
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+
+/** Keep the provider's account numbers even when a limit omits some accounts. */
+export function usageLimitNotes(pool: LimitPoolWindow, resolve: M) {
+  const missing: Array<{ account: LimitAccount; index: number }> = [];
+  const capped: typeof missing = [];
+  for (const [position, { account, window }] of pool.columns.entries()) {
+    if (window) continue;
+    const accounts = pool.kind === "monthly" && account.limits.zeroSpendCap ? capped : missing;
+    accounts.push({ account, index: position + 1 });
+  }
+  const notes = [];
+  if (missing.length) notes.push({ label: resolve(msg("Not reported")), accounts: missing });
+  if (capped.length) notes.push({ label: resolve(msg("$0 cap")), accounts: capped });
+  return notes;
+}
 
 /** The Usage tab asks each environment with that environment's configured model filter. */
 export function usageSummaryInput(

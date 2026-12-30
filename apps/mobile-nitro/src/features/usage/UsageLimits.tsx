@@ -2,6 +2,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitNotes } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
@@ -240,9 +241,7 @@ function PoolWindowRow(props: {
       ) : null}
       <View layout={{ flexDirection: "row", gap: 4 }}>
         {pool.columns.map((member, index) => {
-          if (!member.window) {
-            return <View key={member.account.key} layout={{ flex: 1, height: 28 }} />;
-          }
+          if (!member.window) return null;
           const { account, window } = member;
           const remaining = remainingPercent(window);
           const displayed = usageLimitDisplayPercent(remaining, showUsed);
@@ -405,6 +404,34 @@ function PoolWindowRow(props: {
           );
         })}
       </View>
+      {usageLimitNotes(pool, m).map(({ label, accounts }) => (
+        <View
+          key={label}
+          layout={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            columnGap: 12,
+            rowGap: 4,
+          }}
+        >
+          <Text fontSize={12} color={theme.secondary}>
+            {label}
+          </Text>
+          {accounts.map(({ account, index }) => (
+            <Text
+              key={account.key}
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.secondary}
+              numberOfLines={1}
+              layout={{ flexShrink: 1 }}
+            >
+              {`${index} ${accountName(account, m)}`}
+            </Text>
+          ))}
+        </View>
+      ))}
     </View>
   );
 }

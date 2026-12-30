@@ -16,6 +16,7 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitNotes } from "@t3tools/client-runtime/state/usage";
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -381,7 +382,7 @@ function RedeemableSegment({
       />
       {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
       {redeem.busyKey !== null || redeem.status ? (
-        <span role="status" className="col-span-full text-xs text-muted-foreground">
+        <span role="status" className="col-span-full order-last text-xs text-muted-foreground">
           <AccountName account={props.account} className="font-medium text-foreground" />{" "}
           {redeem.busyKey !== null ? gt`Using reset credit…` : redeem.status}
         </span>
@@ -458,9 +459,8 @@ function SegmentTriggers({
           <button
             ref={segmentRef}
             type="button"
-            style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
+            className="relative row-start-1 h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
@@ -592,9 +592,8 @@ function LegendRow({
     <PopoverTrigger
       handle={popover}
       payload={payload}
-      style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
       render={<Button variant="ghost" size="compact" />}
-      className="min-w-0 @2xl/pool:hidden"
+      className="col-span-full min-w-0 @2xl/pool:hidden"
     >
       <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
         <span
@@ -647,12 +646,12 @@ function PoolBar({
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
-  const gt = useGT();
   return (
-    <div className="@container/pool min-w-0">
+    <div className="@container/pool col-span-full min-w-0">
+      {/* Only readings take bar space. The legend keeps each account's original number. */}
       <div
-        className="grid gap-x-1 gap-y-1"
-        style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
+        className="grid gap-1"
+        style={{ gridTemplateColumns: `repeat(${pool.members.length}, minmax(0, 1fr))` }}
       >
         {pool.columns.map((member, position) =>
           member.window ? (
@@ -667,18 +666,6 @@ function PoolBar({
               index={position + 1}
               showAccountName={pool.columns.length > 1}
             />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
-              key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
-            >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
-              />
-              {gt`$0 cap`}
-            </div>
           ) : null,
         )}
       </div>
@@ -702,8 +689,14 @@ function PoolWindowCard({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const notes = usageLimitNotes(pool, m);
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+    <div
+      className={cn(
+        "grid items-center gap-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)] md:gap-x-6",
+        notes.length > 0 && "max-md:grid-cols-[auto_minmax(0,1fr)]",
+      )}
+    >
       <div className="flex flex-col gap-1">
         {label !== null ? (
           <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
@@ -734,9 +727,36 @@ function PoolWindowCard({
           </span>
         ) : null}
       </div>
-      <PoolBar pool={pool} color={color} now={now} />
+      <div className="contents md:@container/card md:flex md:min-w-0 md:flex-col md:gap-1">
+        <PoolBar pool={pool} color={color} now={now} />
+        {notes.length > 0 ? (
+          <div className="col-start-2 row-start-1 flex min-w-0 flex-col gap-2 text-end md:gap-0 md:text-start">
+            {notes.map(({ label, accounts }) => (
+              <div
+                key={label}
+                className="flex min-w-0 flex-col items-end gap-1 text-2xs text-muted-foreground md:flex-row md:items-center md:gap-2 md:px-2 md:py-0.5 md:text-xs"
+              >
+                <span className="shrink-0">{label}</span>
+                <span className="hidden md:inline" aria-hidden>
+                  ·
+                </span>
+                <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-x-3 gap-y-1 md:justify-start">
+                  {accounts.map(({ account, index }) => (
+                    <span key={account.key} className="inline-flex min-w-0 items-center gap-1">
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm bg-muted text-3xs font-semibold tabular-nums @2xl/card:hidden">
+                        {index}
+                      </span>
+                      <AccountName account={account} className="min-w-0 truncate font-medium" />
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
       {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+        <p className="col-span-full text-xs text-muted-foreground">{description}</p>
       ) : null}
     </div>
   );
