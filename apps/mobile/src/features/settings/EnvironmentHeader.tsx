@@ -6,9 +6,9 @@ import {
   iconPickerAtom,
   renamingAtom,
 } from "@t3tools/client-runtime/environment-editing";
+import { resolveEnvironmentNameEdit } from "@t3tools/client-runtime/environment-identity";
 import { environmentPageLine } from "@t3tools/client-runtime/environment-page";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useGT, useMessages } from "gt-react-native";
 import { type RefObject, useRef } from "react";
@@ -148,7 +148,9 @@ function NameField(props: {
   readonly onSubmit: () => void;
 }) {
   const gt = useGT();
-  const [name, setName] = useAtom(environmentDraftAtom(props.environmentId, "name"));
+  const draft = environmentDraftAtom(props.environmentId, "name");
+  const [name, setName] = useAtom(draft);
+  const selectionRef = useRef<{ readonly start: number; readonly end: number } | null>(null);
   return (
     <AppTextInput
       autoFocus
@@ -156,10 +158,23 @@ function NameField(props: {
       value={name ?? ""}
       // An empty name gives the environment its machine's name back.
       placeholder={gt`Machine name`}
-      maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
       editable={!props.saving}
       returnKeyType="done"
-      onChangeText={setName}
+      onSelectionChange={(event) => {
+        selectionRef.current = event.nativeEvent.selection;
+      }}
+      onChangeText={(proposedText) => {
+        const current = appAtomRegistry.get(draft);
+        if (current === null) return;
+        const selection = selectionRef.current;
+        const next = resolveEnvironmentNameEdit({
+          text: current,
+          proposedText,
+          ...(selection === null ? {} : { selection }),
+        });
+        if (next !== current) selectionRef.current = null;
+        setName(next);
+      }}
       onSubmitEditing={props.onSubmit}
       className={cn(
         NAME_CLASS_NAME,

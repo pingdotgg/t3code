@@ -92,8 +92,66 @@ describe("resolveEnvironmentNameEdit", () => {
       resolveEnvironmentNameEdit({
         text: `${"a".repeat(59)}🇺🇸`,
         proposedText: `${"a".repeat(59)}🇺ab🇺🇸`,
+        replacement: "🇺ab",
       }),
     ).toBe(`${"a".repeat(59)}🇺🇸`);
+    // Even with room for one indicator, truncating must not fuse a lone indicator into a trailing flag.
+    expect(
+      resolveEnvironmentNameEdit({
+        text: `${"a".repeat(57)}🇺🇸`,
+        proposedText: `${"a".repeat(57)}x🇺ab🇺🇸`,
+        replacement: "x🇺ab",
+      }),
+    ).toBe(`${"a".repeat(57)}x🇺🇸`);
+    // Rejects pasting a flag into a 62-unit field instead of accepting half the flag.
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "a".repeat(62),
+        proposedText: `${"a".repeat(62)}🇺🇸`,
+      }),
+    ).toBe("a".repeat(62));
+  });
+
+  it("preserves trailing text when pasting at offset 0 with a matching prefix", () => {
+    const pastedAtStart = `a${"x".repeat(64)}`;
+    // Nitro passes `replacement`: pasting at offset 0 keeps the original trailing "a".
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "a",
+        proposedText: `${pastedAtStart}a`,
+        replacement: pastedAtStart,
+      }),
+    ).toBe(`a${"x".repeat(62)}a`);
+    // Nitro pasting at offset 1 with a matching trailing character keeps the original leading "a".
+    const pastedAtEnd = `${"x".repeat(64)}a`;
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "a",
+        proposedText: `a${pastedAtEnd}`,
+        replacement: pastedAtEnd,
+      }),
+    ).toBe(`a${"x".repeat(63)}`);
+    // React Native passes pre-edit `selection`: pasting at offset 0 keeps the original trailing "a".
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "a",
+        proposedText: `${pastedAtStart}a`,
+        selection: { start: 0, end: 0 },
+      }),
+    ).toBe(`a${"x".repeat(62)}a`);
+    // Without `replacement` or `selection` (e.g. composition end), still keeps the trailing text.
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "a",
+        proposedText: `${pastedAtStart}a`,
+      }),
+    ).toBe(`a${"x".repeat(62)}a`);
+    expect(
+      resolveEnvironmentNameEdit({
+        text: "ab",
+        proposedText: `a${"x".repeat(64)}ab`,
+      }),
+    ).toBe(`a${"x".repeat(61)}ab`);
   });
 
   it("still allows deleting characters from an already-overlong initial hostname", () => {

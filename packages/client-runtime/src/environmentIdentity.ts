@@ -44,6 +44,103 @@ export function environmentIconLock(
   return canWriteSettings ? null : resolve(NO_PERMISSION);
 }
 
+function commonPrefixLength(a: string, b: string, limit: number): number {
+  let i = 0;
+  while (i < limit && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  return i;
+}
+
+function commonSuffixLength(a: string, b: string, limit: number): number {
+  let i = 0;
+  while (i < limit && a.charCodeAt(a.length - 1 - i) === b.charCodeAt(b.length - 1 - i)) i += 1;
+  return i;
+}
+
+function isGraphemeBoundary(
+  characters: readonly string[],
+  offsets: readonly number[],
+  rawOffset: number,
+): boolean {
+  if (rawOffset === 0 || rawOffset === offsets[characters.length]) return true;
+  let cp = 0;
+  while (cp < characters.length && (offsets[cp] ?? 0) < rawOffset) cp += 1;
+  return offsets[cp] === rawOffset && graphemeCutIndex(characters, cp) === cp;
+}
+
+function snapPrefixCp(
+  characters: readonly string[],
+  offsets: readonly number[],
+  rawOffset: number,
+): number {
+  let cp = 0;
+  while (cp < characters.length && (offsets[cp + 1] ?? Infinity) <= rawOffset) cp += 1;
+  return graphemeCutIndex(characters, cp);
+}
+
+function snapSuffixCp(
+  characters: readonly string[],
+  offsets: readonly number[],
+  rawOffset: number,
+  minCp: number,
+): number {
+  let cp = minCp;
+  while (cp < characters.length && (offsets[cp] ?? 0) < rawOffset) cp += 1;
+  while (cp < characters.length && graphemeCutIndex(characters, cp) !== cp) cp += 1;
+  return cp;
+}
+
+function findReplacementRange(
+  text: string,
+  proposedText: string,
+  replacement: string,
+  characters: readonly string[],
+  offsets: readonly number[],
+): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
+  const deleted = text.length + replacement.length - proposedText.length;
+  if (deleted < 0 || deleted > text.length) return null;
+  const maxKeep = text.length - deleted;
+  const maxStart = commonPrefixLength(text, proposedText, maxKeep);
+  const minStart = maxKeep - commonSuffixLength(text, proposedText, maxKeep);
+  let fallback: number | null = null;
+  for (let start = minStart; start <= maxStart; start += 1) {
+    if (!proposedText.startsWith(replacement, start)) continue;
+    if (
+      isGraphemeBoundary(characters, offsets, start) &&
+      isGraphemeBoundary(characters, offsets, start + deleted)
+    ) {
+      return { rawStart: start, rawSuffixStart: start + deleted };
+    }
+    if (fallback === null) fallback = start;
+  }
+  return fallback === null ? null : { rawStart: fallback, rawSuffixStart: fallback + deleted };
+}
+
+function findSelectionRange(
+  text: string,
+  proposedText: string,
+  selection: { readonly start: number; readonly end: number },
+): { readonly rawStart: number; readonly rawSuffixStart: number } | null {
+  const rawStart = Math.min(selection.start, selection.end);
+  const rawSuffixStart = Math.max(selection.start, selection.end);
+  if (
+    !Number.isInteger(rawStart) ||
+    !Number.isInteger(rawSuffixStart) ||
+    rawStart < 0 ||
+    rawSuffixStart > text.length
+  ) {
+    return null;
+  }
+  const suffixLength = text.length - rawSuffixStart;
+  if (
+    rawStart + suffixLength > proposedText.length ||
+    !proposedText.startsWith(text.slice(0, rawStart)) ||
+    !proposedText.endsWith(text.slice(rawSuffixStart))
+  ) {
+    return null;
+  }
+  return { rawStart, rawSuffixStart };
+}
+
 /**
  * Keeps an environment name field within `ENVIRONMENT_NAME_MAX_LENGTH` UTF-16 code units without
  * splitting a surrogate pair or grapheme cluster, and without deleting text outside the edit.
@@ -51,8 +148,12 @@ export function environmentIconLock(
 export function resolveEnvironmentNameEdit(edit: {
   readonly text: string;
   readonly proposedText: string;
+  /** What the edit inserts. Missing when an edit ends a composition or comes from onChangeText. */
+  readonly replacement?: string;
+  /** UTF-16 selection in `text` before the edit, when `replacement` is unavailable. */
+  readonly selection?: { readonly start: number; readonly end: number };
 }): string {
-  const { text, proposedText } = edit;
+  const { text, proposedText, replacement, selection } = edit;
   if (proposedText.length <= ENVIRONMENT_NAME_MAX_LENGTH || proposedText.length <= text.length) {
     return proposedText;
   }
@@ -64,45 +165,58 @@ export function resolveEnvironmentNameEdit(edit: {
     offset += character.length;
     offsets.push(offset);
   }
-  let rawStart = 0;
-  while (
-    rawStart < text.length &&
-    rawStart < proposedText.length &&
-    text.charCodeAt(rawStart) === proposedText.charCodeAt(rawStart)
-  ) {
-    rawStart += 1;
-  }
-  let cpStart = 0;
-  while (cpStart < characters.length && (offsets[cpStart + 1] ?? Infinity) <= rawStart) {
-    cpStart += 1;
-  }
-  cpStart = graphemeCutIndex(characters, cpStart);
-  const start = offsets[cpStart] ?? 0;
 
-  let rawEnd = 0;
-  while (
-    rawEnd < text.length - start &&
-    rawEnd < proposedText.length - start &&
-    text.charCodeAt(text.length - 1 - rawEnd) ===
-      proposedText.charCodeAt(proposedText.length - 1 - rawEnd)
-  ) {
-    rawEnd += 1;
+  const range =
+    (replacement !== undefined
+      ? findReplacementRange(text, proposedText, replacement, characters, offsets)
+      : null) ??
+    (selection !== undefined ? findSelectionRange(text, proposedText, selection) : null);
+
+  let start: number;
+  let end: number;
+  if (range !== null) {
+    const cpStart = snapPrefixCp(characters, offsets, range.rawStart);
+    const cpSuffix = snapSuffixCp(characters, offsets, range.rawSuffixStart, cpStart);
+    start = offsets[cpStart] ?? 0;
+    end = text.length - (offsets[cpSuffix] ?? text.length);
+  } else {
+    const rawPrefix = commonPrefixLength(text, proposedText, text.length);
+    const rawSuffix = commonSuffixLength(text, proposedText, text.length);
+    const prefCp = snapPrefixCp(characters, offsets, rawPrefix);
+    const sufCp = snapSuffixCp(characters, offsets, text.length - rawSuffix, 0);
+    const prefStart = offsets[prefCp] ?? 0;
+    const sufEnd = text.length - (offsets[sufCp] ?? text.length);
+    if (prefCp <= sufCp) {
+      start = prefStart;
+      end = sufEnd;
+    } else if (sufEnd >= prefStart) {
+      start = text.length - sufEnd;
+      end = sufEnd;
+    } else {
+      start = prefStart;
+      end = text.length - prefStart;
+    }
   }
-  const rawSuffixStart = text.length - rawEnd;
-  let cpSuffix = cpStart;
-  while (cpSuffix < characters.length && (offsets[cpSuffix] ?? 0) < rawSuffixStart) {
-    cpSuffix += 1;
-  }
-  while (cpSuffix < characters.length && graphemeCutIndex(characters, cpSuffix) !== cpSuffix) {
-    cpSuffix += 1;
-  }
-  const end = text.length - (offsets[cpSuffix] ?? text.length);
 
   const budget = ENVIRONMENT_NAME_MAX_LENGTH - end;
   if (budget <= start) return text;
-  const cut = sliceCodeUnits(proposedText.slice(0, proposedText.length - end), budget);
+  let cut = sliceCodeUnits(proposedText.slice(0, proposedText.length - end), budget);
+  const suffix = text.slice(text.length - end);
+  if (end > 0 && cut.length > start) {
+    const cutChars = Array.from(cut);
+    const suffixChars = Array.from(suffix);
+    let cutCp = cutChars.length;
+    while (cutCp > 0) {
+      const safeCp = graphemeCutIndex([...cutChars.slice(0, cutCp), ...suffixChars], cutCp);
+      if (safeCp === cutCp) break;
+      cutCp = safeCp;
+    }
+    if (cutCp < cutChars.length) {
+      cut = cutChars.slice(0, cutCp).join("");
+    }
+  }
   if (cut.length <= start) return text;
-  return `${cut}${text.slice(text.length - end)}`;
+  return `${cut}${suffix}`;
 }
 
 /**
