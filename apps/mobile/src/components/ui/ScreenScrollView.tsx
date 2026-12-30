@@ -10,8 +10,14 @@ export const ScreenScrollViewBottomInset = createContext(0);
  */
 export const ScreenScrollViewSurface = createContext<string | undefined>(undefined);
 
+/** What a screen's scrolling content must clear at the bottom besides the safe area. */
+export function useScreenScrollBottomInset(): number {
+  const inset = use(ScreenScrollViewBottomInset);
+  return Platform.OS === "ios" ? inset : 0;
+}
+
 export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
-  const bottomInset = use(ScreenScrollViewBottomInset);
+  const bottomInset = useScreenScrollBottomInset();
   const surface = use(ScreenScrollViewSurface);
   return (
     <ScrollView
@@ -23,7 +29,7 @@ export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
       }
       className={Platform.OS === "ios" && surface ? cn(surface, props.className) : props.className}
       contentInset={
-        Platform.OS === "ios" && bottomInset > 0
+        bottomInset > 0
           ? { ...props.contentInset, bottom: (props.contentInset?.bottom ?? 0) + bottomInset }
           : props.contentInset
       }
