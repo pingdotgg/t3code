@@ -14,10 +14,17 @@ function day(
   ][];
   return {
     day: date,
+    records: entries.length,
+    unpricedRecords: 0,
     costUsd: entries.reduce((sum, [, entry]) => sum + entry.costUsd, 0),
     totalTokens: entries.reduce((sum, [, entry]) => sum + entry.totalTokens, 0),
-    byProvider: new Map(entries),
-  } as DailyTotals;
+    byProvider: new Map(
+      entries.map(([provider, amounts]) => [
+        provider,
+        { ...amounts, records: 1, unpricedRecords: 0 },
+      ]),
+    ),
+  };
 }
 
 describe("buildChartBars", () => {

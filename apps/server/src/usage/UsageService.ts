@@ -2533,7 +2533,10 @@ export const make = Effect.gen(function* () {
           // A shared request at the same position in the previous fork has
           // already been merged. A partial or different copy has its own object.
           if (rawRecord === previousClaude[i] && rawRecord.dedupeKey !== null) {
-            aggregator.addCopy(rawRecord.dedupeKey, file.cached?.sessionId ?? rawRecord.sessionId);
+            const sessionId = file.cached?.sessionId ?? rawRecord.sessionId;
+            if (aggregator.addCopy(rawRecord.dedupeKey, sessionId) === "copy") {
+              acpSessions.delete(sessionId);
+            }
             continue;
           }
           const record = correctedRecord(rawRecord);
@@ -2556,9 +2559,13 @@ export const make = Effect.gen(function* () {
           }
           const sessionId = file.cached?.sessionId ?? record.sessionId;
           if (provider === "acpRegistry" && !acpSessions.has(sessionId)) continue;
-          if (aggregator.add(usageRecord, dir, sessionId)) {
+          const contribution = aggregator.add(usageRecord, dir, sessionId);
+          if (contribution === "added") {
             counted = true;
             if (sessionId.length > 0) sessionIds.add(sessionId);
+          } else if (contribution === "copy") {
+            // Forks can contain only copies. Suppress their ACP rows without adding sessions.
+            acpSessions.delete(sessionId);
           }
         }
         if (provider === "claude") previousClaude = records;

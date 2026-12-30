@@ -1,17 +1,13 @@
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { formatUsageCost } from "@t3tools/shared/usageFormatCopy";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import {
-  isUsageCostUnknown,
-  type ModelTotals,
-  usageModelKey,
-  usageModelLabel,
-} from "@t3tools/shared/usageMerge";
+import { isUsageCostUnknown, type ModelTotals, usageModelKey } from "@t3tools/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
+import { textDirection } from "~/textDirection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -33,6 +29,17 @@ import {
   tokenTypeSegments,
 } from "./usageBreakdown";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
+
+export function UsageModelLabel({ model }: { readonly model: ModelTotals }) {
+  const { agentName } = model;
+  if (!agentName) return <bdi>{model.model}</bdi>;
+  const direction = textDirection(agentName);
+  return (
+    <span dir={direction}>
+      <bdi dir={direction}>{agentName}</bdi> · <bdi>{model.model}</bdi>
+    </span>
+  );
+}
 
 export interface UsageChartWindow {
   readonly days: readonly string[];
@@ -92,7 +99,9 @@ export function UsageModelDialog({
               displayName={presentation.label}
               iconClassName="size-5"
             />
-            <DialogTitle>{usageModelLabel(model)}</DialogTitle>
+            <DialogTitle>
+              <UsageModelLabel model={model} />
+            </DialogTitle>
           </div>
           <DialogDescription>
             {presentation.label}

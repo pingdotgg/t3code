@@ -13,10 +13,13 @@ import type { CostQuality, MergedUsage, ModelTotals, UsageContractMismatch } fro
 export function formatUsageCost(
   usage:
     | Pick<MergedUsage, "costUsd" | "costQuality">
-    | Pick<ModelTotals, "costUsd" | "records" | "unpricedRecords">,
+    | Pick<ModelTotals, "costUsd" | "records" | "unpricedRecords">
+    | undefined,
   resolve: M,
   locale: string,
 ): string | null {
+  // No entry means no activity for this provider in the period.
+  if (usage === undefined) return formatUsd(0, locale);
   const missing =
     "costQuality" in usage
       ? usage.costQuality.unpricedShare

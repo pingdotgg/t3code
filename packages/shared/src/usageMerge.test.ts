@@ -9,8 +9,10 @@ import {
 } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { mSource } from "gt-i18n";
 
-import { mergeUsage, usageModelKey, usageModelLabel, type EnvironmentUsage } from "./usageMerge.ts";
+import { formatUsageCost } from "./usageFormatCopy.ts";
+import { mergeUsage, usageModelKey, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -102,17 +104,46 @@ describe("mergeUsage", () => {
       ],
       USAGE_CONTRACT_VERSION,
     );
-    expect(result.models.map(usageModelLabel).sort()).toEqual([
-      "Agent first · default",
-      "Agent second · default",
-      "Other first · default",
-      "Other second · default",
+    expect(result.models.map((model) => model.agentName).sort()).toEqual([
+      "Agent first",
+      "Agent second",
+      "Other first",
+      "Other second",
     ]);
     expect(new Set(result.models.map(usageModelKey)).size).toBe(4);
     expect(result.models.every((model) => model.model === "default" && model.costUsd === 10)).toBe(
       true,
     );
     expect(result.providers).toMatchObject([{ provider, sessions: 4, costUsd: 40 }]);
+  });
+
+  it("distinguishes unpriced and free hours within a partially priced day", () => {
+    const provider = "acpRegistry" as const;
+    const records = [
+      bucket({
+        provider,
+        hourStart: "2026-08-07T01:00:00Z",
+        costSource: "unpriced",
+        costUsd: 0,
+        unpricedRecords: 5,
+      }),
+      bucket({ provider, hourStart: "2026-08-07T02:00:00Z", costUsd: 0 }),
+      bucket({ provider, hourStart: "2026-08-07T03:00:00Z", costUsd: 2 }),
+    ];
+    const result = mergeUsage(
+      [environment("local", summary(records, [{ provider, hostId: "host", homePath: "agent" }]))],
+      USAGE_CONTRACT_VERSION,
+    );
+    const costs = [...result.hourly, ...result.daily].map((period) => [
+      formatUsageCost(period, mSource, "en-US"),
+      formatUsageCost(period.byProvider.get(provider), mSource, "en-US"),
+    ]);
+    expect(costs).toEqual([
+      [null, null],
+      ["$0.00", "$0.00"],
+      ["$2.00", "$2.00"],
+      ["$2.00 (partial)", "$2.00 (partial)"],
+    ]);
   });
 
   it("distinguishes missing rates from zero savings across servers", () => {

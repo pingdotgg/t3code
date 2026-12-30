@@ -12,6 +12,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { usageSourceMessages } from "@t3tools/shared/usageFormat";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -575,9 +576,14 @@ describe("UsageService", () => {
         const instance = ProviderInstanceId.make("agent");
         const time = "2026-08-01T10:00:00.000Z";
         yield* TestClock.setTime(Date.parse(time));
-        yield* Effect.promise(() =>
-          NodeFSP.writeFile(transcript, claudeLine(1, 5, "native", "shared")),
-        );
+        // The fork's only request is a copy. Both native session IDs represent that request.
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5, "native", "shared"));
+          await NodeFSP.writeFile(
+            NodePath.join(NodePath.dirname(transcript), "fork.jsonl"),
+            claudeLine(1, 5, "native", "fork"),
+          );
+        });
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const complete = {
@@ -643,6 +649,7 @@ describe("UsageService", () => {
           yield* turn("reported", { ...complete, models: ["reported-model"] });
           yield* turn("switched", complete, "agent", "other");
           yield* turn("shared", complete);
+          yield* turn("fork", complete);
           yield* turn("moved", complete);
           yield* turn("dropped", complete);
           yield* turn("snapshot", undefined);
@@ -677,6 +684,10 @@ describe("UsageService", () => {
             "run-model",
           ]);
           assert.strictEqual(summary.buckets.find((b) => b.provider === "claude")?.records, 1);
+          assert.strictEqual(
+            summary.sources.find((s) => s.fingerprint.provider === "claude")?.distinctSessions,
+            1,
+          );
           for (const bucket of buckets) {
             assert.strictEqual(bucket.sourcePath, instance);
             assert.strictEqual(bucket.agentName, "Example agent");
@@ -696,6 +707,12 @@ describe("UsageService", () => {
               assert.strictEqual(bucket.t3CostUsd, 1);
             }
           }
+          // A failed scan must surface a warning and stay eligible for a retry.
+          yield* sql`DROP INDEX orchestration_events_v2_run_updated_idx`;
+          const failed = yield* service.readSummary(WINDOW);
+          const source = failed.sources.find((s) => s.fingerprint.provider === "acpRegistry");
+          assert.strictEqual(source?.status, "failed");
+          assert.include(usageSourceMessages(failed.sources), "Could not read recorded ACP usage.");
         }).pipe(
           Effect.provide(
             layerService({

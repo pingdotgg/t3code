@@ -27,7 +27,6 @@ import {
   isCompatibleUsageContractVersion,
   isUsageCostUnknown,
   usageModelKey,
-  usageModelLabel,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -97,7 +96,7 @@ import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
-import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
+import { SpeedPremium, UsageModelDialog, UsageModelLabel } from "./UsageModelDialog";
 import { UsageShareBar } from "./UsageShareBar";
 import {
   breakdownHourLabel,
@@ -1008,7 +1007,7 @@ function UsageOverview({
                           )}
                         >
                           <ProviderMark provider={model.provider} className="size-3.5" />
-                          {usageModelLabel(model)}
+                          <UsageModelLabel model={model} />
                         </button>
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
@@ -1105,7 +1104,8 @@ function UsageOverview({
                             figureClass(loadingProviders.has(provider)),
                           )}
                         >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
+                          {formatUsageCost(period.byProvider.get(provider), m, locale) ??
+                            gt`Unpriced`}
                         </td>
                       ))}
                       <td
@@ -1114,7 +1114,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {formatUsageCost(period, m, locale) ?? gt`Unpriced`}
                       </td>
                       <td
                         className={cn(

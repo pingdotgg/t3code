@@ -120,7 +120,7 @@ export const acpUsage = {
       return ids.map((dir) => ({
         dir,
         volumeId,
-        files: null,
+        files: [],
         status: "failed" as const,
         message: "Could not read recorded ACP usage.",
       }));
