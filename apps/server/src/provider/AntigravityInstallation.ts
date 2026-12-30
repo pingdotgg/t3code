@@ -10,7 +10,7 @@ import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderCompatibilityAdvisory } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
-import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -45,7 +45,7 @@ import { lock } from "proper-lockfile";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { makeDeleteUnusedReleases } from "./managedRelease.ts";
+import { commandCandidates, isAntigravityCli, makeDeleteUnusedReleases } from "./managedRelease.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
@@ -193,12 +193,6 @@ const installationError = (operation: string, detail: string, cause?: unknown) =
 
 const wrapFailure = (operation: string, detail: string) => (cause: unknown) =>
   isInstallationError(cause) ? cause : installationError(operation, detail, cause);
-
-function isAntigravityCli(...candidates: ReadonlyArray<string>) {
-  return candidates.some((candidate) =>
-    /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(candidate.split(/[\\/]/u).at(-1) ?? ""),
-  );
-}
 
 function parseAntigravityCliVersion(output: string): string | null {
   const match = /^(?:v|agy_acp_server_)?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/u.exec(output.trim());
@@ -904,44 +898,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     },
   );
 
-  const commandPath = (command: string, env: NodeJS.ProcessEnv) =>
-    resolveCommandPath(command, { env }).pipe(
-      Effect.map((resolved) => (resolved === null ? null : path.resolve(resolved))),
+  // Every PATH match, so a candidate that is not the CLI falls through to later entries.
+  const cliCandidates = (command: string, processEnvironment = environment) =>
+    commandCandidates(command, processEnvironment, () => false).pipe(
+      Effect.map((candidates) => candidates.map((candidate) => path.resolve(candidate))),
       Effect.provideService(HostProcess.Platform, platform),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-
-  // Resolve per PATH entry so a candidate that is not the CLI falls through to later entries.
-  const commandCandidates = Effect.fn("AntigravityInstallation.commandCandidates")(function* (
-    command: string,
-    processEnvironment = environment,
-  ) {
-    if (command.includes("/") || command.includes("\\")) {
-      const resolved = yield* commandPath(command, processEnvironment);
-      return resolved === null ? [] : [resolved];
-    }
-    // Copy only what the PATH search reads: copying process.env scans the environment per key.
-    const searchEnvironment: NodeJS.ProcessEnv = {};
-    let pathValue: string | undefined;
-    if (platform === "win32") {
-      const keys = Object.keys(processEnvironment);
-      const pathKey = keys.findLast((key) => key.toUpperCase() === "PATH");
-      pathValue = pathKey === undefined ? undefined : processEnvironment[pathKey];
-      for (const key of keys) {
-        if (key.toUpperCase() === "PATHEXT") searchEnvironment[key] = processEnvironment[key];
-      }
-    } else {
-      pathValue = processEnvironment.PATH;
-    }
-    const candidates: string[] = [];
-    for (const entry of (pathValue ?? "").split(platform === "win32" ? ";" : ":")) {
-      if (entry.length === 0) continue;
-      const resolved = yield* commandPath(command, { ...searchEnvironment, PATH: entry });
-      if (resolved !== null) candidates.push(resolved);
-    }
-    return candidates;
-  });
 
   const resolveManagedUnlocked = Effect.fn("AntigravityInstallation.resolveManagedUnlocked")(
     function* () {
@@ -972,7 +936,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
 
   const resolveOverrideUnlocked = Effect.fn("AntigravityInstallation.resolveOverrideUnlocked")(
     function* (override: string, processEnvironment: NodeJS.ProcessEnv) {
-      for (const candidate of yield* commandCandidates(override, processEnvironment)) {
+      for (const candidate of yield* cliCandidates(override, processEnvironment)) {
         if (!(yield* executableFile(candidate))) continue;
         const realExecutablePath = yield* fs.realPath(candidate);
         if (yield* isManagedVersionCandidate(realExecutablePath)) {
@@ -1002,7 +966,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   ) {
     // Resolve an external CLI outside versions/ without taking the managed lock so a read-only
     // managed parent never blocks unrelated overrides.
-    for (const candidate of yield* commandCandidates(override, processEnvironment)) {
+    for (const candidate of yield* cliCandidates(override, processEnvironment)) {
       if (!(yield* executableFile(candidate))) continue;
       const realExecutablePath = yield* fs.realPath(candidate).pipe(Effect.option);
       if (Option.isNone(realExecutablePath)) continue;
@@ -1030,7 +994,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   ) {
     let incompatible: AntigravityExecutable | null = null;
     let unversioned: AntigravityExecutable | null = null;
-    for (const candidate of yield* commandCandidates("agy", processEnvironment)) {
+    for (const candidate of yield* cliCandidates("agy", processEnvironment)) {
       if (!(yield* executableFile(candidate))) continue;
       const resolved = yield* fs.realPath(candidate).pipe(Effect.option);
       if (Option.isNone(resolved)) continue;

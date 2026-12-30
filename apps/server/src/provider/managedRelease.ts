@@ -11,7 +11,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { CommandResolutionCache, resolveCommandPath } from "@t3tools/shared/shell";
+import { resolveCommandPath, resolveCommandPaths } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -48,9 +48,34 @@ export function selectManagedRelease<Release extends { readonly version: string 
   return selected;
 }
 
+const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const usesManagedSetup = Schema.is(Schema.Struct({ setupMode: Schema.Literal("managed") }));
+
+export function isAntigravityCli(...candidates: ReadonlyArray<string>) {
+  return candidates.some((candidate) =>
+    /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(candidate.split(/[\\/]/u).at(-1) ?? ""),
+  );
+}
+
+const searchesPath = (command: string, platform: NodeJS.Platform) =>
+  !command.includes("/") && !(platform === "win32" && command.includes("\\"));
+
+/**
+ * Executables a command can mean, in PATH order up to the first that `until` accepts. Not cached: a
+ * stale hit or miss can hide the executable a new process would start.
+ */
+export const commandCandidates = Effect.fn("commandCandidates")(function* (
+  command: string,
+  env: NodeJS.ProcessEnv,
+  until: (match: string) => boolean,
+) {
+  if (searchesPath(command, yield* HostProcess.Platform))
+    return yield* resolveCommandPaths(command, { env, until });
+  const resolved = yield* resolveCommandPath(command, { env });
+  return resolved === null ? [] : [resolved];
+});
 
 /**
  * Executables that provider instances start without a managed lease, as configured and as found on
@@ -60,7 +85,7 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
   instances: ProviderInstanceConfigMap,
 ) {
   const home = yield* HostProcess.HomeDirectory;
-  const windows = (yield* HostProcess.Platform) === "win32";
+  const platform = yield* HostProcess.Platform;
   const paths: Array<string> = [];
   // Codex has a default instance even when settings name none.
   const entries = { [defaultInstanceIdForDriver(CODEX)]: { driver: CODEX }, ...instances };
@@ -70,20 +95,17 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
     if (!binaryPath) continue;
     // Managed Codex starts T3 Code's own executable and only carries the default name.
     if (driver === CODEX && binaryPath === "codex" && usesManagedSetup(config)) continue;
-    const searchesPath = !binaryPath.includes("/") && !(windows && binaryPath.includes("\\"));
     const hasSecretPath = environment?.some(
       ({ name, value }) =>
-        (windows ? name.toUpperCase() : name) === "PATH" && typeof value !== "string",
+        (platform === "win32" ? name.toUpperCase() : name) === "PATH" && typeof value !== "string",
     );
-    if (searchesPath && hasSecretPath) return null;
+    if (hasSecretPath && searchesPath(binaryPath, platform)) return null;
     const env = yield* withVendorCliInstallPath(
-      yield* mergeProviderInstanceEnvironment(environment),
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    // A cached hit or miss can hide the executable a new process would start.
-    const resolved = yield* resolveCommandPath(binaryPath, { env }).pipe(
-      Effect.provideService(CommandResolutionCache, new Map()),
-    );
-    paths.push(binaryPath, ...(resolved === null ? [] : [resolved]));
+    // Antigravity skips PATH entries that are not its CLI; the others start the first one.
+    const until = driver === ANTIGRAVITY ? isAntigravityCli : () => true;
+    paths.push(binaryPath, ...(yield* commandCandidates(binaryPath, env, until)));
   }
   return paths;
 });
