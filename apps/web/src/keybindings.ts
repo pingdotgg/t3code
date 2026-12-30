@@ -691,7 +691,10 @@ export function findBarStepFromKey(
   input: HTMLInputElement | null,
 ): 1 | -1 | null {
   if (event.isComposing || event.keyCode === 229) return null;
-  if (event.key === "Enter" && event.target === input) return event.shiftKey ? -1 : 1;
+  if (event.key === "Enter" && event.target === input) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return null;
+    return event.shiftKey ? -1 : 1;
+  }
   return findStepFromShortcut(event);
 }
 
