@@ -2007,12 +2007,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
-  it.effect("starts the Send now message once its predecessor's checkpoint capture settles", () =>
+  it.effect.each([
+    { label: "once its predecessor's checkpoint capture settles", settles: true },
+    { label: "without a checkpoint capture that stays slow", settles: false },
+  ])("starts the Send now message $label", ({ settles }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const threadId = ThreadId.make("runtime-capture-send-now");
+      const threadId = ThreadId.make(`runtime-capture-send-now-${settles}`);
       yield* orchestrator.dispatch({
         type: "thread.create",
         createdBy: "user",
@@ -2136,9 +2139,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const workerId = "runtime-capture-send-now-worker";
       const claimed = yield* outbox.claimNext({ workerId });
       assert.equal(Option.getOrThrow(claimed).id, captureEffectId);
-      assert.isTrue(
-        yield* outbox.fail({ effectId: captureEffectId, workerId, error: "checkpoint not saved" }),
-      );
+      if (settles) {
+        assert.isTrue(
+          yield* outbox.fail({
+            effectId: captureEffectId,
+            workerId,
+            error: "checkpoint not saved",
+          }),
+        );
+      } else {
+        yield* TestClock.adjust("5 seconds");
+      }
 
       const [started] = yield* Fiber.join(firstStarted);
       assert.equal(
