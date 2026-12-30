@@ -12,6 +12,7 @@ import {
   COMPOSER_CONTEXT_KINDS,
   type ComposerContextId,
   type KnownComposerContextRecord,
+  type ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
@@ -181,6 +182,11 @@ function UserMessageMentionChip(props: {
       className="pointer-events-auto"
     />
   );
+}
+
+function UserMessageThreadChip(props: { record: ThreadContextRecord; copyMarkdown: string }) {
+  const { threadRef } = use(TimelineRowCtx);
+  return <ThreadContextChip {...props} panelRef={threadRef} />;
 }
 
 function UserMessageSkillChip(props: {
@@ -415,7 +421,7 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       canRender: (record) => record.kind === "thread",
       render: (record, context) =>
         record.kind === "thread" ? (
-          <ThreadContextChip record={record} copyMarkdown={context.copyMarkdown} />
+          <UserMessageThreadChip record={record} copyMarkdown={context.copyMarkdown} />
         ) : (
           <UnavailableUserMessageContextChip {...context} />
         ),

@@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
@@ -39,6 +40,7 @@ const state = vi.hoisted(() => ({
   reply: null as unknown,
   remote: null as unknown,
   cached: null as unknown,
+  here: null as unknown,
   linkedLinksAtom: null as Atom.Writable<
     AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
   > | null,
@@ -48,7 +50,9 @@ const state = vi.hoisted(() => ({
 vi.mock(import("../../state/threads"), async () => {
   const { Atom: EffectAtom } = await import("effect/reactivity");
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
+  const hereAtom = EffectAtom.make(() => state.here);
   return {
+    environmentThreadDetails: { quietThreadAtom: () => hereAtom } as never,
     environmentThreadShells: {
       quietThreadShellAtom: (ref: { environmentId: string }) => {
         let atom = byEnvironment.get(ref.environmentId);
@@ -172,6 +176,7 @@ function setup() {
   const registry = AtomRegistry.make();
   state.reply = reply;
   state.cached = null;
+  state.here = null;
   registry.set(state.linkedLinksAtom!, AsyncResult.success({ links: [] }));
   registry.set(state.catalogAtom!, {
     isReady: true,
@@ -293,6 +298,58 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     expect(panel().surfaces).toHaveLength(1);
   },
 );
+
+it("opens a finished subagent where a click, a middle click or the menu asks", async () => {
+  const { reply, registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const environmentId = EnvironmentId.make("environment");
+  const threadId = ThreadId.make("child");
+  // The shell leaves it out, so only the thread that started it says what it is.
+  state.here = { projection: { subagents: [{ childThreadId: threadId }] } };
+  registry.set(
+    reply,
+    AsyncResult.success({
+      [threadId]: { title: "Better pages", projectId: null },
+      [ThreadId.make("other")]: { title: "Other thread", projectId: null },
+    }),
+  );
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      {[threadId, ThreadId.make("other")].map((id) => (
+        <MarkdownThreadLink
+          key={id}
+          environmentId={environmentId}
+          threadRef={HERE}
+          link={{ environmentId, threadId: id }}
+          label={null}
+        />
+      ))}
+    </RegistryContext>,
+  );
+  const chip = screen.getByRole("link", { name: "Thread, Better pages" });
+  const path = () => screen.router?.state.location.pathname;
+
+  await chip.click();
+  expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "thread:child" });
+  expect(path()).toBe("/");
+
+  useRightPanelStore.setState({ byThreadKey: {} });
+  await chip.click({ button: "right" });
+  await page.getByText("Open in side panel", { exact: true }).click();
+  await vi.waitFor(() => expect(panel().activeSurfaceId).toBe("thread:child"));
+  expect(path()).toBe("/");
+
+  // The middle button takes the place the setting does not name.
+  useRightPanelStore.setState({ byThreadKey: {} });
+  await chip.click({ button: "middle" });
+  await vi.waitFor(() => expect(path()).toBe("/environment/child"));
+  expect(panel().surfaces).toHaveLength(0);
+
+  // Any other thread stays a plain link.
+  await screen.getByRole("link", { name: "Thread, Other thread" }).click();
+  await vi.waitFor(() => expect(path()).toBe("/environment/other"));
+  expect(panel().surfaces).toHaveLength(0);
+});
 
 it("skips re-renders on unrelated environment changes while tracking its target environment", async () => {
   const { registry } = setup();
