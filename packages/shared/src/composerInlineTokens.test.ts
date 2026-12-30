@@ -21,17 +21,24 @@ describe("parseShellCommand", () => {
     ["!ls -la", "ls -la"],
     [" ! git status\n", "git status"],
     ["!git add [a.ts](src/a.ts) ", "git add src/a.ts"],
-    [`!cat "${serializeComposerFileLink("my docs/a.md")}"`, "cat 'my docs/a.md'"],
+    ['!cat "[a.ts](src/a.ts)"', 'cat "src/a.ts"'],
+    [`!cat ${serializeComposerFileLink("my docs/a.md")}`, "cat 'my docs/a.md'"],
     ["!", ""],
     ["![logo](a.png)", null],
   ])("reads %j", (text, command) => {
     expect(parseShellCommand(text)).toBe(command);
   });
 
-  it("keeps a file name from running code in POSIX shells and PowerShell", () => {
-    const text = `!cat ${serializeComposerFileLink("$(id)';id;'.md")}`;
-    expect(parseShellCommand(text)).toBe("cat '$(id)'\\'';id;'\\''.md'");
-    expect(parseShellCommand(text, true)).toBe("cat '$(id)'';id;''.md'");
+  it("keeps a file name from running code", () => {
+    const link = serializeComposerFileLink("$(id).md");
+    expect(parseShellCommand(`!cat ${link}`)).toBe("cat '$(id).md'");
+    for (const command of [
+      `!echo "see ${link}"`,
+      `!cat <<EOF\n${link}\nEOF`,
+      `!cat ${serializeComposerFileLink("a';id;'.md")}`,
+    ]) {
+      expect(parseShellCommand(command)).toBeNull();
+    }
   });
 });
 

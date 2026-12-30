@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import {
   atomCommandFailureMessage,
+  isAtomCommandOutcomeUnknown,
   executeAtomQuery,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
@@ -24,6 +25,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  shellCommandUnconfirmed,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -1388,7 +1390,7 @@ export const Composer = memo(function Composer(props: {
       sending.length === 0 &&
       records.length === 0 &&
       sendingReviewCommentIds.size === 0
-        ? parseShellCommand(text, local.windowsHost)
+        ? parseShellCommand(text)
         : null;
     if (shellCommand === "") return;
     if (shellCommand !== null) {
@@ -1401,8 +1403,13 @@ export const Composer = memo(function Composer(props: {
         { reportFailure: false },
       );
       if (result._tag === "Failure") {
-        restoreDraft(text, records);
-        setError(atomCommandFailureMessage(result, m));
+        const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+        if (!mayHaveRun) restoreDraft(text, records);
+        setError(
+          mayHaveRun
+            ? m(shellCommandUnconfirmed(shellCommand))
+            : atomCommandFailureMessage(result, m),
+        );
         return;
       }
       text = result.value;
@@ -1487,7 +1494,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
-    if (readComposerDraft(draftKey).text === typed) clearDraft();
+    if (shellCommand === null && readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(

@@ -117,12 +117,14 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
+  shellCommandUnconfirmed,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   atomCommandFailureMessage,
+  isAtomCommandOutcomeUnknown,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -946,7 +948,7 @@ export function useThreadComposerState(input: {
       draft.context === undefined &&
       serverConfig?.environment.capabilities.terminalRun === true &&
       readEnvironmentScope(thread.environmentId, AuthTerminalOperateScope)
-        ? parseShellCommand(text, serverConfig.environment.platform.os === "windows")
+        ? parseShellCommand(text)
         : null;
     if (shellCommand === "") return null;
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
@@ -959,8 +961,14 @@ export function useThreadComposerState(input: {
         input: { threadId: thread.id, command: shellCommand },
       });
       if (result._tag === "Failure") {
-        void mergeComposerDraftContent(threadKey, { text, attachments: [] });
-        setThreadComposerError(threadKey, atomCommandFailureMessage(result, resolve));
+        const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+        if (!mayHaveRun) void mergeComposerDraftContent(threadKey, { text, attachments: [] });
+        setThreadComposerError(
+          threadKey,
+          mayHaveRun
+            ? resolve(shellCommandUnconfirmed(shellCommand))
+            : atomCommandFailureMessage(result, resolve),
+        );
         return null;
       }
       text = result.value;

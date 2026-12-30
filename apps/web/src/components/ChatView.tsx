@@ -213,6 +213,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   mapAtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -346,6 +347,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import {
   FORK_UNAVAILABLE,
   resolveComposerDispatchMode,
+  shellCommandUnconfirmed,
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
@@ -3685,7 +3687,7 @@ export default function ChatView(props: ChatViewProps) {
     canOperateTerminal &&
     serverConfig?.environment.capabilities.terminalRun === true;
   const runTerminalCommand = useAtomCommand(terminalEnvironment.run, { reportFailure: false });
-  /** Resolves false when the command may not have run, so the caller keeps it. */
+  /** Resolves false when the command did not run, so the caller can put it back. */
   const runShellCommand = async (command: string, dispatchMode: ComposerDispatchMode) => {
     const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
     const freshArm = readFreshSessionArm(routeThreadKey);
@@ -3719,8 +3721,14 @@ export default function ChatView(props: ChatViewProps) {
         : await runTerminalCommand({ environmentId, input: { threadId, command } });
     if (result._tag === "Failure") {
       setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== messageId));
-      setThreadError(threadId, atomCommandFailureMessage(result, messages));
-      return false;
+      const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+      setThreadError(
+        threadId,
+        mayHaveRun
+          ? messages(shellCommandUnconfirmed(command))
+          : atomCommandFailureMessage(result, messages),
+      );
+      return mayHaveRun;
     }
     const text = result.value;
     setOptimisticUserMessages((existing) =>
@@ -3821,7 +3829,6 @@ export default function ChatView(props: ChatViewProps) {
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     onForkLatest,
-    windowsHost: serverConfig?.environment.platform.os === "windows",
     onShellCommand: canRunShellCommand ? runShellCommand : undefined,
     resumeCompactionTokens,
     usageLimitsKey,

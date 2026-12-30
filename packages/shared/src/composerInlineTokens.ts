@@ -452,18 +452,18 @@ export function composerFileLinksToPlainText(text: string, show = fileBasename):
 }
 
 /** The command in `!command`, its `@`-file links as paths; empty for a bare `!`. `![` is an image. */
-export function parseShellCommand(text: string, windows = false): string | null {
+export function parseShellCommand(text: string): string | null {
   const command = /^\s*!(?!\[)([\s\S]*)$/.exec(text)?.[1]?.trim();
   if (command === undefined) return null;
-  // The path brings its own quotes, so quotes typed around a link would end them.
-  const unquoted = command.replace(/(["'])(\[[^\n]*?\]\(\S+?\))\1/g, "$2");
-  return composerFileLinksToPlainText(unquoted, (path) => quoteShellPath(path, windows));
-}
-
-/** PowerShell also ends a single-quoted string at a curly quote, and escapes one by doubling it. */
-function quoteShellPath(path: string, windows: boolean): string {
-  if (/^[\w+=:./-]+$/.test(path)) return path;
-  return windows
-    ? `'${path.replace(/['\u2018-\u201b]/g, "$&$&")}'`
-    : `'${path.replaceAll("'", `'\\''`)}'`;
+  // Shells disagree on what ends or escapes a quote. Single quotes keep a file name literal in all
+  // of them, but only with no other quote in the name or the command, and outside a heredoc.
+  const quotes = /["'`\\\u2018-\u201f]|<</;
+  const canQuote = !quotes.test(composerFileLinksToPlainText(command, () => ""));
+  let safe = true;
+  const expanded = composerFileLinksToPlainText(command, (path) => {
+    if (/^[\w+=:./-]+$/.test(path)) return path;
+    safe &&= canQuote && !quotes.test(path);
+    return `'${path}'`;
+  });
+  return safe ? expanded : null;
 }

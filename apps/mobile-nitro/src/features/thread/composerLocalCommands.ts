@@ -150,7 +150,6 @@ export function useComposerLocalCommands(
         config?.providers ?? [],
         config?.usageLimitSources ?? [],
       ),
-    windowsHost: config?.environment.platform.os === "windows",
     runsShellCommands:
       hasThread && canOperateTerminal && config?.environment.capabilities.terminalRun === true,
     hasCompactableConversation: hasThread && shell?.latestUserMessageAt != null,

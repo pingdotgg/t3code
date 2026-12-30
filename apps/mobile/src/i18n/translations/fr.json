@@ -3822,6 +3822,7 @@
   "2aabcddd7a2b2a6b": ["« ", ["name"], " » dépasse la limite de ", ["limit"], " Mo par pièce jointe via T3 Connect. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ", ["directLimit"], " Go."],
   "41bbc658cf19dbe0": ["« ", ["name"], " » dépasse la limite de ", ["limit"], " Mo par pièce jointe sur cette connexion. Connectez-vous via le réseau local ou Tailscale pour joindre des fichiers jusqu’à ", ["directLimit"], " Go."],
   "b4761d662bed1fc9": "Impossible de créer un fork depuis la dernière réponse.",
+  "af466d18268b6280": ["La connexion a été interrompue, cette commande a donc peut-être été exécutée : ", ["command"]],
   "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",
