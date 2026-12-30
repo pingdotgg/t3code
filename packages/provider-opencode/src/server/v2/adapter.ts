@@ -3844,7 +3844,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            if (!tracked.running) {
+              shells.delete(shellId);
+              shellInfo.delete(shellId);
+            }
             yield* syncRosterAncestors(state);
             return;
           }
@@ -4165,7 +4168,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           shells.delete(id);
-          shellInfo.delete(id);
+          // The report can precede the launch's tool result, which then needs the recorded exit.
+          if (shell !== undefined) shellInfo.delete(id);
         }
         return;
       }
