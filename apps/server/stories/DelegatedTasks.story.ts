@@ -1089,6 +1089,31 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each(["whose reset has passed", "without a reset time"] as const)(
+    "a child's result starts its parent after a limit %s",
+    (limit) => {
+      const parent = Thread.ref("lifted-limit-parent");
+      const child = Thread.ref("lifted-limit-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate a job"),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(
+          Provider.turnFailed(
+            parent,
+            limit === "whose reset has passed"
+              ? usageLimit
+              : { class: "usage_limit", message: "Too many requests" },
+          ),
+        ),
+        Story.advance("61 minutes"),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /CHILD_DONE/),
+      );
+    },
+  );
+
   it.effect("a queued result cannot reopen a settled parent with an undated limit", () => {
     const parent = Thread.ref("settled-limited-parent");
     const child = Thread.ref("settled-limited-child");

@@ -60,7 +60,7 @@ export function limitRecoveryCommand(
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
     const resumes =
-      autoResume ||
+      (autoResume && !thread.lineage.workflowStep) ||
       (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
@@ -73,6 +73,15 @@ export function limitRecoveryCommand(
         autoResume: resumes,
         snooze: snooze && resetMs > nowMs,
       },
+    };
+  }
+  if (recovery.autoResume && recovery.explicitResume === undefined && thread.lineage.workflowStep) {
+    // Older servers armed workflow steps too. Arming again keeps only a resume the user chose.
+    return {
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),
+      threadId: thread.id,
+      limitRecovery: { runId: recovery.runId, resetAt: recovery.resetAt, autoResume: true },
     };
   }
   if (

@@ -676,9 +676,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           path.join(otherHomePath, "settings.json"),
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "fake-token-d" } }),
         );
-        const edited = (yield* registry.getInstance(sameToken))!;
-        yield* edited.invalidateCaches ?? Effect.void;
-        yield* edited.snapshot.refresh;
         const { valid } = yield* acquire(sameToken);
         expect(yield* valid).toBe(true);
       }).pipe(

@@ -190,6 +190,11 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     pendingRuntimeRequest: null,
     limitRecovery: null,
     snoozedUntil: null,
+    lineage: {
+      parentThreadId: null,
+      rootThreadId: ThreadId.make("thread:limited"),
+      relationshipToParent: null,
+    },
   };
   return candidate;
 };

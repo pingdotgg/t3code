@@ -6937,6 +6937,67 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isTrue(
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery == null,
         );
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sweep = (at: DateTime.Utc) =>
+          Effect.gen(function* () {
+            const [candidate] = yield* projections.getLimitRecoveryCandidates({
+              threadId,
+              now: at,
+              autoResume: true,
+              snooze: true,
+            });
+            const command =
+              candidate && limitRecoveryCommand(candidate, true, DateTime.toEpochMillis(at), true);
+            if (command?.type === "thread.metadata.update" && command.limitRecovery) {
+              yield* orchestrator.autoArmLimitRecovery({
+                ...command,
+                limitRecovery: command.limitRecovery,
+              });
+            }
+            return command?.type;
+          });
+        // An older server armed the step by itself; clients must stop promising that resume.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:legacy-arm:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...(yield* orchestrator.getThreadProjection(threadId)).thread,
+                limitRecovery: {
+                  runId: run.id,
+                  resetAt,
+                  autoResume: true,
+                  snooze: false,
+                  requestId: arm.commandId,
+                },
+              },
+            },
+          ],
+        });
+        assert.equal(yield* sweep(now), "thread.metadata.update");
+        const retired = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isFalse(retired.limitRecovery?.autoResume);
+        assert.isUndefined(yield* sweep(now));
+        // Snooze until limits reset still applies, and the reset starts nothing.
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:clear-arm:workflow-step"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...retired, limitRecovery: null },
+            },
+          ],
+        });
+        assert.equal(yield* sweep(now), "thread.metadata.update");
+        const snoozed = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.equal(snoozed.snoozedUntil && DateTime.formatIso(snoozed.snoozedUntil), resetAt);
+        assert.isFalse(snoozed.limitRecovery?.autoResume);
+        assert.isUndefined(yield* sweep(DateTime.add(now, { minutes: 2 })));
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("recovery:explicit:workflow-step"),

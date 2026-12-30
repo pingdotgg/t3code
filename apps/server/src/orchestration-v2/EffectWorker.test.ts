@@ -730,7 +730,7 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
-it.effect("an endpoint without usage windows holds delegates for a cooldown, not for days", () =>
+it.effect("an endpoint without usage windows holds the refused model to its reset", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const checkedAt = DateTime.formatIso(now);
@@ -787,32 +787,30 @@ it.effect("an endpoint without usage windows holds delegates for a cooldown, not
           },
           { timedRetries: new Map(), model: "other" },
         );
-        const admission = launches.acquire(
-          instanceId,
-          threadId,
-          RunAttemptId.make(instanceId),
-          { capacity: 1, release: Effect.void },
-          "other",
-        );
-        if (instanceId === direct.instanceId) {
+        const acquire = (model: string) =>
+          launches.acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make(`${instanceId}:${model}`),
+            { capacity: 4, release: Effect.void },
+            model,
+          );
+        const admission = acquire("other");
+        if (instanceId !== cooling.instanceId) {
           assert.deepInclude(yield* Effect.flip(admission), {
             _tag: "DelegateQuotaExceeded",
             resetAt: DateTime.formatIso(DateTime.add(now, reset)),
           });
-          continue;
+          if (instanceId === direct.instanceId) continue;
         }
-        yield* admission.pipe(
+        yield* (instanceId === endpoint.instanceId ? acquire("unlimited") : admission).pipe(
           Effect.flatMap((grant) => grant.valid),
           Effect.scoped,
           Effect.flatMap((valid) => Effect.sync(() => valid && started.push(instanceId))),
           Effect.forkScoped,
         );
       }
-      yield* TestClock.adjust(1_999);
-      assert.deepEqual(started, []);
-      yield* TestClock.adjust(1);
-      assert.deepEqual(started, ["endpoint"]);
-      yield* TestClock.adjust(60_000 - 2_000 - 1);
+      yield* TestClock.adjust(60_000 - 1);
       assert.deepEqual(started, ["endpoint"]);
       yield* TestClock.adjust(1);
       assert.deepEqual(started, ["endpoint", "cooling"]);

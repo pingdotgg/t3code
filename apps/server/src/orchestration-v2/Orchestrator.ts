@@ -6559,6 +6559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     let explicitResume = false;
+    let workflowRetries = false;
     if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -6609,7 +6610,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : undefined;
         explicitResume = previousRun !== undefined && explicitLimitResume(previous, previousRun);
       }
-      if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) return;
+      if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) {
+        // The workflow owns the retry; a snooze is a separate preference.
+        if (!command.limitRecovery.snooze && !previous?.autoResume) return;
+        workflowRetries = true;
+      }
     }
     let restoredUnsettledAt: DateTime.Utc | null | undefined;
     if (command.type === "thread.unsettle" && command.restoreUnsettledAt !== undefined) {
@@ -6886,9 +6891,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {
                     ...command.limitRecovery,
                     autoResume:
-                      command.limitRecovery.autoResume ??
-                      previousRecovery?.autoResume ??
-                      explicitResume,
+                      !workflowRetries &&
+                      (command.limitRecovery.autoResume ??
+                        previousRecovery?.autoResume ??
+                        explicitResume),
                     explicitResume,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
@@ -9729,17 +9735,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     const continuedTaskId = taskOwnerRun?.delegatedTaskId;
 
-    // Queuing a result cannot reopen a settled thread or replace the run a resume targets.
-    // A limit without a reset still needs a user turn to unblock the queue.
+    // Queuing a result cannot reopen a settled thread or replace the run a resume targets, and
+    // before the reset the provider would refuse it. Any other limit may have lifted by now.
     const limited =
       command.delegatedCompletion !== undefined &&
       pendingMergeBackTransfersForThread(projection).length === 0
         ? usageLimitBlockedRun(projection.runs, projection.turnItems, null)
         : null;
+    const { limitRecovery } = projection.thread;
     const limitedRun =
       limited &&
       limited.providerInstanceId ===
-        (command.modelSelection ?? projection.thread.modelSelection).instanceId
+        (command.modelSelection ?? projection.thread.modelSelection).instanceId &&
+      (projection.thread.settledOverride === "settled" ||
+        (limitRecovery?.autoResume === true &&
+          (limitRecovery.runId === limited.id ||
+            limitRecovery.runId === limited.usageLimitContinuationOfRunId)) ||
+        Date.parse(latestRootProviderFailure(limited, projection.turnItems)?.resetAt ?? "") >
+          DateTime.toEpochMillis(yield* DateTime.now))
         ? limited
         : undefined;
     // Idle compaction gives the agent no turn in which to keep its thread open again.
@@ -22507,9 +22520,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // The metadata handler checks a carried choice against the previous failed run.
-          if (thread.lineage.workflowStep && !thread.limitRecovery?.autoResume) return;
+          if (
+            thread.lineage.workflowStep &&
+            !thread.limitRecovery?.autoResume &&
+            !input.limitRecovery.snooze
+          )
+            return;
+          const legacyWorkflowArm =
+            thread.lineage.workflowStep === true &&
+            thread.limitRecovery?.autoResume === true &&
+            thread.limitRecovery.explicitResume === undefined;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
+            !legacyWorkflowArm &&
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )

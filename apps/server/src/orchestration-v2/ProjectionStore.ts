@@ -274,6 +274,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
+  | "lineage"
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
@@ -7694,9 +7695,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       ),
       1
     )`;
-    const workflowLimitRecoveryCanResume = sql`(
-      json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${resumeWasExplicit}
-    )`;
 
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
@@ -7822,9 +7820,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND ${workflowLimitRecoveryCanResume}
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  -- An older server armed it; the sweep keeps it only if the user asked for it.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.workflowStep') = 1
+                    AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                  )
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7843,15 +7845,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
+                  -- The workflow owns its retries unless the user already chose to resume this run.
+                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR ${carriesRecovery}
-                )
-                -- The workflow owns its retries unless the user already chose to resume this run.
-                AND (
-                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
-                  OR (${carriesRecovery} AND ${workflowLimitRecoveryCanResume})
+                  OR (${carriesRecovery} AND (
+                    json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${resumeWasExplicit}
+                  ))
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND ((${carriesRecovery} AND ${resumeWasExplicit}) OR NOT EXISTS (
@@ -7925,6 +7925,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            lineage: thread.lineage,
           });
         }
         return candidates;
@@ -7946,12 +7947,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END AS reset_at,
-              CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.snoozedUntil') END AS snoozed_until
-            FROM orchestration_v2_projection_threads t
-            WHERE t.deleted_at IS NULL
-              AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.limitRecovery.autoResume') END = 1
-              AND CASE WHEN json_valid(t.payload_json) THEN ${workflowLimitRecoveryCanResume} END
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
+            FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL
+              AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.autoResume') END = 1
           )
         `;
         const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
@@ -10305,7 +10305,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT run.payload_json FROM json_each(${encodeIdList([...missingInstances])}) AS instance
                   CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
                     SELECT run_id FROM orchestration_v2_projection_runs
-                      INDEXED BY orchestration_v2_projection_runs_last_instance_execution_idx
+                      INDEXED BY orchestration_v2_projection_runs_last_executed_idx
                     WHERE thread_id = ${threadId} AND provider_instance_id = instance.value
                       AND status <> 'queued'
                       AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)

@@ -238,16 +238,6 @@ function reconcileQuota(
   const { model } = hold;
   let next: QuotaHold | undefined = hold;
   let confirmedAt = hold.at;
-  // An endpoint without usage windows cannot confirm a long reset, and may serve the
-  // next turn from another account. Wait out a cooldown, but retry the rest as undated.
-  if (
-    model === undefined &&
-    !hold.confirmed &&
-    hold.reset - hold.at > MAX_QUOTA_WAIT_MS &&
-    reports.length &&
-    reports.every(({ auth, usageLimits }) => auth.endpoint && usageLimits?.windows.length === 0)
-  )
-    return { ...hold, reset: hold.at + BACKOFF_MS };
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
@@ -829,6 +819,7 @@ const make = Effect.gen(function* () {
 
   return DelegateLaunches.of({
     quotaBlocks: Effect.gen(function* () {
+      if (!accounts.size) return [];
       const now = yield* Clock.currentTimeMillis;
       // Reserve scarce workers only for jobs that would actually park.
       const parks = (reset: number) => reset > now && reset <= now + MAX_QUOTA_WAIT_MS;

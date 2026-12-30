@@ -355,6 +355,10 @@ export type ClaudeCapabilitiesProbe = {
   readonly settingsBaseUrl?: string;
 };
 
+/** Claude Code names an environment token, from its settings too, as the source of its login. */
+export const usesOauthToken = ({ tokenSource }: Pick<ClaudeCapabilitiesProbe, "tokenSource">) =>
+  tokenSource === "CLAUDE_CODE_OAUTH_TOKEN";
+
 function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
   const env =
     settings?.effective && typeof settings.effective === "object" && "env" in settings.effective
@@ -1069,6 +1073,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const resetCredits =
     resolveResetCredits &&
     capabilities.subscriptionType &&
+    !usesOauthToken(capabilities) &&
     !usageLimits.unavailable &&
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
