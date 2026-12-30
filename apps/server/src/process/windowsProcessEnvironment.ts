@@ -24,6 +24,8 @@ export interface WindowsProcessEnvironment {
   readonly parentPid: number;
   /** The variable's value, or null when the process does not have it. */
   readonly value: string | null;
+  /** The same for the second variable, when one was asked for. */
+  readonly secondValue: string | null;
   readonly commandLine: string;
 }
 
@@ -49,6 +51,7 @@ export const readNativeWindowsProcessEnvironments = (
   loaded: typeof import("ffi-rs"),
   pids: ReadonlyArray<number>,
   variable: string,
+  secondVariable?: string,
 ): ReadonlyMap<number, WindowsProcessEnvironment> | null => {
   try {
     const { DataType, load } = loaded;
@@ -57,7 +60,19 @@ export const readNativeWindowsProcessEnvironments = (
     const pebBuf = Buffer.alloc(8);
     const paramsBuf = Buffer.alloc(PROCESS_PARAMETERS_BYTES);
     const readOut = Buffer.alloc(8);
-    const prefix = `${variable.toLowerCase()}=`;
+    const readValue = (entries: ReadonlyArray<string>, name: string): string | null => {
+      const prefix = `${name.toLowerCase()}=`;
+      for (const entry of entries) {
+        if (entry.length === 0) break;
+        if (
+          entry.length >= prefix.length &&
+          entry.slice(0, prefix.length).toLowerCase() === prefix
+        ) {
+          return entry.slice(prefix.length);
+        }
+      }
+      return null;
+    };
 
     const readInto = (handle: bigint, address: bigint, target: Buffer): boolean => {
       if (address === 0n || target.length === 0) return false;
@@ -119,18 +134,17 @@ export const readNativeWindowsProcessEnvironments = (
         if (cmdLength > 0 && !readInto(handle, cmdAddress, cmdBuf)) continue;
         const envBuf = Buffer.allocUnsafe(Number(envSizeBig));
         if (!readInto(handle, envAddress, envBuf)) continue;
-        let value: string | null = null;
-        for (const entry of envBuf.toString("utf16le").split("\0")) {
-          if (entry.length === 0) break;
-          if (
-            entry.length >= prefix.length &&
-            entry.slice(0, prefix.length).toLowerCase() === prefix
-          ) {
-            value = entry.slice(prefix.length);
-            break;
-          }
-        }
-        processes.set(pid, { parentPid, value, commandLine: cmdBuf.toString("utf16le") });
+        const entries = envBuf.toString("utf16le").split("\0");
+        const value = readValue(entries, variable);
+        processes.set(pid, {
+          parentPid,
+          value,
+          secondValue:
+            value === null || secondVariable === undefined
+              ? null
+              : readValue(entries, secondVariable),
+          commandLine: cmdBuf.toString("utf16le"),
+        });
       } finally {
         load({
           library: KERNEL32,
@@ -150,7 +164,7 @@ export const readNativeWindowsProcessEnvironments = (
 // Windows exposes no other process's environment through WMI or a CLI, so this reads it from the
 // process's PEB, which is what Process Explorer does. x64 offsets; WOW64 processes still carry an
 // x64 PEB. A process this user cannot open (another user's, protected) is left out.
-const script = (variable: string) => `$ErrorActionPreference = 'Stop'
+const script = (variable: string, secondVariable = "") => `$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -TypeDefinition @'
 using System;
@@ -167,7 +181,14 @@ public static class T3ProcessEnvironment {
     return ReadProcessMemory(handle, address, buffer, new IntPtr(size), out read) && read.ToInt64() == size ? buffer : null;
   }
   static string Field(string text) { return text.Replace('\\t', ' ').Replace('\\r', ' ').Replace('\\n', ' '); }
-  public static string Describe(int pid, string name) {
+  static string Value(string[] entries, string name) {
+    if (name == "") return null;
+    foreach (var entry in entries) {
+      if (entry.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) return entry.Substring(name.Length + 1);
+    }
+    return null;
+  }
+  public static string Describe(int pid, string name, string secondName) {
     if (IntPtr.Size != 8) return null;
     var handle = OpenProcess(0x0410, false, pid);
     if (handle == IntPtr.Zero) return null;
@@ -184,11 +205,10 @@ public static class T3ProcessEnvironment {
       if (commandLine == null || environmentSize <= 0 || environmentSize > 0x400000) return null;
       var environment = Read(handle, new IntPtr(BitConverter.ToInt64(parameters, 0x80)), environmentSize);
       if (environment == null) return null;
-      string value = null;
-      foreach (var entry in Encoding.Unicode.GetString(environment).Split('\\0')) {
-        if (entry.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) { value = entry.Substring(name.Length + 1); break; }
-      }
-      return pid + "\\t" + info[5].ToInt64() + "\\t" + (value == null ? "0\\t" : "1\\t" + Field(value)) + "\\t" + Field(Encoding.Unicode.GetString(commandLine));
+      var entries = Encoding.Unicode.GetString(environment).Split('\\0');
+      var value = Value(entries, name);
+      var second = value == null ? null : Value(entries, secondName);
+      return pid + "\\t" + info[5].ToInt64() + "\\t" + (value == null ? "0\\t" : "1\\t" + Field(value)) + "\\t" + Field(Encoding.Unicode.GetString(commandLine)) + (second == null ? "" : "\\t" + Field(second));
     } finally {
       CloseHandle(handle);
     }
@@ -196,37 +216,39 @@ public static class T3ProcessEnvironment {
 }
 '@
 foreach ($id in ([Console]::In.ReadToEnd() -split ',')) {
-  $row = [T3ProcessEnvironment]::Describe([int]$id, '${variable}')
+  $row = [T3ProcessEnvironment]::Describe([int]$id, '${variable}', '${secondVariable}')
   if ($row) { Write-Output $row }
 }
 `;
 
 const encodePowerShell = (source: string) => Buffer.from(source, "utf16le").toString("base64");
 
-/** Reads `pid\tparent\thas\tvalue\tcommand line` rows. */
+/** Reads `pid\tparent\thas\tvalue\tcommand line` rows, with the second value last when set. */
 const parseWindowsProcessEnvironments = (
   raw: string,
 ): ReadonlyMap<number, WindowsProcessEnvironment> => {
   const processes = new Map<number, WindowsProcessEnvironment>();
   for (const line of raw.split(/\r?\n/g)) {
-    const [pid, parentPid, has, value, ...commandLine] = line.split("\t");
+    const [pid, parentPid, has, value, commandLine, secondValue] = line.split("\t");
     if (!/^\d+$/.test(pid ?? "") || !/^\d+$/.test(parentPid ?? "")) continue;
     processes.set(Number(pid), {
       parentPid: Number(parentPid),
       value: has === "1" ? (value ?? "") : null,
-      commandLine: commandLine.join("\t"),
+      secondValue: secondValue ?? null,
+      commandLine: commandLine ?? "",
     });
   }
   return processes;
 };
 
-/** Each readable process's parent, command line and value of `variable`; null when PowerShell exits nonzero. */
+/** Each readable process's parent, command line and variables, all from one read; null when PowerShell exits nonzero. */
 export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironment.query")(
   function* (
     processRunner: ProcessRunner.ProcessRunner["Service"],
     environment: NodeJS.ProcessEnv,
     pids: ReadonlyArray<number>,
     variable: string,
+    secondVariable?: string,
   ) {
     if (pids.length === 0) return new Map<number, WindowsProcessEnvironment>();
     const platform = yield* HostProcess.Platform;
@@ -235,7 +257,7 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
       const binding = yield* NativeBinding;
       if (binding !== null) {
         const native = yield* Effect.sync(() =>
-          readNativeWindowsProcessEnvironments(binding, pids, variable),
+          readNativeWindowsProcessEnvironments(binding, pids, variable, secondVariable),
         );
         if (native !== null) return native;
       }
@@ -248,7 +270,7 @@ export const queryWindowsProcessEnvironments = Effect.fn("windowsProcessEnvironm
         "-ExecutionPolicy",
         "Bypass",
         "-EncodedCommand",
-        encodePowerShell(script(variable)),
+        encodePowerShell(script(variable, secondVariable)),
       ],
       stdin: pids.join(","),
       timeout: QUERY_TIMEOUT,

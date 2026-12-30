@@ -93,7 +93,6 @@ export function ResetCredits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const [busy, setBusy] = useState(false);
   // A live reading can change the credit or its environment, so what was shown is what is sent.
   const [confirming, setConfirming] = useState<{
     readonly environmentId: EnvironmentId;
@@ -103,6 +102,7 @@ export function ResetCredits(props: {
     environmentSession.sessionStateAtom(confirming?.environmentId ?? props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
   // Hub credits all share one key, so the input tells whether this is still the same credit.
@@ -116,7 +116,7 @@ export function ResetCredits(props: {
   const redeem = async ({ environmentId, choice }: NonNullable<typeof confirming>) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
-    setBusy(true);
+    setBusyKey(choice.key);
     setStatus(null);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -124,7 +124,7 @@ export function ResetCredits(props: {
       { environmentId, input: choice.input },
       { reportFailure: false },
     );
-    setBusy(false);
+    setBusyKey(null);
     setStatus(
       result._tag === "Success"
         ? (result.value.warning ?? mNow(OUTCOME_TEXT[result.value.outcome]))
@@ -143,11 +143,11 @@ export function ResetCredits(props: {
             {choice.availableCount > 0 && confirming?.choice.key !== choice.key ? (
               <PillButton
                 label={
-                  busy
+                  busyKey === choice.key
                     ? m(msg({ context: "reset credit is being used" })`Using…`)
                     : choice.actionLabel
                 }
-                disabled={busy || !canManage}
+                disabled={busyKey !== null || !canManage}
                 onPress={() => setConfirming({ environmentId: props.environmentId, choice })}
               />
             ) : null}
