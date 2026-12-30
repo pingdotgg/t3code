@@ -18821,6 +18821,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             );
             yield* scheduleSteerBackgroundMoves(currentTurn, existing);
+            return { modelSelectionApplied: liveSteerSelection !== undefined };
           },
           (effect, turnInput) =>
             effect.pipe(

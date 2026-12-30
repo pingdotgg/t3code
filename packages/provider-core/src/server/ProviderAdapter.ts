@@ -743,6 +743,10 @@ export function resumeTurnInput(input: ProviderAdapterResumeTurnInput): Provider
   };
 }
 
+export interface ProviderAdapterSteerResult {
+  readonly modelSelectionApplied: boolean;
+}
+
 export interface ProviderAdapterSteerInput {
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -1095,9 +1099,10 @@ export interface ProviderAdapterSessionRuntime {
   readonly reportsSteerAcceptance?: boolean;
   /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
   readonly reportsLaunchNoticeReads?: boolean;
+  /** Resolves to `modelSelectionApplied` when the running turn switched to the steer's selection. */
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
-  ) => Effect.Effect<void, ProviderAdapterError>;
+  ) => Effect.Effect<ProviderAdapterSteerResult | void, ProviderAdapterError>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

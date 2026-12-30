@@ -418,8 +418,6 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringAcceptsAttachments: Schema.optional(Schema.Boolean),
   // Only where a steer leaves a running automatic compaction intact; otherwise clients queue.
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
-  // A steer's model selection reaches the running turn; elsewhere it waits for the next turn.
-  activeSteeringAppliesModel: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
@@ -4301,6 +4299,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     value: Schema.Json,
+  }),
+  // The provider reported that the running turn switched to the selection this steer carried.
+  Schema.Struct({
+    type: Schema.Literal("run.steered-selection.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    modelSelection: ModelSelection,
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({

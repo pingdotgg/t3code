@@ -458,7 +458,11 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         });
         let currentRuns: ReadonlyArray<OrchestrationV2Run> = [
           makeRun({ id: activeRunId, ordinal: 1, status: "running" }),
-          makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
+          {
+            ...makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
+            // A steer the provider applied to the running turn.
+            steeredModelSelection: { instanceId: parentInstanceId, model: "gpt-5.4-mini" },
+          },
         ];
         const currentProjection = () => makeProjection(baseParentShell, { runs: currentRuns });
 
@@ -504,6 +508,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(result.thread.latestRunId).toBe(activeRunId);
           expect(result.thread.activeRunId).toBe(activeRunId);
           expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
+          expect(result.recentRuns[0]?.model).toBe("gpt-5.4-mini");
           expect(result.thread.pinned).toBe(true);
           expect(result.thread.blockedOnThreadWait).toBe(true);
           const encoded = yield* encodeThreadRead(result);

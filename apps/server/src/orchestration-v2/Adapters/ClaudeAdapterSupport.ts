@@ -77,7 +77,6 @@ export const ClaudeProviderCapabilities = {
     activeSteeringInterruptsTools: false,
     // A "next" steer waits in Claude Code until the compaction ends, then joins the same turn.
     activeSteeringDuringCompaction: true,
-    activeSteeringAppliesModel: true,
     supportsSteeringByInterruptRestart: false,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",

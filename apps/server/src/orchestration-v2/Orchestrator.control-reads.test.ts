@@ -2293,10 +2293,6 @@ it.effect.each([
   { applies: false, name: "leaves for the next turn" },
 ])("a delegated task shows the model a live steer $name", ({ applies }) => {
   const quiescence = Quiescence.makeController();
-  const capabilities = {
-    ...CodexProviderCapabilities,
-    turns: { ...CodexProviderCapabilities.turns, activeSteeringAppliesModel: applies },
-  };
   const steerableAdapter: typeof adapter = {
     ...liveSessionAdapter,
     openSession: (input) =>
@@ -2305,7 +2301,8 @@ it.effect.each([
         (runtime) =>
           ({
             ...runtime,
-            providerSession: { ...runtime.providerSession, capabilities },
+            // The provider says whether the running turn took the steer's model.
+            steerTurn: () => Effect.succeed({ modelSelectionApplied: applies }),
           }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
       ),
   };
@@ -2400,7 +2397,7 @@ it.effect.each([
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -2504,6 +2501,7 @@ it.effect.each([
       createdBy: "user",
       creationSource: "web",
     });
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
     yield* quiescence.awaitIdle;
     if (!applies) {
       // The turn finishes on the model it started with, and so does the task's record.
@@ -2525,7 +2523,7 @@ it.effect.each([
     yield* writeRun("stale", runningRun);
     assert.deepEqual((yield* readRun).steeredModelSelection, steered);
 
-    // The run that answers the task ran on another provider instance.
+    // A message queued in the child for another provider instance takes the task over.
     const otherSelection = { instanceId: otherInstanceId, model: "claude-sonnet-4-6" };
     const otherRun = {
       ...runningRun,
@@ -2543,10 +2541,10 @@ it.effect.each([
       type: "run.created",
       payload: otherRun,
     });
+    // The queued run is already working when the run before it reports its end.
     yield* writeRun("completed", { ...runningRun, status: "completed", completedAt: now });
-    assert.deepEqual((yield* readTask).task.modelSelection, steered);
-    yield* writeRun("other-completed", { ...otherRun, status: "completed", completedAt: now });
     const after = yield* readTask;
+    assert.equal(after.task.status, "running");
     assert.deepEqual(after.task.modelSelection, otherSelection);
     assert.equal(after.task.providerInstanceId, otherInstanceId);
     assert.equal(after.task.driver, otherAdapter.driver);

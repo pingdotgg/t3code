@@ -1551,12 +1551,14 @@ function threadRun(
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
+  // A steer the provider applied to the running turn changed what the run runs on.
+  const selection = run.steeredModelSelection ?? run.modelSelection;
   return {
     runId: run.id,
     ordinal: run.ordinal,
     status: run.status,
-    providerInstanceId: run.modelSelection.instanceId,
-    model: run.modelSelection.model,
+    providerInstanceId: selection.instanceId,
+    model: selection.model,
     ...(executedModel === null ? {} : { executedModel }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),

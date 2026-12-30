@@ -397,10 +397,23 @@ export const layerExecutor: Layer.Layer<
                   : { modelSelection: effect.request.modelSelection }),
               })
               .pipe(
-                Effect.tap(() =>
+                Effect.tap((steered) =>
                   Effect.gen(function* () {
                     if (effect.request.type !== "provider-turn.steer") return;
                     const messageId = effect.request.messageId;
+                    if (
+                      typeof steered === "object" &&
+                      steered.modelSelectionApplied &&
+                      effect.request.modelSelection !== undefined
+                    ) {
+                      yield* threads.dispatch({
+                        type: "run.steered-selection.record",
+                        commandId: CommandId.make(`command:steered-selection:${effect.id}`),
+                        threadId: effect.threadId,
+                        messageId,
+                        modelSelection: effect.request.modelSelection,
+                      });
+                    }
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
                       ["messages"],

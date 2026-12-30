@@ -966,6 +966,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "subagent.stop":
     case "run.interrupt":
     case "run.output.submit":
+    case "run.steered-selection.record":
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
@@ -8677,26 +8678,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      // The run keeps the selection it started with; a task this run does shows the steer's,
-      // where the provider switches the running turn to it.
-      if (
-        steerCarriesSelection &&
-        session.providerSession.capabilities.turns.activeSteeringAppliesModel === true &&
-        !providerInstanceChanged &&
-        !modelSelectionsEqual(
-          targetRun.steeredModelSelection ?? targetRun.modelSelection,
-          input.modelSelection,
-        )
-      ) {
-        yield* emitEvent({
-          type: "run.updated",
-          threadId: input.command.threadId,
-          runId: targetRun.id,
-          providerInstanceId: targetRun.providerInstanceId,
-          occurredAt: now,
-          payload: { ...targetRun, steeredModelSelection: input.modelSelection },
-        });
-      }
       // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
       if (
         steerCarriesSelection &&
@@ -15561,6 +15542,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queuedMessage?.delegatedCompletion?.parentRunId;
   });
 
+  /** The run keeps the selection it started with; a task this run does shows the steer's. */
+  const dispatchSteeredSelectionRecord = Effect.fn("Orchestrator.dispatchSteeredSelectionRecord")(
+    function* (
+      command: Extract<
+        OrchestrationV2InternalCommand,
+        { readonly type: "run.steered-selection.record" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], { runForMessageId: command.messageId })
+        .pipe(mapDispatchError(command));
+      const run = runs[0];
+      // A steer that became its own run, or whose run ended, has nothing live to record.
+      if (
+        run === undefined ||
+        run.userMessageId === command.messageId ||
+        !isActiveRun(run) ||
+        run.providerInstanceId !== command.modelSelection.instanceId ||
+        modelSelectionsEqual(
+          run.steeredModelSelection ?? run.modelSelection,
+          command.modelSelection,
+        )
+      )
+        return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...run, steeredModelSelection: command.modelSelection },
+      });
+    },
+  );
+
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
     command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.output.submit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -19526,20 +19546,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       },
     );
-    // The stored run, not the update's copy of it, has the selection a steer handed it.
-    const modelRun =
+    const syncRun =
       options?.syncRunId === undefined
         ? undefined
         : childControls.runs.find((run) => run.id === options.syncRunId);
-    if (
-      modelRun !== undefined &&
-      modelRun.status !== "queued" &&
-      (modelRun.startedAt !== null || modelRun.status === "starting")
-    ) {
-      const taskId = modelRun.delegatedTaskId ?? forkedFrom.nodeId;
-      const task = openTasks.find((candidate) => candidate.id === taskId);
-      const recorded = task === undefined ? undefined : yield* recordTaskRunModel(task, modelRun);
-      if (recorded !== undefined && recorded !== task) {
+    const task =
+      syncRun === undefined
+        ? undefined
+        : openTasks.find(
+            (candidate) => candidate.id === (syncRun.delegatedTaskId ?? forkedFrom.nodeId),
+          );
+    if (syncRun !== undefined && task !== undefined) {
+      // A queued run that took the task over is already started when the run before it reports.
+      const working = childControls.runs.reduce<OrchestrationV2Run | undefined>(
+        (latest, run) =>
+          (run.delegatedTaskId ?? forkedFrom.nodeId) === task.id &&
+          (run.status === "starting" || run.status === "running" || run.status === "waiting") &&
+          (latest === undefined || run.ordinal > latest.ordinal)
+            ? run
+            : latest,
+        undefined,
+      );
+      const modelRun = working ?? (syncRun.startedAt === null ? undefined : syncRun);
+      const recorded = modelRun === undefined ? task : yield* recordTaskRunModel(task, modelRun);
+      if (recorded !== task) {
         openTasks = openTasks.map((candidate) => (candidate === task ? recorded : candidate));
       }
     }
@@ -20681,6 +20711,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);
+        break;
+      case "run.steered-selection.record":
+        yield* dispatchSteeredSelectionRecord(command, events);
         break;
       case "checkpoint.rollback":
         yield* dispatchCheckpointRollback(command, events, effects);
