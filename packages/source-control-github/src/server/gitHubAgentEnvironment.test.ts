@@ -119,6 +119,7 @@ describe("GitHubAgentEnvironment", () => {
 
   it.effect("keeps the chosen login when a later git remote read times out", () => {
     let gitTimesOut = false;
+    let credentialError: GitHubCredentials.GitHubCredentialUnavailableError | undefined;
     return Effect.gen(function* () {
       const environmentFor = yield* GitHubAgentEnvironment.make;
       const before = yield* environmentFor("/repo");
@@ -126,6 +127,19 @@ describe("GitHubAgentEnvironment", () => {
       gitTimesOut = true;
       const during = yield* environmentFor("/repo");
       expect(during.GH_TOKEN?.label).toBe("github.com/work");
+
+      const timeout = new GitHubCredentials.GitHubCliTimeoutError({
+        host: "github.com",
+        timeoutMs: 10_000,
+        cause: undefined,
+      });
+      credentialError = timeout;
+      expect((yield* environmentFor("/repo")).GH_TOKEN?.label).toBe("github.com/work");
+      // gh answering that the login is gone ends it, also for a later lookup that times out.
+      credentialError = new GitHubCredentials.GitHubNotSignedInError({ host: "github.com" });
+      expect(yield* environmentFor("/repo")).toEqual({});
+      credentialError = timeout;
+      expect(yield* environmentFor("/repo")).toEqual({});
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -159,13 +173,15 @@ describe("GitHubAgentEnvironment", () => {
             GitHubCredentials.GitHubCredentials,
             GitHubCredentials.GitHubCredentials.of({
               get: (host) =>
-                Effect.succeed({
-                  host,
-                  fingerprint: "fp",
-                  token: Redacted.make("work-token"),
-                  source: "gh",
-                  account: "work",
-                }),
+                credentialError !== undefined
+                  ? Effect.fail(credentialError)
+                  : Effect.succeed({
+                      host,
+                      fingerprint: "fp",
+                      token: Redacted.make("work-token"),
+                      source: "gh",
+                      account: "work",
+                    }),
               saved: () => Effect.succeedNone,
               fingerprint: () => Effect.succeed("fp"),
               invalidate: () => Effect.void,

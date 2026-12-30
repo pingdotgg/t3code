@@ -5,6 +5,7 @@ import {
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -12,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import {
+  type GitHubRepositoryLocator,
   parseGitHubRepositorySelector,
   resolveGitHubRepository,
 } from "./gitHubRepositoryResolution.ts";
@@ -32,6 +34,18 @@ export const make = Effect.gen(function* () {
   const credentials = yield* GitHubCredentials.GitHubCredentials;
   const environment = yield* HostProcess.Environment;
 
+  // A lookup that did not finish, such as Git timing out on a busy machine, repeats the last one that
+  // did: a changed login replaces the agent's process, which its background work does not allow.
+  const lastRepository = yield* Cache.make({
+    capacity: 512,
+    lookup: (_cwd: string) => Effect.succeed<GitHubRepositoryLocator | null | undefined>(undefined),
+  });
+  const lastCredential = yield* Cache.make({
+    capacity: 32,
+    lookup: (_choice: string) => Effect.succeed(Option.none<GitHubCredentials.GitHubCredential>()),
+  });
+
+  /** Null when Git did not answer. */
   const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
     sourceControlHost.process
       .run({
@@ -44,7 +58,7 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.map((result) => (result.exitCode === 0 ? result.stdout : "")),
-        Effect.orElseSucceed(() => ""),
+        Effect.orElseSucceed(() => null),
       );
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
@@ -60,7 +74,19 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
-    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
+    const answered = remotes !== null && resolved !== null;
+    if (!answered) {
+      const last = yield* Cache.get(lastRepository, cwd);
+      if (last !== undefined) return last;
+    }
+    const { locator } = resolveGitHubRepository({
+      remotes: remotes ?? "",
+      resolved: resolved ?? "",
+      hostHint: undefined,
+      defaultHost,
+    });
+    if (answered) yield* Cache.set(lastRepository, cwd, locator);
+    return locator;
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
@@ -80,7 +106,16 @@ export const make = Effect.gen(function* () {
     const repository = `${locator.owner}/${locator.name}`;
     const chosen = hostAccountsFor(hosts[locator.host], repository);
     if (chosen.length === 0) return NONE;
-    const credential = yield* credentials.get(locator.host, repository).pipe(Effect.option);
+    const choice = [locator.host, ...chosen].join("\u0000");
+    const credential = yield* credentials.get(locator.host, repository).pipe(
+      Effect.asSome,
+      Effect.catchTags({
+        GitHubCliTimeoutError: () => Cache.get(lastCredential, choice),
+        GitHubCliFailedError: () => Cache.get(lastCredential, choice),
+      }),
+      Effect.orElseSucceed(() => Option.none<GitHubCredentials.GitHubCredential>()),
+    );
+    yield* Cache.set(lastCredential, choice, credential);
     return Option.isSome(credential) &&
       credential.value.source === "gh" &&
       credential.value.account !== undefined &&
