@@ -1704,8 +1704,28 @@ export const layer = Layer.effect(
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 
+    const refreshLiveModelCatalogs = yield* Effect.gen(function* () {
+      const instances = yield* instanceRegistry.listInstances;
+      // Re-reading the snapshot refetches the catalog without probing the agent again.
+      yield* Effect.forEach(
+        instances.filter((instance) => instance.enabled && instance.usesLiveModelCatalog?.()),
+        (instance) =>
+          readInstanceSnapshot(instance).pipe(
+            Effect.flatMap(({ provider, source }) =>
+              correlateSnapshotWithSource(buildSnapshotSource(instance), provider).pipe(
+                Effect.flatMap((next) => syncProvider(next, source)),
+              ),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+    }).pipe(Effect.cachedWithTTL(Duration.seconds(20)));
+
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
+        return yield* refreshLiveModelCatalogs;
+      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
