@@ -20,7 +20,8 @@ export function useHiddenSettingsState(): HiddenSettingsState {
     hiddenSettingsUnlocked: saved.hiddenSettingsUnlocked === true,
     foldBackgroundUpdates: saved.foldBackgroundUpdates === true,
     captainModeEnabled: environments.some(
-      ({ serverConfig }) => serverConfig?.settings.captainModeEnabled === true,
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" && serverConfig?.settings.captainModeEnabled === true,
     ),
   };
 }

@@ -11,7 +11,8 @@ export function useHiddenSettingsState(): HiddenSettingsState {
     hiddenSettingsUnlocked,
     foldBackgroundUpdates,
     captainModeEnabled: [...presentations.values()].some(
-      ({ serverConfig }) => serverConfig?.settings.captainModeEnabled === true,
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" && serverConfig?.settings.captainModeEnabled === true,
     ),
   };
 }
