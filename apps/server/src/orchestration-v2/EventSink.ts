@@ -135,7 +135,7 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
-    /** Return no events unless this holds at commit time. */
+    /** Return no events unless this holds at commit time; when paired with onlyIfNode, drops only the turn item. */
     readonly onlyIf?: Effect.Effect<boolean>;
     /** For a paired [node.updated, turn-item.updated] write, drop the node unless this holds at commit time. */
     readonly onlyIfNode?: Effect.Effect<boolean>;
