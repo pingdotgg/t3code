@@ -83,13 +83,12 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         } else if (available && !exact) {
           yield* runtime.setSessionModel(model);
         }
-        // A successful write can keep the old model. Legacy set_model has no active-model readback.
-        if (
-          exact &&
-          (!modelOption ||
-            !available ||
-            findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue !== model)
-        ) {
+        // A successful write can keep the old model. Legacy set_model has no active-model readback,
+        // so without a config option only the model the session started on is certain.
+        const active = modelOption
+          ? findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue
+          : modelState?.currentModelId;
+        if (exact && (!available || active !== model)) {
           return yield* new TextGenerationError({
             operation: request.operation,
             detail: "The thread model is unavailable.",

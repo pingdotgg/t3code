@@ -12,7 +12,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
-import { httpFailureDetail, isServerFault } from "../requestFailure.ts";
+import { claudeUsageLimit, httpFailureDetail, isServerFault } from "../requestFailure.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -73,6 +73,26 @@ const failedExecutionDetail = (error: {
         : httpFailureDetail(error.status, isServerFault(error.response?.body));
   }
 };
+
+const USAGE_LIMIT_TYPES: ReadonlySet<string> = new Set([
+  "provider.free-limit",
+  "provider.go-active",
+  "provider.go-limit",
+  "provider.chatgpt-limit",
+  "provider.chatgpt-workspace-limit",
+  "provider.budget-limit",
+  "provider.model-budget-limit",
+]);
+
+/** A spent allowance, not a throttle that passes or an empty balance (HTTP 402). */
+const isSpentAllowance = (error: {
+  readonly type: string;
+  readonly status?: number | undefined;
+  readonly message: string;
+}) =>
+  USAGE_LIMIT_TYPES.has(error.type) ||
+  (error.type === "provider.quota" && error.status !== 402) ||
+  (claudeUsageLimit(error.message) !== undefined && !/^You've hit your rate /.test(error.message));
 
 const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   connection: OpenCode2Server.OpenCode2Connection,
@@ -141,15 +161,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
           return Deferred.succeed(outcome, {
             _tag: "failed",
             detail: failedExecutionDetail(event.data.error),
-            usageLimit:
-              [
-                "provider.free-limit",
-                "provider.go-active",
-                "provider.go-limit",
-                "provider.chatgpt-limit",
-                "provider.chatgpt-workspace-limit",
-              ].includes(event.data.error.type) ||
-              (event.data.error.type === "provider.quota" && event.data.error.status !== 402),
+            usageLimit: isSpentAllowance(event.data.error),
             cause: event.data.error,
           });
         case "session.execution.interrupted":

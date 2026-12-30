@@ -27,6 +27,12 @@ export const isServerFault = (body: string | undefined) =>
     );
   });
 
+// OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
+export const claudeUsageLimit = (message: string | undefined) =>
+  message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
+    ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
+    : undefined;
+
 const OVERLOADED = "The model service is temporarily busy. Try again shortly.";
 
 /** What to tell the user when text generation fails with this HTTP status. */
