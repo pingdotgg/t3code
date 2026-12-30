@@ -91,7 +91,9 @@ function scopeCommand(scope: CommandScope, event: KeyboardEvent): KeybindingComm
       readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
-  return command === null || options.available?.(command) === false ? null : command;
+  // A dotted I can resolve to a command this scope has no handler for.
+  if (command === null || commands[command] === undefined) return null;
+  return options.available?.(command) === false ? null : command;
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
