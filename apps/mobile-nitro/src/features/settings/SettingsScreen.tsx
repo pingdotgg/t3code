@@ -83,6 +83,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environments":
     case "Environment":
     case "AddEnvironment":
+    case "LinkEnvironment":
+    case "LinkedEnvironments":
+    case "EnvironmentRoute":
+    case "EnvironmentDiagnosis":
+    case "PullRequestRouting":
       return "environments";
     case "Access":
     case "AccessPermissions":
@@ -149,6 +154,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
       return "projects";
+    case "Diffs":
+      return "diffs";
     case "Labs":
       return "labs";
     case "About":
@@ -258,6 +265,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`devices`,
             msg({ context: "settings search keyword" })`revoke`,
             msg({ context: "settings search keyword" })`permissions`,
+            msg("Shared threads"),
+            msg({ context: "settings search keyword" })`guest link`,
+            msg({ context: "settings search keyword" })`stop sharing`,
           ],
           open: openPage("Access"),
         },
@@ -587,6 +597,20 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`start from remote`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "diffs",
+          icon: "file.diff",
+          title: m(msg("Diffs")),
+          terms: [
+            msg({ context: "settings search keyword" })`diffs`,
+            msg({ context: "settings search keyword" })`whitespace`,
+            msg({ context: "settings search keyword" })`collapse files`,
+            msg({ context: "settings search keyword" })`colorblind`,
+            msg({ context: "settings search keyword" })`review`,
+            msg("Diff colors"),
+          ],
+          open: openPage("Diffs"),
         },
       ],
     },
