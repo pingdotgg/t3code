@@ -46,19 +46,57 @@ export interface WorkflowQuestionView {
 
 const DOUBLE_TAP_MS = 500;
 
+// Fingers land a little apart on the two taps of a double tap.
+const TOUCH_SIZE = 40;
+
+/** Where a press landed, in window coordinates. */
+export interface WorkflowPressArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface WorkflowAnswerPress {
+  readonly question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">;
+  /** Null for a press with no place, such as one from the keyboard or a screen reader. */
+  readonly area: WorkflowPressArea | null;
+  readonly atMs: number;
+}
+
+export const workflowTouchArea = (x: number, y: number): WorkflowPressArea => ({
+  x: x - TOUCH_SIZE / 2,
+  y: y - TOUCH_SIZE / 2,
+  width: TOUCH_SIZE,
+  height: TOUCH_SIZE,
+});
+
+const sameQuestion = (a: WorkflowAnswerPress["question"], b: WorkflowAnswerPress["question"]) =>
+  a.runId === b.runId && a.name === b.name && a.askedAt === b.askedAt;
+
+const overlaps = (a: WorkflowPressArea, b: WorkflowPressArea) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 /**
- * For clients whose presses carry no click count: drops the tail of a double tap that answered a
- * question. A run can ask its next question under the finger before the second tap lands, so one
- * guard covers every question on screen.
+ * Drops the tail of a double tap that answered a question: the next question can come up under the
+ * finger before the second tap lands. A click count cannot tell, since browsers often count each
+ * tap on a touch screen as a first one.
  */
 export function createDoubleAnswerGuard() {
-  let answeredAtMs = Number.NEGATIVE_INFINITY;
+  let sent: WorkflowAnswerPress | null = null;
   return {
-    /** Only for a tap that sends an answer: one that opens the reason field sends nothing. */
-    answered: (nowMs: number) => {
-      answeredAtMs = nowMs;
+    /** Only for a press that sends an answer: one that opens the reason field sends nothing. */
+    answered: (press: WorkflowAnswerPress) => {
+      sent = press;
     },
-    isTrailingTap: (nowMs: number) => Math.abs(nowMs - answeredAtMs) < DOUBLE_TAP_MS,
+    /** A press on the same question is a retry, and one elsewhere is meant for what it hit. */
+    isTrailing: (press: WorkflowAnswerPress) =>
+      sent !== null &&
+      !sameQuestion(sent.question, press.question) &&
+      Math.abs(press.atMs - sent.atMs) < DOUBLE_TAP_MS &&
+      sent.area !== null &&
+      press.area !== null &&
+      overlaps(sent.area, press.area),
   };
 }
 

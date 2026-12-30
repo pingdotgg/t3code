@@ -1,7 +1,7 @@
 import { Text } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
-import { Pressable } from "./Pressable.tsx";
+import { Pressable, type PressedView } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
 
 export type ButtonTone = "primary" | "secondary" | "danger" | "text" | "contrast";
@@ -24,7 +24,7 @@ function toneColors(theme: Theme, tone: ButtonTone) {
 /** apps/mobile's Button: a 44 pt capsule in one of its tones, muted while disabled. */
 export function Button(props: {
   readonly label: string;
-  readonly onPress: () => void;
+  readonly onPress: (view: PressedView) => void;
   readonly tone?: ButtonTone;
   readonly icon?: string;
   readonly disabled?: boolean;

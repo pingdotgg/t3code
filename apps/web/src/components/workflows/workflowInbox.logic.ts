@@ -6,6 +6,7 @@ import {
   workflowReferencePullRequest,
   workflowReferenceThreadId,
   type WorkflowQuestionView,
+  workflowTouchArea,
 } from "@t3tools/client-runtime/workflows";
 import {
   workflowQuestionKey,
@@ -228,3 +229,10 @@ export function workflowInboxLinks(
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
   return { inApp, external };
 }
+
+/** Where a click landed, or null for one the keyboard or a screen reader made. */
+export const clickArea = (event: {
+  readonly detail: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}) => (event.detail === 0 ? null : workflowTouchArea(event.clientX, event.clientY));

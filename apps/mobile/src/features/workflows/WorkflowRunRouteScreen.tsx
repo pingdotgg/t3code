@@ -13,12 +13,13 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
+  type WorkflowPressArea,
 } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { type ComponentProps, type ComponentRef, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -57,6 +58,21 @@ type QuestionReason = { readonly for: string; readonly text: string };
 
 const doubleAnswer = createDoubleAnswerGuard();
 
+/** Says where it is when pressed: Android's Compose button reports no touch position. */
+function ChoiceButton({
+  onPress,
+  ...button
+}: Omit<ComponentProps<typeof Button>, "onPress"> & {
+  readonly onPress: (area: WorkflowPressArea | null) => void;
+}) {
+  const box = useRef<ComponentRef<typeof View>>(null);
+  return (
+    <View ref={box}>
+      <Button {...button} onPress={() => onPress(box.current?.getBoundingClientRect() ?? null)} />
+    </View>
+  );
+}
+
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -77,14 +93,18 @@ function QuestionCard(props: {
     label: "workflow answer",
     reportFailure: false,
   });
-  const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
-    if (busy !== null || doubleAnswer.isTrailingTap(Date.now())) return;
+  const choose = async (
+    { value: choice, requireReason }: WorkflowQuestionChoice,
+    area: WorkflowPressArea | null,
+  ) => {
+    const press = { question, area, atMs: Date.now() };
+    if (busy !== null || doubleAnswer.isTrailing(press)) return;
     const given = reason?.text.trim() ?? "";
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
       return;
     }
-    doubleAnswer.answered(Date.now());
+    doubleAnswer.answered(press);
     setBusy(choice);
     const result = await answer({
       environmentId: props.environmentId,
@@ -126,13 +146,13 @@ function QuestionCard(props: {
       <View className="gap-2 pt-1">
         {view.choices.map((choice, index) => (
           <View key={choice.value} className="gap-1">
-            <Button
+            <ChoiceButton
               label={choice.value}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
               loading={busy === choice.value}
-              onPress={() => void choose(choice)}
+              onPress={(area) => void choose(choice, area)}
             />
             {choice.description === null ? null : (
               <Text className="text-xs text-foreground-muted">{choice.description}</Text>

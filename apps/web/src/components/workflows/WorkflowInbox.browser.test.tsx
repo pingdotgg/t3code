@@ -269,6 +269,7 @@ describe("WorkflowInbox", () => {
 
   it("a double click on a choice does not answer the next question", async () => {
     setup();
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
     await using _ = await desktop();
     state.snapshot = {
       workflows: [],
@@ -293,15 +294,24 @@ describe("WorkflowInbox", () => {
     );
     const answered = () => state.commands.map((command) => (command as { runId: string }).runId);
 
-    // The second click is sent by hand, so it always lands after the next question is up.
+    // The second click is sent by hand, so it always lands after the next question is up. Like a
+    // second tap on a touch screen, it counts as a first click.
+    const box = screen.getByRole("button", { name: /Bug/ }).element().getBoundingClientRect();
     await userEvent.click(screen.getByRole("button", { name: /Bug/ }));
     await vi.waitFor(() => expect(selectedRow()).toContain("#2 Slow"));
     const next = screen.getByRole("button", { name: /Bug/ });
     await expect.element(next).toBeEnabled();
-    next.element().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    next.element().dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        detail: 1,
+        clientX: box.x + box.width / 2,
+        clientY: box.y + box.height / 2,
+      }),
+    );
     expect(answered()).toEqual(["a"]);
 
-    // A click of its own still answers the question that came up.
+    // A click elsewhere still answers the question that came up.
     await userEvent.click(screen.getByRole("button", { name: /Intended/ }));
     expect(answered()).toEqual(["a", "b"]);
   });

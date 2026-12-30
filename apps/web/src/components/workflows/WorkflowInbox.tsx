@@ -16,6 +16,8 @@ import {
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
+  createDoubleAnswerGuard,
+  type WorkflowPressArea,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -51,7 +53,7 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
-import { isTrailingDoubleClick, threadShortcutContext } from "../Sidebar.logic";
+import { threadShortcutContext } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
@@ -76,6 +78,7 @@ import {
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
+  clickArea,
   workflowInboxLinks,
   workflowInboxNext,
   workflowInboxPrimaryLink,
@@ -271,6 +274,7 @@ export function WorkflowInbox({
   const reasonFor = (key: string) =>
     registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
   const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
+  const [doubleAnswer] = useState(createDoubleAnswerGuard);
   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
     null,
   );
@@ -680,15 +684,22 @@ export function WorkflowInbox({
     focusViewer();
   };
 
-  const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
+  const submit = async (
+    row: WorkflowInboxRow,
+    choice: WorkflowQuestionChoice,
+    area: WorkflowPressArea | null = null,
+  ) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
+    const press = { question: question.question, area, atMs: Date.now() };
+    if (doubleAnswer.isTrailing(press)) return;
     const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
       reasonInput.current?.focus();
       return;
     }
+    doubleAnswer.answered(press);
     setArmed(null);
     const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
@@ -1396,7 +1407,7 @@ export function WorkflowInbox({
                 setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
               }
               onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
-              onSubmit={(choice) => void submit(selected, choice)}
+              onSubmit={(choice, area) => void submit(selected, choice, area)}
               onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
               runOpen={runLayer}
               runDetail={
@@ -1647,7 +1658,7 @@ function InboxPreview({
   readonly onBack: () => void;
   readonly onReason: (value: string) => void;
   readonly onArm: (choice: string | null) => void;
-  readonly onSubmit: (choice: WorkflowQuestionChoice) => void;
+  readonly onSubmit: (choice: WorkflowQuestionChoice, area: WorkflowPressArea | null) => void;
   readonly onOpenRun: (opener: HTMLButtonElement) => void;
   readonly runOpen: boolean;
   /** The question's run, shown in place of the question, under any linked item. */
@@ -1785,10 +1796,7 @@ function InboxPreview({
                     type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
-                    onClick={(event) => {
-                      // The next question can already be here by the second click of a double click.
-                      if (!isTrailingDoubleClick(event.detail)) onSubmit(choice);
-                    }}
+                    onClick={(event) => onSubmit(choice, clickArea(event))}
                     className={cn(
                       "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed
