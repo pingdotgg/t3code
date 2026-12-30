@@ -406,10 +406,6 @@ describe("CDP key events as Electron input", () => {
       { type: "rawKeyDown", keyCode: "é", modifiers: ["shift"] },
       { type: "char", keyCode: "é", modifiers: ["shift"] },
     ]);
-    // Without the mark, a held refresh shortcut from a viewer reloads the page on every repeat.
-    expect(
-      toKeyboardInputEvents({ type: "rawKeyDown", key: "r", modifiers: 2, autoRepeat: true }),
-    ).toEqual([{ type: "rawKeyDown", keyCode: "r", modifiers: ["control", "isautorepeat"] }]);
   });
 
   // regression: #18556 agent typing in a preview tab landed in the app instead of the guest

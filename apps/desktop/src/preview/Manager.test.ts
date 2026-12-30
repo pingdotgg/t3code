@@ -698,7 +698,7 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
-    "reloads for each refresh key the server relays and leaves its unsaved-changes prompt to the server",
+    "reloads for a relayed refresh key as the server's own and leaves an unfocused guest's key alone",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -708,10 +708,7 @@ describe("PreviewManager", () => {
         const emit = (event: string, ...args: Array<unknown>) => {
           for (const listener of listeners.get(event) ?? []) listener(...args);
         };
-        let reloaded = Promise.withResolvers<void>();
-        preview.reload.mockImplementation(() => reloaded.resolve());
-        const mousePressed = Promise.withResolvers<void>();
-        const mouseAnswer = Promise.withResolvers<unknown>();
+        const sendCommand = vi.fn(async (_method: string) => undefined);
         Object.assign(preview.webContents, {
           getUserAgent: () => "Electron",
           once: vi.fn(),
@@ -723,26 +720,7 @@ describe("PreviewManager", () => {
             attach: vi.fn(),
             on: vi.fn(),
             off: vi.fn(),
-            // Chromium shows the guest a relayed key before it answers the command.
-            sendCommand: vi.fn(async (method: string, params?: { autoRepeat?: boolean }) => {
-              if (method === "Input.dispatchMouseEvent") {
-                mousePressed.resolve();
-                return mouseAnswer.promise;
-              }
-              if (method !== "Input.dispatchKeyEvent") return undefined;
-              emit(
-                "before-input-event",
-                { preventDefault: vi.fn() },
-                {
-                  type: "keyDown",
-                  key: "r",
-                  code: "KeyR",
-                  meta: true,
-                  isAutoRepeat: params?.autoRepeat === true,
-                },
-              );
-              return {};
-            }),
+            sendCommand,
           },
         });
         fromId.mockReturnValue(preview.webContents);
@@ -775,6 +753,8 @@ describe("PreviewManager", () => {
             }),
           );
 
+        let reloaded = Promise.withResolvers<void>();
+        preview.reload.mockImplementation(() => reloaded.resolve());
         yield* relayKey(1);
         yield* Effect.promise(() => reloaded.promise);
         yield* relayKey(2, true);
@@ -782,37 +762,26 @@ describe("PreviewManager", () => {
         yield* relayKey(3);
         yield* Effect.promise(() => reloaded.promise);
         expect(preview.reload).toHaveBeenCalledTimes(2);
-
+        // The key never reaches the guest, where it would count as this person's.
+        expect(sendCommand.mock.calls.map(([method]) => method)).not.toContain(
+          "Input.dispatchKeyEvent",
+        );
         const unloadEvent = { defaultPrevented: false, preventDefault: vi.fn() };
         emit("will-prevent-unload", unloadEvent);
         expect(showMessageBoxSync).not.toHaveBeenCalled();
         expect(unloadEvent.preventDefault).not.toHaveBeenCalled();
 
-        // A person's own refresh keeps this window's box while an agent's press awaits its answer.
+        // A refresh key reported for a guest the person is not typing in is not theirs.
         watchMacKeyHold.mockReturnValue(() => false);
-        yield* host.handleCommandLine(
-          JSON.stringify({
-            type: "cdp",
-            ...serverTab,
-            message: JSON.stringify({
-              id: 4,
-              method: "Input.dispatchMouseEvent",
-              params: { type: "mousePressed", x: 1, y: 1, button: "left", clickCount: 1 },
-              sessionId: "t3-preview-page",
-            }),
-          }),
-        );
-        yield* Effect.promise(() => mousePressed.promise);
-        reloaded = Promise.withResolvers<void>();
+        Object.assign(preview.webContents, { focusedFrame: null });
+        const preventDefault = vi.fn();
         emit(
           "before-input-event",
-          { preventDefault: vi.fn() },
+          { preventDefault },
           { type: "keyDown", key: "r", code: "KeyR", meta: true },
         );
-        yield* Effect.promise(() => reloaded.promise);
-        mouseAnswer.resolve({});
-        emit("will-prevent-unload", unloadEvent);
-        expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(preview.reload).toHaveBeenCalledTimes(2);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 

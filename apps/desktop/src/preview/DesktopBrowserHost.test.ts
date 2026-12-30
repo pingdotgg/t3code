@@ -1271,7 +1271,7 @@ describe("DesktopBrowserHost", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.make;
         const debuggee = makeDebuggee();
-        host.attach(key, debuggee.tab);
+        host.attach(key, { ...debuggee.tab, refreshesOn: (params) => params["key"] === "r" });
         const dialogEvents: Array<string> = [];
         yield* host.events.pipe(
           Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
@@ -1331,11 +1331,22 @@ describe("DesktopBrowserHost", () => {
         expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
 
-        // A refresh key the server relayed reloads as the server's own, so its dialog stays open too.
-        host.reloadForServer(debuggee.tab.webContents);
+        // A relayed refresh key reloads as the server's own, so its dialog stays open too; a repeat does nothing.
+        const refreshKey = (id: number, autoRepeat: boolean) =>
+          raw({
+            id,
+            method: "Input.dispatchKeyEvent",
+            params: { type: "rawKeyDown", key: "r", modifiers: 2, autoRepeat },
+            sessionId: "t3-preview-page-1",
+          });
+        yield* refreshKey(30, false);
+        yield* refreshKey(31, true);
+        yield* settle;
+        expect(debuggee.reloads()).toBe(4);
+        expect(debuggee.methods).not.toContain("Input.dispatchKeyEvent");
         expect(debuggee.blockUnload()).toBe(false);
         expect(dialogEvents.slice(6)).toEqual(["Opening"]);
-        yield* answer(31, true);
+        yield* answer(32, true);
         yield* settle;
         expect(debuggee.reloads()).toBe(5);
         expect(debuggee.blockUnload()).toBe(true);

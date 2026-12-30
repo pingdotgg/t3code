@@ -489,7 +489,10 @@ export const previewWindowOpenAction = (details: {
     : "navigate";
 };
 
-const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+const isPreviewRefreshShortcut = (
+  input: Pick<Electron.Input, "type" | "key" | "code" | "meta" | "control" | "shift" | "alt">,
+  platform: NodeJS.Platform,
+): boolean =>
   input.type === "keyDown" &&
   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
   !input.shift &&
@@ -1721,20 +1724,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }
         return;
       }
-      if (isPreviewRefreshShortcut(input, hostPlatform) && !input.isComposing) {
+      // Only a person's key here: the browser host reloads for a relayed one before it gets this far.
+      if (
+        isPreviewRefreshShortcut(input, hostPlatform) &&
+        !input.isComposing &&
+        holdsKeyboardFocus(wc)
+      ) {
         event.preventDefault();
-        // A relayed key carries its own repeat mark; this keyboard only knows a person's key here.
-        const relayed = browserHost.takeRelayedKeyDown(wc, input);
-        if (input.isAutoRepeat || (!relayed && isRefreshHeld())) return;
-        if (!relayed && hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
+        if (input.isAutoRepeat || isRefreshHeld()) return;
+        if (hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
-                if (relayed) {
-                  browserHost.reloadForServer(wc);
-                  return;
-                }
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
@@ -2744,6 +2746,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
           flattenScreenshot: flattenScreenshotOntoWhite,
+          refreshesOn: (params) => {
+            const bits = typeof params["modifiers"] === "number" ? params["modifiers"] : 0;
+            return isPreviewRefreshShortcut(
+              {
+                type: params["type"] === "keyUp" || params["type"] === "char" ? "keyUp" : "keyDown",
+                key: typeof params["key"] === "string" ? params["key"] : "",
+                code: typeof params["code"] === "string" ? params["code"] : "",
+                alt: (bits & 1) !== 0,
+                control: (bits & 2) !== 0,
+                meta: (bits & 4) !== 0,
+                shift: (bits & 8) !== 0,
+              },
+              hostPlatform,
+            );
+          },
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;

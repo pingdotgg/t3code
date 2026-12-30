@@ -80,6 +80,8 @@ export interface DesktopBrowserTabDebugger {
   readonly annotating?: () => boolean;
   /** Paints a base64 PNG's transparent pixels white. */
   readonly flattenScreenshot?: (pngBase64: string) => string;
+  /** Whether this window reloads the page on these `Input.dispatchKeyEvent` params. */
+  readonly refreshesOn?: (params: Record<string, unknown>) => boolean;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -175,8 +177,6 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
-  /** The params of relayed keydowns sent and not answered, until the guest reports each. */
-  readonly relayedKeyDowns: Set<Record<string, unknown>>;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -253,16 +253,6 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** A person used this window's own controls, such as the address bar, on the page. */
     readonly personTookPage: (source: Electron.WebContents) => void;
-    /**
-     * Whether this keydown is one the server relayed for a viewer or an agent, not a person's at
-     * this keyboard. Each relayed keydown answers once.
-     */
-    readonly takeRelayedKeyDown: (source: Electron.WebContents, input: Electron.Input) => boolean;
-    /**
-     * Reloads for a refresh key the server relayed, as its own `Page.reload`: the server, not
-     * this window, asks whoever pressed it about unsaved changes.
-     */
-    readonly reloadForServer: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -690,8 +680,16 @@ export const make = Effect.gen(function* () {
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
-        if (method === "Input.dispatchKeyEvent") tab.relayedKeyDowns.add(params);
       };
+      // The guest takes this key from the page as a person's own refresh, with this window's
+      // unsaved-changes box. Relayed, it reloads as the server's, which asks whoever pressed it.
+      if (method === "Input.dispatchKeyEvent" && tab.debuggee.refreshesOn?.(params) === true) {
+        checkInput();
+        if (fromAgent(owner)) tab.agentOwnsPage = true;
+        if (params["autoRepeat"] === true) return {};
+        tab.leave = { method: "Page.reload", params: {}, state: "sent" };
+        return sendPageCommand(webContents, debuggee, "Page.reload", {});
+      }
       // Pointer input can wait its turn, and a person's press until then is still theirs.
       if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
         checkInput();
@@ -730,7 +728,6 @@ export const make = Effect.gen(function* () {
             routeKeys,
           ).finally(() => {
             if (pressSent) tab.relayedPresses -= 1;
-            tab.relayedKeyDowns.delete(params);
           }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
@@ -956,7 +953,6 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
-      relayedKeyDowns: new Set(),
       onLocalInput: (_event, input) => {
         if (LOCAL_PRESS.has(input.type) && tab.relayedPresses === 0) tab.agentOwnsPage = false;
       },
@@ -1167,33 +1163,6 @@ export const make = Effect.gen(function* () {
     if (tab) tab.agentOwnsPage = false;
   };
 
-  const takeRelayedKeyDown = (source: Electron.WebContents, input: Electron.Input) => {
-    const modifiers =
-      (input.alt ? 1 : 0) + (input.control ? 2 : 0) + (input.meta ? 4 : 0) + (input.shift ? 8 : 0);
-    for (const tab of tabs.values()) {
-      if (tab.debuggee.webContents !== source) continue;
-      for (const params of tab.relayedKeyDowns) {
-        const key = params["key"];
-        if (
-          typeof key !== "string" ||
-          key.toLowerCase() !== input.key.toLowerCase() ||
-          (params["modifiers"] ?? 0) !== modifiers
-        ) {
-          continue;
-        }
-        tab.relayedKeyDowns.delete(params);
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const reloadForServer = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) tab.leave = { method: "Page.reload", params: {}, state: "sent" };
-    source.reload();
-  };
-
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1245,8 +1214,6 @@ export const make = Effect.gen(function* () {
     placeDownload,
     humanStartedDownload,
     personTookPage,
-    takeRelayedKeyDown,
-    reloadForServer,
     agentLedPage,
   });
 });
