@@ -1062,10 +1062,7 @@ export const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Print JSON instead of text."),
   Flag.withDefault(false),
 );
-// A bare switch before a message must leave Boolean literals like "yes" and "no" for the message.
-const messageSwitch = Flag.withOptionalValue("true");
 const waitFlag = Flag.Boolean("wait").pipe(
-  messageSwitch,
   Flag.withDescription(
     "Wait for the agent to finish and print its reply. Exits 1 if the run fails and 2 if it waits for an answer.",
   ),
@@ -1194,7 +1191,6 @@ const threadStartCommand = Command.make("start", {
     Flag.optional,
   ),
   generateTitle: Flag.Boolean("generate-title").pipe(
-    messageSwitch,
     Flag.withDescription(
       "Generate the thread's title from the message. Until it's ready, the thread shows --title or the first line.",
     ),
@@ -1217,13 +1213,12 @@ const threadStartCommand = Command.make("start", {
     Flag.optional,
   ),
   local: Flag.Boolean("local").pipe(
-    messageSwitch,
     Flag.withDescription("Run in the project folder, even when new threads default to a worktree."),
     Flag.withDefault(false),
   ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
-  json: jsonFlag.pipe(messageSwitch),
+  json: jsonFlag,
 }).pipe(
   Command.withDescription("Start a thread in a project and print its id."),
   Command.withHandler((flags) =>
@@ -1371,7 +1366,6 @@ const threadSendCommand = Command.make("send", {
   thread: threadArgument,
   message: messageArgument,
   fresh: Flag.Boolean("fresh").pipe(
-    messageSwitch,
     Flag.withDescription(
       "Start a new provider session without the thread's earlier context, like /clear in the composer.",
     ),
@@ -1379,7 +1373,7 @@ const threadSendCommand = Command.make("send", {
   ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
-  json: jsonFlag.pipe(messageSwitch),
+  json: jsonFlag,
 }).pipe(
   Command.withDescription(
     "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",

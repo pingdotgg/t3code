@@ -36,6 +36,7 @@ import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
 import type { threadCommand } from "./cli/thread.ts";
+import { threadMessageArgs } from "./cli/threadMessageArgs.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
@@ -412,7 +413,9 @@ export const runCliWith = (
     ...(options?.cloudEnabled === undefined ? {} : { cloudEnabled: options.cloudEnabled }),
   }).pipe(
     Effect.flatMap((command) =>
-      Command.runWith(command, { version: options?.version ?? packageJson.version })(args),
+      Command.runWith(command, { version: options?.version ?? packageJson.version })(
+        threadMessageArgs(args),
+      ),
     ),
   );
 
@@ -453,9 +456,7 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? makeCli({ args }).pipe(
-            Effect.flatMap((command) => Command.run(command, { version: packageJson.version })),
-          )
+        ? runCliWith(args)
         : Effect.sync(() => {
             process.exitCode = 130;
           }),
