@@ -5,6 +5,10 @@ import { assert, it } from "@effect/vitest";
 import { userEvent } from "vite-plus/test/browser";
 
 import * as Redacted from "effect/Redacted";
+import {
+  buildDocJson,
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 import { createPromptEditor, type PromptEditorEvent, type PromptEditorState } from "./core.ts";
 
@@ -59,6 +63,47 @@ it.each([
   (pasted, expected) => {
     const value = "8. x\n9. \n10. y\n    - z";
     assert.strictEqual(pasteAt(value, "8. x\n9. ".length, pasted), expected);
+  },
+);
+
+// `|` marks the caret. The pasted list must also rebuild from its own Markdown unchanged.
+it.each([
+  [
+    "- test\n- test\n- |\n- test",
+    "  + a\n    * nested\n  * b\n",
+    "- test\n- test\n- a\n  * nested\n- b\n- \n- test",
+  ],
+  ["- test\n- |\n- test", "* a\n* [x] b", "- test\n- a\n* [x] b\n- test"],
+  ["- test\n- |] b\n- test", "* a\n  - [x", "- test\n- a\n  * [x] b\n- test"],
+  ["9. x\n10. |\n11. y", "  1. parent\n     - child", "9. x\n10. parent\n    - child\n11. y"],
+  [
+    "- parent\n  - |\n  - after",
+    "    * a\n      + a1\n  + b",
+    "- parent\n  - a\n    + a1\n  - b\n  - after",
+  ],
+])(
+  "pastes into %j the indented or mixed-marker list %j keeping its structure, as apps/web (#66491)",
+  (marked, pasted, expected) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const value = marked.replace("|", "");
+    const controller = createPromptEditor(host, stateFor(value), () => undefined);
+    try {
+      controller.focusAt(marked.indexOf("|"));
+      const dom = host.querySelector<HTMLElement & { editor?: Editor }>("[contenteditable]");
+      const editor = dom?.editor;
+      if (!dom || !editor) throw new Error("prompt editor without its Tiptap editor");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+      const serialized = serializeEditorDoc(editor.state.doc).value;
+      assert.strictEqual(serialized, expected);
+      const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+      assert.strictEqual(editor.state.doc.toString(), rebuilt.toString());
+    } finally {
+      controller.destroy();
+      host.remove();
+    }
   },
 );
 
