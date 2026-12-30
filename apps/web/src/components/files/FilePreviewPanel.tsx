@@ -796,6 +796,7 @@ interface FileRevealState {
   cancelRestore: (() => void) | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
+  savedBeforeClose: boolean;
 }
 
 const codeScrollPositions = createPositionMemory<{
@@ -830,6 +831,7 @@ function useFileLineReveal(
       scrollContainer: null,
       cancelRestore: null,
       revealedScrollTop: null,
+      savedBeforeClose: false,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -861,16 +863,14 @@ function useFileLineReveal(
       ) {
         state.handledRequestId = null;
       }
-      // Closing the dialog can reset its scroll after Open in panel has saved it.
-      if (
-        !savePosition ||
-        codeScrollPositions.get(positionKey)?.handledRequestId !== revealRequestId
-      ) {
+      // Switching Markdown views unmounts the source without closing the dialog.
+      if (!state.savedBeforeClose) {
         codeScrollPositions.set(positionKey, {
           position: state.position,
           handledRequestId: state.handledRequestId,
         });
       }
+      state.savedBeforeClose = false;
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
@@ -886,6 +886,7 @@ function useFileLineReveal(
       savePosition.current = () => {
         if (state.cancelRestore || state.revealedScrollTop === scrollContainer.scrollTop) return;
         if (revealLine !== null && state.handledRequestId !== revealRequestId) return;
+        state.savedBeforeClose = true;
         codeScrollPositions.set(positionKey, {
           position: readingPosition(fileContainer, scrollContainer),
           handledRequestId: revealRequestId,

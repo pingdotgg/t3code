@@ -206,6 +206,7 @@ export function FilePreviewDialogHost(props: {
         if (nextOpen) return;
         if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event))
           return eventDetails.cancel();
+        savePosition.current?.();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
         closeThreadOverlay(filePreviewDialogAtom);
