@@ -25,6 +25,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { readEnvironment } from "../../state/environments";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
@@ -295,6 +296,17 @@ export function ArchivedThreadsPanel() {
     // Context menus can outlive their render, so checks and cleanup use the live set.
     const pending = pendingActionsRef.current;
     if (pending.has(key)) return;
+    // A revoked session disconnects but keeps its last known scopes.
+    if (readEnvironment(thread.environmentId)?.connection.phase !== "connected") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(ARCHIVE_ACTIONS.find((entry) => entry.action === action)!.failureTitle),
+          description: gt`The environment is not connected.`,
+        }),
+      );
+      return;
+    }
     pending.add(key);
     setPendingKeys(new Set(pending));
     const result = await settlePromise(async () => {

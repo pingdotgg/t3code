@@ -151,11 +151,30 @@ function archivedGroups(input: {
   );
 }
 
+const failureTitle = (action: "unarchive" | "delete") =>
+  action === "unarchive"
+    ? mNow(msg("Could not unarchive thread"))
+    : mNow(msg("Could not delete thread"));
+
+function canRunThreadAction(
+  action: "unarchive" | "delete",
+  thread: EnvironmentThreadShell,
+): boolean {
+  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
+  // A revoked session disconnects but keeps its last known scopes, and the menu outlives the row.
+  const presentation = appAtomRegistry
+    .get(environmentPresentations.presentationsAtom)
+    .get(thread.environmentId);
+  if (presentation?.connection.phase === "connected") return true;
+  void showAlert(failureTitle(action), mNow(msg("This environment is not connected.")));
+  return false;
+}
+
 async function runThreadAction(
   action: "unarchive" | "delete",
   thread: EnvironmentThreadShell,
 ): Promise<boolean> {
-  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
+  if (!canRunThreadAction(action, thread)) return false;
   const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
   const result = await runAtomCommand(appAtomRegistry, command, {
     environmentId: thread.environmentId,
@@ -172,17 +191,12 @@ async function runThreadAction(
       : action === "unarchive"
         ? mNow(msg("The thread could not be unarchived."))
         : mNow(msg("The thread could not be deleted."));
-  void showAlert(
-    action === "unarchive"
-      ? mNow(msg("Could not unarchive thread"))
-      : mNow(msg("Could not delete thread")),
-    message,
-  );
+  void showAlert(failureTitle(action), message);
   return false;
 }
 
 async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
-  if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
+  if (!canRunThreadAction("delete", thread)) return false;
   const confirmed = await confirmAlert({
     title: mNow(msg("Delete thread?")),
     message: mNow(
