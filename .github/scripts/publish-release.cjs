@@ -1,7 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const UPLOAD_ATTEMPTS = 4;
+// One limit per attempt. Uploads to GitHub sometimes hang or crawl, and a fresh one usually takes
+// under 20s, so early attempts give up fast. The last leaves room for a slow network.
+const UPLOAD_LIMITS_SECONDS = [45, 45, 90, 180];
 
 // Android browsers install an APK only when it is served as one.
 const CONTENT_TYPES = {
@@ -134,7 +136,7 @@ async function publishRelease({
           },
           body: fs.createReadStream(file),
           duplex: "half",
-          signal: AbortSignal.timeout(3 * 60_000),
+          signal: AbortSignal.timeout(UPLOAD_LIMITS_SECONDS[attempt - 1] * 1_000),
         });
         if (response.status !== 201) {
           throw new Error(`HTTP ${response.status} ${(await response.text()).slice(0, 500)}`);
@@ -147,7 +149,7 @@ async function publishRelease({
         return;
       } catch (error) {
         const reason = error.cause?.message ?? error.message;
-        if (attempt === UPLOAD_ATTEMPTS) {
+        if (attempt === UPLOAD_LIMITS_SECONDS.length) {
           throw new Error(`Could not upload ${assetName}: ${reason}`, { cause: error });
         }
         core.warning(`Upload of ${assetName} failed, retrying: ${reason}`);
