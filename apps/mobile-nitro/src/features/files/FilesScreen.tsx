@@ -418,6 +418,8 @@ function ThreadFilesBrowser(props: {
 
   const handlers: FileTreeHandlers = {
     onToggleDirectory: (path, expand) => {
+      // Results always show folders open, so a toggle would only show after the search.
+      if (search !== "") return;
       if (expand) loadDirectory(path);
       setTreeState((current) => {
         const next = new Set(current.expandedPaths);
@@ -577,7 +579,12 @@ function ThreadFilesBrowser(props: {
       >
         <NavigationBar
           title={{ text: title, subtitle }}
-          search={{ placeholder: m(msg("Search files")), onChange: setQuery, debounceMs: 200 }}
+          search={{
+            placeholder: m(msg("Search files")),
+            onChange: setQuery,
+            debounceMs: 200,
+            clearsAtOnce: true,
+          }}
         />
         <List
           dataSource={rows}

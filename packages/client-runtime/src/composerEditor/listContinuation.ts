@@ -1,3 +1,4 @@
+import { nextCodeFence } from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {
@@ -397,7 +398,12 @@ function editSelectedLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number, selectedEnd: number) => ComposerListEdit | null,
+  editLine: (
+    value: string,
+    cursor: number,
+    selectedEnd: number,
+    tokens?: ReturnType<typeof inlineTokenRanges>,
+  ) => ComposerListEdit | null,
 ): ComposerListEdit | null {
   const tokens = inlineTokenRanges(value);
   const roots: Array<{ index: number; width: number }> = [];
@@ -408,6 +414,8 @@ function editSelectedLines(
   let endFromLineEnd = 0;
   let endAtLineStart = false;
   let lastSelected = 0;
+  let fence: string | undefined;
+  let tokenIndex = 0;
   const originalStarts: number[] = [];
   for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
     originalStarts.push(lineStart);
@@ -418,12 +426,18 @@ function editSelectedLines(
       endFromLineEnd = lineEnd - end;
       endAtLineStart = end === lineStart;
     }
+    // Newlines inside a chip cannot start a fence or list item.
+    while (tokens[tokenIndex] && tokens[tokenIndex]!.end <= lineStart) tokenIndex += 1;
+    const token = tokens[tokenIndex];
+    const line = token && token.start < lineStart ? "" : value.slice(lineStart, lineEnd);
+    // The selection can start inside a block whose opening fence is above it.
+    fence = nextCodeFence(line, fence);
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       lastSelected = index;
-      const parsed = parseListMarker(value.slice(lineStart, lineEnd));
+      const parsed = fence ? null : parseListMarker(line);
       if (parsed && (parsed.marker.indent || parsed.marker.kind === "ordered")) flatBullets = false;
-      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+      if (!parsed) {
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
@@ -437,6 +451,13 @@ function editSelectedLines(
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
+  // Only a token spanning a line break affects a line edit; an earlier edit can only create one
+  // from a multiline file link (`%0a`) or a quoted `@"` mention.
+  const mayHaveMultilineToken =
+    tokens.some((token) => value.slice(token.start, token.end).includes("\n")) ||
+    (value.includes("](") && /%0a/i.test(value)) ||
+    value.includes('@"');
+  const lineTokens = mayHaveMultilineToken ? undefined : [];
   let next = value;
   // An edit never moves its own line's start or any above it, so the last edited line stays a
   // valid place to walk from. Walking from the top for every line is quadratic.
@@ -454,7 +475,8 @@ function editSelectedLines(
   const editAt = (index: number) => {
     const lineStart = nextLineStart(index);
     known = { index, start: lineStart };
-    const edit = editLine(next, lineStart, currentLine(next, nextLineStart(lastSelected)).end);
+    const selectedEnd = currentLine(next, nextLineStart(lastSelected)).end;
+    const edit = editLine(next, lineStart, selectedEnd, lineTokens);
     if (!edit) return;
     next = next.slice(0, edit.start) + edit.replacement + next.slice(edit.end);
     shifts.set(index, shiftAt(index));
@@ -486,7 +508,7 @@ function editSelectedLines(
   // Each later top-level bullet finds the one above it already moved and takes its indent;
   // after a non-list line it finds no sibling and takes two spaces. Only the first needs a scan.
   const first = roots[0];
-  if (editLine === indentListLine && tokens.length === 0 && flatBullets && first) {
+  if (editLine === indentListLine && lineTokens && tokens.length === 0 && flatBullets && first) {
     editAt(first.index);
     const lines = next.split("\n");
     let indent = lines[first.index]!.match(/^[ \t]*/)![0];
@@ -549,11 +571,16 @@ export function listOutdentForTab(
   return outdentListLine(value, start);
 }
 
-function indentListLine(value: string, start: number, selectedEnd = 0): ComposerListEdit | null {
+function indentListLine(
+  value: string,
+  start: number,
+  selectedEnd = 0,
+  knownTokens?: ReturnType<typeof inlineTokenRanges>,
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
-  const tokens = inlineTokenRanges(value);
+  const tokens = knownTokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const width = indentWidth(marker.indent);
@@ -615,11 +642,16 @@ function indentListLine(value: string, start: number, selectedEnd = 0): Composer
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
 
-function outdentListLine(value: string, start: number, selectedEnd = 0): ComposerListEdit | null {
+function outdentListLine(
+  value: string,
+  start: number,
+  selectedEnd = 0,
+  knownTokens?: ReturnType<typeof inlineTokenRanges>,
+): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed?.marker.indent) return null;
-  const tokens = inlineTokenRanges(value);
+  const tokens = knownTokens ?? inlineTokenRanges(value);
   if (isInsideInlineToken(tokens, start)) return null;
   const { marker } = parsed;
   const parent = parentMarker(value, line.start, marker, tokens);

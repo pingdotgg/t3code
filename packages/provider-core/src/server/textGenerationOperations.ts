@@ -210,6 +210,7 @@ export function fromRunner(
         projectTitle: input.projectTitle,
         previousTitle: input.previousTitle,
         forkSource: input.forkSource,
+        referencedThreadTitles: input.referencedThreadTitles,
         linkedContext: input.linkedContext,
         attachments: input.attachments,
         instructions: input.instructions,
