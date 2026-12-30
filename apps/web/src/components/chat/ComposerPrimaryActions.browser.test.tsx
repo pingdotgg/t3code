@@ -270,7 +270,44 @@ it.each(["footer", "collapsed"] as const)(
     await expect.element(stop).toBeVisible();
     expect(props.onInterrupt).not.toHaveBeenCalled();
     // Still inside the guard's time limit, but aimed at Stop from elsewhere on the button.
-    await userEvent.click(stop, { position: { x: 5, y: 16 } });
+    await userEvent.click(stop, { position: { x: 3, y: 16 } });
     expect(props.onInterrupt).toHaveBeenCalledTimes(1);
   },
 );
+
+it("a pen or touch tap aimed at Stop right after a send stops the turn", async () => {
+  const props = setup();
+  function FollowUp() {
+    const [draft, setDraft] = useState(true);
+    return (
+      <ComposerPrimaryActions
+        {...props}
+        hasSendableContent={draft}
+        onSubmitMessage={() => setDraft(false)}
+      />
+    );
+  }
+  await using screen = await render(<FollowUp />);
+  const tap = (name: string, pointerType: string, edge: "left" | "right") => {
+    const button = screen.getByRole("button", { name }).element();
+    const { left, right, top, height } = button.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      pointerType,
+      clientX: edge === "left" ? left + 4 : right - 4,
+      clientY: top + height / 2,
+    };
+    return act(() => button.dispatchEvent(new PointerEvent("click", init)));
+  };
+  await tap("Steer message", "pen", "left");
+  await tap("Stop generation", "pen", "left");
+  expect(props.onInterrupt).not.toHaveBeenCalled();
+  await tap("Stop generation", "touch", "left");
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+  await screen.rerender(<FollowUp key="again" />);
+  await tap("Steer message", "pen", "left");
+  await tap("Stop generation", "pen", "right");
+  expect(props.onInterrupt).toHaveBeenCalledTimes(2);
+});

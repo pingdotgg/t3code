@@ -24,7 +24,6 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
-  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -1653,16 +1652,6 @@ export const Composer = memo(function Composer(props: {
       globalVoiceSession.cancelPendingSend(composerKey);
     }
   }, [dictation.sendQueued, sendBlocked, composerKey]);
-  const sendPressedAt = useRef(-Infinity);
-  const pressSend = (followUp?: ActiveTurnComposerAction) => {
-    // A pick from the long-press menu is not a tap on the button, so it cannot repeat onto Stop.
-    if (followUp === undefined) sendPressedAt.current = performance.now();
-    if (dictating) sendDictation(followUp);
-    else void send(followUp);
-  };
-  const pressStop = () => {
-    if (!stopPressRepeatsSend(sendPressedAt.current, performance.now())) onStop?.();
-  };
   const sendAfterDictation = useEffectEvent(() => {
     if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
     const queued = queuedFollowUp.current;
@@ -1954,18 +1943,18 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSendDictation}
           busy={dictation.sendQueued}
-          onSend={pressSend}
+          onSend={sendDictation}
         />
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
           title={m(msg("Stop agent"))}
-          onPress={pressStop}
+          onPress={onStop}
           enabled={canOperate}
           filled
           large={usesLargeControls}
           tone="danger"
-          menu={canOperate ? <StopOverlay onStop={pressStop} /> : null}
+          menu={canOperate ? <StopOverlay onStop={onStop} /> : null}
         />
       ) : showResume ? (
         <RoundButton
@@ -1982,7 +1971,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSend}
           busy={dictation.sendQueued || sendInFlight}
-          onSend={pressSend}
+          onSend={(followUp) => void send(followUp)}
         />
       )}
     </>

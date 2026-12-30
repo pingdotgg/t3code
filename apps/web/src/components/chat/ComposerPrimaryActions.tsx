@@ -4,6 +4,7 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type MouseEventHandler,
   type PointerEventHandler,
   type ReactNode,
@@ -34,6 +35,7 @@ import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
   stopPressRepeatsSend,
+  type ComposerPress,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
@@ -116,6 +118,19 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
+/** Where and with what a click was made. Null for the keyboard, which cannot repeat a click. */
+function pointerPress(event: ReactMouseEvent): ComposerPress | null {
+  if (event.detail === 0) return null;
+  const native = event.nativeEvent;
+  return {
+    at: performance.now(),
+    x: event.clientX,
+    y: event.clientY,
+    // Browsers that still send a plain MouseEvent for click name no input.
+    source: native instanceof PointerEvent ? native.pointerType : null,
+  };
+}
+
 /** Lets the stop shortcut go through the same pending Stop state as a click. */
 export interface ComposerStopHandle {
   requestStop: () => void;
@@ -160,13 +175,14 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  const sendClickedAt = useRef(-Infinity);
+  const sendPress = useRef<ComposerPress | null>(null);
   // Stop takes the clicked action's place, so the second half of a double click would land on it.
-  const noteSendClick = (event: { detail: number }) => {
-    if (event.detail > 0) sendClickedAt.current = performance.now();
+  const noteSendClick = (event: ReactMouseEvent) => {
+    sendPress.current = pointerPress(event);
   };
-  const clickStop = (repeatPress: boolean) => {
-    if (repeatPress && stopPressRepeatsSend(sendClickedAt.current, performance.now())) return;
+  const clickStop = (event: ReactMouseEvent) => {
+    const press = pointerPress(event);
+    if (press && sendPress.current && stopPressRepeatsSend(sendPress.current, press)) return;
     requestStop(true);
   };
   return [stopPhase, clickStop, noteSendClick] as const;
@@ -185,12 +201,10 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
-  /** `repeatPress`: the press may be the second half of a double press on the action Stop replaced. */
-  onStop: (repeatPress: boolean) => void;
+  onStop: MouseEventHandler;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
-  const pointerType = useRef<string | null>(null);
   return (
     <SharedTooltipTrigger
       render={
@@ -200,14 +214,9 @@ function StopGenerationButton({
             "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
-          onPointerDown={(event) => {
-            pointerType.current = event.pointerType;
-            if (preserveComposerFocusOnPointerDown) preventPointerFocus(event);
-          }}
+          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
           disabled={!canOperateThread || isStopDisabled}
-          // A mouse counts its own repeat clicks, so one aimed at Stop after moving still stops.
-          // Touch has no count and the keyboard (detail 0) never repeats a click.
-          onClick={(event) => onStop(event.detail > (pointerType.current === "mouse" ? 1 : 0))}
+          onClick={onStop}
           aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
         />
       }
