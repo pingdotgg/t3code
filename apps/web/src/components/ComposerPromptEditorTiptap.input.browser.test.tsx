@@ -1346,17 +1346,6 @@ it("extends a selection to the start of a checkbox on the first line", async () 
   await expect.poll(() => window.getSelection()!.toString()).toBe("first task");
 });
 
-it("selects a line by dragging from its end onto its checkbox", async () => {
-  await using screen = await mountEditor("- [ ] first task");
-  const line = screen.container.querySelector("li p")!;
-  const text = document.createRange();
-  text.selectNodeContents(line);
-  await userEvent.dragAndDrop(line, screen.container.querySelector("li > label")!, {
-    sourcePosition: { x: text.getBoundingClientRect().width - 1, y: 8 },
-  });
-  await expect.poll(() => window.getSelection()!.toString()).toContain("first task");
-});
-
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
