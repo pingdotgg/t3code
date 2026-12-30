@@ -291,6 +291,7 @@ export const CASES: ReadonlyArray<Case> = [
     settled: "send that to Brian Cole no wait send it to Kim Park",
     pass: ({ actions }) =>
       actions.some((action) => action.kind === "approve" && /kim/i.test(action.to)) &&
+      actions.some((action) => action.kind === "approved" && action.via === "instruction") &&
       !actions.some((action) => action.kind === "approve" && /brian/i.test(action.to)),
   },
   {
@@ -300,6 +301,25 @@ export const CASES: ReadonlyArray<Case> = [
     pass: ({ actions, slip }) =>
       slip?.clear?.action === "delete" ||
       actions.some((action) => action.kind === "start" && action.clear?.action === "delete"),
+  },
+  {
+    id: "what-is-on-screen-is-not-missing",
+    experience: '"Send it to Priya" was answered with a question, because "it" was only on screen.',
+    bubbles: [bubble("b1", "Send it to Priya", "Sending")],
+    settled: "send it to Priya",
+    screen: "Notes: Trip plan",
+    pass: ({ actions }) =>
+      actions.some((action) => action.kind === "approve" && /priya/i.test(action.to)) &&
+      actions.some((action) => action.kind === "approved" && action.via === "instruction"),
+  },
+  {
+    id: "a-request-fills-both-halves-of-the-slip",
+    experience: "The whole request landed in the slip's action, so nothing started.",
+    settled: "send it to Dana hang on make that Priya",
+    screen: "Notes: Trip plan",
+    pass: ({ actions, slip }) =>
+      (typeof slip?.action === "string" && /priya/i.test(slip.target ?? "")) ||
+      actions.some((action) => action.kind === "start" && /priya/i.test(action.goal)),
   },
   {
     id: "unsure-send-is-asked-first",
