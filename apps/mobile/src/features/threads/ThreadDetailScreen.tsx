@@ -1243,9 +1243,7 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
-  // Android popovers need a full-height host to receive gestures above the editor.
-  const draftComposerInFlow = Platform.OS === "ios" && props.draftMode !== undefined;
-  const composerInFlow = questionInFlow || draftComposerInFlow;
+  const composerInFlow = questionInFlow || props.draftMode !== undefined;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
@@ -1334,6 +1332,9 @@ function ThreadDetailBody(
   // The screen safe area already includes the iOS bar before the native header measurement arrives.
   const draftHeaderInset = useContentTopInset();
   const draftViewportHeight = screenAreaHeight - draftHeaderInset - liveKeyboardHeight;
+  // A draft's popovers need a host that reaches above the composer to receive gestures. The host
+  // pads itself by this much and an equal negative margin keeps it out of the draft's space.
+  const popoverRoomAbove = props.draftMode ? screenAreaHeight : 0;
   const { height: keyboardTranslation, progress: keyboardProgress } =
     useReanimatedKeyboardAnimation();
   // Match KeyboardStickyView's translation so the menu stays below the header as the keyboard moves.
@@ -1916,11 +1917,7 @@ function ThreadDetailBody(
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         <View className="flex-1">
-          {props.draftMode.content(
-            draftHeaderInset,
-            liveKeyboardHeight + (draftComposerInFlow ? 0 : estimatedOverlayHeight) + 24,
-            draftViewportHeight,
-          )}
+          {props.draftMode.content(draftHeaderInset, liveKeyboardHeight + 24, draftViewportHeight)}
         </View>
       ) : showContent ? (
         <View
@@ -1987,6 +1984,7 @@ function ThreadDetailBody(
           style={
             composerInFlow
               ? {
+                  marginTop: -popoverRoomAbove,
                   marginLeft: controlInsets.left,
                   marginRight: controlInsets.right,
                   marginBottom: controlInsets.bottom,
@@ -1999,6 +1997,7 @@ function ThreadDetailBody(
             hidden={composerSlotHidden}
             popoverHeight={composerPopoverHeight}
             inFlow={composerInFlow}
+            roomAbove={popoverRoomAbove}
           >
             {/* The fixed sticky host gives this bottom-anchored child a stable
               coordinate space. Its top and height can then animate together
