@@ -174,6 +174,38 @@ describe("resolveAutoSettlementAt", () => {
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
 
+    const upper = {
+      ...link,
+      number: 43,
+      url: "https://example.test/owner/repository/pull/43",
+      snapshot: {
+        ...link.snapshot!,
+        baseBranch: "feature",
+        headBranch: "follow-up",
+        mergedAt: DateTime.formatIso(at(-500)),
+      },
+    };
+    const optedOut = {
+      ...thread,
+      pullRequests: [link, upper],
+      settleOnMerge: { "example.test/owner/repository#42": false },
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: optedOut }),
+    ).toBeNull();
+
+    const requested = { ...thread, settleOnMerge: { "example.test/owner/repository#42": true } };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: requested }),
+    ).toEqual(thread.latestRunCompletedAt);
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: requested,
+        autoSettleOnMerge: false,
+      }),
+    ).toBeNull();
+
     const review = { ...link, reviewTarget: true };
     const worktree = {
       ...thread,
