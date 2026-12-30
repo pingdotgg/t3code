@@ -335,6 +335,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** A prompt whose request was cut off. OpenCode can still take it: `queued` once it did after its turn ended. */
+  abortedSend: { readonly id: string; queued: boolean } | undefined;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
   directory: string;
   /** The event stream was down and may have missed a move. */
@@ -1159,6 +1161,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       starts: 0,
+      abortedSend: undefined,
       directory,
       directoryInvalidation: undefined,
       agent: "build",
@@ -4680,6 +4683,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* emitSubagent(call);
         }
       }
+      if (event.type === "session.inbox.enqueued" && state.abortedSend?.id === event.data.inboxID) {
+        state.abortedSend.queued = true;
+        if (state.active?.promptId === event.data.inboxID) state.active.unsent = false;
+      }
       if (
         event.type === "session.inbox.enqueued" &&
         state.subagent !== undefined &&
@@ -4758,6 +4765,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const started =
         event.type === "session.execution.started" || event.type === "unreadable.execution.started";
+      if (started && state.abortedSend?.queued === true) {
+        state.abortedSend = undefined;
+        // Stop already ended this prompt's turn, so its run is stopped instead of offered as a continuation.
+        if (state.active === undefined) {
+          markUnsettled(state);
+          yield* client.session
+            .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+            .pipe(
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.ignore({ log: true }),
+              Effect.forkIn(sessionScope),
+            );
+          return;
+        }
+      }
       if (state.subagent !== undefined && state.active === undefined && started) {
         if ((yield* takeReports(state)).stopped) {
           // Interrupting this wake also sends a cancellation report to the next parent.
@@ -6608,6 +6630,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           });
           recordAppNotes(state.deliveredAppNotes, appNotes);
         }),
+      ).pipe(
+        // A cancelled start aborts the request, which usually never arrives and so starts nothing Stop could end.
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            if (state.active !== turn || turn.unsent) return;
+            turn.unsent = true;
+            state.abortedSend = { id, queued: false };
+          }),
+        ),
       );
     });
 
