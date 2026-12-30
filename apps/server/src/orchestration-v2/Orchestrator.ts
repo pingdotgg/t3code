@@ -1301,7 +1301,9 @@ export function delegatedCompletionWakeDetail(
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
-      const title = task?.title?.replace(/\s+/g, " ").trim();
+      // Quoted on its own: inside the label a leading command follows a quote mark, which the
+      // quoter does not treat as a command boundary.
+      const title = quoteSlashCommands(task?.title?.replace(/\s+/g, " ").trim() ?? "");
       const label =
         task === undefined
           ? `Delegated task ${taskId} reached a terminal state`

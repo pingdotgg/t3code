@@ -48,3 +48,12 @@ it("counts the bytes quoting adds against the inline budget", () => {
   assert.isAtMost(Buffer.byteLength(detail), 16_000);
   assert.include(detail, "Use task_status with taskId task-0001-abcd");
 });
+
+it("quotes a command that opens a delegated task's title", () => {
+  const detail = delegatedCompletionWakeDetail(
+    ["task-0001-abcd"],
+    [task({ title: "/goal clear the stuck thread", result: "done" })],
+  );
+
+  assert.include(detail, '"/\u2060goal clear the stuck thread"');
+});
