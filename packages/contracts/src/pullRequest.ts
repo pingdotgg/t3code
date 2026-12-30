@@ -114,6 +114,8 @@ export type PullRequestCheckStatus = typeof PullRequestCheckStatus.Type;
 export const PullRequestCheck = Schema.Struct({
   name: TrimmedNonEmptyString,
   status: PullRequestCheckStatus,
+  /** Stable across reads of the same failed attempt, distinct on retry. */
+  attemptId: Schema.optional(TrimmedNonEmptyString),
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -122,6 +124,8 @@ export const PullRequestCheck = Schema.Struct({
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */
   placeholder: Schema.optional(Schema.Boolean),
+  /** Required but never reported, so the host's overall status leaves it out. */
+  unreported: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 
@@ -745,6 +749,8 @@ export const PullRequestDetail = Schema.Struct({
   /** Absent means the host does not report auto-merge state, not that it is off. */
   autoMergeEnabled: Schema.optional(Schema.Boolean),
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
+  /** The host refuses an immediate merge until every thread is resolved; auto-merge can still be armed. */
+  unresolvedThreadsBlockMerge: Schema.optional(Schema.Boolean),
   /** Set while the pull request waits in the host's merge queue; it also counts as auto-merge. */
   mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),

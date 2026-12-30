@@ -3,11 +3,13 @@ import type {
   ThreadPullRequestLink,
   ThreadPullRequestSnapshot,
 } from "@t3tools/contracts/threadPullRequest";
+import { msg, select } from "gt-i18n";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
+  type ThreadPullRequestBadge,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -37,6 +39,15 @@ export const {
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlClients);
+
+export function threadPullRequestCountLabel(
+  badge: ThreadPullRequestBadge,
+  term: "pr" | "mr" | "cr",
+) {
+  return badge.kind === "stack"
+    ? msg`${select({ term }, { mr: "Merge requests in stack", cr: "Change requests in stack", other: "Pull requests in stack" })}: ${{ count: badge.layers }}`
+    : msg`${select({ term }, { mr: "Merge requests", cr: "Change requests", other: "Pull requests" })}: ${{ count: badge.others + 1 }}`;
+}
 
 type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly projectId: string };
 
