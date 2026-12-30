@@ -228,28 +228,22 @@ describe("DelegateLaunches", () => {
       assert.deepEqual(yield* refusal(probe()), { reason: "capacity" });
       yield* probe("codex");
 
-      // Cancelled during setup, which nothing reports here.
-      yield* setRun(slow[0]!, "cancelled");
-      yield* probe();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("slow launches spread over accounts still have a bound", () =>
-    Effect.gen(function* () {
-      const launches = yield* DelegateLaunches.DelegateLaunches;
-      let left = DelegateLaunches.MAX_HELD_STARTS;
+      // Slow launches spread over accounts still have a bound.
+      let left = DelegateLaunches.MAX_HELD_STARTS - cap;
       for (let account = 0; left > 0; account++) {
-        const count = Math.min(left, DelegateLaunches.MAX_STARTING_DELEGATES);
+        const count = Math.min(left, cap);
         yield* Effect.forEach(names(`account-${account}`, count), (name) =>
           accept(name, `claude-${account}`),
         );
         left -= count;
         yield* TestClock.adjust("1 minute");
       }
-      assert.deepEqual(yield* refusal(launches.reserve(launch("over", "codex"))), {
-        reason: "capacity",
-      });
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+      assert.deepEqual(yield* refusal(probe("codex")), { reason: "capacity" });
+
+      // Cancelled during setup, which nothing reports here.
+      yield* setRun(slow[0]!, "cancelled");
+      yield* probe();
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("spaces a few launches after a brief rate limit and refuses the rest up front", () =>
@@ -379,45 +373,12 @@ describe("DelegateLaunches", () => {
   });
 
   it.effect.each([
-    {
-      now: "is only described less fully",
-      next: { status: "authenticated" },
-      blocked: true,
-    },
-    {
-      now: "is another account",
-      next: { status: "authenticated", type: "apiKey" },
-      blocked: false,
-    },
-  ] as const)("a known limit applies when its sign-in $now: $blocked", ({ next, blocked }) => {
-    let auth: ServerProvider["auth"] = {
-      status: "authenticated",
-      type: "max",
-      email: "a@example.com",
-    };
-    return Effect.gen(function* () {
-      const launches = yield* DelegateLaunches.DelegateLaunches;
-      yield* Effect.scoped(launches.reserve(launch("before")));
-      yield* observe({ class: "usage_limit", code: null, resetAt: at(3_600_000) });
-      auth = next;
-      const result = yield* Effect.exit(launches.reserve(launch("after")));
-      assert.equal(Exit.isFailure(result), blocked);
-      if (blocked)
-        assert.deepEqual(yield* refusal(result), {
-          reason: "usage_limit",
-          retryAt: at(3_600_000),
-        });
-    }).pipe(Effect.scoped, Effect.provide(layerSignIn(() => auth)));
-  });
-
-  it.effect.each([
-    { now: "unchanged", next: { email: "a@example.com" }, blocked: true },
-    { now: "only described less fully", next: { email: undefined }, blocked: true },
-    { now: "another account", next: { email: "b@example.com" }, blocked: false },
-    { now: "an API key", next: { type: "apiKey", email: undefined }, blocked: false },
+    { reported: "before", now: "only described less fully", next: {}, blocked: true },
+    { reported: "before", now: "another account", next: { type: "apiKey" }, blocked: false },
+    { reported: "after", now: "only described less fully", next: {}, blocked: true },
   ] as const)(
-    "a limit from a start whose sign-in is now $now blocks the next launch: $blocked",
-    ({ next, blocked }) => {
+    "a limit reported $reported its sign-in is $now blocks the next launch: $blocked",
+    ({ reported, next, blocked }) => {
       let auth: ServerProvider["auth"] = {
         status: "authenticated",
         type: "max",
@@ -425,15 +386,20 @@ describe("DelegateLaunches", () => {
       };
       return Effect.gen(function* () {
         const launches = yield* DelegateLaunches.DelegateLaunches;
-        const startedSignIn = yield* launches.signIn(instanceId, "opus");
-        const { email, ...rest } = { ...auth, ...next };
-        auth = email === undefined ? rest : { ...rest, email };
-        yield* observe(
+        const limit = observe(
           { class: "usage_limit", code: null, resetAt: at(3_600_000) },
-          { startedSignIn },
+          { startedSignIn: yield* launches.signIn(instanceId, "opus") },
         );
+        if (reported === "before") yield* limit;
+        auth = { status: "authenticated", ...next };
+        if (reported === "after") yield* limit;
         const result = yield* Effect.exit(launches.reserve(launch("after")));
         assert.equal(Exit.isFailure(result), blocked);
+        if (blocked)
+          assert.deepEqual(yield* refusal(result), {
+            reason: "usage_limit",
+            retryAt: at(3_600_000),
+          });
       }).pipe(Effect.scoped, Effect.provide(layerSignIn(() => auth)));
     },
   );

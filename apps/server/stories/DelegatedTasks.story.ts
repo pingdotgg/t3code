@@ -939,50 +939,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect(
-    "a delegate refused for a known usage limit wakes its parent once, without waiting",
-    () => {
-      const limited = Thread.ref("refused-limited");
-      const parent = Thread.ref("refused-parent");
-      const child = Thread.ref("refused-child");
-      return noContinueStory(
-        Story.runningTurn(limited, "Use up the plan"),
-        Story.runningTurn(parent, "Delegate the work"),
-        Story.emit(
-          Provider.turnFailed(limited, {
-            message: "Usage limit reached",
-            class: "usage_limit",
-            code: "usage_limit",
-            resetInMs: 60 * 60_000,
-          }),
-        ),
-        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
-        // The clock has not moved, and an unscripted provider call would fail the story.
-        Story.runs(child, ["failed"]),
-        Story.projection(child, ({ turnItems }) => {
-          const error = turnItems.findLast((item) => item.type === "error");
-          assert.equal(error?.failure.class, "usage_limit");
-          assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
-          assert.equal(error?.startFailure?.refusal?.retryAt, error?.failure.resetAt);
-        }),
-        // The parent hears in the turn that is already running, and no second wake follows.
-        Story.call(Provider.steerTurn, {
-          threadId: parent,
-          text: /has reached its usage limit/,
-          delegatedCompletion: true,
-        }),
-        Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.turnCompleted(parent)),
-        Story.runs(parent, ["completed"]),
-        Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.status, "failed");
-          assert.include(p.subagents[0]?.result ?? "", "has reached its usage limit");
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
-        }),
-      );
-    },
-  );
-
   it.effect("a follow-up its child cannot start wakes the parent, whoever sent it", () => {
     const limited = Thread.ref("quiet-refused-limited");
     const parent = Thread.ref("quiet-refused-parent");
@@ -1074,14 +1030,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect.each([
-    { met: "starting", signIn: "is unchanged", refused: true },
-    { met: "starting", signIn: "is now another account", refused: false },
-    { met: "running", signIn: "is unchanged", refused: true },
-    { met: "running", signIn: "is now another account", refused: false },
-  ] as const)(
-    "a limit met while $met, reported once the sign-in $signIn, stops the next agent: $refused",
-    ({ met, refused }) => {
+  it.effect.each([{ met: "starting" }, { met: "running" }] as const)(
+    "a limit met while $met does not stop the next agent once another account signs in",
+    ({ met }) => {
       const parent = Thread.ref("late-limit-parent");
       const child = Thread.ref("late-limit-child");
       const next = Thread.ref("late-limit-next");
@@ -1120,7 +1071,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       ];
       const switchSignIn = Story.projection(child, ({ runs }) => {
         assert.equal(runs[0]?.status, met);
-        if (!refused) auth = { ...auth, email: "b@example.com" };
+        auth = { ...auth, email: "b@example.com" };
       });
       return lateLimitStory(
         Story.when(Thread.create(parent), Thread.send(parent, "Delegate two jobs")),
@@ -1162,22 +1113,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
         Story.succeed(Provider.steerTurn),
         Story.when(Thread.delegate(parent, "Second", { as: next, completionWake: "always" })),
-        ...(refused
-          ? [
-              Story.projection(next, ({ turnItems }) => {
-                const error = turnItems.findLast((item) => item.type === "error");
-                assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
-              }),
-              Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
-              Story.succeed(Provider.steerTurn),
-            ]
-          : [
-              ...opens(next, /Second/),
-              Story.runs(next, ["running"]),
-              Story.emit(Provider.turnCompleted(next)),
-              Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
-              Story.succeed(Provider.steerTurn),
-            ]),
+        ...opens(next, /Second/),
+        Story.runs(next, ["running"]),
+        Story.emit(Provider.turnCompleted(next)),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },

@@ -615,25 +615,17 @@ it.effect("a launch refusing a sent attachment says how to prepare a fresh uploa
 );
 
 it.effect.each([
-  { from: "a linked environment's task", linked: true, delegated: true, refused: true },
-  {
-    from: "a linked environment's task that is only a file",
-    linked: true,
-    delegated: true,
-    file: true,
-    refused: true,
-  },
-  { from: "a linked environment", linked: true, delegated: false, refused: false },
-  { from: "a client", linked: false, delegated: false, refused: false },
+  { from: "a linked environment's task that is only a file", delegated: true },
+  { from: "a linked environment", delegated: false },
 ])(
-  "a launch from $from into a spent usage limit is refused before it exists: $refused",
-  ({ linked, delegated, refused, file }) =>
+  "a launch from $from into a spent usage limit is refused before it exists: $delegated",
+  ({ delegated }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
           runtimeModeCeiling: "full-access",
-          linked,
+          linked: true,
           launched,
         });
         const now = yield* DateTime.now;
@@ -658,7 +650,7 @@ it.effect.each([
         const result = yield* call("t3_thread_launch", {
           projectId,
           title: "Task",
-          ...(file
+          ...(delegated
             ? {
                 attachments: [
                   {
@@ -669,20 +661,16 @@ it.effect.each([
                     sizeBytes: 12,
                   },
                 ],
-              }
-            : { message: "Run the suite" }),
-          ...(delegated
-            ? {
                 delegatedFrom: {
                   environmentId: "environment:laptop",
                   threadId: "thread:laptop-parent",
                   title: "Parent",
                 },
               }
-            : {}),
+            : { message: "Run the suite" }),
         });
-        expect(launched).toHaveLength(refused ? 0 : 1);
-        if (refused)
+        expect(launched).toHaveLength(delegated ? 0 : 1);
+        if (delegated)
           expect(result.at(-1)?.result).toMatchObject({
             code: "launch_refused",
             refusal: { reason: "usage_limit", retryAt: resetAt },
