@@ -11,6 +11,27 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
   @MainActor private static var sheets: [SheetController] = []
 
+  /// The alert or prompt on screen and what resolves it as cancelled, for `dismissAlert`.
+  private struct ShownAlert {
+    weak var alert: UIAlertController?
+    let cancel: () -> Void
+  }
+  @MainActor private static var shownAlert: ShownAlert?
+
+  func dismissAlert() throws {
+    DispatchQueue.main.async { MainActor.assumeIsolated {
+      let shown = Self.shownAlert
+      Self.shownAlert = nil
+      // A tapped button is already closing the alert and resolves it itself.
+      guard let alert = shown?.alert, alert.presentingViewController != nil,
+        !alert.isBeingDismissed
+      else { return }
+      // Not animated: the next alert may be presented straight after, over the same controller.
+      alert.dismiss(animated: false)
+      shown?.cancel()
+    } }
+  }
+
   func dismiss() throws {
     DispatchQueue.main.async {
       UIApplication.shared.sendAction(
@@ -168,6 +189,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             })
         }
         presenter.present(alert, animated: true)
+        Self.shownAlert = ShownAlert(alert: alert) { continuation.resume(returning: -1) }
       }
     }
   }
@@ -326,6 +348,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         alert.addAction(confirm)
         alert.preferredAction = confirm
         presenter.present(alert, animated: true)
+        Self.shownAlert = ShownAlert(alert: alert) { continuation.resume(returning: nil) }
       }
     }
   }
@@ -392,6 +415,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         alert.addAction(confirm)
         alert.preferredAction = confirm
         presenter.present(alert, animated: true)
+        Self.shownAlert = ShownAlert(alert: alert) {
+          _ = take()
+          continuation.resume(returning: nil)
+        }
       }
     }
   }

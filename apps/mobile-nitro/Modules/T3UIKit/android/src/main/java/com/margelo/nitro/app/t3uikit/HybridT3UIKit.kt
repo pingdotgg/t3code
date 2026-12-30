@@ -80,6 +80,7 @@ import com.margelo.nitro.renderer.TextInputTheme
 import com.t3tools.media.beginBackgroundDownload
 import com.t3tools.media.endBackgroundDownload
 import java.io.File
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -501,6 +502,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+  // The alert or prompt on screen. Dismissing it resolves its promise as cancelled.
+  override fun dismissAlert() {
+    mainHandler.post {
+      shownAlert?.get()?.takeIf { it.isShowing }?.dismiss()
+      shownAlert = null
+    }
+  }
+
   override fun alert(title: String, message: String, buttons: Array<AlertButton>): Promise<Double> =
     Promise.async {
       suspendCancellableCoroutine { cont ->
@@ -549,6 +558,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             if (!resolved && cont.isActive) cont.resume(-1.0)
           }
           val dialog = builder.showThemed(destructive)
+          shownAlert = WeakReference(dialog)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -761,6 +771,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             // Material's input dialogs open ready to type.
             .showThemed { it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE) }
           input.requestFocus()
+          shownAlert = WeakReference(dialog)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -836,6 +847,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
           }
           inputs.firstOrNull()?.requestFocus()
+          shownAlert = WeakReference(dialog)
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }
@@ -1614,6 +1626,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Main thread only: the alert, prompt or secrets prompt that dismissAlert closes.
+    private var shownAlert: WeakReference<AlertDialog>? = null
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
     private var activeSnackbar: Snackbar? = null
