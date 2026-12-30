@@ -1654,6 +1654,8 @@ export function AddProjectLocalFolderScreen(props: {
 export function AddProjectDestinationScreen(props: {
   readonly environmentId?: string | string[];
   readonly remoteUrl?: string | string[];
+  /** `remoteUrl` as the source configured it, through an SSH host alias the target may have. */
+  readonly configuredRemoteUrl?: string;
   readonly repositoryTitle?: string | string[];
   readonly repositoryName?: string | string[];
   readonly prompt?: string | string[];
@@ -1773,7 +1775,9 @@ export function AddProjectDestinationScreen(props: {
         projectId: ProjectId.make(uuidv4()),
         title,
         createdAt: new Date().toISOString(),
-        remoteUrl,
+        ...(props.configuredRemoteUrl
+          ? { remoteUrl: props.configuredRemoteUrl, resolvedRemoteUrl: remoteUrl }
+          : { remoteUrl }),
         destinationPath: resolved.path,
         ...(props.subdirectory ? { subdirectory: props.subdirectory } : {}),
       },

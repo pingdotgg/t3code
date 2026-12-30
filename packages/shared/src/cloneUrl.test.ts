@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
+  repositoryCloneUrlForProtocol,
+  repositoryCloneUrls,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
 
@@ -41,6 +43,47 @@ describe("withoutRemoteUrlCredentials", () => {
     ],
   ])("cleans %s", (remote, expected) => {
     expect(withoutRemoteUrlCredentials(remote)).toBe(expected);
+  });
+});
+
+describe("repositoryCloneUrls", () => {
+  it("prefers the origin fork and keeps the configured URL next to its resolved SSH alias", () => {
+    const locator = {
+      source: "git-remote" as const,
+      remoteName: "upstream",
+      remoteUrl: "git@github-ro:team/repo.git",
+      cloneUrl: "git@github.com:team/repo.git",
+    };
+    const identity = { canonicalKey: "github.com/team/repo", locator };
+    const origin = { canonicalKey: "github.com/me/repo", remoteUrl: "git@gh-me:me/repo.git" };
+    expect(repositoryCloneUrls(identity)).toEqual({
+      remoteUrl: "git@github-ro:team/repo.git",
+      resolvedRemoteUrl: "git@github.com:team/repo.git",
+    });
+    expect(repositoryCloneUrls({ ...identity, origin })).toEqual({
+      remoteUrl: "git@gh-me:me/repo.git",
+    });
+    expect(
+      repositoryCloneUrls({
+        ...identity,
+        origin: { ...origin, cloneUrl: "git@github.com:me/repo.git" },
+      }),
+    ).toEqual({
+      remoteUrl: "git@gh-me:me/repo.git",
+      resolvedRemoteUrl: "git@github.com:me/repo.git",
+    });
+    expect(repositoryCloneUrls(null)).toEqual({ remoteUrl: "" });
+  });
+});
+
+describe("repositoryCloneUrlForProtocol", () => {
+  it("falls back to the configured URL when the resolved one has a custom SSH port", () => {
+    const urls = {
+      remoteUrl: "git@forge:team/repo.git",
+      resolvedRemoteUrl: "ssh://git@git.example.org:2222/team/repo.git",
+    };
+    expect(repositoryCloneUrlForProtocol(urls, "ssh")).toBe(urls.resolvedRemoteUrl);
+    expect(repositoryCloneUrlForProtocol(urls, "https")).toBe("https://forge/team/repo.git");
   });
 });
 
