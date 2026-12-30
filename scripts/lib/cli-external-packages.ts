@@ -1,53 +1,28 @@
 /** Keep bundler externals and staged runtime dependency roots aligned. */
 // Filesystem-loaded externals need dependencies outside the bundle.
 const CLI_RUNTIME_EXTERNAL_PREFIXES = [
-  // Cursor ships computed Webpack imports and platform helper packages.
-  "@cursor/sdk",
   // Playwright reads package.json and browsers.json beside its runtime modules.
   "playwright-core",
   "node-pty",
   "ffi-rs",
   "@yuuang/",
   "@ff-labs/",
-  "transcribe-cpp",
-  "@transcribe-cpp/",
   "koffi",
   "@koromix/",
-  // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
-  "onnxruntime-node",
-  "onnxruntime-common",
-  // The local speech worker imports it from disk to encode MP3 off the server's thread.
-  "@breezystack/lamejs",
-  // Speech Rule Engine reads its rule files from beside its module, and requires these.
-  "speech-rule-engine",
-  "@xmldom/xmldom",
-  "commander",
-  "wicked-good-xpath",
   "@napi-rs/keyring",
-  "@clerk/electron-passkeys",
   "node-gyp-build",
   "node-addon-api",
   "bufferutil",
   "utf-8-validate",
 ] as const;
 
-// Match Cursor dependency boundaries so zod does not externalize zod-to-json-schema.
-const CURSOR_RUNTIME_DEPENDENCIES = [
-  "@bufbuild/protobuf",
-  "@connectrpc/connect",
-  "@connectrpc/connect-node",
-  "@connectrpc/connect-web",
-  "@statsig/js-client",
-  "@statsig/client-core",
-  "zod",
-  "undici",
-  "@fastify/busboy",
-] as const;
+// Matched whole, so a package that only shares the prefix stays bundled.
+const EXACT_RUNTIME_EXTERNALS = ["undici", "@fastify/busboy"] as const;
 
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
-    CURSOR_RUNTIME_DEPENDENCIES.some((name) => id === name || id.startsWith(`${name}/`))
+    EXACT_RUNTIME_EXTERNALS.some((name) => id === name || id.startsWith(`${name}/`))
   );
 }
 

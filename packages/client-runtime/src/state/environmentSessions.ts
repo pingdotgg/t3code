@@ -24,7 +24,7 @@ import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
-import * as ManagedRelay from "../relay/managedRelay.ts";
+import * as DpopSigner from "../authorization/dpopSigner.ts";
 import { scopeRequiredError } from "../rpc/client.ts";
 import type { RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -44,7 +44,7 @@ export const fetchEnvironmentSessionState = Effect.fn(
   "clientRuntime.state.fetchEnvironmentSessionState",
 )(function* (input: {
   readonly prepared: PreparedConnection;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly signer: Option.Option<DpopSigner.DpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
@@ -75,7 +75,7 @@ export const fetchEnvironmentSessionState = Effect.fn(
 });
 
 interface SessionStateServices {
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly signer: Option.Option<DpopSigner.DpopSigner["Service"]>;
   readonly remoteAuthorization: Option.Option<
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
@@ -83,7 +83,7 @@ interface SessionStateServices {
 }
 
 const sessionStateServices: Effect.Effect<SessionStateServices> = Effect.all({
-  signer: Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+  signer: Effect.serviceOption(DpopSigner.DpopSigner),
   remoteAuthorization: Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   ),

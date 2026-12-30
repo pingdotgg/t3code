@@ -3,11 +3,6 @@ import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
-import {
-  appleSpeechAvailable,
-  appleSpeechPrepare,
-  appleSpeechTranscribe,
-} from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
@@ -51,9 +46,7 @@ import {
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
-  installRelayTelemetryEnabled,
   getSystemLocale,
-  getPreferredSystemLanguages,
   getPrimaryPasteEnabled,
   getWindowFullscreenState,
   openExternal,
@@ -125,9 +118,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restoreBundledFrontend);
   yield* ipc.handle(chooseCustomFrontend);
   yield* ipc.handle(getDatabaseMigrationProgress);
-  yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
-  yield* ipc.handleSync(getPreferredSystemLanguages);
   yield* ipc.handleSync(getPrimaryPasteEnabled);
   yield* ipc.handleSync(getWindowFullscreenState);
   yield* ipc.handleSync(getLocalEnvironmentBootstraps);
@@ -190,9 +181,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);
   yield* ipc.handle(checkSystemPermission);
-  yield* ipc.handle(appleSpeechAvailable);
-  yield* ipc.handle(appleSpeechPrepare);
-  yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(flushLocalStorage);
   yield* ipc.handle(revealWindow);

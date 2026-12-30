@@ -5,7 +5,6 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import {
   isWebhookDedupeTemplate,
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   scheduledTaskEffectiveIntervalMs,
   scheduledTaskThreadMode,
   type ScheduledTask,
@@ -15,7 +14,6 @@ import {
   type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts/scheduledTask";
 import {
-  parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
   webhookDedupeDraftChanged,
@@ -157,7 +155,6 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly signaturePrefix: string;
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
-  readonly maxDeliveryAgeMinutes: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
@@ -185,15 +182,6 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
   if (draft.scheduleMode !== "webhook") return [];
-  if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
-    return [
-      {
-        title: resolve(msg("Invalid age limit")),
-        description: resolve(
-          msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
-        ),
-      },
-    ];
   const errors: Array<{ title: string; description: string }> = [];
   for (const [description, value] of [
     [msg("Duplicate request key must contain a valid request placeholder."), draft.replayKey],
@@ -267,13 +255,11 @@ export function scheduleFromDraft(
     };
   }
   if (draft.scheduleMode === "webhook") {
-    const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     const replayKey = draft.replayKey.trim();
     const coalesceKey = draft.coalesceKey.trim();
     const coalesceWindowSeconds = draft.coalesceWindowSeconds.trim()
       ? Number(draft.coalesceWindowSeconds)
       : undefined;
-    if (maxDeliveryAgeMinutes === undefined) return null;
     const sendFilters =
       sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
     const parsedFilters = sendFilters ? parseWebhookFilterDrafts(draft.filters) : null;
@@ -289,7 +275,6 @@ export function scheduleFromDraft(
             ...(secret ? { secret } : {}),
           }
         : null,
-      maxDeliveryAgeMinutes,
       ...(sendWebhookSettings || webhookDedupeDraftChanged(draft)
         ? {
             dedupe: {
@@ -364,10 +349,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       : { signatureEnabled: false, ...WEBHOOK_SIGNATURE_DEFAULTS }),
     signatureSecret: "",
     ...webhookDedupeDraft(schedule.type === "webhook" ? schedule.dedupe : undefined),
-    maxDeliveryAgeMinutes:
-      schedule.type === "webhook" && schedule.maxDeliveryAgeMinutes != null
-        ? String(schedule.maxDeliveryAgeMinutes)
-        : "",
     filters,
     savedFilters: filters,
   };
@@ -393,7 +374,6 @@ export function rebaseTaskDraft(
         "signaturePrefix",
         "signatureSecret",
       ],
-      ["maxDeliveryAgeMinutes"],
       ["replayKey", "savedReplayKey"],
       ["coalesceKey", "savedCoalesceKey"],
       ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],

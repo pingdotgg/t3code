@@ -27,8 +27,6 @@ import {
   assertStagedPathWithinStageDir,
   createStagePatchedDependencies,
   createStageWorkspaceConfig,
-  pruneCursorSdkBuilds,
-  pruneOnnxBindings,
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
   wslRuntimeArchiveStem,
@@ -211,8 +209,6 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
     "vp install --prod (cli archive runtime externals)",
   );
 
-  yield* pruneOnnxBindings(input.stageDir, input.platform, input.arch);
-  yield* pruneCursorSdkBuilds(input.stageDir);
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   const prebuildsDir = path.join(input.stageDir, "node_modules/node-pty/prebuilds");
   const foreignPrebuilds = (yield* fs
@@ -610,7 +606,6 @@ const changesEveryRelease = (name: string) =>
   name === "t3" ||
   (/^client\/(?!assets$)/.test(name) &&
     (!HASHED_WEB_ASSET.test(name) || /\.(js|css|json)$/.test(name)));
-const changesOften = (name: string) => /^node_modules\/@cursor(\/|$)/.test(name);
 
 /**
  * gzip repeats the previous release's bytes only up to the first difference, so files that change
@@ -660,10 +655,7 @@ export const writeLinuxCliArchive = Effect.fn("writeLinuxCliArchive")(function* 
     );
   });
   const reused = members.filter((name) => !changesEveryRelease(name));
-  yield* append(
-    [...reused.filter((name) => !changesOften(name)), ...reused.filter(changesOften)],
-    "--mtime=@946684800",
-  );
+  yield* append(reused, "--mtime=@946684800");
   yield* append(members.filter(changesEveryRelease));
   yield* runCommand(
     ChildProcess.make("gzip", ["-n", "archive.tar"], { cwd: input.stageRoot }),

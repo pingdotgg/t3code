@@ -2,7 +2,7 @@ import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-req
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
@@ -116,7 +116,7 @@ export function ThreadDetailsPrRow({
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const gt = useGT();
-  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatCount = new Intl.NumberFormat(getFormattingLocale()).format;
   const m = useMessages();
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;

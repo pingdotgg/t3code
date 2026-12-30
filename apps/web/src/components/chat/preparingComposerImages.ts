@@ -169,7 +169,7 @@ const useHeldSendStore = create<{ readonly targetKeys: Readonly<Record<string, t
 }));
 let preparedImagesJoiningDraft = false;
 
-export function composerAttachmentCancelGeneration(targetKey: string) {
+function composerAttachmentCancelGeneration(targetKey: string) {
   return cancelGenerations.get(targetKey) ?? 0;
 }
 

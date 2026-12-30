@@ -33,7 +33,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   AssistantCitationCommentEditor,
   type AssistantCitationCommentEditorHandle,
-  type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
@@ -229,7 +228,6 @@ export function AssistantCitationChip({
   commentEditor?: {
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
-    speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
@@ -254,7 +252,6 @@ export function AssistantCitationChip({
   }>();
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
-  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
@@ -277,18 +274,9 @@ export function AssistantCitationChip({
     if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
     return dismissal.kind !== "keep-open";
   };
-  // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
   const settleDraftOnClose = (reason: string): boolean => {
-    if (reason === "escape-key") {
-      if (editorRef.current?.confirmDiscard()) return false;
-      editorRef.current?.cancelDictation();
-      return settleDraft(reason);
-    }
-    const finishing = editorRef.current?.finish((comment) => {
-      draftCommentRef.current = comment;
-      if (settleDraft(reason)) commentEditor?.onOpenChange(false);
-    });
-    return !finishing && settleDraft(reason);
+    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
+    return settleDraft(reason);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
@@ -401,7 +389,7 @@ export function AssistantCitationChip({
       {composerSourceLink}
       {commentEditor ? (
         <Popover
-          open={commentEditor.open && !voiceSetupOpen}
+          open={commentEditor.open}
           onOpenChange={(open, eventDetails) => {
             if (
               !open &&
@@ -439,7 +427,6 @@ export function AssistantCitationChip({
           </PopoverTrigger>
           {commentEditor.open ? (
             <PopoverPopup
-              // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
               {...composerFloatingLayerProps}
               side={activeSourceAnchor && !activeSourceAnchor.clickedAt ? "bottom" : "top"}
@@ -533,8 +520,6 @@ export function AssistantCitationChip({
                 citation={citation}
                 inputRef={commentInputRef}
                 editorRef={editorRef}
-                speechTarget={commentEditor.speechTarget}
-                onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

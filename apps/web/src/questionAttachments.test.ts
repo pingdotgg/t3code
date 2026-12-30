@@ -25,13 +25,11 @@ import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composer
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { fileContextReference, threadContextReference } from "./lib/composerContextRecords";
 import {
-  createPendingUserInputVoicePersistentDraft,
   questionAttachmentDraftId,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   holdQuestionAttachmentPreparation,
   setQuestionAttachmentsAside,
-  trackPendingUserInputRequest,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
@@ -367,45 +365,3 @@ it.each(["the same file", "a same-size edit"] as const)(
     expect(draft?.prompt).toBe(`Like ${chip(original)}\n\nAlso ${chip(other)}`);
   },
 );
-
-it("persists question voice drafts while pending and stops writing once resolved", () => {
-  const request = RuntimeRequestId.make("voice-question");
-  const requestKey = userInputDraftKey(environmentId, threadId, request);
-  const question = {
-    id: "q2",
-    options: [{ label: "Option A", value: "a" }],
-    initialAnswer: "seed",
-  };
-  const onOpen = vi.fn();
-  trackPendingUserInputRequest(environmentId, threadId, request);
-  const draft = createPendingUserInputVoicePersistentDraft({
-    environmentId,
-    threadId,
-    requestId: request,
-    question,
-    questionIndex: 1,
-    onOpen,
-  });
-
-  expect(draft.readStoredText()).toBe("seed");
-  usePendingUserInputAnswers.setState({
-    [requestKey]: { q2: { customAnswer: "", selectedOptionValues: ["a"] } },
-  });
-  expect(draft.readStoredText()).toBe("");
-  draft.commitStoredText("dictated answer");
-  expect(usePendingUserInputAnswers.getState()[requestKey]?.q2).toEqual({
-    customAnswer: "dictated answer",
-  });
-
-  draft.open();
-  expect(usePendingUserInputQuestionIndex.getState()[requestKey]).toBe(1);
-  expect(onOpen).toHaveBeenCalledOnce();
-
-  makeThreadRequestsResolvedAnnouncer(
-    environmentId,
-    threadId,
-  )([{ id: request, status: "resolved" }]);
-  expect(draft.readStoredText()).toBeNull();
-  draft.commitStoredText("ignored after resolved announcement");
-  expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
-});

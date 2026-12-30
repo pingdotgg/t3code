@@ -29,12 +29,12 @@ import type * as Scope from "effect/Scope";
 
 import { DpopConnectionCredential } from "../../src/connection/catalog.ts";
 import {
-  RelayConnectionTarget,
+  BearerConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../../src/connection/model.ts";
 import * as Persistence from "../../src/platform/persistence.ts";
-import * as ManagedRelay from "../../src/relay/managedRelay.ts";
+import * as DpopSigner from "../../src/authorization/dpopSigner.ts";
 import * as RpcHttp from "../../src/rpc/http.ts";
 import { fetchEnvironmentBoundedThreadSnapshot } from "../../src/state/boundedThreadSnapshotHttp.ts";
 import { resolveDeviceHubAccess } from "../../src/state/deviceHubAccess.ts";
@@ -50,7 +50,7 @@ import { fetchEnvironmentThreadHistoryPage } from "../../src/state/threadHistory
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
 import { fetchEnvironmentThreadTranscript } from "../../src/state/threadTranscriptHttp.ts";
 import type { FakeHost, FakeHostOptions, RecordedHostHttpRequest } from "../FakeHost.ts";
-import type { LinkedRelayEnvironment, RecordedDpopProof } from "../FakeRelay.ts";
+import type { RecordedDpopProof } from "../FakeDpopSigner.ts";
 import { Client, Host, doStep, expectStep } from "./Actors.ts";
 import { createStoryStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
@@ -79,10 +79,7 @@ const TRANSCRIPT = {
 } satisfies OrchestrationV2ThreadTranscript;
 
 const FIXTURES = {
-  PREVIOUS_ORIGIN: "https://previous.example.test",
   CURRENT_ORIGIN: "https://current.example.test",
-  RENEWED_ORIGIN: "https://renewed.example.test",
-  RELAYED_ORIGIN: "https://relayed.example.test",
   DIRECT_ORIGIN: "https://direct.example.test",
   DIFF_RESULT: { patch: "diff --git a/file.ts b/file.ts", truncated: false, nextCursor: null },
   SESSION: {
@@ -135,7 +132,7 @@ type CallKind =
   | "detached-session";
 type RuntimeAuthInput = {
   readonly prepared: PreparedConnection;
-  readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+  readonly signer: Option.Option<DpopSigner.DpopSigner["Service"]>;
   readonly remoteAuthorization?: Option.Option<ReturnType<ClientStoryState["auth"]>>;
 };
 type LoaderDef = {
@@ -209,7 +206,6 @@ type EndpointResponseMode =
       readonly kind: "reject-once-then-ok";
       readonly reason?: string;
       readonly rejection?: Record<string, unknown>;
-      readonly rotateRelayOriginOnReject?: string;
     }
   | { readonly kind: "reject-always"; readonly reason?: string }
   | { readonly kind: "scope-required"; readonly requiredScope: AuthEnvironmentScope }
@@ -220,7 +216,7 @@ type EndpointResponseMode =
   | { readonly kind: "status"; readonly status: number; readonly body: unknown };
 
 type FetchOptions = {
-  readonly auth?: "stale-relay" | "current-prepared" | "cookie" | "bearer";
+  readonly auth?: "expired" | "current-prepared" | "cookie" | "bearer";
   readonly bearerToken?: string;
   readonly baseUrl?: string;
   readonly threadId?: ThreadId;
@@ -231,17 +227,12 @@ type FetchOptions = {
 type TokenExchangeArg =
   | Exclude<Parameters<FakeHost["setTokenExchangeBehavior"]>[0], { readonly gate: unknown }>
   | { readonly stall: true };
-type RelayConnectFaultArg =
-  | null
-  | { readonly kind: "stall" }
-  | Exclude<NonNullable<LinkedRelayEnvironment["connectFault"]>, { readonly kind: "gate" }>;
 type ObservedFetchCall = {
   readonly url: string;
   readonly credentials: RequestCredentials | undefined;
 };
 type CallStarts = {
   readonly hostReqStart: number;
-  readonly relayConnectStart: number;
   readonly proofStart: number;
   readonly fetchCalls: ReadonlyArray<ObservedFetchCall>;
 };
@@ -260,7 +251,6 @@ const snapshotCall = (
     allHostRequests,
     targetRequests: allHostRequests.filter((r) => matchPath(r.pathname)),
     tokenExchanges: allHostRequests.filter((r) => r.pathname === "/oauth/token"),
-    relayConnects: state.relay.connectCalls.slice(starts.relayConnectStart),
     dpopProofs: state.dpopSigner.proofs.slice(starts.proofStart),
     fetchCalls: starts.fetchCalls,
   };
@@ -279,7 +269,7 @@ interface RequestGate {
 }
 
 const httpAuthStore = createStoryStore(() => ({
-  stalePrepared: new Map<EnvironmentId, PreparedConnection>(),
+  expiredPrepared: new Map<EnvironmentId, PreparedConnection>(),
   capturedPrepared: new Map<EnvironmentId, PreparedConnection>(),
   endpointGates: new Map<string, RequestGate>(),
   pendingCalls: new Map<string, PendingCall>(),
@@ -329,33 +319,47 @@ const updateStallGate = Effect.fn("HttpAuthStory.updateStallGate")(function* (
   }
 });
 
+/** `session_expired` is the one rejection a device-bound token renews after. */
 const credentialRejectedResponse = (reason = "invalid_credential") =>
   Response.json(
     {
       _tag: "EnvironmentAuthInvalidError",
       code: "auth_invalid",
       reason,
+      ...(reason === "invalid_credential" ? { credentialFailureReason: "session_expired" } : {}),
       traceId: "trace-rejected",
     },
     { status: 401 },
   );
 
-const getStaleRelayPrepared = (ctx: HttpAuthContext, host: HostRef): PreparedConnection => {
-  let prepared = ctx.stalePrepared.get(host.environmentId);
+const expiredConnection = (host: HostRef) => ({
+  connectionId: `expired:${host.environmentId}`,
+  httpBaseUrl: FIXTURES.CURRENT_ORIGIN,
+});
+
+const getExpiredPrepared = (ctx: HttpAuthContext, host: HostRef): PreparedConnection => {
+  let prepared = ctx.expiredPrepared.get(host.environmentId);
   if (prepared === undefined) {
-    const target = new RelayConnectionTarget({
+    const directConnection = expiredConnection(host);
+    const target = new BearerConnectionTarget({
       environmentId: host.environmentId,
       label: "Remote environment",
+      connectionId: directConnection.connectionId,
     });
     prepared = {
       environmentId: target.environmentId,
       label: target.label,
-      httpBaseUrl: FIXTURES.PREVIOUS_ORIGIN,
-      socketUrl: "wss://previous.example.test/ws",
-      httpAuthorization: { _tag: "Dpop", accessToken: "expired-token", expiresAtEpochMs: 0 },
+      httpBaseUrl: FIXTURES.CURRENT_ORIGIN,
+      socketUrl: "wss://current.example.test/ws",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "expired-token",
+        expiresAtEpochMs: 0,
+        directConnection,
+      },
       target,
     };
-    ctx.stalePrepared.set(host.environmentId, prepared);
+    ctx.expiredPrepared.set(host.environmentId, prepared);
   }
   return prepared;
 };
@@ -411,10 +415,8 @@ const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(f
   host: HostRef,
   options: FetchOptions,
 ): Effect.fn.Return<RuntimeAuthInput> {
-  const signer = Option.some(
-    Context.get(state.runtimeContext(), ManagedRelay.ManagedRelayDpopSigner),
-  );
-  const authMode = options.auth ?? "stale-relay";
+  const signer = Option.some(Context.get(state.runtimeContext(), DpopSigner.DpopSigner));
+  const authMode = options.auth ?? "expired";
   if (authMode === "cookie" || authMode === "bearer") {
     const httpAuthorization: PreparedHttpAuthorization | null =
       authMode === "cookie"
@@ -422,7 +424,7 @@ const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(f
         : { _tag: "Bearer", token: options.bearerToken ?? "bearer-token" };
     return {
       prepared: {
-        ...getStaleRelayPrepared(ctx, host),
+        ...getExpiredPrepared(ctx, host),
         httpBaseUrl: options.baseUrl ?? FIXTURES.CURRENT_ORIGIN,
         httpAuthorization,
       },
@@ -437,7 +439,7 @@ const buildRuntimeAuthInput = Effect.fn("HttpAuthStory.buildRuntimeAuthInput")(f
       : { prepared, signer: Option.none() };
   }
   return {
-    prepared: getStaleRelayPrepared(ctx, host),
+    prepared: getExpiredPrepared(ctx, host),
     signer,
     remoteAuthorization: Option.some(state.auth()),
   };
@@ -453,7 +455,6 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
   const observed = makeObservedFetchLayer(state);
   const starts: CallStarts = {
     hostReqStart: state.host(host).httpRequests.length,
-    relayConnectStart: state.relay.connectCalls.length,
     proofStart: state.dpopSigner.proofs.length,
     fetchCalls: observed.fetchCalls,
   };
@@ -467,7 +468,7 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
     return {
       starts,
       matchPath: (p: string) => p === BOUNDED_PATH,
-      effect: Effect.exit(loader.load(getStaleRelayPrepared(ctx, host), THREAD_ID)),
+      effect: Effect.exit(loader.load(getExpiredPrepared(ctx, host), THREAD_ID)),
     };
   }
   if (kind === "device-hub") {
@@ -476,7 +477,7 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
       matchPath: (p: string) => p.startsWith("/api/auth/websocket-ticket"),
       effect: runInRuntime(
         resolveDeviceHubAccess({
-          prepared: getStaleRelayPrepared(ctx, host),
+          prepared: getExpiredPrepared(ctx, host),
           hubBasePath: options.hubBasePath ?? "/api/preview-stream",
         }),
       ),
@@ -539,9 +540,6 @@ const buildCallSpec = Effect.fn("HttpAuthStory.buildCallSpec")(function* (
 type ExpectLastCallOptions = {
   readonly requestCount?: number;
   readonly hostRequestCount?: number;
-  readonly relayConnects?: number;
-  readonly totalRelayConnects?: number;
-  readonly forbiddenOrigin?: string;
   readonly tokenExchanges?: number;
   readonly dpopProofCount?: number;
   readonly urls?: ReadonlyArray<string>;
@@ -554,7 +552,6 @@ type ExpectLastCallOptions = {
   readonly proofForLastUrl?: { readonly method: string };
   readonly proofsForAllUrls?: { readonly method: string; readonly sameAccessToken?: boolean };
   readonly abortedFlags?: ReadonlyArray<boolean>;
-  readonly proofOriginsExcluded?: ReadonlyArray<string>;
 };
 
 export const HttpAuth = {
@@ -646,9 +643,6 @@ export const HttpAuth = {
                 return Response.json(attempt === 1 ? FIXTURES.UNAUTHENTICATED_SESSION : okResponse);
               case "reject-once-then-ok":
                 if (attempt > 1) return Response.json(okResponse);
-                if (mode.rotateRelayOriginOnReject !== undefined) {
-                  state.relay.linkHost(fakeHost, { httpBaseUrl: mode.rotateRelayOriginOnReject });
-                }
                 return mode.rejection !== undefined
                   ? Response.json(mode.rejection, { status: 401 })
                   : credentialRejectedResponse(mode.reason);
@@ -673,35 +667,20 @@ export const HttpAuth = {
       ),
     ),
 
-  setRelayConnectFault: (host: HostRef, fault: RelayConnectFaultArg): StoryStep =>
-    step(`relay connect fault -> ${fault?.kind ?? "none"}`, (state, ctx) => {
-      const record = requireEntry(
-        state.relay.environments,
-        host.environmentId,
-        `No linked host '${host.environmentId}'`,
-      );
-      return updateStallGate(
-        ctx,
-        `relay:${host.environmentId}`,
-        fault?.kind === "stall",
-        (gate) => {
-          record.connectFault =
-            gate !== undefined
-              ? { kind: "gate", gate: gate.gate }
-              : (fault as Exclude<RelayConnectFaultArg, { readonly kind: "stall" }>);
-        },
+  /** Saves an expired device-bound token for the host, so its first request renews it. */
+  seedExpired: (host: HostRef): StoryStep =>
+    step(`seed expired DPoP credential for ${host.environmentId}`, (state) => {
+      state.storage.credentials.set(
+        expiredConnection(host).connectionId,
+        new DpopConnectionCredential({ accessToken: "expired-token", expiresAtEpochMs: 0 }),
       );
     }),
 
-  invalidateDpop: (host: HostRef, target: "cached" | "direct"): StoryStep =>
-    step(`invalidate ${target} DPoP credential`, (state) =>
+  invalidateDpop: (host: HostRef): StoryStep =>
+    step("invalidate the connected DPoP credential", (state) =>
       Effect.gen(function* () {
-        if (target === "cached") {
-          state.storage.dpopTokens.delete(host.environmentId);
-          return;
-        }
         const auth = (yield* state.currentPrepared(host.environmentId))?.httpAuthorization;
-        if (auth?._tag !== "Dpop" || auth.directConnection === undefined) {
+        if (auth?._tag !== "Dpop") {
           throw new Error(`Expected direct DPoP connection for '${host.environmentId}'`);
         }
         state.storage.credentials.set(
@@ -843,16 +822,16 @@ export const HttpAuth = {
     check("prepared is direct DPoP", (state) =>
       Effect.gen(function* () {
         const auth = (yield* state.currentPrepared(host.environmentId))?.httpAuthorization;
-        expect(auth?._tag === "Dpop" && auth.directConnection !== undefined).toBe(true);
+        expect(auth?._tag === "Dpop").toBe(true);
       }),
     ),
 
-  expectLoaderAuthorizedViaRelay: (
+  expectLoaderAuthorized: (
     host: HostRef,
     kind: LoaderKind,
     options: { readonly origin: string },
   ): StoryStep =>
-    check(`${kind} authorized via relay at ${options.origin}`, (state, ctx) => {
+    check(`${kind} authorized at ${options.origin}`, (state, ctx) => {
       const call = requireLastCall(ctx);
       const loader = LOADER_BY_KIND[kind];
       expect(Exit.isSuccess(call.outcome)).toBe(true);
@@ -878,7 +857,7 @@ export const HttpAuth = {
       }
       if (kind === "thread-history") expect(url.searchParams.get("cursor")).toBe("older-page");
       assertDpopProofs(state.dpopSigner.proofs, [req], loader.method);
-      expect(getStaleRelayPrepared(ctx, host).httpAuthorization).toMatchObject({
+      expect(getExpiredPrepared(ctx, host).httpAuthorization).toMatchObject({
         accessToken: "expired-token",
       });
     }),
@@ -929,23 +908,10 @@ export const HttpAuth = {
       for (const [actual, expected] of [
         [reqs, options.requestCount],
         [call.allHostRequests, options.hostRequestCount],
-        [call.relayConnects, options.relayConnects],
         [call.tokenExchanges, options.tokenExchanges],
         [call.dpopProofs, options.dpopProofCount],
       ] as const) {
         if (expected !== undefined) expect(actual).toHaveLength(expected);
-      }
-      if (options.totalRelayConnects !== undefined) {
-        expect(state.relay.connectCalls).toHaveLength(options.totalRelayConnects);
-        if (options.totalRelayConnects > 0) {
-          expect(state.relay.connectCalls[0]?.environmentId).toBe(call.host.environmentId);
-        }
-      }
-      if (options.forbiddenOrigin !== undefined) {
-        const forbidden = state
-          .host(call.host)
-          .httpRequests.filter((r) => new URL(r.url).origin === options.forbiddenOrigin);
-        expect(forbidden).toHaveLength(0);
       }
       if (options.urls !== undefined) expect(reqs.map((r) => r.url)).toEqual(options.urls);
       if (options.pathnameContains !== undefined) {
@@ -984,10 +950,6 @@ export const HttpAuth = {
       }
       if (options.abortedFlags !== undefined) {
         expect(reqs.map((r) => r.aborted)).toEqual(options.abortedFlags);
-      }
-      if (options.proofOriginsExcluded !== undefined) {
-        const excluded = new Set(options.proofOriginsExcluded);
-        expect(call.dpopProofs.filter((p) => excluded.has(new URL(p.url).origin))).toEqual([]);
       }
     }),
 };

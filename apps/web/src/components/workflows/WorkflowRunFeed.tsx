@@ -53,7 +53,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { visibleClock } from "../../lib/visibleClock";
 import { useQuietThreadShellSelector, useThreadModelSelection } from "../../state/entities";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { type MessageResolver } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
@@ -1039,7 +1039,7 @@ function WorkflowTimeline({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const completed = node.run.status === "completed";
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <WorkflowBeatRow
@@ -1294,7 +1294,7 @@ function WorkflowBeatRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const threadEnvironmentId =
     beat.thread?.environmentId == null
       ? environmentId

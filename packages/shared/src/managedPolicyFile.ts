@@ -146,7 +146,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   // The desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
   const savedPath = path.join(
     yield* HostProcess.HomeDirectory,
-    ".t3",
+    ".navcode",
     `${check === undefined ? "desktop-" : ""}managed-policy.jwt`,
   );
   const verify = Effect.fnUntraced(function* (token: string) {
@@ -282,9 +282,7 @@ export const WINDOWS_POLICY_VALUES = {
   SupportUrl: { type: "string", path: ["supportUrl"] },
   Settings: { type: "json", path: ["settings"] },
   MaxRuntimeMode: { type: "string", path: ["limits", "maxRuntimeMode"] },
-  Connect: { type: "boolean", path: ["limits", "connect"] },
   WebhookTasks: { type: "boolean", path: ["limits", "webhookTasks"] },
-  Telemetry: { type: "boolean", path: ["limits", "telemetry"] },
   BrowserCookieImport: { type: "boolean", path: ["limits", "browserCookieImport"] },
   PreviewTunnel: { type: "boolean", path: ["limits", "previewTunnel"] },
   WorktreeLayoutCommands: { type: "boolean", path: ["limits", "worktreeLayoutCommands"] },

@@ -10,7 +10,6 @@ import type {
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
-import * as Option from "effect/Option";
 
 import {
   connectionErrorText,
@@ -18,7 +17,6 @@ import {
   type EnvironmentPresentation,
 } from "./connection/presentation.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
-import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -30,27 +28,6 @@ export const offersLinkedEnvironments = (
 ): boolean =>
   config?.environment.capabilities.peerLinks === true &&
   config.managedPolicy?.limits?.linkedEnvironments !== false;
-
-/** Why an environment's links can't be shown, or null when they can. */
-export function linkedEnvironmentsUnavailable(
-  input: {
-    /** False once the environment was removed from this device. */
-    readonly saved: boolean;
-    readonly connected: boolean;
-    readonly canRead: boolean;
-    readonly config: Parameters<typeof offersLinkedEnvironments>[0];
-  },
-  resolve: M = mSource,
-): string | null {
-  if (!input.saved) return resolve(msg("This environment is no longer saved on this device."));
-  if (!input.connected) return resolve(msg("Connect this environment to manage it."));
-  if (!input.canRead) {
-    return resolve(msg("This connection does not have permission to manage the environment."));
-  }
-  return offersLinkedEnvironments(input.config)
-    ? null
-    : resolve(msg("Linked environments are not available on this environment."));
-}
 
 /**
  * The machines an environment's agents can work on, by name: its unexpired links (the server
@@ -120,18 +97,16 @@ export interface LinkableMachine {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly connected: boolean;
-  /** Found on the user's T3 Connect account rather than saved in this client. */
-  readonly connectOnly: boolean;
   /** Whether the thread's environment already has a link to it. */
   readonly linked: boolean;
-  /** This client's saved connection to it; null when it has none (T3 Connect only, link-through). */
+  /** This client's saved connection to it; null when it has none (link-through). */
   readonly saved: {
     readonly enabled: boolean;
     readonly connection: EnvironmentConnectionPresentation;
   } | null;
   /**
    * Where the client knows it answers, most preferred first: the addresses it
-   * reports, then its saved routes, then its T3 Connect address. The server
+   * reports, then its saved routes. The server
    * keeps only those that answer as this machine. Empty for a machine reached
    * only over SSH or loopback, which name this client's device.
    */
@@ -145,10 +120,8 @@ const isLoopbackUrl = (url: string) => {
 };
 
 /**
- * The catalog's machines other than the thread's own, in catalog order, then those only T3
- * Connect knows. `links` are the thread environment's; an expired one no longer counts as
- * linked. `connect` is what relay discovery found, and a server reaches a machine there as a
- * browser does, so its Connect address is usable.
+ * The catalog's machines other than the thread's own, in catalog order. `links` are the thread
+ * environment's; an expired one no longer counts as linked.
  */
 export function linkableMachines(input: {
   readonly environments: ReadonlyArray<
@@ -157,62 +130,30 @@ export function linkableMachines(input: {
   /** Null lists every machine, for a view that is not about one environment. */
   readonly threadEnvironmentId: EnvironmentId | null;
   readonly links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "status">>;
-  readonly connect: ReadonlyMap<string, RelayDiscoveredEnvironment>;
 }): ReadonlyArray<LinkableMachine> {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
   );
-  const saved = input.environments
+  return input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
       const reported = (environment.serverConfig?.directEndpoints ?? []).map(
         (endpoint) => endpoint.httpBaseUrl,
       );
       const routes = connectionRoutes(environment.entry).flatMap((route) => {
-        const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
+        const url = routeHttpBaseUrl(route);
         return url === null ? [] : [url];
       });
-      const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
       return {
         environmentId: environment.environmentId,
         label: environment.entry.target.label,
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         connected: environment.connection.phase === "connected",
-        connectOnly: false,
         linked: linkedIds.has(environment.environmentId),
         saved: { enabled: environment.entry.enabled, connection: environment.connection },
-        urls: [
-          ...new Set([
-            ...reported,
-            ...routes,
-            ...(connect === undefined ? [] : [connect.httpBaseUrl]),
-          ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        urls: [...new Set([...reported, ...routes])].filter((url) => !isLoopbackUrl(url)),
       };
     });
-  const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
-  const connectOnly = [...input.connect.values()]
-    .filter(
-      ({ environment }) =>
-        environment.environmentId !== input.threadEnvironmentId &&
-        !savedIds.has(environment.environmentId),
-    )
-    .map(({ environment, status }) => {
-      const descriptor = Option.getOrUndefined(status)?.descriptor;
-      return {
-        environmentId: environment.environmentId,
-        label: environment.label,
-        machine: resolveEnvironmentMachineKind(
-          descriptor === undefined ? null : { environment: descriptor },
-        ),
-        connected: false,
-        connectOnly: true,
-        linked: linkedIds.has(environment.environmentId),
-        saved: null,
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
-      };
-    });
-  return [...saved, ...connectOnly];
 }
 
 const words = (text: string) =>
@@ -333,7 +274,7 @@ export type LinkPairing =
   | { readonly kind: "checking" }
   | {
       readonly kind: "unavailable";
-      readonly reason: "disabled" | "connecting" | "approval" | "failed" | "offline";
+      readonly reason: "disabled" | "connecting" | "failed" | "offline";
     }
   | { readonly kind: "manual"; readonly denied: boolean };
 
@@ -391,13 +332,10 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
   if (connection.phase !== "connected") {
     return {
       kind: "unavailable",
-      reason: connection.awaitingApproval
-        ? "approval"
-        : connection.phase === "connecting"
+      reason:
+        connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error" ||
-              connection.phase === "unsupported" ||
-              connection.signInMissing
+          : connection.phase === "error" || connection.phase === "unsupported"
             ? "failed"
             : "offline",
     };
@@ -432,12 +370,6 @@ export function linkPairingNotice(
       };
     case "connecting":
       return { title: resolve(msg`Connecting to ${{ target }}…`), detail: null, reconnect: false };
-    case "approval":
-      return {
-        title: resolve(msg`${{ target }} has not approved this device yet.`),
-        detail: error,
-        reconnect: false,
-      };
     case "failed":
       return {
         title: resolve(msg`Could not connect to ${{ target }}.`),

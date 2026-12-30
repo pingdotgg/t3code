@@ -59,16 +59,9 @@ export function isModelSelectionProviderEnabled(
   return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
-const TEXT_GENERATION_FALLBACK_DRIVERS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "muse",
-  "pi",
-  "opencode",
-  "githubCopilot",
-  "antigravity",
-].map((driver) => ProviderDriverKind.make(driver));
+const TEXT_GENERATION_FALLBACK_DRIVERS = ["codex", "claudeAgent", "opencode", "antigravity"].map(
+  (driver) => ProviderDriverKind.make(driver),
+);
 
 /** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
@@ -171,19 +164,6 @@ export function resolveReviewGuideModelSelection(
     isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
-}
-
-/** Transcript cleanup follows the text generation model unless its own usable model is set. */
-export function resolveSpeechPostProcessingModelSelection(
-  settings: ServerSettings,
-  providers?: ReadonlyArray<ServerProvider>,
-): ModelSelection {
-  const selection = settings.speechPostProcessingModelSelection;
-  return selection &&
-    isModelSelectionProviderEnabled(settings, selection) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
-    ? selection
-    : settings.textGenerationModelSelection;
 }
 
 export interface PersistedServerObservabilitySettings {
@@ -685,9 +665,6 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.fallbackModelSelection !== undefined
       ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
-    ...(patch.speechPostProcessingModelSelection !== undefined
-      ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }

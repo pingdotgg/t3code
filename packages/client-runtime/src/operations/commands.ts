@@ -13,8 +13,6 @@ import {
   type RunId,
   type RuntimeRequestId,
   type ThreadId,
-  type GuestMessageId,
-  type GuestShareId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
@@ -668,52 +666,6 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
-  });
-});
-
-export interface CloseGuestShareInput extends ThreadCommandInput {
-  readonly shareId: GuestShareId;
-}
-export const closeGuestShare = Effect.fn("EnvironmentCommands.closeGuestShare")(function* (
-  input: CloseGuestShareInput,
-) {
-  return yield* dispatch({
-    type: "thread.guest-share.close",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    shareId: input.shareId,
-  });
-});
-
-export interface ResolveGuestMessageInput extends ThreadCommandInput {
-  readonly guestMessageId: GuestMessageId;
-  readonly decision: "send" | "dismiss";
-  readonly creationSource?: "web" | "mobile";
-}
-/** Send runs the guest's text as a normal turn; the server supplies the text, not the client. */
-export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMessage")(function* (
-  input: ResolveGuestMessageInput,
-) {
-  const commandId = yield* allocateCommandId(input);
-  if (input.decision === "dismiss") {
-    return yield* dispatch({
-      type: "thread.guest-message.dismiss",
-      commandId,
-      threadId: input.threadId,
-      guestMessageId: input.guestMessageId,
-    });
-  }
-  return yield* dispatch({
-    type: "message.dispatch",
-    commandId,
-    threadId: input.threadId,
-    messageId: MessageId.make(commandId),
-    guestMessageId: input.guestMessageId,
-    text: "",
-    attachments: [],
-    dispatchMode: { type: "queue_after_active" },
-    createdBy: "user",
-    creationSource: input.creationSource ?? "web",
   });
 });
 

@@ -9,6 +9,3 @@ export function shortHexColor(text: string): string | null {
   const digits = /^#?([\da-f]{3})$/i.exec(text.trim())?.[1];
   return digits === undefined ? null : `#${digits.toLowerCase().replace(/./g, "$&$&")}`;
 }
-
-/** Whether more typing can still make it a color. */
-export const canBecomeHexColor = (text: string): boolean => /^#?[\da-f]{0,6}$/i.test(text.trim());

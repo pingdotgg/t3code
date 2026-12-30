@@ -82,14 +82,12 @@ function panel(
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
-    onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
     diffAvailable: true,
     filesAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
-    deviceAvailable: true,
     children: (
       <div data-testid="surface-content">
         {/* Stands in for ServerBrowserSurface, whose page canvas handles thumb buttons itself. */}

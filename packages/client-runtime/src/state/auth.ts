@@ -1,7 +1,5 @@
 import type {
   AuthAccessSnapshot,
-  AuthApproveConnectDeviceInput,
-  AuthRevokeConnectDeviceInput,
   AuthAccessStreamEvent,
   AuthAccessStreamSnapshotEvent,
   AuthCreatePairingCredentialInput,
@@ -11,16 +9,16 @@ import type {
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as HttpClient from "effect/http/HttpClient";
 import * as Stream from "effect/Stream";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { subscribe } from "../rpc/client.ts";
+import { DpopSigner } from "../authorization/dpopSigner.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
+import { subscribe } from "../rpc/client.ts";
 import { createEnvironmentCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
 
 const ACCESS_REQUEST_TIMEOUT_MS = 8_000;
@@ -110,7 +108,7 @@ export function createAuthEnvironmentAtoms<R, E>(
     /** This client's device key, which an environment knows it by; null while unknown. */
     deviceKeyAtom: runtime
       .atom(
-        Effect.serviceOption(ManagedRelayDpopSigner).pipe(
+        Effect.serviceOption(DpopSigner).pipe(
           Effect.flatMap(
             Option.match({
               onNone: () => Effect.succeed(null),
@@ -164,29 +162,6 @@ export function createAuthEnvironmentAtoms<R, E>(
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.revokeOtherClients({ headers }),
         }).pipe(Effect.map((result) => result.revokedCount)),
-    }),
-    approveConnectDevice: createEnvironmentCommand(runtime, {
-      label: "environment-data:server:auth-approve-connect-device",
-      execute: (input: AuthApproveConnectDeviceInput) =>
-        executeConnectedEnvironmentHttpRequest({
-          group: "auth",
-          method: "POST",
-          url: (urls) => urls.approveConnectDevice(),
-          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
-          request: ({ client, headers }) =>
-            client.approveConnectDevice({ headers, payload: input }),
-        }),
-    }),
-    revokeConnectDevice: createEnvironmentCommand(runtime, {
-      label: "environment-data:server:auth-revoke-connect-device",
-      execute: (input: AuthRevokeConnectDeviceInput) =>
-        executeConnectedEnvironmentHttpRequest({
-          group: "auth",
-          method: "POST",
-          url: (urls) => urls.revokeConnectDevice(),
-          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
-          request: ({ client, headers }) => client.revokeConnectDevice({ headers, payload: input }),
-        }),
     }),
     accessChanges: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:auth-access-changes",

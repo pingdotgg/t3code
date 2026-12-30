@@ -18,7 +18,6 @@ import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { getTerminalFocusOwner } from "~/lib/terminalFocus";
-import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "~/speech/voiceInputSession";
 
 /**
  * Where a notice sits in the stack. The machine comes first, then what needs you; the
@@ -191,7 +190,6 @@ function bannerTakesEscape(banner: HTMLElement, event: KeyboardEvent): boolean {
   const doc = banner.ownerDocument;
   if (doc.querySelector(ESCAPE_LAYER_SELECTOR)) return false;
   if (getTerminalFocusOwner(doc) !== null || isPreviewFocused(doc)) return false;
-  if (hasPresentedActiveVoiceInput() || backgroundVoiceInput() !== null) return false;
   const target = event.target;
   if (!isElementOfAnyWindow(target)) return false;
   const column = banner.closest("[data-chat-column]");

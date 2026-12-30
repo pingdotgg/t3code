@@ -56,18 +56,8 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
-import {
-  composerFileNeedsReattach,
-  DraftId,
-  readComposerDraftPrompt,
-  useComposerDraftStore,
-} from "~/composerDraftStore";
+import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { buildMessageContext } from "~/lib/composerContextRecords";
-import {
-  forgetVoiceRecording,
-  readVoiceRecording,
-  saveVoiceRecording,
-} from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
@@ -1407,48 +1397,6 @@ it.each([
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
-});
-
-it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", async () => {
-  const thread = threadWithHistory("thread-voice-reload", 1);
-  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  const recording = new File([new Uint8Array(32_044)], "recording-1700000000000.wav", {
-    type: "audio/wav",
-  });
-  saveVoiceRecording(recording);
-  using _cleanup = { [Symbol.dispose]: () => forgetVoiceRecording(recording.name) };
-  await vi.waitFor(async () =>
-    expect(
-      await readVoiceRecording({ name: recording.name, sizeBytes: recording.size }),
-    ).not.toBeNull(),
-  );
-
-  useComposerDraftStore.getState().addFiles(threadRef, [
-    {
-      type: "file",
-      id: "voice-reload-1",
-      name: recording.name,
-      mimeType: "audio/wav",
-      sizeBytes: recording.size,
-      file: recording,
-    },
-  ]);
-  window.dispatchEvent(new Event("beforeunload"));
-  await useComposerDraftStore.persist.rehydrate();
-  const hydrated = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-  expect(hydrated && composerFileNeedsReattach(hydrated)).toBe(true);
-
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  using _uploads = acceptAttachmentUploads();
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-
-  await vi.waitFor(() => {
-    const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-    expect(recovered?.file).toBeInstanceOf(File);
-    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
-  });
-  await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row

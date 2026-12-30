@@ -1,8 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as NodeCrypto from "node:crypto";
-import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
-import { encodeSpeechWav } from "@t3tools/shared/speech";
+import { encodeWav, makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type {
   MessageId,
@@ -12257,7 +12256,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (m4a) {
                 const pcm = yield* decodeVoice(wav, remaining - 44);
                 if (Option.isNone(pcm)) continue;
-                wav = Buffer.from(encodeSpeechWav({ s16le: pcm.value }).buffer);
+                wav = Buffer.from(encodeWav(pcm.value).buffer);
               } else if (!hasWavAudio(wav)) continue;
               remaining -= wav.length;
               // ACP audio has no filename, and some files in the list may be path-only.
@@ -12299,7 +12298,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,
-            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
@@ -12362,7 +12360,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (option) => option.type === "select" && option.category === "thought_level",
           );
           const runtimeInstructions = buildRuntimeInstructions({
-            agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
             reasoningEffort:

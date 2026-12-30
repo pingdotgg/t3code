@@ -92,7 +92,7 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
  * The last database setup in this process: file check, open, pragmas and migrations. Full
  * telemetry reports it with the startup event.
  */
-export const lastSetup: { durationMs?: number; migrated?: boolean } = {};
+const lastSetup: { durationMs?: number; migrated?: boolean } = {};
 // Set when a database file starts to open, so the setup time includes the file check and the open.
 let openStartedAtMs: number | undefined;
 

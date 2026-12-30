@@ -18,7 +18,6 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
 import {
-  formatConnectDeviceList,
   formatIssuedPairingCredential,
   formatIssuedSession,
   formatPairingCredentialList,
@@ -192,107 +191,6 @@ const pairingCommand = Command.make("pairing").pipe(
   Command.withSubcommands([pairingCreateCommand, pairingListCommand, pairingRevokeCommand]),
 );
 
-const connectDeviceListCommand = Command.make("list", {
-  ...authLocationFlags,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "List T3 Connect devices waiting for approval and those already trusted.",
-  ),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(
-      flags,
-      (environmentAuth) =>
-        Effect.gen(function* () {
-          const waiting = (yield* environmentAuth.listPairingLinks()).flatMap((link) =>
-            link.connectDeviceRequest ? [link.connectDeviceRequest] : [],
-          );
-          const trusted = yield* environmentAuth.listConnectDevices();
-          yield* Console.log(formatConnectDeviceList({ waiting, trusted }, { json: flags.json }));
-        }),
-      { quietLogs: flags.json },
-    ),
-  ),
-);
-
-const verificationCodeArgument = Argument.String("code").pipe(
-  Argument.withDescription("The code the device shows, such as `K7QM-2XFD`."),
-);
-
-const connectDeviceApproveCommand = Command.make("approve", {
-  ...authLocationFlags,
-  code: verificationCodeArgument,
-}).pipe(
-  Command.withDescription("Approve the waiting T3 Connect device that shows this code."),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(flags, (environmentAuth) =>
-      Effect.gen(function* () {
-        const [pairingLinkId, ...others] = yield* environmentAuth.connectRequestsShowingCode(
-          flags.code,
-        );
-        // Two waiting devices that share a code are ambiguous; approve neither.
-        const approved =
-          pairingLinkId !== undefined &&
-          others.length === 0 &&
-          (yield* changeAccess({
-            viaServer: (client) =>
-              client.auth
-                .approveConnectDevice({ headers: {}, payload: { pairingLinkId } })
-                .pipe(Effect.map((result) => result.approved)),
-            locally: environmentAuth.approveConnectDevice(pairingLinkId),
-          }));
-        yield* Console.log(
-          approved
-            ? `Approved ${flags.code}. The device connects on its next try.\n`
-            : `No device waiting for approval shows ${flags.code}.\n`,
-        );
-      }),
-    ),
-  ),
-);
-
-const connectDeviceRevokeCommand = Command.make("revoke", {
-  ...authLocationFlags,
-  code: verificationCodeArgument,
-}).pipe(
-  Command.withDescription("Stop trusting a T3 Connect device and end its sessions."),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(flags, (environmentAuth) =>
-      Effect.gen(function* () {
-        const [device, ...others] = yield* environmentAuth.connectDevicesShowingCode(flags.code);
-        if (device === undefined) {
-          return yield* Console.log(`No trusted device shows ${flags.code}.\n`);
-        }
-        if (others.length > 0) {
-          return yield* Console.log(
-            `More than one trusted device shows ${flags.code}; revoke it from a client.\n`,
-          );
-        }
-        const { proofKeyThumbprint } = device;
-        yield* changeAccess({
-          viaServer: (client) =>
-            client.auth
-              .revokeConnectDevice({ headers: {}, payload: { proofKeyThumbprint } })
-              .pipe(Effect.map((result) => result.revoked)),
-          locally: environmentAuth.revokeConnectDevice(proofKeyThumbprint),
-        });
-        yield* Console.log(
-          `Revoked ${flags.code}. If approval for new devices is off, it can connect again on its own.\n`,
-        );
-      }),
-    ),
-  ),
-);
-
-const connectDeviceCommand = Command.make("connect-device").pipe(
-  Command.withDescription("Approve and revoke devices that reach this host through T3 Connect."),
-  Command.withSubcommands([
-    connectDeviceListCommand,
-    connectDeviceApproveCommand,
-    connectDeviceRevokeCommand,
-  ]),
-);
-
 const sessionIssueCommand = Command.make("issue", {
   ...authLocationFlags,
   scopes: authScopesFlag(AuthStandardClientScopes),
@@ -355,9 +253,7 @@ const sessionRevokeCommand = Command.make("revoke", {
     Argument.withSchema(AuthSessionId),
   ),
 }).pipe(
-  Command.withDescription(
-    "Revoke an active session. A T3 Connect device's session takes the device's trust and other sessions with it; if approval for new devices is off, the device can connect again on its own.",
-  ),
+  Command.withDescription("Revoke an active session, and every other session of the same device."),
   Command.withHandler((flags) =>
     runWithEnvironmentAuth(flags, (environmentAuth) =>
       Effect.gen(function* () {
@@ -385,5 +281,5 @@ const sessionCommand = Command.make("session").pipe(
 
 export const authCommand = Command.make("auth").pipe(
   Command.withDescription("Manage the local auth control plane for headless deployments."),
-  Command.withSubcommands([pairingCommand, sessionCommand, connectDeviceCommand]),
+  Command.withSubcommands([pairingCommand, sessionCommand]),
 );

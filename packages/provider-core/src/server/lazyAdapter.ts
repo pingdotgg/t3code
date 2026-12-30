@@ -218,10 +218,6 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
       );
 
     return {
-      generateTranscriptionPostProcessing: (input) =>
-        Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
-          service.generateTranscriptionPostProcessing(input),
-        ),
       generateCommitMessage: (input) =>
         Effect.flatMap(resolve("generateCommitMessage"), (service) =>
           service.generateCommitMessage(input),

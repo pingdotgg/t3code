@@ -129,11 +129,6 @@ describe("instance-scoped model selection", () => {
 
   describe.each([
     {
-      driverName: "pi",
-      availableModel: "default",
-      missingModel: "anthropic/claude-sonnet-4",
-    },
-    {
       driverName: "acpRegistry",
       availableModel: "default",
       missingModel: "gateway/chosen-model",
@@ -147,11 +142,6 @@ describe("instance-scoped model selection", () => {
       driverName: "antigravity",
       availableModel: "gemini-3.1-pro",
       missingModel: "gemini-3.1-pro-high",
-    },
-    {
-      driverName: "cursor",
-      availableModel: "auto-smart",
-      missingModel: "claude-opus-5-5",
     },
   ])("$driverName catalog gaps", ({ driverName, availableModel, missingModel }) => {
     it("preserves a selected model when a catalog refresh no longer contains it", () => {

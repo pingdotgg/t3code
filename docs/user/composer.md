@@ -26,7 +26,6 @@ Attach up to **100 files** per message:
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
 - **Web and desktop**: Drag, paste, or pick files. Reloading before an upload finishes requires re-attaching.
-- **Mobile**: Pick files, share into T3 Code via the system share sheet, or drag images in Android split screen.
 
 In the desktop app, when the thread's environment runs on this computer, drag a
 folder onto the composer or choose **Folder…** from the attach button to add its
@@ -44,16 +43,12 @@ Choose your default follow-up behavior in **Settings → Chat → Follow-up beha
 
 Shortcuts while a turn is running:
 
-- **Opposite action**: `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) uses the non-default action. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`. On mobile, long-press the send button or use `Cmd/Ctrl+Return` on a hardware keyboard.
+- **Opposite action**: `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) uses the non-default action. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`.
 - **Send oldest queued message now**: `Ctrl+Enter` sends the first queued message immediately outside the terminal and other text inputs (including while typing in the composer on macOS, or when the composer is empty on Windows/Linux). `Cmd+Shift+Enter` (macOS) or `Ctrl+Shift+Enter` (Windows/Linux) works from anywhere outside the terminal, including while typing in the composer. Remap `thread.steerQueuedMessage` in **Settings → Keybindings**.
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
-
-## Queue messages offline on mobile
-
-Mobile keeps local copies of draft attachments so you can preview them and queue messages offline. Uploads resume on reconnect, and drafts/queued messages survive app restarts and T3 Connect sign-out (restored when signing back into the same account).
 
 ## Custom models and defaults
 
@@ -76,7 +71,6 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 ## Quote an assistant response
 
 - **Web and desktop**: Select text in an assistant message, an HTML preview in the chat or an expanded proposed plan and click **Cite** in the toolbar next to the selection. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
-- **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. In an HTML preview in the chat, select text and tap the **Cite** button that appears. Tap a quote chip to edit its comment, remove it, or jump to the source.
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
 
@@ -88,7 +82,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 After a turn completes, the empty composer shows a predicted next message (tab complete) for providers that support it. It is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Each environment keeps its own setting.
 
-- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. On mobile, type a space in the empty composer to accept.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
 - Each suggestion uses one cached request against your plan's usage. Predictions never run tools.
 - Open threads may need a restart to pick up a change to the setting. Codex needs CLI version 0.165+ (update in **Settings → Providers**).
 
@@ -108,56 +102,9 @@ On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash t
 - Holds up to 100 prompts in browser storage; stashes are never auto-deleted.
 - Stashes with uploaded files must be restored in their original environment. Uploads expire after 24 hours; use **Attach again** or remove expired files before sending.
 
-## Read replies aloud
-
-Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
-beside a completed assistant reply. Select it again to stop playback. Leaving the
-thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
-reading. Code blocks are skipped by default.
-
-The paragraph and the word being read are highlighted, and the thread scrolls along until
-you scroll away. ElevenLabs reports when each word is spoken. For Grok TTS, OpenRouter and local
-models, the highlighted word is an estimate unless you download **Word timing** (about 200 MB) in
-**Settings → Voice → Read aloud**. With it, your environment lines the reply's words up with the
-audio, and reading picked up at a word starts right on it rather than at its sentence. Words not
-written in the Latin alphabet are still estimated.
-
-While a reply is read, a small player above the composer pauses, stops, and changes the speed,
-and brings you back to the word being read after you scroll away. Click or tap any word in the
-reply to continue reading from it. You can also select text in a reply and choose **Read from
-here**.
-
-System voices run on your device. Grok TTS, OpenRouter, and ElevenLabs send the reply text
-through your selected environment and use API billing. They share the API keys saved for dictation. Choose a model and
-voice, then use the preview to try it. For OpenRouter, you can choose **Sign in with OpenRouter**
-instead of pasting a key: OpenRouter creates a key for your environment after you approve it. If
-your environment isn't reachable over HTTPS or on this computer, OpenRouter shows a code to paste
-back into T3 Code instead.
-
-**Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page. After a T3 Code update, the first playback
-may need an internet connection to update the speech engine. It reuses your downloaded models.
-The list starts filtered to your language, so clear the filter to see every model.
-Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
-Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
-and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
-2 GB) is close behind and lighter. Tiny models such as Kale TTS, Piper, Kitten TTS Mini, and
-Pocket TTS stay fast without a GPU, while the largest need a GPU and several gigabytes of memory.
-Models with recorded voices imitate speakers from LibriTTS-R audiobook recordings. A few models
-are licensed for non-commercial use only, and their descriptions say so. Like dictation models,
-they reuse a copy already in the Hugging Face cache, and on web or desktop you can paste the path
-of a copy elsewhere and choose **Use existing**. Local models use the GPU through Metal on Apple silicon Macs and Vulkan on Windows
-and Linux, and run on macOS, Windows, and Linux with glibc 2.28 or newer.
-
-On mobile, **Background playback** allows speech to continue while the app is in the background.
-
-## Voice input
-
-Dictate into the composer with the microphone button or `mod+shift+d` (web and desktop). Audio stays on-device or goes only to an environment/provider you explicitly choose in **Settings → Voice**. See [Voice input](./voice-input.md) for setup, mobile dictation, and microphone priority.
-
 ## Queued messages
 
-Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
+Queued messages appear at the end of the thread. From a queued message you can:
 
 - **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
@@ -171,7 +118,7 @@ If a restart interrupts `/compact` and [**Continue threads after restarts**](./u
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
-Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
+Type `:skill-name` to use the same skill picker as a text expander on web or desktop. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Provider commands must start the message. `/model` and `$` skills work on any line.
@@ -212,7 +159,6 @@ Select an image or video attachment or link to preview it.
 
 - **Web and desktop**: Right-click media to save it or copy its path/URL. To copy a still image, pause the video on the frame you want, right-click it, and choose **Copy video frame**. Some video hosts block frame copying.
 - **Desktop**: Right-click media or any file link and choose **Copy file** to paste the file itself into Finder, Explorer, or another app. A file on a remote environment is downloaded first. On Linux with Wayland, return to T3 Code if you switched away during the download; the copy finishes then.
-- **Mobile**: Long-press a thumbnail and choose **Save or share**. To copy a still image, pause the inline video and choose **Copy video frame** from the **…** menu below it, or use **File actions** in the file viewer. On iOS, exit the full-screen player first.
 
 File links point to the file on the environment's machine, so moving or deleting the original breaks the preview—save a copy if you need to keep it.
 
@@ -222,4 +168,4 @@ Following an agent's file link to a file outside the workspace opens it read-onl
 
 ## HTML and PDF files in the file viewer
 
-On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.
+On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view).

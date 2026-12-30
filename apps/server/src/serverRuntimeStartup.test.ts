@@ -30,7 +30,6 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderTurnStartServiceTestkit from "../testkit/ProviderTurnStartFixtures.ts";
@@ -39,11 +38,9 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
-import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
-import * as DeviceService from "./device/DeviceService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -73,13 +70,11 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
-import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
@@ -389,23 +384,12 @@ const layerStartupDependencies = (options: {
       Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
       Layer.provide(layerCoreBase),
     ),
-    Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())).pipe(
-      Layer.provide(layerCoreBase),
-    ),
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
-        subscribeChanges: Effect.succeed(Stream.empty),
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
       }),
-    ),
-    AgentAwarenessRelay.layer.pipe(
-      Layer.provide(EnvironmentKeys.layer),
-      Layer.provide(layerProjectService),
-      Layer.provide(layerServerEnvironment),
-      Layer.provide(layerAuth),
-      Layer.provide(layerCoreBase),
     ),
     Layer.succeed(
       ThreadLaunch.ThreadLaunchService,
@@ -443,7 +427,6 @@ const layerStartupDependencies = (options: {
           prepareTrial: () => Effect.undefined,
         }),
     ),
-    layerTestAnalytics,
     ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
     Layer.succeed(
       HttpServer.HttpServer,

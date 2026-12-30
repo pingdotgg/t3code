@@ -8,7 +8,7 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { applyThreadToolOverrides, isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { stableStringify } from "@t3tools/shared/relaySigning";
+import { stableStringify } from "@t3tools/shared/stableStringify";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

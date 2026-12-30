@@ -179,23 +179,6 @@ describe("scan cache round trip", () => {
         ],
       ],
     ]);
-    original.set("/grok.jsonl", {
-      size: 40,
-      malformedRecords: [1, 2],
-      mtimeMs: 300,
-      provider: "grok",
-      records: [
-        record({
-          provider: "grok",
-          model: "grok-4.5-build",
-          modelCalls: 8,
-          dedupeKey: "s:p:grok-4.5-build",
-        }),
-        record({ provider: "grok", model: "<synthetic>", dedupeKey: "s:p:<synthetic>" }),
-      ],
-      tailRecords: [record({ provider: "grok", model: "<synthetic>", dedupeKey: null })],
-      position: position({ fileId: "2049:131", resumeOffset: 30, guardLength: 30, guardHash: 123 }),
-    });
     const state = initialCodexScanState();
     for (const line of [
       { type: "session_meta", payload: { id: "session-c", model_provider: "openai" } },
@@ -243,20 +226,8 @@ describe("scan cache round trip", () => {
       ...original.get("/a.jsonl")!,
       tailRecords: [record({ dedupeKey: "msg_tail:" })],
     });
-    original.set("/pi.jsonl", {
-      ...original.get("/a.jsonl")!,
-      provider: "pi",
-      records: [record({ provider: "pi", model: "Tools/summaries" })],
-      tailRecords: [],
-      position: position({ state: { sessionId: "session-a" } }),
-    });
     const claude = original.get("/a.jsonl")!;
-    const pi = original.get("/pi.jsonl")!;
     const cached = new Map(original);
-    cached.set("/pi.jsonl", {
-      ...pi,
-      records: [...pi.records, record({ provider: "pi", model: "faux/faux-1" })],
-    });
     cached.set("/a.jsonl", {
       ...claude,
       records: [...claude.records, record({ model: "<synthetic>" })],
@@ -267,7 +238,7 @@ describe("scan cache round trip", () => {
     });
     const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
-    expect(restored.size).toBe(5);
+    expect(restored.size).toBe(3);
     expect(restored).toEqual(original);
     const encoded = parse(makeScanCacheWriter()(original, {}));
     const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
@@ -303,14 +274,6 @@ describe("scan cache round trip", () => {
           },
         }),
       });
-      original.set("/gone-pi.jsonl", {
-        ...original.get("/gone.jsonl")!,
-        size: 256,
-        provider: "pi",
-        records: [record({ provider: "pi", model: "anthropic/claude-fable-5" })],
-        malformedRecords: [1, 2, 3],
-        position: position({ state: { sessionId: "session-a" } }),
-      });
       const cleanCodex = {
         ...original.get("/gone-codex.jsonl")!,
         malformedRecords: [],
@@ -321,7 +284,6 @@ describe("scan cache round trip", () => {
       const legacy = {
         ...encoded,
         version,
-        piCacheWrite1h: undefined,
         codexRepeatedSnapshot: undefined,
         files: {
           ...encoded.files,
@@ -355,14 +317,6 @@ describe("scan cache round trip", () => {
         size: -1,
         position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
       });
-      expect(restored.get("/gone-pi.jsonl")).toEqual({
-        ...original.get("/gone-pi.jsonl"),
-        size: -1,
-        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-      });
-      expect(decodeScanCache(encoded, TEST_FORMAT_MAP).get("/gone-pi.jsonl")).toEqual(
-        original.get("/gone-pi.jsonl"),
-      );
     },
   );
 
@@ -393,52 +347,6 @@ describe("scan cache round trip", () => {
     expect(decodeScanCache(parse(makeScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
       restored,
     );
-  });
-
-  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
-    const original = cacheWith([
-      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
-    ]);
-    original.set("/grok/updates.jsonl", {
-      ...original.get("/grok/updates.jsonl")!,
-      provider: "grok",
-    });
-    const encoded = parse(makeScanCacheWriter()(original, {}));
-    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
-    expect(restored.get("/grok/updates.jsonl")).toEqual({
-      ...original.get("/grok/updates.jsonl"),
-      size: -1,
-      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-      records: [
-        record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
-      ],
-    });
-  });
-
-  it.each([20, 21])("re-parses v%i Grok transcripts and keeps their saved usage", (version) => {
-    const original = cacheWith([
-      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],
-    ]);
-    original.set("/grok/updates.jsonl", {
-      ...original.get("/grok/updates.jsonl")!,
-      provider: "grok",
-    });
-    const encoded = parse(makeScanCacheWriter()(original, {}));
-    expect(
-      decodeScanCache({ ...encoded, version, grokTurnFallback: undefined }, TEST_FORMAT_MAP),
-    ).toEqual(
-      new Map([
-        [
-          "/grok/updates.jsonl",
-          {
-            ...original.get("/grok/updates.jsonl"),
-            size: -1,
-            position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
-          },
-        ],
-      ]),
-    );
-    expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
   });
 
   it("rewrites only changed entries and still restores the whole cache", () => {

@@ -16,24 +16,22 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
-import { hasActiveVoiceInput } from "../speech/voiceInputSession";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
-/** Whether a draft holds content, preparing images, pending keys or active dictation. */
+/** Whether a draft holds content, preparing images or pending keys. */
 export function draftHasUnsentWork(draftId: DraftId): boolean {
   const key = composerTargetKey(draftId);
   return (
     composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(draftId)) ||
     countPreparingComposerImages(key) > 0 ||
-    hasPendingKeys(key) ||
-    hasActiveVoiceInput(key)
+    hasPendingKeys(key)
   );
 }
 
 /**
- * Moves an unsent draft with content, preparing images, pending keys or active dictation to
+ * Moves an unsent draft with content, preparing images or pending keys to
  * `project`. For an empty draft with none of these, the caller should open the project's own
  * draft to avoid replacing it and stranding browser tabs on it.
  */

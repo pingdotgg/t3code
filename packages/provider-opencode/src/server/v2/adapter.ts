@@ -6134,14 +6134,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
       );
       const runtime = {
-        agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
         harness: "OpenCode",
         runtimePolicy: turnInput.runtimePolicy,
       };
       const guidance = [
         t3OrchestrationSystemPrompt(
           mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         ),
         mcpAvailable

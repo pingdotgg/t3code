@@ -25,7 +25,6 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as CliError from "effect/cli/CliError";
 
-import { isRemoteReachableHost } from "../auth/utils.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -405,8 +404,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       return normalizeHostname(host) === "localhost" ? "127.0.0.1" : host;
     }),
   );
-  // Private networks only, so clients learn a LAN address and prefer it over
-  // T3 Connect. `t3 service install` writes T3CODE_LAN=false for a new
+  // Private networks only. `t3 service install` writes T3CODE_LAN=false for a new
   // service; one installed before T3CODE_LAN existed keeps listening.
   const lan = resolveOptionPrecedence(normalizedFlags.lan, Option.fromUndefinedOr(env.lan));
   const privateNetworkOnly =
@@ -421,8 +419,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const host = Option.getOrElse(explicitHost, () =>
     privateNetworkOnly ? "0.0.0.0" : mode === "desktop" ? "127.0.0.1" : undefined,
   );
-  const loopbackByDefault =
-    Option.isNone(normalizedFlags.host) && env.host === undefined && !isRemoteReachableHost(host);
   const port = yield* Option.match(
     resolveOptionPrecedence(
       normalizedFlags.port,
@@ -504,7 +500,6 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     serverTracePath,
     host,
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
-    ...(loopbackByDefault ? { loopbackByDefault } : {}),
     staticDir,
     devUrl,
     ...(devAuthToken === undefined ? {} : { devAuthToken }),

@@ -7,8 +7,6 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
-  GuestMessageId,
-  GuestShareId,
   MessageId,
   RunId,
   RuntimeRequestId,
@@ -177,82 +175,6 @@ it.effect("retains claimed copies when dispatch failure may have been accepted",
     );
     expect(threadFiles).toHaveLength(1);
     expect(NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${pendingId}.png`))).toBe(true);
-  }).pipe(Effect.provide(layerIntakeTest)),
-);
-
-it.effect("sends a guest message with the guest's files, never ones the client names", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const now = yield* DateTime.now;
-    const nowIso = DateTime.formatIso(now);
-    const threadId = ThreadId.make("thread-guest");
-    const guestFile = {
-      type: "image" as const,
-      id: ChatAttachmentId.make(createAttachmentId("thread-guest")!),
-      name: "screen.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-    };
-    NodeFS.writeFileSync(
-      NodePath.join(config.attachmentsDir, `${guestFile.id}.png`),
-      new Uint8Array([1, 2, 3]),
-    );
-    const guestMessageId = GuestMessageId.make("guest-message:files");
-    const captured: Array<OrchestrationV2ServerCommand> = [];
-    const guestThread = makeThread(threadId, now, {
-      guestShare: {
-        id: GuestShareId.make("share:guest-files"),
-        host: "guest.example.test",
-        createdAt: nowIso,
-        expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
-        guestName: "Guest",
-        messages: [
-          {
-            id: guestMessageId,
-            text: "",
-            status: "pending",
-            submittedAt: nowIso,
-            attachments: [guestFile],
-          },
-        ],
-      },
-    });
-
-    yield* Effect.gen(function* () {
-      const sink = yield* EventSink.EventSinkV2;
-      yield* sink.write({
-        events: [threadCreatedEvent("intake:guest:thread", guestThread, now)],
-      });
-      const send = dispatchCommand({
-        type: "message.dispatch",
-        commandId: CommandId.make("send-guest-message"),
-        threadId,
-        messageId: MessageId.make("message-guest"),
-        guestMessageId,
-        text: "",
-        attachments: [{ ...guestFile, id: ChatAttachmentId.make("thread-guest-owner-file") }],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-      }).pipe(Effect.flip);
-
-      yield* send;
-      expect(captured).toMatchObject([{ type: "message.dispatch", attachments: [guestFile] }]);
-
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make("intake:guest:deleted"),
-            type: "thread.deleted",
-            threadId,
-            occurredAt: now,
-            payload: { ...guestThread, deletedAt: now },
-          },
-        ],
-      });
-      expect((yield* send)._tag).toBe("AttachmentClaimError");
-      expect(captured).toHaveLength(1);
-    }).pipe(Effect.provide(makeIntakeRuntime(captured)));
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

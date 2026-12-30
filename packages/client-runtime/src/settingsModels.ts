@@ -1,7 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   resolveReportedProviderEnabled,
@@ -30,7 +30,7 @@ export interface ModelSettingTarget {
 }
 
 /** How a model setting reads while no model is chosen. */
-export const UNSET_MODEL_LABELS: Readonly<Record<ModelSettingKey, string | Msg>> = {
+const UNSET_MODEL_LABELS: Readonly<Record<ModelSettingKey, string | Msg>> = {
   defaultModelSelection: msg("Automatic"),
   fallbackModelSelection: msg({ context: "no fallback model" })`None`,
   textGenerationModelSelection: msg("Automatic"),
@@ -40,7 +40,7 @@ export const UNSET_MODEL_LABELS: Readonly<Record<ModelSettingKey, string | Msg>>
  * What clearing the setting saves. Text generation has no null: with its default selection, the
  * server writes text with another provider when that one cannot run.
  */
-export const unsetModelSetting = (key: ModelSettingKey): ModelSelection | null =>
+const unsetModelSetting = (key: ModelSettingKey): ModelSelection | null =>
   DEFAULT_SERVER_SETTINGS[key];
 
 const findProvider = (
@@ -235,28 +235,4 @@ export function skipTargetsWithoutModel<
       ),
     note: lacking.length === 0 ? null : note,
   };
-}
-
-const textGenerationConfigs = new WeakMap<ServerConfig, ServerConfig>();
-
-/** The config with only the providers and models that write text such as titles. */
-export function textGenerationConfig(config: ServerConfig): ServerConfig {
-  let filtered = textGenerationConfigs.get(config);
-  if (filtered === undefined) {
-    filtered = {
-      ...config,
-      providers: config.providers.flatMap((provider) =>
-        provider.supportsTextGeneration === false
-          ? []
-          : [
-              {
-                ...provider,
-                models: provider.models.filter((model) => model.supportsTextGeneration !== false),
-              },
-            ],
-      ),
-    };
-    textGenerationConfigs.set(config, filtered);
-  }
-  return filtered;
 }

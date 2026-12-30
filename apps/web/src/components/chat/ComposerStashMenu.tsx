@@ -26,7 +26,7 @@ const NO_MODEL_KEYS: ReadonlySet<string> = new Set();
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
 
 /** Whether an open stash drawer closes on Escape pressed at this target. */
-export function stashDrawerTakesEscape(drawer: Element, target: Element) {
+function stashDrawerTakesEscape(drawer: Element, target: Element) {
   return (
     target === target.ownerDocument.body ||
     !!target.closest('[data-prompt-stash-badge="true"]') ||

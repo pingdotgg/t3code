@@ -7,7 +7,7 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { AuthAccessTokenResult, AuthSessionState } from "@t3tools/contracts/auth";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentHttp";
 import {
   EnvironmentAuthInvalidError,
   EnvironmentInternalError,

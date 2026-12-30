@@ -494,11 +494,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       { url: "https://vcs.example.com/review/123456", number: 123456 },
       { url: "file:///review/123456", repository: "team/project", number: 123456 },
       { url: "https://github.com/team/project/issues/5", repository: "team/project", number: 5 },
-      {
-        url: "https://gitlab.acme.com/team/project/-/issues/5",
-        repository: "team/project",
-        number: 5,
-      },
     ])("rejects an invalid or incomplete URL target %j", (input) =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();
@@ -530,41 +525,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           })
           .pipe(Effect.flip);
         expect(error).toMatchObject({ _tag: "PullRequestUrlInvalidError" });
-      }),
-    );
-
-    it.effect("builds the URL in the project host's own shape", () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness({
-          project: makeProject({
-            canonicalKey: "gitlab.com/group/sub/project",
-            locator: {
-              source: "git-remote",
-              remoteName: "origin",
-              remoteUrl: "git@gitlab.com:group/sub/project.git",
-            },
-            provider: SourceControlProviderKind.make("gitlab"),
-            displayName: "group/sub/project",
-          }),
-        });
-        const result = yield* harness.call("link_pull_request", {
-          repository: "group/sub/project",
-          number: 42,
-        });
-        expect(result.url).toBe("https://gitlab.com/group/sub/project/-/merge_requests/42");
-        expect(result.host).toBe("gitlab.com");
-        const other = yield* harness.call("link_pull_request", {
-          host: "gitlab.example.test",
-          repository: "team/repo",
-          number: 7,
-        });
-        expect(other.url).toBe("https://gitlab.example.test/team/repo/-/merge_requests/7");
-        const onGitHub = yield* harness.call("link_pull_request", {
-          host: "github.com",
-          repository: "acme/web",
-          number: 9,
-        });
-        expect(onGitHub.url).toBe("https://github.com/acme/web/pull/9");
       }),
     );
 
@@ -629,35 +589,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
             .pipe(Effect.flip),
         ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
-      }),
-    );
-
-    it.effect("unlinks a PR linked by URL when named by its Bitbucket web path", () =>
-      Effect.gen(function* () {
-        const url = "https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7";
-        const project = makeProject({
-          canonicalKey: "acme.test/web/shop",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "https://acme.test/bitbucket/scm/web/shop.git",
-          },
-          provider: SourceControlProviderKind.make("bitbucket-data-center"),
-          displayName: "WEB/shop",
-          webUrl: "https://acme.test/bitbucket/projects/WEB/repos/shop",
-        });
-        const linking = yield* makeHarness({ project });
-        const { host, repository } = yield* linking.call("link_pull_request", { url });
-        const harness = yield* makeHarness({
-          project,
-          thread: makeThread([{ ...makeLink(7), host, repository, url }]),
-        });
-        expect(
-          yield* harness.call("unlink_pull_request", {
-            repository: "bitbucket/projects/WEB/repos/shop",
-            number: 7,
-          }),
-        ).toMatchObject({ host: "acme.test", repository: "web/shop", wasLinked: true });
       }),
     );
 
@@ -1123,40 +1054,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const read = yield* harness.call("pull_request_read", { include: ["comments"] });
         const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
         expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
-      }),
-    );
-
-    it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
-      Effect.gen(function* () {
-        const asked: Array<PullRequestRef> = [];
-        const harness = yield* makeHarness({
-          project: makeProject({
-            canonicalKey: "dev.azure.com/contoso/project/_git/repo",
-            locator: {
-              source: "git-remote",
-              remoteName: "origin",
-              remoteUrl: "https://contoso@dev.azure.com/contoso/project/_git/repo",
-            },
-            provider: SourceControlProviderKind.make("azure-devops"),
-            displayName: "contoso/project/_git/repo",
-            owner: "contoso",
-            name: "repo",
-          }),
-          pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
-            activity: () => Effect.succeed(activity),
-          },
-        });
-        const result = yield* harness.call("pull_request_read", { number: 123 });
-        expect(result).toMatchObject({
-          host: "dev.azure.com",
-          repository: "contoso/project/_git/repo",
-          number: 123,
-          url: "https://dev.azure.com/contoso/project/_git/repo/pullrequest/123",
-        });
-        expect(asked).toMatchObject([
-          { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
-        ]);
       }),
     );
 

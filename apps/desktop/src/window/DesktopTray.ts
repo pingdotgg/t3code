@@ -14,7 +14,7 @@ import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { m, onLocaleChange } from "../i18n/messages.ts";
+import { m } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { linuxTrayIconRegistered } from "./LinuxTrayHost.ts";
@@ -66,15 +66,6 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const unsubscribeLocaleChange = onLocaleChange(() => {
-    if (tray === null) return;
-    try {
-      applyContextMenu(tray);
-    } catch (error) {
-      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
-    }
-  });
-
   const destroyTray = Effect.sync(() => {
     const previous = tray;
     tray = null;
@@ -82,9 +73,7 @@ export const make = Effect.gen(function* () {
   });
 
   yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      unsubscribeLocaleChange();
-    }).pipe(Effect.andThen(Ref.set(state.closeToTray, false)), Effect.andThen(destroyTray)),
+    Ref.set(state.closeToTray, false).pipe(Effect.andThen(destroyTray)),
   );
 
   const applyEnabled = Effect.gen(function* () {

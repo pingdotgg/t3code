@@ -153,104 +153,17 @@ describe("rightPanelStore", () => {
       number: 42,
     });
     store.openFile(refA, "src/app.ts");
-    store.open(refA, "device");
+    store.open(refA, "subagents");
     store.openPullRequest(refA, pr);
     store.open(refA, "diff");
     store.closeSurface(refA, pr.id);
-    store.closeSurfacesToRight(refA, "device");
+    store.closeSurfacesToRight(refA, "subagents");
     store.closeOtherSurfaces(refA, "file:src/app.ts");
     expect(
       useClosedViewStore
         .getState()
         .entries.map((entry) => (entry.kind === "panel-tab" ? entry.surface.id : null)),
-    ).toEqual(["device", "diff", pr.id]);
-  });
-
-  it("gives each host/device its own tab and preserves renamed tabs", () => {
-    const store = useRightPanelStore.getState();
-    const android = {
-      hostId: "nucbox",
-      deviceId: "emulator-5580",
-      name: "Pixel",
-      platform: "android",
-    } as const;
-    const ios = { hostId: "macmini", deviceId: "ios-1", name: "iPhone", platform: "ios" } as const;
-    store.open(refA, "device");
-    store.openDevice(refA, android);
-    store.open(refA, "device");
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toHaveLength(2);
-    store.openDevice(refA, ios);
-    let state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces.map((surface) => surface.id)).toEqual([
-      "device:nucbox:emulator-5580",
-      "device:macmini:ios-1",
-    ]);
-    store.renameDevice(refA, "device:nucbox:emulator-5580", "Android test", "Device");
-    store.openDevice(refA, android);
-    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    expect(state.surfaces).toHaveLength(2);
-    expect(state.surfaces[0]).toMatchObject({ title: "Android test", target: android });
-    expect(state.activeSurfaceId).toBe("device:nucbox:emulator-5580");
-    store.closeSurface(refA, state.activeSurfaceId!);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
-    ).toEqual([expect.objectContaining({ target: ios })]);
-  });
-
-  it("keeps device tabs dismissed across reload after closing one", () => {
-    const store = useRightPanelStore.getState();
-    const target = {
-      hostId: "nucbox",
-      deviceId: "emulator-5580",
-      name: "Pixel",
-      platform: "android",
-    } as const;
-    store.open(refA, "files");
-    store.openDevice(refA, target);
-    store.closeSurface(refA, "device:nucbox:emulator-5580");
-
-    const persisted = JSON.parse(
-      JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
-    );
-    useRightPanelStore.setState(migratePersistedRightPanelState(persisted));
-    store.openDevice(refA, target, true);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-        (surface) => surface.kind === "device",
-      ),
-    ).toBe(false);
-    store.openDevice(refA, target);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
-        (surface) => surface.kind === "device",
-      ),
-    ).toBe(true);
-  });
-
-  it("closes a stopped device's tabs in that environment without dismissing them", () => {
-    const store = useRightPanelStore.getState();
-    const target = {
-      hostId: "nucbox",
-      deviceId: "emulator-5580",
-      name: "Pixel",
-      platform: "android",
-    } as const;
-    const otherEnv = scopeThreadRef("env-2" as EnvironmentId, ThreadId.make("thread-A"));
-    for (const ref of [refA, refB, otherEnv]) store.openDevice(ref, target);
-    store.closeStoppedDevice("env-1", target);
-    const deviceIds = (ref: typeof refA) =>
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.map(
-        (surface) => surface.id,
-      );
-    expect([deviceIds(refA), deviceIds(refB), deviceIds(otherEnv)]).toEqual([
-      [],
-      [],
-      ["device:nucbox:emulator-5580"],
-    ]);
-    store.openDevice(refA, target, true);
-    expect(deviceIds(refA)).toEqual(["device:nucbox:emulator-5580"]);
+    ).toEqual(["subagents", "diff", pr.id]);
   });
 
   const completedDiff = { kind: "diff", turnId: RunId.make("turn-1") } as const;

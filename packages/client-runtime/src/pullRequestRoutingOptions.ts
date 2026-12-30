@@ -1,11 +1,5 @@
-import { type M, mSource, msg, type Msg } from "gt-i18n";
-
-import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
-import { connectionCatalogDisplayUrl } from "./connection/presentation.ts";
-import {
-  type PullRequestRoutingPermission,
-  pullRequestRoutingPermissionFor,
-} from "./connection/pullRequestRoutingPermissions.ts";
+import { msg, type Msg } from "gt-i18n";
+import { type PullRequestRoutingPermission } from "./connection/pullRequestRoutingPermissions.ts";
 
 /** What a machine may be trusted with when pull requests are read through other machines. */
 export const PULL_REQUEST_ROUTING_OPTIONS: ReadonlyArray<{
@@ -31,33 +25,3 @@ export const PULL_REQUEST_ROUTING_OPTIONS: ReadonlyArray<{
     ),
   },
 ];
-
-/** How many machines may share pull request data, for the row that opens the list. */
-export const pullRequestRoutingSummary = (
-  entries: Iterable<ConnectionCatalogEntry>,
-  permissions: Parameters<typeof pullRequestRoutingPermissionFor>[1],
-  resolve: M = mSource,
-): string => {
-  const count = [...entries].filter(
-    (entry) => pullRequestRoutingPermissionFor(entry, permissions) !== "off",
-  ).length;
-  return count === 0
-    ? resolve(msg({ context: "pull request routing permission" })`Off`)
-    : resolve(msg`${{ count }} on`);
-};
-
-/**
- * An environment's name, with its address only where another one has the same name. One reached
- * through T3 Connect has no address, so the end of its id tells it apart.
- */
-export function routingEnvironmentLabel(
-  entry: ConnectionCatalogEntry,
-  entries: Iterable<ConnectionCatalogEntry>,
-): string {
-  const { environmentId, label } = entry.target;
-  const shared = [...entries].some(
-    ({ target }) => target.label === label && target.environmentId !== environmentId,
-  );
-  if (!shared) return label;
-  return `${label} · ${connectionCatalogDisplayUrl(entry) ?? `T3 Connect ${environmentId.slice(-4)}`}`;
-}

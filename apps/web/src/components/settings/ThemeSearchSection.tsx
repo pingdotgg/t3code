@@ -31,7 +31,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { getMessages, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { getFormattingLocale } from "../../i18n/runtime";
 
 const SUGGESTED_SEARCHES = ["Dracula", "Catppuccin", "Nord", "Tokyo Night"];
 const SORT_OPTIONS: ReadonlyArray<{ value: OpenVsxThemeSort; label: string }> = [
@@ -241,7 +241,7 @@ export function ThemeSearchSection({
 }) {
   const messages = useMessages();
   const gt = useGT();
-  const downloadFormat = new Intl.NumberFormat(useFormattingLocale(), {
+  const downloadFormat = new Intl.NumberFormat(getFormattingLocale(), {
     notation: "compact",
     maximumFractionDigits: 1,
   });

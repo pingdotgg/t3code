@@ -125,7 +125,6 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
 export const appThreadOpens = makeThreadOpenLedger();
 export const threadSearchSubject = appThreadOpens.subject;
 export const threadSearchRecency = appThreadOpens.recency;
-export const claimThreadOpen = appThreadOpens.claim;
 
 /** The client's open ledger, for clients that read client-runtime without atoms. */
 export class ThreadOpens extends Context.Service<ThreadOpens, ThreadOpenLedger>()(

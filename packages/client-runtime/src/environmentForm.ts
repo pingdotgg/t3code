@@ -1,11 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type M, msg, type Msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 
-import {
-  type EnvironmentWriteOutcome,
-  environmentWriteFailure,
-  type MatrixEnvironment,
-} from "./environmentMatrix.ts";
+import { type EnvironmentWriteOutcome, type MatrixEnvironment } from "./environmentMatrix.ts";
 
 /**
  * A form that saves one thing to several environments, each with its own write. Some can fail, and
@@ -166,58 +162,4 @@ export function environmentFormTargets<Environment extends MatrixEnvironment, Dr
             saved: listed.flatMap(({ saved, environment }) => (saved ? [environment] : [])),
           },
   };
-}
-
-type EnvironmentFormTargets = ReturnType<typeof environmentFormTargets<MatrixEnvironment, unknown>>;
-
-/** Why the form's fields no longer change, once an environment has what they say. */
-export const environmentFormFixedNote = ({
-  reached,
-  listed,
-  doubtful,
-}: Pick<EnvironmentFormTargets, "reached" | "listed" | "doubtful">): string | null =>
-  listed.length < 2
-    ? null
-    : reached.size > 0
-      ? msg(
-          "The details stay the same until every chosen environment has them. Edit them afterwards.",
-        )
-      : doubtful
-        ? msg(
-            "The last save may have reached an environment that isn't connected. Untick it to change the details.",
-          )
-        : null;
-
-/** What keeps the form from saving where it was meant to, or what the last save missed. */
-export function environmentFormProblem(
-  {
-    listed,
-    chosen,
-    waiting,
-    complete,
-    failure,
-  }: Pick<EnvironmentFormTargets, "listed" | "chosen" | "waiting" | "complete" | "failure">,
-  attempted: boolean,
-  resolve: M,
-): string | undefined {
-  const several = listed.length > 1;
-  if (chosen.length === 0 && waiting.length > 0) {
-    return resolve(
-      several
-        ? msg`Can't save yet on: ${{
-            environments: waiting.map(({ environment }) => environment.label).join(", "),
-          }}`
-        : waiting[0]!.blocked === NOT_CONNECTED
-          ? msg("The environment is not connected.")
-          : waiting[0]!.blocked!,
-    );
-  }
-  if (failure !== null) {
-    const copy = environmentWriteFailure(failure, resolve)!;
-    return several ? `${copy.title}\n${copy.message}` : copy.message;
-  }
-  if (!attempted || chosen.length > 0 || complete) return undefined;
-  return resolve(
-    several ? msg("Choose at least one environment.") : msg("The environment is not connected."),
-  );
 }

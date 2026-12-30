@@ -12,11 +12,13 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { fromYaml } from "@t3tools/shared/schemaYaml";
-
+import {
+  ReleasePackageManifestError,
+  releasePackageFiles,
+} from "./update-release-package-versions.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   buildDesktopBundles,
   bundleWindowsUndici,
@@ -24,15 +26,12 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
-  DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
-  pruneOnnxBindings,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
-  StagePackageMutationOutsideStageError,
   stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
@@ -40,9 +39,7 @@ import {
   validateWindowsPackagedPayload,
   verifyPackagedBundleIsSelfContained,
   WindowsPackagedPayloadValidationError,
-  stageCursorSdkPlatformPackages,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
-  WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
   WINDOWS_SERVER_ASAR_RESOURCE,
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
@@ -50,12 +47,6 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
-import {
-  ReleasePackageManifestError,
-  releasePackageFiles,
-} from "./update-release-package-versions.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
 
@@ -478,7 +469,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       resolveMergedStageDependencies({
         platform: "mac",
         serverDependencies: {
-          "@cursor/sdk": "1.0.22",
           "@anthropic-ai/claude-agent-sdk": "^0.3.170",
           "@ff-labs/fff-node": "0.9.4",
           "@opencode-ai/sdk": "^1.3.15",
@@ -493,7 +483,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         fffNodeVersion: "0.9.4",
       }),
       {
-        "@cursor/sdk": "1.0.22",
         "@ff-labs/fff-node": "0.9.4",
         "node-pty": "1.1.0",
         "@napi-rs/keyring": "1.3.0",
@@ -518,58 +507,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       },
     );
   });
-
-  it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-helpers-" });
-        const nodeModules = path.join(root, "node_modules");
-        const destination = path.join(root, "resources/node_modules/@cursor");
-        const cursorDirectory = symlinksSupported
-          ? path.join(root, "store/@cursor")
-          : path.join(nodeModules, "@cursor");
-        yield* fs.makeDirectory(path.join(cursorDirectory, "sdk"), { recursive: true });
-        if (symlinksSupported) {
-          yield* fs.makeDirectory(path.join(nodeModules, "@cursor"), { recursive: true });
-          yield* fs.symlink(
-            path.join(cursorDirectory, "sdk"),
-            path.join(nodeModules, "@cursor/sdk"),
-          );
-        }
-        const helpers = [
-          "sdk-darwin-arm64/bin/rg",
-          "sdk-darwin-arm64/bin/cursorsandbox",
-          "sdk-darwin-arm64/vendor/tree-sitter/index.js",
-          "sdk-darwin-arm64/vendor/tree-sitter/binding.node",
-          "sdk-darwin-arm64/vendor/tree-sitter-bash/binding.node",
-          "sdk-darwin-arm64/package.json",
-          "sdk-win32-x64/bin/rg.exe",
-        ];
-        for (const helper of helpers) {
-          const source = path.join(cursorDirectory, helper);
-          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-          yield* fs.writeFileString(source, "fixture helper", { mode: 0o755 });
-        }
-        yield* stageCursorSdkPlatformPackages(nodeModules, destination);
-        for (const helper of helpers) {
-          assert.equal(yield* fs.readFileString(path.join(destination, helper)), "fixture helper");
-          const packagedPath = `node_modules/@cursor/${helper}`;
-          assert.isTrue(
-            DESKTOP_FILE_EXCLUSIONS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob.slice(1)),
-            ),
-          );
-          assert.isTrue(
-            WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob),
-            ),
-          );
-        }
-      }),
-    ),
-  );
 
   it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
     const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
@@ -941,70 +878,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("packages the macOS preview's PR bundle as untrusted", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workflow = yield* fs.readFileString(
-        yield* path.fromFileUrl(
-          new URL("../.github/workflows/desktop-macos-preview-publish.yml", import.meta.url),
-        ),
-      );
-      const { jobs } = yield* Schema.decodeEffect(
-        fromYaml(
-          Schema.Struct({
-            jobs: Schema.Record(
-              Schema.String,
-              Schema.Struct({
-                uses: Schema.optional(Schema.String),
-                with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-              }),
-            ),
-          }),
-        ),
-      )(workflow);
-      const packaging = Object.values(jobs).filter(
-        (job) => job.uses === "./.github/workflows/release-desktop.yml",
-      );
-      assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
-    }),
-  );
-
-  it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
+  it("derives macOS signing configuration and renders the required entitlements", () => {
     const configuration = resolveMacPasskeySigningConfiguration({
       T3CODE_APPLE_TEAM_ID: "abc1234567",
       T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
-      T3CODE_CLERK_PUBLISHABLE_KEY: `pk_test_${btoa("example.clerk.accounts.dev$")}`,
     });
 
     assert.deepStrictEqual(configuration, {
       appId: "com.t3tools.t3code",
       teamId: "ABC1234567",
-      rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
-    });
-  });
-
-  it("normalizes explicit macOS passkey RP domains and renders required entitlements", () => {
-    const configuration = resolveMacPasskeySigningConfiguration({
-      T3CODE_APPLE_TEAM_ID: "ABC1234567",
-      T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
-      T3CODE_CLERK_PASSKEY_RP_DOMAINS:
-        " Clerk.Example.com,example.clerk.accounts.dev,clerk.example.com ",
     });
     const entitlements = renderMacPasskeyEntitlements(configuration, {
       touchIdKeychainAccessGroup: undefined,
       browserPasskeys: false,
     });
 
-    assert.deepStrictEqual(configuration.rpDomains, [
-      "clerk.example.com",
-      "example.clerk.accounts.dev",
-    ]);
     assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
-    assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
-    assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
     assert.match(
       entitlements,
@@ -1065,7 +955,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
 
     const entitlements = renderMacPasskeyEntitlements(
-      { ...configuration, rpDomains: ["clerk.example.com"], provisioningProfilePath: "" },
+      { ...configuration, provisioningProfilePath: "" },
       resolveMacWebAuthnEntitlements(
         profile(
           `${teamWildcardGroups}<key>com.apple.developer.web-browser.public-key-credential</key><true/>`,
@@ -1140,111 +1030,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(staged, source);
         const hash = yield* fs.readFileString(hashPath);
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
-      }),
-    ),
-  );
-
-  it.effect("refuses to prune onnxruntime-node bindings that resolve outside the stage", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-gvs-guard-" });
-        const externalStore = path.join(root, "global-virtual-store/onnxruntime-node");
-        const stageDir = path.join(root, "stage");
-
-        yield* fs.makeDirectory(path.join(externalStore, "bin/napi-v6/linux/x64"), {
-          recursive: true,
-        });
-        yield* fs.makeDirectory(path.join(externalStore, "bin/napi-v6/darwin/arm64"), {
-          recursive: true,
-        });
-        yield* fs.writeFileString(
-          path.join(externalStore, "bin/napi-v6/darwin/arm64/onnxruntime_binding.node"),
-          "darwin-binary",
-        );
-        yield* fs.makeDirectory(path.join(stageDir, "node_modules"), { recursive: true });
-
-        if (symlinksSupported) {
-          yield* fs.symlink(externalStore, path.join(stageDir, "node_modules/onnxruntime-node"));
-
-          const exit = yield* Effect.exit(pruneOnnxBindings(stageDir, "linux", "x64"));
-          assert.isTrue(Exit.isFailure(exit));
-          if (Exit.isFailure(exit)) {
-            const err = Cause.squash(exit.cause);
-            assert.instanceOf(err, StagePackageMutationOutsideStageError);
-          }
-          assert.isTrue(
-            yield* fs.exists(
-              path.join(externalStore, "bin/napi-v6/darwin/arm64/onnxruntime_binding.node"),
-            ),
-          );
-
-          yield* fs.remove(path.join(stageDir, "node_modules/onnxruntime-node"));
-        }
-
-        const localStore = path.join(
-          stageDir,
-          "node_modules/.pnpm/onnxruntime-node@1.0.0/node_modules/onnxruntime-node",
-        );
-        yield* fs.makeDirectory(path.join(localStore, "bin/napi-v6/linux/x64"), {
-          recursive: true,
-        });
-        yield* fs.makeDirectory(path.join(localStore, "bin/napi-v6/linux/arm64"), {
-          recursive: true,
-        });
-        yield* fs.makeDirectory(path.join(localStore, "bin/napi-v6/darwin/arm64"), {
-          recursive: true,
-        });
-        if (symlinksSupported) {
-          yield* fs.symlink(localStore, path.join(stageDir, "node_modules/onnxruntime-node"));
-        } else {
-          yield* fs.copy(localStore, path.join(stageDir, "node_modules/onnxruntime-node"));
-        }
-
-        yield* pruneOnnxBindings(stageDir, "linux", "x64");
-        assert.isTrue(
-          yield* fs.exists(
-            path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6/linux/x64"),
-          ),
-        );
-        assert.isFalse(
-          yield* fs.exists(
-            path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6/linux/arm64"),
-          ),
-        );
-        assert.isFalse(
-          yield* fs.exists(path.join(stageDir, "node_modules/onnxruntime-node/bin/napi-v6/darwin")),
-        );
-      }),
-    ),
-  );
-
-  it.effect("keeps only the ONNX dylib the macOS binding loads", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const stageDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-stage-onnx-dylib-" });
-        const machineDir = path.join(
-          stageDir,
-          "node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64",
-        );
-        yield* fs.makeDirectory(machineDir, { recursive: true });
-        for (const file of [
-          "onnxruntime_binding.node",
-          "libonnxruntime.1.dylib",
-          "libonnxruntime.1.31.1.dylib",
-        ]) {
-          yield* fs.writeFileString(path.join(machineDir, file), file);
-        }
-
-        yield* pruneOnnxBindings(stageDir, "mac", "arm64");
-
-        assert.deepStrictEqual((yield* fs.readDirectory(machineDir)).toSorted(), [
-          "libonnxruntime.1.dylib",
-          "onnxruntime_binding.node",
-        ]);
       }),
     ),
   );

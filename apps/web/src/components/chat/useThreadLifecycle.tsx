@@ -1,5 +1,5 @@
 import { type M, msg, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import {
   errorDisplayMessage,
   gitCommandErrorDetail,
@@ -210,7 +210,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   } = input;
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();

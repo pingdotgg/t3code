@@ -19,7 +19,7 @@ import {
 import { CallSite, TraceStep } from "./trace.ts";
 
 /** Thread switches: each case is its own thread, switched to from a small hub thread. */
-export const SWITCH_CASES = [
+const SWITCH_CASES = [
   "short",
   "long",
   "working",
@@ -31,7 +31,7 @@ export const SWITCH_CASES = [
   "device",
 ] as const;
 /** Interactions inside one thread, each a few measured steps. */
-export const INTERACTION_CASES = [
+const INTERACTION_CASES = [
   "type-short",
   "type-long",
   "scroll-long",
@@ -201,7 +201,7 @@ const present = (values: ReadonlyArray<number | null>) =>
  * Growth per iteration over a soak's later half. Warm-up (caches filling, code compiling) slows
  * down as it settles while a leak keeps its rate, so the later half keeps a leak and drops warm-up.
  */
-export function soakSlopes(samples: ReadonlyArray<SoakSample>) {
+function soakSlopes(samples: ReadonlyArray<SoakSample>) {
   const last = samples.at(-1)?.iteration ?? 0;
   const settled = samples.filter((sample) => sample.iteration >= last / 2);
   const fit = (pick: (sample: SoakSample) => number) =>
@@ -222,14 +222,14 @@ export function soakLeaks(samples: ReadonlyArray<SoakSample>) {
 }
 
 /** Event Timing reports only paints of 16 ms or more; a null paint is under it, so counts as 16. */
-export const PAINT_THRESHOLD_MS = 16;
+const PAINT_THRESHOLD_MS = 16;
 const censoredPaint = (value: number | null) => value ?? PAINT_THRESHOLD_MS;
 
 /**
  * Every compared metric of a file, one value per run: the median of the run's switches or steps
  * for latencies and renders, so samples from one page never pass for independent runs.
  */
-export function flatten(metrics: ClientMetrics): Map<string, number[]> {
+function flatten(metrics: ClientMetrics): Map<string, number[]> {
   const values = new Map<string, number[]>();
   for (const run of metrics.runs) {
     const inRun = new Map<string, number[]>();

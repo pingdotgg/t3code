@@ -6,7 +6,6 @@ import {
 import {
   type AuthEnvironmentScope,
   type AuthSessionState,
-  AuthRelayConfigureScope,
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -37,20 +36,6 @@ export function useEnvironmentScope(
       : environmentSession.sessionStateAtom(environmentId),
     (result) => sessionHasScope(result, scope),
   );
-}
-
-export function useEnvironmentCanConfigureRelay(environmentId: EnvironmentId | null): boolean {
-  return useAtomValue(
-    environmentId === null
-      ? EMPTY_SESSION_STATE_ATOM
-      : environmentSession.sessionStateAtom(environmentId),
-    (result) => sessionHasScope(result, AuthRelayConfigureScope),
-  );
-}
-
-export function readEnvironmentCanConfigureRelay(environmentId: EnvironmentId): boolean {
-  const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
-  return sessionHasScope(result, AuthRelayConfigureScope);
 }
 
 /** This client's own session on the environment, or null until the host has said. */

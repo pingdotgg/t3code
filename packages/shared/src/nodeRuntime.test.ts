@@ -45,7 +45,7 @@ describe("Node runtime selection", () => {
     Effect.gen(function* () {
       for (const executable of ["/runtime/node", "/Applications/T3 Code.app/Electron"]) {
         expect(
-          yield* resolveNodeExecutable("Local device support", { PATH: "" }).pipe(
+          yield* resolveNodeExecutable("Antigravity", { PATH: "" }).pipe(
             Effect.provideService(HostProcess.ExecutablePath, executable),
             Effect.provideService(HostProcess.IsExecutable, false),
           ),
@@ -58,7 +58,7 @@ describe("Node runtime selection", () => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       expect(
-        yield* resolveNodeExecutable("Local device support", {
+        yield* resolveNodeExecutable("Antigravity", {
           PATH: path.dirname(process.execPath),
         }),
       ).toBe(process.execPath);
@@ -77,7 +77,7 @@ describe("Node runtime selection", () => {
       const platform = yield* HostProcess.Platform;
       const node = path.join(directory, platform === "win32" ? "node.exe" : "node");
       yield* fs.symlink(process.execPath, node);
-      expect(yield* resolveNodeExecutable("Local device support", { PATH: directory })).toBe(node);
+      expect(yield* resolveNodeExecutable("Antigravity", { PATH: directory })).toBe(node);
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.ExecutablePath, "/packaged/t3"),
@@ -96,7 +96,7 @@ describe("Node runtime selection", () => {
         const platform = yield* HostProcess.Platform;
         const node = path.join(directory, platform === "win32" ? "node.exe" : "node");
         yield* fs.symlink(process.execPath, node);
-        const error = yield* resolveNodeExecutable("Local device support", {
+        const error = yield* resolveNodeExecutable("Antigravity", {
           PATH: directory,
         }).pipe(Effect.flip);
         expect(error.message).toContain("Install Node.js");

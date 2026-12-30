@@ -146,7 +146,6 @@ export const Connection = {
     options?: {
       readonly protocolVersion?: number;
       readonly serverVersion?: string;
-      readonly syncRelayCheckedAt?: string;
     },
   ): StoryStep {
     return doStep(`upgrade protocol descriptor on ${box.environmentId}`, (state) => {
@@ -157,13 +156,6 @@ export const Connection = {
         ...(options?.serverVersion === undefined ? {} : { serverVersion: options.serverVersion }),
       };
       host.descriptor = upgraded;
-      if (options?.syncRelayCheckedAt !== undefined) {
-        const linked = state.relay.environments.get(box.environmentId);
-        if (linked === undefined)
-          throw new Error(`Relay has no linked host '${box.environmentId}'`);
-        linked.descriptor = upgraded;
-        linked.checkedAt = options.syncRelayCheckedAt;
-      }
     });
   },
 
@@ -658,7 +650,6 @@ export const Connection = {
   expectTransport(
     box: HostRef,
     expected: {
-      readonly relayConnectCalls?: number;
       readonly socketCount?: number;
       readonly minSocketCount?: number;
       readonly socketCountUnchanged?: boolean;
@@ -673,8 +664,6 @@ export const Connection = {
   ): StoryStep {
     return expectStep(`${box.environmentId} transport counters`, (state) => {
       const host = state.host(box);
-      if (expected.relayConnectCalls !== undefined)
-        expect(state.relay.connectCalls).toHaveLength(expected.relayConnectCalls);
       if (expected.socketCount !== undefined)
         expect(host.sockets).toHaveLength(expected.socketCount);
       if (expected.minSocketCount !== undefined)

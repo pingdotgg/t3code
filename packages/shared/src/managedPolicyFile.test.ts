@@ -159,7 +159,7 @@ describe("readManagedPolicy", () => {
       );
       // Keys beside the wrapper, or a second entry, are refused rather than dropped or merged.
       for (const ambiguous of [
-        { Forced: [{ mcx_preference_settings: settings }], limits: { telemetry: false } },
+        { Forced: [{ mcx_preference_settings: settings }], limits: { webhookTasks: false } },
         { Forced: [{ mcx_preference_settings: settings }, { mcx_preference_settings: settings }] },
       ]) {
         assert.include(
@@ -252,9 +252,9 @@ describe("readManagedPolicy", () => {
               text("SupportUrl", ""),
               // Registry names ignore case.
               text("maxRuntimeMode", "auto-accept-edits"),
-              dword("Telemetry", 0),
               text("Settings", '{"enableAgentBrowserAccess": {"value": false, "locked": true}}'),
               text("UpdatesMode", "off"),
+              dword("WebhookTasks", 0),
               dword("AllowNightly", 1),
               dword("Updates", 1),
               dword("Clients", 1),
@@ -273,7 +273,7 @@ describe("readManagedPolicy", () => {
           settings: { enableAgentBrowserAccess: { value: false, locked: true } },
           limits: {
             maxRuntimeMode: "auto-accept-edits",
-            telemetry: false,
+            webhookTasks: false,
             updates: { mode: "off", allowNightly: true },
             clients: ["desktop", "local-browser", "remote"],
             providers: { allowedDrivers: ["codex", "claudeAgent", "UnknownDriver"] },
@@ -291,16 +291,16 @@ describe("readManagedPolicy", () => {
           policyKey(
             [
               organization,
+              dword("WebhookTasks", 0),
               dword("Clients", 0),
               dword("AllowedDrivers", 0),
               dword("Updates", 0),
               dword("AllowNightly", 0),
-              dword("Telemetry", 0),
             ],
             disabledGroups,
           ),
         ),
-        { schemaVersion: 1, organization: "Société 日本 ✓", limits: { telemetry: false } },
+        { schemaVersion: 1, organization: "Société 日本 ✓", limits: { webhookTasks: false } },
       );
       // With nothing else configured, that is no policy rather than one missing Organization.
       assert.isUndefined(
@@ -314,7 +314,7 @@ describe("readManagedPolicy", () => {
 
       // Anything the template does not write fails closed rather than being ignored.
       for (const [registry, reason] of [
-        [policyKey([organization, dword("Telemetry", 2)]), "DWORD of 0 or 1"],
+        [policyKey([organization, dword("WebhookTasks", 2)]), "DWORD of 0 or 1"],
         [policyKey([organization, text("MaxMode", "auto")]), "not a T3 Code policy value"],
         [policyKey([organization], { Other: { x: 1 } }), "Other is not a T3 Code policy key"],
         [
@@ -379,7 +379,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
   const strict: ManagedPolicyDocument = {
     schemaVersion: 1,
     organization: "Example Corp",
-    limits: { telemetry: false },
+    limits: { webhookTasks: false },
   };
   const unenforceable: ManagedPolicyDocument = { ...strict, supportUrl: "newer" };
 
@@ -465,7 +465,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       );
       assert.deepEqual(yield* resolve(undefined, true, false), unenforceable);
       // `t3 policy check` on a draft leaves the installed policy's copy alone.
-      const draft: ManagedPolicyDocument = { ...strict, limits: { telemetry: true } };
+      const draft: ManagedPolicyDocument = { ...strict, limits: { webhookTasks: true } };
       assert.deepEqual(yield* resolve(yield* sign(admin, draft), false, true, false), draft);
       for (const body of unusable) {
         assert.deepEqual(yield* resolve(body), strict);
@@ -474,7 +474,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       }
       assert.deepEqual(yield* resolve(yield* sign(next, draft), true), draft);
 
-      const t3Home = path.join(home, ".t3");
+      const t3Home = path.join(home, ".navcode");
       for (const name of yield* fs.readDirectory(t3Home)) {
         yield* fs.writeFileString(path.join(t3Home, name), yield* sign(user));
       }

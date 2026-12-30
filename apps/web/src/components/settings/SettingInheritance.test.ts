@@ -129,23 +129,3 @@ describe("settingInheritanceLayers", () => {
     ]);
   });
 });
-
-describe("settingInheritanceLayers agent feedback", () => {
-  it("labels agent feedback modes for an explicit opt-out and the built-in default", () => {
-    const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "off" as const } };
-    const layers = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId: null,
-        ...resolveProjectSettings(settings, projectId),
-      },
-      settings,
-      "agentFeedback",
-    );
-    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
-      ["environment", "Off", true],
-      ["built-in", "When I ask", false],
-    ]);
-  });
-});

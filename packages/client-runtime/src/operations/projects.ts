@@ -1,7 +1,5 @@
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { CommandId, EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { FilesystemBrowseError } from "@t3tools/contracts/filesystem";
-import type { ProjectMutation, ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
@@ -26,7 +24,6 @@ import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definiti
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as Schema from "effect/Schema";
 
 import {
   appendBrowsePathSegment,
@@ -36,7 +33,6 @@ import {
   getBrowseParentPath,
   hasTrailingPathSeparator,
   hasUnrepresentableProjectPathWhitespace,
-  inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
@@ -76,21 +72,6 @@ export function resolveAddProjectEnvironment<
         (requestedEnvironmentId === null || environment.environmentId === requestedEnvironmentId) &&
         canCreateProjectInEnvironment(environment.connectionState),
     ) ?? null
-  );
-}
-
-const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
-
-/** Clone destinations may name folders that do not exist yet; cloning creates them. */
-export function isMissingCloneParentBrowseFailure(input: {
-  readonly cloning: boolean;
-  readonly failure: unknown;
-}): boolean {
-  return (
-    input.cloning &&
-    isFilesystemBrowseError(input.failure) &&
-    input.failure.failure === "read_directory_failed" &&
-    input.failure.pathMissing === true
   );
 }
 
@@ -152,12 +133,6 @@ export function addProjectRemoteSourceProvider(
   return source === "url" ? null : source;
 }
 
-export function parseAddProjectRemoteSource(
-  value: string | null | undefined,
-): AddProjectRemoteSource {
-  return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
-}
-
 // A GitHub Enterprise managed user's login holds an underscore (octocat_acme).
 const REPOSITORY_SHORTHAND =
   /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?\/[A-Za-z0-9._-]+(?:\.git)?$/;
@@ -166,7 +141,7 @@ const REPOSITORY_SHORTHAND =
  * The clone URL of `owner/name` on the public host of the host a repository reads as before it
  * reports one. Null when that host has no public host.
  */
-export function defaultHostCloneUrl(repository: string): string | null {
+function defaultHostCloneUrl(repository: string): string | null {
   const definition = sourceControlClients.get(undefined);
   if (definition.publicHost === null) return null;
   const path = repository.endsWith(".git") ? repository : `${repository}.git`;
@@ -534,24 +509,4 @@ export function findExistingAddProject(input: {
       input.path,
     ) ?? null
   );
-}
-
-export function buildProjectCreateCommand(input: {
-  readonly commandId: CommandId;
-  readonly projectId: ProjectId;
-  readonly workspaceRoot: string;
-  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
-}): Extract<ProjectMutation, { type: "project.create" }> {
-  return {
-    type: "project.create",
-    commandId: input.commandId,
-    projectId: input.projectId,
-    title: inferProjectTitleFromPath(input.workspaceRoot),
-    workspaceRoot: input.workspaceRoot,
-    createWorkspaceRootIfMissing: true,
-    defaultModelSelection: null,
-    ...(input.trackedFolders === undefined || input.trackedFolders.length === 0
-      ? {}
-      : { trackedFolders: input.trackedFolders }),
-  };
 }

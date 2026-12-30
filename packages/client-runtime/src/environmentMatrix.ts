@@ -2,7 +2,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./state/runtime.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
 import { msg, part, plural, type M, type Msg } from "gt-i18n";
 
@@ -62,15 +61,6 @@ export interface MatrixAside {
   } | null;
 }
 
-/** The environments the filter counts, offline ones included and ones switched off left out. */
-export const matrixEnvironmentIds = (
-  presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>,
-  selected: ReadonlySet<EnvironmentId> | null,
-): EnvironmentId[] =>
-  [...presentations].flatMap(([id, { entry }]) =>
-    entry.enabled && (selected === null || selected.has(id)) ? [id] : [],
-  );
-
 const NONE: MatrixState = { kind: "none" };
 const OFFLINE: MatrixState = { kind: "offline" };
 
@@ -103,47 +93,6 @@ export interface MatrixPage {
   readonly name: string;
 }
 
-export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: "" });
-
-/**
- * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
- * An edit changes the row's key, so the page then follows it by its place.
- */
-export function followMatrixRow<
-  Row extends MatrixRow & {
-    readonly cells: ReadonlyArray<{
-      readonly environment: MatrixEnvironment;
-      readonly id: string;
-    }>;
-  },
->(
-  rows: ReadonlyArray<Row>,
-  page: MatrixPage,
-): { readonly row: Row | undefined; readonly page: MatrixPage } {
-  const placeOf = ({ environment, id }: Row["cells"][number]) =>
-    `${environment.environmentId}:${id}`;
-  const row =
-    rows.find(({ key }) => key === page.key) ??
-    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
-  if (row === undefined) return { row, page };
-  const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
-  return {
-    row,
-    page:
-      next.key === page.key && next.place === page.place && next.name === page.name ? page : next,
-  };
-}
-
-/** A row's environments for its page: what needs you first, offline ones last. */
-export function sortMatrixEnvironments<Environment extends MatrixEnvironment>(
-  row: Pick<MatrixRow, "states">,
-  environments: ReadonlyArray<Environment>,
-): Environment[] {
-  const rank = (environment: Environment) =>
-    !environment.online ? 2 : needsAttention(matrixState(row, environment)) ? 0 : 1;
-  return [...environments].sort((left, right) => rank(left) - rank(right));
-}
-
 export function matrixStateLabel(state: MatrixState): string | Msg {
   switch (state.kind) {
     case "on":
@@ -167,22 +116,6 @@ export function matrixStateLabel(state: MatrixState): string | Msg {
     case "found":
       return msg`Found in ${{ agents: state.agents.map(({ label }) => label).join(", ") }}`;
   }
-}
-
-/** What a screen reader says for a row: its name, then its state on every environment. */
-export function matrixRowLabel(
-  row: MatrixRow,
-  environments: ReadonlyArray<MatrixEnvironment>,
-  resolve: M,
-): string {
-  return [
-    row.name,
-    ...(row.detail === undefined ? [] : [row.detail]),
-    ...environments.map((environment) => {
-      const state = resolve(matrixStateLabel(matrixState(row, environment)));
-      return environments.length === 1 ? state : `${environment.label}: ${state}`;
-    }),
-  ].join(", ");
 }
 
 // The last column's cells are centred, so the card needs little padding after them.
@@ -209,33 +142,6 @@ export function matrixColumnWidth(
   return Math.max(narrowest, Math.min(MAX_COLUMN, roomy));
 }
 
-/** "Maya's MacBook Pro" reads as "MacBook Pro" while that stays unique. */
-export function matrixColumnLabels(
-  environments: ReadonlyArray<Pick<MatrixEnvironment, "label">>,
-): string[] {
-  const short = environments.map(({ label }) => label.replace(/^.+?['’]s\s+/, ""));
-  return environments.map(({ label }, index) =>
-    short.filter((other) => other === short[index]).length > 1 ? label : short[index]!,
-  );
-}
-
-/** A table row for something each environment reports on, whose plain row says it in a sentence. */
-export const reportedMatrixRow = (
-  key: string,
-  name: string,
-  cells: ReadonlyArray<{ readonly environment: MatrixEnvironment; readonly state: MatrixState }>,
-): MatrixRow => ({
-  key,
-  name,
-  count: null,
-  states: new Map(cells.map(({ environment, state }) => [environment.environmentId, state])),
-  added: new Set(
-    cells.flatMap(({ environment, state }) =>
-      state.kind === "on" ? [environment.environmentId] : [],
-    ),
-  ),
-});
-
 /** A plain row's trailing text: how many environments have it, or which one. */
 export function matrixCount(
   row: MatrixRow,
@@ -260,20 +166,6 @@ export function matrixCount(
   return added.length === 1
     ? added[0]!.label
     : msg`${{ count: added.length }} of ${{ total: online.length }}`;
-}
-
-/** Where a row waits for a sign-in, or null when nowhere does. */
-export function matrixSignInNote(
-  row: Pick<MatrixRow, "states">,
-  online: ReadonlyArray<MatrixEnvironment>,
-): string | Msg | null {
-  const waiting = online.filter((environment) => matrixState(row, environment).kind === "sign-in");
-  if (waiting.length === 0) return null;
-  return online.length === 1
-    ? matrixStateLabel({ kind: "sign-in" })
-    : waiting.length === 1
-      ? msg`Needs sign-in on ${{ environment: waiting[0]!.label }}`
-      : msg`Needs sign-in on ${{ count: waiting.length }} environments`;
 }
 
 /** The one environment that differs from the rest; between two, the one that isn't `good`. */

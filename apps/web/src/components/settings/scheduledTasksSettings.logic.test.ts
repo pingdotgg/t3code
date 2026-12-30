@@ -216,12 +216,10 @@ describe("webhook scheduled tasks", () => {
     expect(scheduleFromDraft(draft)).toEqual({
       type: "webhook",
       signature,
-      maxDeliveryAgeMinutes: null,
     });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " new " })).toEqual({
       type: "webhook",
       signature: { ...signature, secret: "new" },
-      maxDeliveryAgeMinutes: null,
     });
   });
 
@@ -238,14 +236,13 @@ describe("webhook scheduled tasks", () => {
     expect(scheduleFromDraft({ ...draft, title: "Renamed" })).toStrictEqual({
       type: "webhook",
       signature,
-      maxDeliveryAgeMinutes: null,
     });
     expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "240" })).toMatchObject({
       dedupe: { ...dedupe, coalesceWindowSeconds: 240 },
     });
     expect(
       scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
-    ).toStrictEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
+    ).toStrictEqual({ type: "webhook", signature, dedupe: {} });
   });
 
   it("sends filters only when the form changed them", () => {

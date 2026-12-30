@@ -47,43 +47,37 @@ function setup() {
     loaders: {
       ...BuiltInDrivers.DriverLoaders.defaultValue(),
       github: async () => ({ driver: { make: makeDriver("github") } }),
-      gitlab: async () => ({ driver: { make: makeDriver("gitlab") } }),
     },
   };
 }
 
-it.effect(
-  "loads selected drivers once, retries failed loads, and exposes loaded instances in order",
-  () => {
-    const { built, closed, failing, loaders } = setup();
-    return Effect.gen(function* () {
-      const scope = yield* Scope.make();
-      const drivers = yield* BuiltInDrivers.make.pipe(
-        Effect.provideService(Scope.Scope, scope),
-        Effect.provideService(BuiltInDrivers.DriverLoaders, loaders),
-      );
-      assert.deepStrictEqual(
-        drivers.kinds,
-        sourceControlDefinitions.definitions.map(({ kind }) => kind),
-      );
-      assert.deepStrictEqual(drivers.loaded(), []);
-      assert.strictEqual(yield* drivers.get(kind("missing")), null);
-      assert.deepStrictEqual(built, []);
-      failing.add("gitlab");
-      assert.isTrue(Exit.hasDies(yield* Effect.exit(drivers.get(kind("gitlab")))));
-      const gitlab = yield* drivers.get(kind("gitlab"));
-      const [first, second] = yield* Effect.all(
-        [drivers.get(kind("github")), drivers.get(kind("github"))],
-        { concurrency: "unbounded" },
-      );
-      assert.ok(first);
-      assert.ok(gitlab);
-      assert.strictEqual(first, second);
-      assert.deepStrictEqual(built, ["gitlab", "github"]);
-      assert.deepStrictEqual(drivers.loaded(), [first, gitlab]);
-      assert.deepStrictEqual(closed, []);
-      yield* Scope.close(scope, Exit.void);
-      assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
-    }).pipe(Effect.provide(layerTest));
-  },
-);
+it.effect("loads a driver once, retries a failed load, and closes it with its scope", () => {
+  const { built, closed, failing, loaders } = setup();
+  return Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const drivers = yield* BuiltInDrivers.make.pipe(
+      Effect.provideService(Scope.Scope, scope),
+      Effect.provideService(BuiltInDrivers.DriverLoaders, loaders),
+    );
+    assert.deepStrictEqual(
+      drivers.kinds,
+      sourceControlDefinitions.definitions.map(({ kind }) => kind),
+    );
+    assert.deepStrictEqual(drivers.loaded(), []);
+    assert.strictEqual(yield* drivers.get(kind("missing")), null);
+    assert.deepStrictEqual(built, []);
+    failing.add("github");
+    assert.isTrue(Exit.hasDies(yield* Effect.exit(drivers.get(kind("github")))));
+    const [first, second] = yield* Effect.all(
+      [drivers.get(kind("github")), drivers.get(kind("github"))],
+      { concurrency: "unbounded" },
+    );
+    assert.ok(first);
+    assert.strictEqual(first, second);
+    assert.deepStrictEqual(built, ["github"]);
+    assert.deepStrictEqual(drivers.loaded(), [first]);
+    assert.deepStrictEqual(closed, []);
+    yield* Scope.close(scope, Exit.void);
+    assert.deepStrictEqual(closed, ["github"]);
+  }).pipe(Effect.provide(layerTest));
+});

@@ -6,13 +6,6 @@ import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
-let actionSequence = 0;
-
-/** Monotonic token captured when an undoable action starts so slower batches cannot replace newer notices. */
-export function nextSequence(): number {
-  actionSequence += 1;
-  return actionSequence;
-}
 
 export function subscribe(listener: () => void) {
   listeners.add(listener);

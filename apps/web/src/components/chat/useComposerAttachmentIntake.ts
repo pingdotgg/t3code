@@ -48,7 +48,6 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
-import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   nextPastedTextFileName,
   pastedTextDisposition,
@@ -96,7 +95,7 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
-  readonly indirectUploadRoute: IndirectUploadRoute | null;
+  readonly indirectUpload: boolean;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
   readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -160,7 +159,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
-    indirectUploadRoute,
+    indirectUpload,
     existingAttachmentNames,
     promptRef,
     composerImagesRef,
@@ -274,7 +273,7 @@ export function useComposerAttachmentIntake(input: {
             ? uploadTooLargeMessage(
                 { name: file.name, sizeBytes: file.size },
                 fileStagingLimit,
-                indirectUploadRoute,
+                indirectUpload,
                 m,
               )
             : attachmentKind === "unsupported-image"

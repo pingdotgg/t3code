@@ -59,7 +59,6 @@ import {
   releasePersistedAttachmentUpload,
   verifyStashedAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import { forgetVoiceRecording, readVoiceRecording } from "../../lib/voiceRecordingStore";
 import { remainingComposerAttachmentSlots } from "./composerThreadImport";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
@@ -296,19 +295,7 @@ export function useComposerStash(input: {
     const missingFiles = filesToVerify.filter(
       (_, index) => verifications[index]?.status === "missing",
     );
-    // A voice recording outlives its pending upload; it restores as bytes that upload again.
-    const recoveredRecordings = await Promise.all(missingFiles.map(readVoiceRecording));
-    const recoveredFiles = new Map(
-      missingFiles.flatMap((file, index) => {
-        const recording = recoveredRecordings[index];
-        return recording ? [[file.attachmentId, recording] as const] : [];
-      }),
-    );
-    const expiredAttachmentIds = new Set(
-      missingFiles
-        .filter((file) => !recoveredFiles.has(file.attachmentId))
-        .map((file) => file.attachmentId),
-    );
+    const expiredAttachmentIds = new Set(missingFiles.map((file) => file.attachmentId));
 
     // A thread switch during the verify await would mix the new thread's
     // prompt with this invocation's captured target. Nothing was taken yet,
@@ -404,9 +391,9 @@ export function useComposerStash(input: {
           name: file.name,
           mimeType: file.mimeType,
           sizeBytes: file.sizeBytes,
-          file: recoveredFiles.get(file.attachmentId) ?? null,
+          file: null,
           ...(file.source ? { source: file.source } : {}),
-          ...(expired || recoveredFiles.has(file.attachmentId)
+          ...(expired
             ? {}
             : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
         };
@@ -624,7 +611,6 @@ export function useComposerStash(input: {
     }
     if (durable && removed) {
       for (const file of removed.files ?? []) {
-        forgetVoiceRecording(file.name);
         releasePersistedAttachmentUpload({
           id: file.id,
           environmentId: file.environmentId,

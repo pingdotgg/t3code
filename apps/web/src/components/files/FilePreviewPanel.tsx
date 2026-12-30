@@ -12,7 +12,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { type MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
@@ -1147,7 +1147,6 @@ function WorkspaceSourcePreview({
 
 interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
-  projectId?: ProjectId | undefined;
   cwd: string;
   relativePath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -1167,7 +1166,6 @@ interface FileSelectionOverride {
 
 function EditableFileSurface({
   environmentId,
-  projectId,
   cwd,
   relativePath,
   composerDraftTarget,
@@ -1561,14 +1559,6 @@ function EditableFileSurface({
                   {entries.map((entry) => (
                     <DiffCommentAnnotation
                       key={entry.id}
-                      environmentId={environmentId}
-                      projectId={projectId}
-                      ownerKey={JSON.stringify([
-                        environmentId,
-                        composerDraftTarget,
-                        relativePath,
-                        entry.id,
-                      ])}
                       kind={entry.kind}
                       rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
                       text={entry.text}
@@ -1702,7 +1692,6 @@ function FilePreviewPanelContent({
   environmentId,
   cwd,
   projectName,
-  projectId,
   relativePath: requestedPath,
   attachment,
   keptDocumentPaths,
@@ -1745,7 +1734,7 @@ function FilePreviewPanelContent({
     );
   };
   const gt = useGT();
-  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
+  const sizeFormat = new Intl.NumberFormat(getFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -2564,7 +2553,6 @@ function FilePreviewPanelContent({
                 <EditableFileSurface
                   key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
-                  projectId={projectId}
                   cwd={cwd}
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}

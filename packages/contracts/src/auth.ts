@@ -45,8 +45,8 @@ export const AuthFilesystemWriteScope = "filesystem:write" as const;
 const AuthReviewWriteScope = "review:write" as const;
 export const AuthAccessReadScope = "access:read" as const;
 export const AuthAccessWriteScope = "access:write" as const;
-export const AuthRelayReadScope = "relay:read" as const;
-export const AuthRelayWriteScope = "relay:write" as const;
+const AuthRelayReadScope = "relay:read" as const;
+const AuthRelayWriteScope = "relay:write" as const;
 export const AuthRelayConfigureScope = "relay:configure" as const;
 export const AuthEnvironmentScope = Schema.Literals([
   AuthOrchestrationReadScope,
@@ -235,10 +235,6 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   subject_token_type: Schema.Literals([AuthEnvironmentBootstrapTokenType, AuthAccessTokenType]),
   requested_token_type: Schema.Literal(AuthAccessTokenType),
   scope: Schema.optionalKey(TrimmedNonEmptyString),
-  /** The account sign-in a T3 Connect session comes from. Only that sign-in can renew it. */
-  account_session: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Proves that sign-in is still live, to renew the session while T3 Connect is out. */
-  account_token: Schema.optionalKey(TrimmedNonEmptyString),
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
@@ -338,21 +334,6 @@ export const AuthPairingCredentialResult = Schema.Struct({
 });
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
 
-const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/**
- * A short code both sides show for a T3 Connect device, read from its proof key thumbprint.
- * The waiting device and the approver compare it so an approval lands on the device in hand.
- */
-export function connectDeviceVerificationCode(proofKeyThumbprint: string): string {
-  let code = "";
-  for (const character of proofKeyThumbprint.slice(0, 8)) {
-    const value = Math.max(0, BASE64URL_ALPHABET.indexOf(character));
-    code += PAIRING_CODE_ALPHABET[value % PAIRING_CODE_ALPHABET.length]!;
-  }
-  return `${code.slice(0, 4)}-${code.slice(4)}`;
-}
-
 export const AuthClientMetadata = Schema.Struct({
   label: Schema.optionalKey(TrimmedNonEmptyString),
   ipAddress: Schema.optionalKey(TrimmedNonEmptyString),
@@ -363,14 +344,6 @@ export const AuthClientMetadata = Schema.Struct({
 });
 export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 
-/** A T3 Connect device waiting for someone on this environment to approve it. */
-export const AuthConnectDeviceRequest = Schema.Struct({
-  verificationCode: TrimmedNonEmptyString,
-  /** What the device said about itself when it first asked. Absent until it does. */
-  client: Schema.optionalKey(AuthClientMetadata),
-});
-export type AuthConnectDeviceRequest = typeof AuthConnectDeviceRequest.Type;
-
 export const AuthPairingLink = Schema.Struct({
   id: TrimmedNonEmptyString,
   ...authScopeResponseFields,
@@ -378,19 +351,8 @@ export const AuthPairingLink = Schema.Struct({
   label: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
-  /** Set while a T3 Connect device waits for approval. Older servers never send it. */
-  connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
 });
 export type AuthPairingLink = typeof AuthPairingLink.Type;
-
-/** A T3 Connect device key this environment trusts to connect without asking again. */
-export const AuthConnectDevice = Schema.Struct({
-  proofKeyThumbprint: TrimmedNonEmptyString,
-  verificationCode: TrimmedNonEmptyString,
-  client: Schema.optionalKey(AuthClientMetadata),
-  approvedAt: Schema.DateTimeUtc,
-});
-export type AuthConnectDevice = typeof AuthConnectDevice.Type;
 
 export const AuthClientSession = Schema.Struct({
   sessionId: AuthSessionId,
@@ -404,8 +366,8 @@ export const AuthClientSession = Schema.Struct({
   connected: Schema.Boolean,
   current: Schema.Boolean,
   /**
-   * The device key the session is bound to, which `AuthConnectDevice` names too. Revoking a session
-   * that has one ends every session of that key. Absent without a key, and from older servers.
+   * The device key the session is bound to. Revoking a session that has one ends every session of
+   * that key. Absent without a key, and from older servers.
    */
   proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
@@ -414,8 +376,6 @@ export type AuthClientSession = typeof AuthClientSession.Type;
 export const AuthAccessSnapshot = Schema.Struct({
   pairingLinks: Schema.Array(AuthPairingLink),
   clientSessions: Schema.Array(AuthClientSession),
-  /** Older servers omit it; they have no device approval. */
-  connectDevices: Schema.optionalKey(Schema.Array(AuthConnectDevice)),
 });
 export type AuthAccessSnapshot = typeof AuthAccessSnapshot.Type;
 
@@ -500,26 +460,6 @@ export const AuthRevokeClientSessionInput = Schema.Struct({
 });
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
 
-export const AuthApproveConnectDeviceInput = Schema.Struct({
-  pairingLinkId: TrimmedNonEmptyString,
-});
-export type AuthApproveConnectDeviceInput = typeof AuthApproveConnectDeviceInput.Type;
-
-export const AuthApproveConnectDeviceResult = Schema.Struct({
-  approved: Schema.Boolean,
-});
-export type AuthApproveConnectDeviceResult = typeof AuthApproveConnectDeviceResult.Type;
-
-export const AuthRevokeConnectDeviceInput = Schema.Struct({
-  proofKeyThumbprint: TrimmedNonEmptyString,
-});
-export type AuthRevokeConnectDeviceInput = typeof AuthRevokeConnectDeviceInput.Type;
-
-export const AuthRevokeConnectDeviceResult = Schema.Struct({
-  revoked: Schema.Boolean,
-});
-export type AuthRevokeConnectDeviceResult = typeof AuthRevokeConnectDeviceResult.Type;
-
 const pairingCredentialFields = {
   label: Schema.optionalKey(TrimmedNonEmptyString),
   scopes: Schema.optionalKey(AuthGrantScopes),
@@ -530,11 +470,6 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
     ...pairingCredentialFields,
     access: Schema.optionalKey(AuthMcpClientAccess),
     purpose: Schema.optionalKey(Schema.Undefined),
-    /**
-     * Only a proof from the requesting session's own DPoP key can redeem the code, so a code
-     * read off a plain-HTTP network is useless to anyone else. Hosts advertise `sessionKeyPairing`.
-     */
-    bindToSessionKey: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...pairingCredentialFields,

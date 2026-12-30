@@ -3,7 +3,7 @@ import { formatCount } from "@t3tools/shared/usageFormat";
 import { MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 
 import {
@@ -45,7 +45,7 @@ function IssueRowImpl({
   onSelect: (entry: IssueRowTarget) => void;
   onIntent?: (entry: IssueRowTarget | null) => void;
 }) {
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const tracker = issueTrackerPresentation(entry.tracker);
   return (
     <div

@@ -923,15 +923,15 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(
       Effect.provide(
         linuxHost({
-          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
             "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
           ],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.high": ["max\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.high": ["max\n"],
           "/sys/fs/cgroup/system.slice/memory.max": ["max\n"],
           "/sys/fs/cgroup/system.slice/memory.high": ["max\n"],
         }),
@@ -945,14 +945,14 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(
       Effect.provide(
         linuxHost({
-          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
             "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
           ],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["max\n"],
           "/sys/fs/cgroup/system.slice/memory.max": [`${8 * GiB}\n`],
           "/sys/fs/cgroup/system.slice/memory.current": [`${8000 * MiB}\n`],
           "/sys/fs/cgroup/system.slice/memory.stat": [`inactive_file ${100 * MiB}\n`],
@@ -967,14 +967,14 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(
       Effect.provide(
         linuxHost({
-          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 3145728 kB\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
             "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
           ],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["max\n"],
           "/sys/fs/cgroup/system.slice/memory.max": ["max\n"],
         }),
       ),
@@ -1058,11 +1058,11 @@ describe("HostResources pressure on Linux", () => {
                 "31 29 0:27 / /sys/fs/cgroup/unified rw,relatime - cgroup2 cgroup2 rw,nsdelegate",
               ].join("\n"),
             ],
-            "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+            "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
             "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
             "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
             "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
-            "/sys/fs/cgroup/unified/system.slice/t3code.service/memory.pressure": [
+            "/sys/fs/cgroup/unified/system.slice/navcode.service/memory.pressure": [
               "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
             ],
           }),
@@ -1076,17 +1076,17 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(
       Effect.provide(
         linuxHost({
-          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
             "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
           ],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.high": [`${4 * GiB}\n`],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.current": [`${4300 * MiB}\n`],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.stat": [`inactive_file 0\n`],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.high": [`${4 * GiB}\n`],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.current": [`${4300 * MiB}\n`],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.stat": [`inactive_file 0\n`],
         }),
       ),
     ),
@@ -1098,14 +1098,14 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(
       Effect.provide(
         linuxHost({
-          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
           "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
           "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 50331648 kB\n"],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
             "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
           ],
-          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["0\n"],
+          "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["0\n"],
         }),
       ),
     ),
@@ -1127,18 +1127,18 @@ describe("HostResources pressure on Linux", () => {
       }).pipe(
         Effect.provide(
           linuxHost({
-            "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+            "/proc/self/cgroup": ["0::/system.slice/navcode.service\n"],
             "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
             "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
             "/proc/meminfo": [
               "MemTotal: 62914560 kB\nMemAvailable: 3145728 kB\n",
               "MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n",
             ],
-            "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "/sys/fs/cgroup/system.slice/navcode.service/memory.pressure": [
               "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
               "some avg10=8.00 avg60=6.40\nfull avg10=6.00 avg60=6.30\n",
             ],
-            "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+            "/sys/fs/cgroup/system.slice/navcode.service/memory.max": ["max\n"],
           }),
         ),
       ),

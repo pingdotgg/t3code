@@ -23,11 +23,6 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import {
-  SpeechTextField,
-  TextFieldDictationCover,
-  TextFieldSpeechControls,
-} from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -511,58 +506,41 @@ export function ReviewThreadCard({
 
           {canReply ? (
             replying ? (
-              <SpeechTextField
-                environmentId={environmentId}
-                projectId={reference.projectId}
-                ownerKey={JSON.stringify(["pr-reply", environmentId, reference, thread.id])}
-                text={reply}
-                textareaRef={replyRef}
-                onTextChange={setReply}
-                disabled={pending}
-              >
-                {(speech) => (
-                  <div className="mt-2">
-                    <TextFieldDictationCover speech={speech}>
-                      <PullRequestMarkdownTextarea
-                        ref={replyRef}
-                        readOnly={speech.freezesEditor}
-                        autoFocus
-                        size="sm"
-                        completionScope={completionScope}
-                        value={reply}
-                        placeholder={gt({ context: "noun, placeholder" })`Reply`}
-                        aria-label={gt`Reply to this conversation`}
-                        onValueChange={setReply}
-                        onKeyDown={submitKeys({
-                          value: reply,
-                          pending,
-                          allowEmpty: speech.blocksSubmission,
-                          onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
-                          onCancel: () =>
-                            speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
-                        })}
-                      />
-                    </TextFieldDictationCover>
-                    <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-                      <TextFieldSpeechControls speech={speech} disabled={pending} />
-                      <Button size="xs" variant="ghost" onClick={() => setReplying(false)}>
-                        <T>Cancel</T>
-                      </Button>
-                      <Button
-                        size="xs"
-                        disabled={
-                          speech.preparing ||
-                          pending ||
-                          (!speech.blocksSubmission && reply.trim().length === 0)
-                        }
-                        onClick={() => speech.submitAfterDictation((text) => void send(text))}
-                      >
-                        <T context="verb, button">Reply</T>
-                      </Button>
-                    </div>
+              <>
+                <div className="mt-2">
+                  <PullRequestMarkdownTextarea
+                    ref={replyRef}
+                    autoFocus
+                    size="sm"
+                    completionScope={completionScope}
+                    value={reply}
+                    placeholder={gt({ context: "noun, placeholder" })`Reply`}
+                    aria-label={gt`Reply to this conversation`}
+                    onValueChange={setReply}
+                    onKeyDown={(event) =>
+                      submitKeys({
+                        value: reply,
+                        pending,
+                        allowEmpty: false,
+                        onSubmit: () => void send(reply),
+                        onCancel: () => setReplying(false),
+                      })(event)
+                    }
+                  />
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                    <Button size="xs" variant="ghost" onClick={() => setReplying(false)}>
+                      <T>Cancel</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      disabled={pending || reply.trim().length === 0}
+                      onClick={() => void send(reply)}
+                    >
+                      <T context="verb, button">Reply</T>
+                    </Button>
                   </div>
-                )}
-              </SpeechTextField>
+                </div>
+              </>
             ) : (
               <Button size="xs" variant="ghost" className="mt-2" onClick={() => setReplying(true)}>
                 <T context="verb, button">Reply</T>

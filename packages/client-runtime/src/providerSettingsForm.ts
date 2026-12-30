@@ -110,7 +110,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
   ["HTTP access token", msg("HTTP access token")],
-  ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
   ["Token", msg({ context: "settings field, an access token" })`Token`],
   ["Program to run, as a name or a full path.", msg("Program to run, as a name or a full path.")],
@@ -136,8 +135,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["ID of a sign-in method the agent offers.", msg("ID of a sign-in method the agent offers.")],
   ["Leave empty and T3 Code starts one.", msg("Leave empty and T3 Code starts one.")],
   ["Only if that server asks for one.", msg("Only if that server asks for one.")],
-  ["Extra arguments for pi --mode rpc.", msg("Extra arguments for pi --mode rpc.")],
-  ["Needs Kiro Pro or higher.", msg("Needs Kiro Pro or higher.")],
   ["Use API key", msg("Use API key")],
   ["Use GitHub token", msg("Use GitHub token")],
   ["Sign in, or use an API key.", msg("Sign in, or use an API key.")],
@@ -145,37 +142,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Paste API key", msg("Paste API key")],
   ["GitHub token", msg("GitHub token")],
   ["Paste token", msg("Paste token")],
-  [
-    "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
-    msg(
-      "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
-    ),
-  ],
-  [
-    "With an API token instead of an access token.",
-    msg("With an API token instead of an access token."),
-  ],
-  [
-    "Reaches every repository your Atlassian account can.",
-    msg("Reaches every repository your Atlassian account can."),
-  ],
-  ["Create an API token", msg("Create an API token")],
-  [
-    "The address you open Bitbucket at, including any path below the host.",
-    msg("The address you open Bitbucket at, including any path below the host."),
-  ],
-  [
-    "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
-    msg(
-      "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
-    ),
-  ],
-  [
-    "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
-    msg(
-      "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
-    ),
-  ],
   ["e.g. --chrome", msg("e.g. --chrome")],
   ["e.g. 300000", msg("e.g. 300000")],
   ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],

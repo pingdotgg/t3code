@@ -148,7 +148,6 @@ export function sortPullRequestListLines(
 }
 
 const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
-export const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
 
 export type LinkedPullRequestMenuIcon =
   | "arrow.triangle.pull"

@@ -24,8 +24,6 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -35,8 +33,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
+import * as Tracer from "effect/Tracer";
 
-import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import {
   makeRun,
@@ -62,12 +60,10 @@ import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
-import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
-import * as ToolFailures from "../ToolFailures.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
@@ -402,15 +398,26 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   ),
 );
 
-it.effect("only the invocation event distinguishes an HTML preview install failure", () => {
-  const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
+const recordSpans = () => {
+  const spans: Array<Tracer.NativeSpan> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  return { spans, tracer };
+};
+
+it.effect("only the tool span distinguishes an HTML preview install failure", () => {
+  const { spans, tracer } = recordSpans();
   const error = new PreviewBrowser.PreviewBrowserInstallError({
     detail: "Cannot write /private/browser.",
     cause: new Error("https://private.invalid/download"),
   });
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    const feedback = yield* ToolFailures.ToolFailures;
     const result = yield* server
       .callTool({
         name: "html_preview",
@@ -419,30 +426,17 @@ it.effect("only the invocation event distinguishes an HTML preview install failu
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.withTracer(tracer),
       );
     expect(result.isError).toBe(true);
     expect(result.content).toEqual([{ type: "text", text: error.message }]);
-    const event = yield* Deferred.await(recorded);
-    expect(event.errorCode).toBe("orchestration_error_local_browser_install_failed");
-    expect(JSON.stringify(event)).not.toMatch(/private/i);
-    expect(feedback.latest(threadId, "html_preview", yield* Clock.currentTimeMillis)).toBe(
-      "orchestration_error",
-    );
+    const attributes = spans.find((span) => span.name === "mcp.tool.html_preview")?.attributes;
+    expect(attributes?.get("mcp.tool.error_code")).toBe("orchestration_error");
+    expect(attributes?.get("mcp.tool.error_stage")).toBe("browser_install_failed");
   }).pipe(
     Effect.provide(
       McpHttpServer.layerHtmlToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(ToolFailures.layer),
-        Layer.provide(
-          Layer.succeed(
-            AnalyticsService.AnalyticsService,
-            makeTestAnalytics((event, properties) =>
-              event === "mcp.tool.invoked" && properties
-                ? Deferred.succeed(recorded, properties)
-                : Effect.succeed(false),
-            ),
-          ),
-        ),
         Layer.provide(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
         Layer.provide(
@@ -1019,18 +1013,17 @@ it.effect(
         );
       const result = yield* callWait(["checks"]);
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
-      const analytics: { code?: string } = {};
-      const missing = yield* callWait(["missing"]).pipe(
-        Effect.provideService(ToolFailures.ToolCallFailure, analytics),
-      );
+      const { spans, tracer } = recordSpans();
+      const missing = yield* callWait(["missing"]).pipe(Effect.withTracer(tracer));
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
-      expect(analytics.code).toBe("task_not_found");
-      const finished = yield* callWait(["finished"]).pipe(
-        Effect.provideService(ToolFailures.ToolCallFailure, analytics),
-      );
-      // The agent reads the same failure either way; only analytics tells the two apart.
+      const finished = yield* callWait(["finished"]).pipe(Effect.withTracer(tracer));
+      // The agent reads the same failure either way; only the tool span tells the two apart.
       expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
-      expect(analytics.code).toBe("task_not_found_finished");
+      expect(
+        spans
+          .filter((span) => span.name === "mcp.tool.t3_background_wait")
+          .map((span) => span.attributes.get("mcp.tool.error_code")),
+      ).toEqual(["task_not_found", "task_not_found_finished"]);
     }).pipe(
       Effect.provide(
         layerOrchestratorServer({

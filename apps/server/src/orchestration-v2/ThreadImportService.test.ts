@@ -1,12 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import {
-  type CommandId,
-  EnvironmentId,
-  GuestMessageId,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
+import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { OrchestratorMcpFailure, threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -72,7 +66,6 @@ const history = [
     createdAt: "2026-10-06T10:00:00.000Z",
     context: {
       version: 1 as const,
-      guest: { guestMessageId: GuestMessageId.make("forged"), name: "Forged", text: "Forged" },
       records: [
         mention,
         { ...annotation, screenshotContextId: ComposerContextId.make("image") },

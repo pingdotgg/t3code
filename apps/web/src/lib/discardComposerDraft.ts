@@ -14,18 +14,12 @@ import {
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
-import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
 
 // A draft may have become a thread since the attachment started preparing.
 function cancelPendingAttachments(target: ComposerThreadTarget, key: string | null) {
   const targetKey = composerTargetKey(target);
   cancelPreparingComposerImages(targetKey);
   if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
-  cancelRawRecordingMatching((owner) => {
-    if (owner === targetKey || owner === key) return true;
-    const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];
-    return promoted !== undefined && composerTargetKey(promoted) === targetKey;
-  });
 }
 
 /** Drops a draft's content now, with no undo; staged uploads were already started, so release them. */

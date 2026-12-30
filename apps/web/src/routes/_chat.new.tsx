@@ -5,12 +5,12 @@ import { NewThreadLinkView } from "../components/promptLinks/NewThreadLinkView";
 import { useRawLocationSearch } from "../components/promptLinks/useRawLocationSearch";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
-import { useFormattingLocale } from "../i18n/I18nProvider";
+import { getFormattingLocale } from "../i18n/runtime";
 
 function NewThreadLinkRoute() {
   const search = useRawLocationSearch();
   const resolve = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const parsed = parseNewThreadLink(search, resolve, { locale });
   if (!parsed.ok) {
     return (

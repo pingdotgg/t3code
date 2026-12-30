@@ -35,7 +35,7 @@ import {
   SignInStatus,
 } from "./ProviderAuthenticationSection";
 import { textDirection } from "~/textDirection";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 
 interface ProviderSetupSectionProps {
   readonly environmentId: EnvironmentId;
@@ -117,7 +117,7 @@ function useProviderRuntime({
   managedRuntime = false,
 }: Omit<ProviderSetupSectionProps, "environmentLabel">) {
   const m = useMessages();
-  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+  const megabytes = new Intl.NumberFormat(getFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });

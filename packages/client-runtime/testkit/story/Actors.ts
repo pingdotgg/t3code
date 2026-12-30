@@ -1,5 +1,4 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,15 +10,14 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
+  DpopConnectionCredential,
   PrimaryConnectionRegistration,
-  RelayConnectionRegistration,
   type ConnectionRegistration,
   type PlatformConnectionRegistration,
 } from "../../src/connection/catalog.ts";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
-  RelayConnectionTarget,
   type NetworkStatus,
   type SupervisorConnectionState,
 } from "../../src/connection/model.ts";
@@ -152,61 +150,6 @@ export const Host = {
   },
 };
 
-export const Relay = {
-  linkHost(
-    ref: HostRef,
-    options?: {
-      readonly httpBaseUrl?: string;
-      readonly wsBaseUrl?: string;
-      readonly status?: "online" | "offline";
-      readonly checkedAt?: string;
-      readonly descriptor?: ExecutionEnvironmentDescriptor;
-    },
-  ): StoryStep {
-    return doStep(`relay links ${ref.environmentId}`, (state) => {
-      state.relay.linkHost(state.host(ref), options);
-    });
-  },
-
-  setStatus(
-    ref: HostRef,
-    update: {
-      readonly status?: "online" | "offline";
-      readonly checkedAt?: string;
-      readonly descriptor?: ExecutionEnvironmentDescriptor;
-    },
-  ): StoryStep {
-    return doStep(`relay status ${ref.environmentId} -> ${update.status ?? "updated"}`, (state) => {
-      const record = state.relay.environments.get(ref.environmentId);
-      if (record === undefined) {
-        throw new Error(`Relay has no linked host '${ref.environmentId}'`);
-      }
-      if (update.status !== undefined) record.status = update.status;
-      if (update.checkedAt !== undefined) record.checkedAt = update.checkedAt;
-      if (update.descriptor !== undefined) record.descriptor = update.descriptor;
-    });
-  },
-
-  signIn(accountId: string, clerkToken?: string): StoryStep {
-    return doStep(`cloud sign in as ${accountId}`, (state) => {
-      state.platform.signInCloud(accountId, clerkToken);
-    });
-  },
-
-  signOut(): StoryStep {
-    return doStep("cloud sign out", (state) =>
-      Effect.gen(function* () {
-        state.platform.signOutCloud();
-        yield* state.registry().removeRelayEnvironments();
-      }),
-    );
-  },
-
-  refreshDiscovery(): StoryStep {
-    return doStep("refresh relay discovery", (state) => state.discovery().refresh);
-  },
-};
-
 export const Network = {
   setStatus(status: NetworkStatus): StoryStep {
     return doStep(`network -> ${status}`, (state) => state.platform.setNetworkStatus(status));
@@ -253,6 +196,8 @@ export const Client = {
       readonly httpBaseUrl?: string;
       readonly wsBaseUrl?: string;
       readonly bearerToken?: string;
+      /** Save an expired device-bound token, so connecting starts with a renewal at the host. */
+      readonly expiredDpop?: boolean;
       readonly label?: string;
     },
   ): StoryStep {
@@ -280,25 +225,18 @@ export const Client = {
               httpBaseUrl,
               wsBaseUrl,
             }),
-            credential: new BearerConnectionCredential({
-              token: options?.bearerToken ?? "bearer-token-1",
-            }),
+            credential:
+              options?.expiredDpop === true
+                ? new DpopConnectionCredential({
+                    accessToken: "expired-token",
+                    expiresAtEpochMs: 0,
+                  })
+                : new BearerConnectionCredential({
+                    token: options?.bearerToken ?? "bearer-token-1",
+                  }),
           }),
         );
       }),
-    );
-  },
-
-  registerRelay(ref: HostRef, options?: { readonly label?: string }): StoryStep {
-    return doStep(`register relay ${ref.environmentId}`, (state) =>
-      state.registry().register(
-        new RelayConnectionRegistration({
-          target: new RelayConnectionTarget({
-            environmentId: ref.environmentId,
-            label: options?.label ?? state.host(ref).descriptor.label,
-          }),
-        }),
-      ),
     );
   },
 

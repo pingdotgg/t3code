@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { memo } from "react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 
 let compactFormat: { locale: string | undefined; format: Intl.NumberFormat } | undefined;
@@ -29,8 +29,8 @@ function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): stri
  * Exact counts below 100,000, then the short form (123k, 2.3m). For rows that keep their totals
  * on one line beside a label, where a seven-digit count would run out of the row.
  */
-export function useDiffTotalFormat(): (count: number) => string {
-  const locale = useFormattingLocale();
+export function diffTotalFormat(): (count: number) => string {
+  const locale = getFormattingLocale();
   const exact = new Intl.NumberFormat(locale);
   const decimal = compactDiffFormat(locale);
   return (count) =>
@@ -45,7 +45,7 @@ export const DiffStatLabel = memo(function DiffStatLabel(props: {
 }) {
   const { additions, deletions, className, layout = "aligned" } = props;
   const gt = useGT();
-  const decimal = compactDiffFormat(useFormattingLocale());
+  const decimal = compactDiffFormat(getFormattingLocale());
   return (
     <span
       role="group"

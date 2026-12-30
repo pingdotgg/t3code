@@ -3,9 +3,8 @@ import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
+import { BearerConnectionTarget } from "./connection/model.ts";
 import {
-  canRevokeOtherClients,
   connectedPairingEndpoints,
   pairingShareOptions,
   resolveCurrentOriginPairingUrl,
@@ -24,10 +23,10 @@ describe("togglePairingScopeSelection", () => {
     },
     {
       label: "drops terminal:operate when terminal:read is cleared",
-      current: ["terminal:read", "terminal:operate", "relay:read"],
+      current: ["terminal:read", "terminal:operate", "access:read"],
       scope: "terminal:read",
       checked: false,
-      expected: ["relay:read"],
+      expected: ["access:read"],
     },
     {
       label: "toggles unrelated scopes on their own",
@@ -38,29 +37,6 @@ describe("togglePairingScopeSelection", () => {
     },
   ] as const)("$label", ({ current, scope, checked, expected }) => {
     expect(togglePairingScopeSelection(current, scope, checked)).toEqual(expected);
-  });
-});
-
-describe("canRevokeOtherClients", () => {
-  const signedIn = (method: "dpop-access-token" | "bearer-access-token", ...keys: string[]) =>
-    ({
-      clientSessions: [{ current: true, method }],
-      connectDevices: keys.map((proofKeyThumbprint) => ({ proofKeyThumbprint })),
-    }) as unknown as Parameters<typeof canRevokeOtherClients>[0];
-
-  it.each([
-    ["only this device's approval", signedIn("dpop-access-token", "own"), "own", false],
-    ["another approved device", signedIn("dpop-access-token", "own", "other"), "own", true],
-    [
-      "an approval while this device's key is unknown",
-      signedIn("dpop-access-token", "own"),
-      null,
-      true,
-    ],
-    ["an approval the server does not spare", signedIn("bearer-access-token", "own"), "own", true],
-    ["nothing else", signedIn("bearer-access-token"), "own", false],
-  ] as const)("with %s", (_label, lists, deviceKey, expected) => {
-    expect(canRevokeOtherClients(lists, deviceKey)).toBe(expected);
   });
 });
 
@@ -131,12 +107,10 @@ describe("connectedPairingEndpoints", () => {
       }),
     ),
   });
-  const relayTarget = new RelayConnectionTarget({ environmentId, label: "Host" });
   const share = (input: Parameters<typeof connectedPairingEndpoints>[0]) =>
     pairingShareOptions({
       endpoints: connectedPairingEndpoints(input),
       credential: "CODE",
-      hostedAppUrl: "https://app.t3.codes",
     }).map(({ url }) => url);
 
   it("offers the address in use first, then each other address once", () => {
@@ -152,11 +126,10 @@ describe("connectedPairingEndpoints", () => {
           { kind: "lan", httpBaseUrl: "http://192.168.1.5:3773/" },
           { kind: "tailnet", httpBaseUrl: "http://100.80.1.2:3773/" },
         ],
-        prepared: { target: relayTarget, httpBaseUrl: "https://host.t3.example/" },
-        connectHttpBaseUrl: "https://host.t3.example/",
+        prepared: { target: saved.target, httpBaseUrl: "https://host.example.ts.net/" },
       }),
     ).toEqual([
-      "https://app.t3.codes/pair?host=https%3A%2F%2Fhost.t3.example%2F#token=CODE",
+      "https://host.example.ts.net/pair#token=CODE",
       "http://192.168.1.5:3773/pair#token=CODE",
       "http://100.80.1.2:3773/pair#token=CODE",
     ]);
@@ -169,7 +142,6 @@ describe("connectedPairingEndpoints", () => {
         entry: { ...saved, enabled: true },
         directEndpoints: undefined,
         prepared: { target: saved.target, httpBaseUrl: "http://127.0.0.1:3773/" },
-        connectHttpBaseUrl: undefined,
       }),
     ).toEqual([]);
   });

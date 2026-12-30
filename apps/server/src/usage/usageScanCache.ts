@@ -4,7 +4,6 @@ import type {
   UsageRecord,
   UsageSpeed,
 } from "@t3tools/provider-core/server/usage";
-import { PI_FAUX_PROVIDER } from "@t3tools/provider-pi/server/usage";
 import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
@@ -154,8 +153,6 @@ interface SerializedFile {
 }
 
 interface SerializedCache {
-  readonly grokTurnFallback?: boolean;
-  readonly piCacheWrite1h?: boolean;
   readonly codexRepeatedSnapshot?: boolean;
   readonly version: number;
   readonly models: readonly string[];
@@ -279,8 +276,6 @@ export function makeScanCacheWriter(): (
     const tail = JSON.stringify({
       ...extra,
       version: USAGE_SCAN_CACHE_VERSION,
-      grokTurnFallback: true,
-      piCacheWrite1h: true,
       codexRepeatedSnapshot: true,
       models: tables.models,
       sessions: tables.sessions,
@@ -395,8 +390,6 @@ export function decodeScanCache(
   ): UsageRecord[] | null => {
     const records: UsageRecord[] = [];
     const isClaude = provider === "claude";
-    const isPi = provider === "pi";
-    const isLegacyGrok = provider === "grok" && version < 17;
     const supportsUnresolvedTier = version >= 7;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -467,7 +460,6 @@ export function decodeScanCache(
       // Unchanged and deleted transcripts may only exist in the cache, so the
       // parser cannot remove their previously saved synthetic rows.
       if (isClaude && model === CLAUDE_SYNTHETIC_MODEL) continue;
-      if (isPi && model.startsWith(`${PI_FAUX_PROVIDER}/`)) continue;
 
       const calls = Math.trunc(modelCalls);
       const record: {
@@ -503,15 +495,7 @@ export function decodeScanCache(
         },
         reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
         speed,
-        dedupeKey:
-          typeof dedupeKey !== "string"
-            ? null
-            : // Saved copies of moved transcripts must still match the re-parsed v17 key.
-              isLegacyGrok &&
-                dedupeKey.endsWith(`:${model}`) &&
-                !dedupeKey.endsWith(`:${timestampMs}:${model}`)
-              ? `${dedupeKey.slice(0, -model.length)}${timestampMs}:${model}`
-              : dedupeKey,
+        dedupeKey: typeof dedupeKey !== "string" ? null : dedupeKey,
       };
       if (rateModel !== undefined) record.rateModel = rateModel;
       if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
@@ -563,13 +547,9 @@ export function decodeScanCache(
       continue;
     }
     // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
-    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
-    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
-    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v19 Claude thinking tokens.
     const legacy =
       (entry.p === "claude" && version < 19) ||
-      (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
-      (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
           // A repeated Codex snapshot could drop requests without counting a skipped record.

@@ -1,10 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
-import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
@@ -12,7 +10,6 @@ import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import {
-  type PreviewMiniPlayerSource,
   type PreviewMiniPlayerState,
   browserMiniPlayerSource,
   previewMiniPlayerSourceKey,
@@ -21,10 +18,8 @@ import {
 import { useThreadPreviewState } from "~/previewStateStore";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
-import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import {
   type PreviewMiniPlayerSourceSize,
-  resolveDeviceMiniPlayerSourceSize,
   resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 
@@ -48,21 +43,8 @@ export const useHeldSourceSize = create<{
   readonly source: PreviewMiniPlayerSourceSize;
 } | null>(() => null);
 
-const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
-  Atom.withLabel("device-stream-screen:none"),
-);
-
 export const streamedSourceKey = (threadRef: ScopedThreadRef, sourceKey: string) =>
   `${scopedThreadKey(threadRef)}\u0000${sourceKey}`;
-
-// The mini player's device stream view, named so the canvas can read the
-// screen size that view reports. Not per thread: only the active thread's player
-// mounts, so switching threads that float the same device keeps its stream.
-export const miniPlayerDeviceViewId = (
-  threadRef: ScopedThreadRef,
-  source: Extract<PreviewMiniPlayerSource, { kind: "device" }>,
-) =>
-  `preview-mini-player\u0000${deviceScreenKey(threadRef.environmentId, source.hostId, source.deviceId)}`;
 
 export function useBrowserMiniPlayerSource(
   threadRef: ScopedThreadRef | null,
@@ -112,32 +94,20 @@ export function useThreadPreviewCanvasSource(
 ): ChatCanvasPreview | null {
   const source = miniPlayer?.source ?? null;
   const browser = useBrowserMiniPlayerSource(
-    threadRef && source?.kind === "browser"
-      ? previewMiniPlayerSourceThreadRef(threadRef, source)
-      : null,
-    source?.kind === "browser" ? source.tabId : null,
+    threadRef && source ? previewMiniPlayerSourceThreadRef(threadRef, source) : null,
+    source?.tabId ?? null,
   );
   const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
-  const screen = useAtomValue(
-    threadRef && source?.kind === "device"
-      ? deviceStreamScreenAtom(miniPlayerDeviceViewId(threadRef, source))
-      : NO_DEVICE_SCREEN_ATOM,
-  );
   const heldSource = useHeldSourceSize((state) =>
     threadRef && sourceKey !== null && state?.key === streamedSourceKey(threadRef, sourceKey)
       ? state.source
       : null,
   );
-  if (!miniPlayer || !source || sourceKey === null) return null;
-  if (source.kind === "browser" && !browser.snapshot) return null;
+  if (!miniPlayer || sourceKey === null || !browser.snapshot) return null;
   return {
     key: sourceKey,
     width: miniPlayer.width,
     position: miniPlayer.position,
-    source:
-      heldSource ??
-      (source.kind === "browser"
-        ? browser.sourceSize
-        : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
+    source: heldSource ?? browser.sourceSize,
   };
 }

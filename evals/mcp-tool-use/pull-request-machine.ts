@@ -13,7 +13,7 @@ import { PULL_REQUEST_FIXTURES } from "./pull-request-diffs.ts";
 
 const HOME = "/home/user";
 /** The checkout of acme/app, on main with no local copy of any PR. */
-export const MACHINE_CWD = `${HOME}/app`;
+const MACHINE_CWD = `${HOME}/app`;
 const PATCHES = `${HOME}/.t3/userdata/attachments/pull-request-diffs`;
 const TIMEOUT_MS = 20_000;
 const MAX_OUTPUT = 4_000_000;

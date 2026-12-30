@@ -1,5 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -181,7 +181,7 @@ export default function EpubViewer(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const [location, setLocation] = useState<EpubLocation>({ index: props.book.first });
   const [zoom, setZoom] = useState(1);
   const { index, anchor } = location;

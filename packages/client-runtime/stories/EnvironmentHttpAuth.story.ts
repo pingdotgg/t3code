@@ -11,9 +11,6 @@ const {
   DIFF_RESULT,
   DIRECT_ORIGIN,
   MCP_THREAD_ID,
-  PREVIOUS_ORIGIN,
-  RELAYED_ORIGIN,
-  RENEWED_ORIGIN,
   SESSION,
   SHELL,
   THREAD,
@@ -23,28 +20,27 @@ const {
 
 describe("Spec: Authenticated Environment HTTP Requests", () => {
   it.effect(
-    "authorizes all HTTP loaders and percent-encoded MCP thread IDs via current relay",
+    "authorizes all HTTP loaders and percent-encoded MCP thread IDs with a renewed token",
     () => {
       const host = HttpAuth.host("env-http-loaders", {
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
         dpopEnabled: true,
       });
 
       return Story.make({
-        name: "relay-http-loaders-and-mcp-encoding",
-        initialCloudAccount: { accountId: "account-1" },
+        name: "http-loaders-and-mcp-encoding",
         hosts: [host],
       })(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+        HttpAuth.seedExpired(host),
         HttpAuth.serveAllLoaders(host),
 
-        // All 6 HTTP loaders authorize via the current relay origin and reuse a single relay /connect.
+        // All 6 HTTP loaders authorize with the renewed device-bound token.
         ...ALL_LOADERS.flatMap((loader) => [
           HttpAuth.fetch(host, loader),
-          HttpAuth.expectLoaderAuthorizedViaRelay(host, loader, { origin: CURRENT_ORIGIN }),
+          HttpAuth.expectLoaderAuthorized(host, loader, { origin: CURRENT_ORIGIN }),
         ]),
-        HttpAuth.expectLastCall({ totalRelayConnects: 1, forbiddenOrigin: PREVIOUS_ORIGIN }),
+        // The first loader renewed the token; the rest reuse it.
+        HttpAuth.expectLastCall({ tokenExchanges: 0 }),
 
         // Percent-encoded MCP thread IDs preserve exact encoding across both request URL and DPoP proof.
         HttpAuth.fetch(host, "bounded-thread", { threadId: MCP_THREAD_ID }),
@@ -58,111 +54,98 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     },
   );
 
-  it.effect(
-    "renews on 401 with origin rotation, replays POST body, and renews ThreadSnapshotLoader",
-    () => {
-      const relayHost = HttpAuth.host("env-http-relay-rotate", {
-        httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN, RENEWED_ORIGIN],
-        dpopEnabled: true,
-      });
+  it.effect("renews on 401, replays POST body, and renews ThreadSnapshotLoader", () => {
+    const host = HttpAuth.host("env-http-renew", {
+      httpBaseUrl: CURRENT_ORIGIN,
+      dpopEnabled: true,
+    });
 
-      return Story.make({
-        name: "dpop-401-renewal-origin-rotation",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [relayHost],
-      })(
-        Story.Relay.linkHost(relayHost, { httpBaseUrl: CURRENT_ORIGIN }),
+    return Story.make({
+      name: "dpop-401-renewal",
+      hosts: [host],
+    })(
+      HttpAuth.seedExpired(host),
 
-        HttpAuth.respond(relayHost, "pr-diff", {
-          kind: "reject-once-then-ok",
-          rotateRelayOriginOnReject: RENEWED_ORIGIN,
-        }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
-        HttpAuth.expectSuccess(DIFF_RESULT),
-        HttpAuth.expectLastCall({
-          relayConnects: 2,
-          urls: [
-            `${CURRENT_ORIGIN}/api/pull-requests/diff`,
-            `${RENEWED_ORIGIN}/api/pull-requests/diff`,
-          ],
-          freshDpopTokenOnRetry: true,
-          distinctDpopProofs: true,
-          preservedBody: true,
-          proofForLastUrl: { method: "POST" },
-        }),
+      HttpAuth.respond(host, "pr-diff", {
+        kind: "reject-once-then-ok",
+      }),
+      HttpAuth.fetch(host, "pr-diff"),
+      HttpAuth.expectSuccess(DIFF_RESULT),
+      HttpAuth.expectLastCall({
+        tokenExchanges: 2,
+        urls: [
+          `${CURRENT_ORIGIN}/api/pull-requests/diff`,
+          `${CURRENT_ORIGIN}/api/pull-requests/diff`,
+        ],
+        freshDpopTokenOnRetry: true,
+        distinctDpopProofs: true,
+        preservedBody: true,
+        proofsForAllUrls: { method: "POST" },
+      }),
 
-        HttpAuth.respond(relayHost, "bounded-thread", { kind: "reject-once-then-ok" }),
-        HttpAuth.fetch(relayHost, "thread-snapshot"),
-        HttpAuth.expectSuccess({
-          _tag: "present",
-          snapshot: { ...THREAD, latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal },
-          history: {
-            historyCursor: BOUNDED_THREAD.historyCursor,
-            hasMoreHistory: true,
-            latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal,
-          },
-        }),
-        HttpAuth.expectLastCall({
-          requestCount: 2,
-          relayConnects: 1,
-          freshDpopTokenOnRetry: true,
-        }),
-      );
-    },
-  );
+      HttpAuth.respond(host, "bounded-thread", { kind: "reject-once-then-ok" }),
+      HttpAuth.fetch(host, "thread-snapshot"),
+      HttpAuth.expectSuccess({
+        _tag: "present",
+        snapshot: { ...THREAD, latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal },
+        history: {
+          historyCursor: BOUNDED_THREAD.historyCursor,
+          hasMoreHistory: true,
+          latestLocalTurnOrdinal: BOUNDED_THREAD.latestLocalTurnOrdinal,
+        },
+      }),
+      HttpAuth.expectLastCall({
+        requestCount: 2,
+        tokenExchanges: 1,
+        freshDpopTokenOnRetry: true,
+      }),
+    );
+  });
 
   it.effect(
     "stops after one renewal on persistent 401 and skips renewal on non-renewable 403/401 errors",
     () => {
-      const relayHost = HttpAuth.host("env-http-non-renewable", {
+      const host = HttpAuth.host("env-http-non-renewable", {
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
         dpopEnabled: true,
       });
 
       return Story.make({
         name: "dpop-persistent-401-and-non-renewable",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [relayHost],
+        hosts: [host],
       })(
-        Story.Relay.linkHost(relayHost, { httpBaseUrl: CURRENT_ORIGIN }),
-        HttpAuth.respond(relayHost, "pr-diff", { kind: "ok" }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.seedExpired(host),
+        HttpAuth.respond(host, "pr-diff", { kind: "ok" }),
+        HttpAuth.fetch(host, "pr-diff"),
 
-        HttpAuth.respond(relayHost, "pr-diff", { kind: "reject-always" }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.respond(host, "pr-diff", { kind: "reject-always" }),
+        HttpAuth.fetch(host, "pr-diff"),
         HttpAuth.expectFailure({
           _tag: "PullRequestDiffCredentialRejectedError",
           traceId: "trace-rejected",
         }),
-        HttpAuth.expectLastCall({ requestCount: 2, relayConnects: 1 }),
+        HttpAuth.expectLastCall({ requestCount: 2, tokenExchanges: 1 }),
 
-        HttpAuth.respond(relayHost, "pr-diff", {
+        HttpAuth.respond(host, "pr-diff", {
           kind: "scope-required",
           requiredScope: "orchestration:read",
         }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.fetch(host, "pr-diff"),
         HttpAuth.expectFailure({ _tag: "EnvironmentScopeRequiredError" }),
-        HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
+        HttpAuth.expectLastCall({ requestCount: 1, tokenExchanges: 0 }),
 
-        HttpAuth.respond(relayHost, "pr-diff", {
+        HttpAuth.respond(host, "pr-diff", {
           kind: "reject-always",
           reason: "missing_credential",
         }),
-        HttpAuth.fetch(relayHost, "pr-diff"),
+        HttpAuth.fetch(host, "pr-diff"),
         HttpAuth.expectFailure({ _tag: "EnvironmentAuthInvalidError" }),
-        HttpAuth.expectLastCall({ requestCount: 1, relayConnects: 0 }),
+        HttpAuth.expectLastCall({ requestCount: 1, tokenExchanges: 0 }),
       );
     },
   );
 
-  it.effect("enforces direct vs relay DPoP 401 diagnosis renewal matrix", () => {
-    const relayHost = HttpAuth.host("env-http-relay-matrix", {
-      httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
-      dpopEnabled: true,
-    });
+  it.effect("enforces the DPoP 401 diagnosis renewal matrix", () => {
     const directHost = HttpAuth.host("env-http-direct-matrix", {
       label: "Direct DPoP environment",
       httpBaseUrl: DIRECT_ORIGIN,
@@ -170,27 +153,20 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     });
 
     const dpop401Matrix = [
-      { direct: true, failure: { credentialFailureReason: "session_revoked" }, retry: false },
-      { direct: true, failure: { dpopFailureReason: "key_mismatch" }, retry: false },
-      { direct: true, failure: { reason: "missing_credential" }, retry: false },
-      { direct: true, failure: { credentialFailureReason: "session_expired" }, retry: true },
-      { direct: false, failure: { credentialFailureReason: "session_revoked" }, retry: true },
-      { direct: false, failure: { dpopFailureReason: "key_mismatch" }, retry: true },
+      { failure: { credentialFailureReason: "session_revoked" }, retry: false },
+      { failure: { dpopFailureReason: "key_mismatch" }, retry: false },
+      { failure: { reason: "missing_credential" }, retry: false },
+      { failure: { credentialFailureReason: "session_expired" }, retry: true },
     ] as const;
 
     return Story.make({
       name: "dpop-401-diagnosis-matrix",
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [relayHost, directHost],
+      hosts: [directHost],
     })(
-      Story.Relay.linkHost(relayHost, { httpBaseUrl: CURRENT_ORIGIN }),
-      HttpAuth.respond(relayHost, "shell", { kind: "ok" }),
-      HttpAuth.fetch(relayHost, "shell"),
       Story.Client.pair(directHost),
       Story.Client.awaitConnected(directHost, { minGeneration: 1 }),
 
-      ...dpop401Matrix.flatMap(({ direct, failure, retry }) => {
-        const target = direct ? directHost : relayHost;
+      ...dpop401Matrix.flatMap(({ failure, retry }) => {
         const rejection = {
           _tag: "EnvironmentAuthInvalidError",
           code: "auth_invalid",
@@ -199,22 +175,18 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
           ...failure,
         };
         return [
-          HttpAuth.respond(target, "shell", { kind: "reject-once-then-ok", rejection }),
-          direct &&
-            // Fail /oauth/token on non-retried direct errors so a mistaken renewal would overwrite the diagnosis.
-            HttpAuth.setTokenExchange(
-              directHost,
-              retry ? null : { status: 401, reason: "invalid_credential" },
-            ),
-          direct && HttpAuth.expectDirectDpopPrepared(directHost),
-          HttpAuth.fetch(target, "shell", {
-            auth: direct ? "current-prepared" : "stale-relay",
-          }),
+          HttpAuth.respond(directHost, "shell", { kind: "reject-once-then-ok", rejection }),
+          // Fail /oauth/token on non-retried errors so a mistaken renewal would overwrite the diagnosis.
+          HttpAuth.setTokenExchange(
+            directHost,
+            retry ? null : { status: 401, reason: "invalid_credential" },
+          ),
+          HttpAuth.expectDirectDpopPrepared(directHost),
+          HttpAuth.fetch(directHost, "shell", { auth: "current-prepared" }),
           retry ? HttpAuth.expectSuccess(SHELL) : HttpAuth.expectFailure(rejection),
           HttpAuth.expectLastCall({
             requestCount: retry ? 2 : 1,
-            relayConnects: direct ? 0 : 1,
-            tokenExchanges: direct ? (retry ? 1 : 0) : 1,
+            tokenExchanges: retry ? 1 : 0,
             freshDpopTokenOnRetry: retry,
           }),
         ];
@@ -222,19 +194,17 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     );
   });
 
-  it.effect("bypasses relay renewal and DPoP signing for cookie and bearer credentials", () => {
+  it.effect("bypasses renewal and DPoP signing for cookie and bearer credentials", () => {
     const host = HttpAuth.host("env-http-cookie-bearer", {
       httpBaseUrl: CURRENT_ORIGIN,
-      aliasOrigins: [PREVIOUS_ORIGIN],
       dpopEnabled: true,
     });
 
     return Story.make({
       name: "cookie-and-bearer-bypass-dpop",
-      initialCloudAccount: { accountId: "account-1" },
       hosts: [host],
     })(
-      Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+      HttpAuth.seedExpired(host),
       HttpAuth.respond(host, "session", { kind: "unauthenticated-always" }),
 
       HttpAuth.fetch(host, "session", { auth: "cookie", baseUrl: CURRENT_ORIGIN }),
@@ -243,7 +213,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         requestCount: 1,
         authorizationHeader: undefined,
         fetchCredentials: "include",
-        relayConnects: 0,
+        tokenExchanges: 0,
         dpopProofCount: 0,
       }),
 
@@ -257,7 +227,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         requestCount: 1,
         authorizationHeader: "Bearer bearer-token",
         fetchCredentials: undefined,
-        relayConnects: 0,
+        tokenExchanges: 0,
         dpopProofCount: 0,
       }),
     );
@@ -268,16 +238,14 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     () => {
       const host = HttpAuth.host("env-http-media-ticket", {
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
         dpopEnabled: true,
       });
 
       return Story.make({
         name: "media-ws-ticket-404-fallback",
-        initialCloudAccount: { accountId: "account-1" },
         hosts: [host],
       })(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+        HttpAuth.seedExpired(host),
         HttpAuth.respond(host, "media-ticket", {
           kind: "status",
           status: 404,
@@ -292,7 +260,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
           ],
           distinctDpopProofs: true,
           proofsForAllUrls: { method: "POST", sameAccessToken: true },
-          relayConnects: 1,
+          tokenExchanges: 1,
         }),
       );
     },
@@ -303,16 +271,14 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     () => {
       const host = HttpAuth.host("env-http-session-200", {
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
         dpopEnabled: true,
       });
 
       return Story.make({
         name: "session-200-unauthenticated-renewal",
-        initialCloudAccount: { accountId: "account-1" },
         hosts: [host],
       })(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+        HttpAuth.seedExpired(host),
         HttpAuth.respond(host, "session", { kind: "ok" }),
         HttpAuth.fetch(host, "session"),
 
@@ -321,7 +287,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         HttpAuth.expectSuccess(SESSION),
         HttpAuth.expectLastCall({
           requestCount: 2,
-          relayConnects: 1,
+          tokenExchanges: 1,
           freshDpopTokenOnRetry: true,
         }),
 
@@ -334,7 +300,7 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
           },
           { deniesScope: "orchestration:read" },
         ),
-        HttpAuth.expectLastCall({ requestCount: 2, relayConnects: 1 }),
+        HttpAuth.expectLastCall({ requestCount: 2, tokenExchanges: 1 }),
       );
     },
   );
@@ -344,16 +310,14 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     () => {
       const host = HttpAuth.host("env-http-timeouts", {
         httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
         dpopEnabled: true,
       });
 
       return Story.make({
         name: "session-timeout-and-history-stall",
-        initialCloudAccount: { accountId: "account-1" },
         hosts: [host],
       })(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+        HttpAuth.seedExpired(host),
 
         // Hung bearer session request aborts on 1s timeout, retries once, and succeeds after 1.5s.
         HttpAuth.respond(host, "session", { kind: "hang-first-gate-second" }),
@@ -384,38 +348,6 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
         HttpAuth.expectSuccess(THREAD_HISTORY),
         HttpAuth.expectLastCall({ requestCount: 1, abortedFlags: [false] }),
         Story.settle(10),
-      );
-    },
-  );
-
-  it.effect(
-    "short-circuits on relay 503 during renewal without hitting host or signing host proofs",
-    () => {
-      const host = HttpAuth.host("env-http-relay-503", {
-        httpBaseUrl: CURRENT_ORIGIN,
-        aliasOrigins: [PREVIOUS_ORIGIN],
-        dpopEnabled: true,
-      });
-
-      return Story.make({
-        name: "relay-503-renewal-short-circuit",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [host],
-      })(
-        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
-        HttpAuth.invalidateDpop(host, "cached"),
-        HttpAuth.setRelayConnectFault(host, { kind: "unavailable", status: 503 }),
-        HttpAuth.fetch(host, "session"),
-        HttpAuth.expectFailure({
-          _tag: "RemoteEnvironmentAuthFetchError",
-          message: "Could not authorize the environment request.",
-          cause: { _tag: "ConnectionTransientError" },
-        }),
-        HttpAuth.expectLastCall({
-          hostRequestCount: 0,
-          proofOriginsExcluded: [CURRENT_ORIGIN, PREVIOUS_ORIGIN],
-        }),
-        HttpAuth.setRelayConnectFault(host, null),
       );
     },
   );
@@ -463,78 +395,53 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     );
   });
 
-  it.effect(
-    "skips checkHttpOrigin and reconnect on stalled relay and failed or stalled direct DPoP renewals",
-    () => {
-      const relayHost = HttpAuth.host("env-http-origin-relay", {
-        label: "Relay host",
-        httpBaseUrl: RELAYED_ORIGIN,
-        dpopEnabled: true,
-      });
-      const directHost = HttpAuth.host("env-http-origin-direct", {
-        label: "Direct DPoP host",
-        httpBaseUrl: DIRECT_ORIGIN,
-        dpopEnabled: true,
-      });
+  it.effect("skips checkHttpOrigin and reconnect on failed or stalled DPoP renewals", () => {
+    const directHost = HttpAuth.host("env-http-origin-direct", {
+      label: "Direct DPoP host",
+      httpBaseUrl: DIRECT_ORIGIN,
+      dpopEnabled: true,
+    });
 
-      return Story.make({
-        name: "http-origin-check-dpop-renewal-failures",
-        initialCloudAccount: { accountId: "account-1" },
-        hosts: [relayHost, directHost],
-      })(
-        Story.Relay.linkHost(relayHost, { httpBaseUrl: RELAYED_ORIGIN }),
-        Story.Client.registerRelay(relayHost),
-        Story.Client.awaitConnected(relayHost, { minGeneration: 1 }),
-        Story.Client.pair(directHost),
-        Story.Client.awaitConnected(directHost, { minGeneration: 1 }),
+    return Story.make({
+      name: "http-origin-check-dpop-renewal-failures",
+      hosts: [directHost],
+    })(
+      Story.Client.pair(directHost),
+      Story.Client.awaitConnected(directHost, { minGeneration: 1 }),
 
-        // Stalled relay DPoP renewal times out without origin check, reconnect, or host session call.
-        HttpAuth.invalidateDpop(relayHost, "cached"),
-        HttpAuth.setRelayConnectFault(relayHost, { kind: "stall" }),
-        HttpAuth.markDescriptors(relayHost),
-        HttpAuth.startFetch("relay-stall", relayHost, "connected-session", { timeoutMs: 1_000 }),
-        Story.advance("1 second"),
-        HttpAuth.awaitPending("relay-stall"),
-        HttpAuth.expectFailure({ _tag: "RemoteEnvironmentAuthTimeoutError" }),
-        Story.settle(),
-        HttpAuth.expectDescriptorChecks(relayHost, 0, { generation: 1 }),
-        HttpAuth.expectLastCall({ requestCount: 0 }),
-        HttpAuth.setRelayConnectFault(relayHost, null),
+      // Direct DPoP renewal failures (401, network error, 1s stall) never trigger origin check or reconnect.
+      HttpAuth.expectDirectDpopPrepared(directHost),
+      HttpAuth.invalidateDpop(directHost),
+      HttpAuth.markDescriptors(directHost),
 
-        // Direct DPoP renewal failures (401, network error, 1s stall) never trigger origin check or reconnect.
-        HttpAuth.expectDirectDpopPrepared(directHost),
-        HttpAuth.invalidateDpop(directHost, "direct"),
-        HttpAuth.markDescriptors(directHost),
+      HttpAuth.setTokenExchange(directHost, { status: 401, reason: "invalid_credential" }),
+      HttpAuth.fetch(directHost, "connected-session", { timeoutMs: 1_000 }),
+      HttpAuth.expectFailure({
+        _tag: "RemoteEnvironmentAuthFetchError",
+        cause: { _tag: "ConnectionBlockedError", reason: "authentication" },
+      }),
+      Story.settle(),
+      HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
 
-        HttpAuth.setTokenExchange(directHost, { status: 401, reason: "invalid_credential" }),
-        HttpAuth.fetch(directHost, "connected-session", { timeoutMs: 1_000 }),
-        HttpAuth.expectFailure({
-          _tag: "RemoteEnvironmentAuthFetchError",
-          cause: { _tag: "ConnectionBlockedError", reason: "authentication" },
-        }),
-        Story.settle(),
-        HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
+      HttpAuth.setTokenExchange(directHost, { networkError: true }),
+      HttpAuth.fetch(directHost, "connected-session", { timeoutMs: 1_000 }),
+      HttpAuth.expectFailure({
+        _tag: "RemoteEnvironmentAuthFetchError",
+        cause: { _tag: "ConnectionTransientError" },
+      }),
+      Story.settle(),
+      HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
 
-        HttpAuth.setTokenExchange(directHost, { networkError: true }),
-        HttpAuth.fetch(directHost, "connected-session", { timeoutMs: 1_000 }),
-        HttpAuth.expectFailure({
-          _tag: "RemoteEnvironmentAuthFetchError",
-          cause: { _tag: "ConnectionTransientError" },
-        }),
-        Story.settle(),
-        HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
-
-        HttpAuth.setTokenExchange(directHost, { stall: true }),
-        HttpAuth.startFetch("direct-stall", directHost, "connected-session", { timeoutMs: 1_000 }),
-        Story.advance("1 second"),
-        HttpAuth.awaitPending("direct-stall"),
-        HttpAuth.expectFailure({ _tag: "RemoteEnvironmentAuthTimeoutError" }),
-        Story.settle(),
-        HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
-        HttpAuth.setTokenExchange(directHost, null),
-      );
-    },
-  );
+      HttpAuth.setTokenExchange(directHost, { stall: true }),
+      HttpAuth.startFetch("direct-stall", directHost, "connected-session", { timeoutMs: 1_000 }),
+      Story.advance("1 second"),
+      HttpAuth.awaitPending("direct-stall"),
+      HttpAuth.expectFailure({ _tag: "RemoteEnvironmentAuthTimeoutError" }),
+      Story.settle(),
+      HttpAuth.expectDescriptorChecks(directHost, 0, { generation: 1 }),
+      HttpAuth.setTokenExchange(directHost, null),
+    );
+  });
 
   it.effect("bounds detached checkHttpOrigin EnvironmentRegistry lease lookups at 5s", () => {
     const bearerHost = HttpAuth.host("env-http-detached-lease", {

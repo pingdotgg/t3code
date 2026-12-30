@@ -87,7 +87,7 @@ const FONT_DATA_SERVICE_FEATURE = "FontDataServiceLinux";
 // Electron 44 leaves the signal behind a WebAssembly trap unhandled on Linux, which kills the page
 // (electron/electron#56025, fixed in 46). Without this feature V8 checks bounds in code instead.
 const WASM_TRAP_HANDLER_FEATURE = "WebAssemblyTrapHandler";
-// Voice input would otherwise lower the system microphone volume and leave it lowered.
+// A previewed site that records would otherwise lower the system microphone volume and leave it lowered.
 const INPUT_VOLUME_FEATURE = "WebRtcAllowInputVolumeAdjustment";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>

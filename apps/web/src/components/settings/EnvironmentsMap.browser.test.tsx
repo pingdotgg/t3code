@@ -27,7 +27,6 @@ vi.mock(import("../../state/environments"), async (original) => ({
         environmentId: EnvironmentId.make("desk"),
         label: "Desk",
         displayUrl: "http://localhost:12345",
-        relayManaged: false,
         pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
@@ -89,7 +88,6 @@ describe("EnvironmentsMap", () => {
           },
         },
       ],
-      connectMachines: [],
       now: linkedAt,
     });
     const onAddEnvironment = vi.fn();
@@ -98,7 +96,6 @@ describe("EnvironmentsMap", () => {
         graph={graph}
         stacks={fleetStacks(graph, new Set())}
         environments={[]}
-        connectProblem={null}
         selection={{ kind: "node", id: fleetEnvironmentNodeId(vm) }}
         found={null}
         onSelect={() => {}}
@@ -106,7 +103,6 @@ describe("EnvironmentsMap", () => {
         onLinkBack={() => {}}
         onToggleStack={() => {}}
         renderSavedEnvironment={() => null}
-        renderConnectMachine={() => null}
         onAddEnvironment={onAddEnvironment}
       />,
     );

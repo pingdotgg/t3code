@@ -112,16 +112,15 @@ it.effect("lists a server several agents share once, with each file", () =>
         },
       }),
     );
-    yield* fs.makeDirectory(path.join(home, ".cursor"));
-    // Cursor allows comments.
+    yield* fs.makeDirectory(path.join(home, ".codex"));
     yield* fs.writeFileString(
-      path.join(home, ".cursor", "mcp.json"),
-      `{ // mine\n "mcpServers": ${JSON.stringify({ notes })} }`,
+      path.join(home, ".codex", "config.toml"),
+      `[mcp_servers.notes]\ncommand = "notes-mcp"\nargs = []\n`,
     );
     const agentServers = yield* AgentMcpServers.AgentMcpServers;
     const { servers } = yield* agentServers.list.pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
-      Effect.provideService(HostProcess.Environment, { CURSOR_CONFIG_DIR: path.join(home, "cli") }),
+      Effect.provideService(HostProcess.Environment, {}),
     );
     assert.deepStrictEqual(
       servers.map(({ name, unsupported, sources }) => ({ name, unsupported, sources })),
@@ -136,9 +135,9 @@ it.effect("lists a server several agents share once, with each file", () =>
               file: "~/.claude.json",
             },
             {
-              agent: "Grok Build",
-              driver: ProviderDriverKind.make("cursor"),
-              file: "~/.cursor/mcp.json",
+              agent: "Codex",
+              driver: ProviderDriverKind.make("codex"),
+              file: "~/.codex/config.toml",
             },
           ],
         },

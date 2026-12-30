@@ -23,22 +23,6 @@ function clampCursor(text: string, cursor: number): number {
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
 }
 
-export function sameComposerTrigger(
-  left: ComposerTrigger | null,
-  right: ComposerTrigger | null,
-): boolean {
-  return (
-    left === right ||
-    (left !== null &&
-      right !== null &&
-      left.kind === right.kind &&
-      left.query === right.query &&
-      left.searchQuery === right.searchQuery &&
-      left.rangeStart === right.rangeStart &&
-      left.rangeEnd === right.rangeEnd)
-  );
-}
-
 /** The open trigger when it still sits at `cursor` in `text`, including a continued `@` search. */
 export function resolveActiveComposerTrigger(
   active: ComposerTrigger | null,

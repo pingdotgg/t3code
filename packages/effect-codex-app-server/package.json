@@ -5,8 +5,6 @@
   "exports": {
     "./client": "./src/client.ts",
     "./schema": "./src/schema.ts",
-    "./rpc": "./src/rpc.ts",
-    "./protocol": "./src/protocol.ts",
     "./replay": "./src/replay.ts",
     "./errors": "./src/errors.ts"
   },

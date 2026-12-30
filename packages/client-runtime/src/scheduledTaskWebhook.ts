@@ -1,5 +1,4 @@
 import {
-  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   ScheduledTaskUpsertWebhookFilter,
   type ScheduledTaskWebhookFilter,
@@ -12,15 +11,6 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
-
-/** Blank means "no limit"; undefined means the input is not a valid limit, which blocks saving. */
-export function parseMaxDeliveryAge(value: string): number | null | undefined {
-  if (value.trim() === "") return null;
-  const minutes = Number(value.trim());
-  return Number.isInteger(minutes) && minutes > 0 && minutes <= MAX_WEBHOOK_DELIVERY_AGE_MINUTES
-    ? minutes
-    : undefined;
-}
 
 export interface WebhookDedupeDraft {
   readonly replayKey: string;

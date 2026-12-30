@@ -15,65 +15,18 @@ const project = {
 };
 
 describe("resolveLinkPullRequestInput", () => {
-  it.each(["git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
-    for (const [repository, route] of [
-      ["web", "pull"],
-      ["web", "pulls"],
-      ["pull", "pull"],
-      ["pull", "pulls"],
-      ["pulls", "pull"],
-      ["pulls", "pulls"],
-    ]) {
-      const url = `https://${host}/acme/${repository}/${route}/42`;
+  it.each([["https://github.acme.test/acme/web/pull/42", "github.acme.test"]])(
+    "links supported host URL %s without a thread project",
+    (url, host) => {
       expect(
-        sourceControlClients.get("gitcafe").parseChangeRequestUrl(new URL(url)),
-      ).not.toBeNull();
-      expect(parsePullRequestReference(url)).toBe(url);
-      expect(
-        resolveLinkPullRequestInput({ reference: url, project: null, hasProject: () => true }),
-      ).toEqual({
-        link: {
-          host,
-          repository: `acme/${repository}`,
-          number: 42,
-          url: `https://${host}/acme/${repository}/pulls/42`,
-        },
-      });
-    }
-  });
-
-  it.each([
-    ["https://bitbucket.org/acme/web/pull-requests/42", "bitbucket.org"],
-    ["https://github.acme.test/acme/web/pull/42", "github.acme.test"],
-    ["https://git.acme.test/acme/web/-/merge_requests/42", "git.acme.test"],
-  ])("links supported host URL %s without a thread project", (url, host) => {
-    expect(
-      resolveLinkPullRequestInput({
-        reference: ` ${url} `,
-        project: null,
-        hasProject: (candidate) => candidate.host === host,
-      }),
-    ).toEqual({ link: { host, repository: "acme/web", number: 42, url } });
-  });
-
-  it("validates the full Azure repository when resolving a browser URL", () => {
-    const hasProject = (reference: { host: string; repository: string }) =>
-      reference.host === "dev.azure.com" && reference.repository === "org-a/project/_git/web";
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "https://dev.azure.com/org-a/project/_git/web/pullrequest/42",
-        project: null,
-        hasProject,
-      }),
-    ).toMatchObject({ link: { repository: "org-a/project/_git/web", number: 42 } });
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "https://dev.azure.com/org-b/project/_git/web/pullrequest/42",
-        project: null,
-        hasProject,
-      }),
-    ).toMatchObject({ error: expect.stringContaining("org-b/project/_git/web") });
-  });
+        resolveLinkPullRequestInput({
+          reference: ` ${url} `,
+          project: null,
+          hasProject: (candidate) => candidate.host === host,
+        }),
+      ).toEqual({ link: { host, repository: "acme/web", number: 42, url } });
+    },
+  );
 
   it("resolves a bare number against the thread's own repository", () => {
     expect(
@@ -107,11 +60,11 @@ describe("resolveLinkPullRequestInput", () => {
 
   it("refuses a URL on a host nothing is checked out from", () => {
     const result = resolveLinkPullRequestInput({
-      reference: "https://gitlab.com/acme/api/-/merge_requests/7",
+      reference: "https://github.acme.test/acme/api/pull/7",
       project,
       hasProject: () => false,
     });
-    expect(result).toMatchObject({ error: expect.stringContaining("gitlab.com") });
+    expect(result).toMatchObject({ error: expect.stringContaining("github.acme.test") });
   });
 });
 
@@ -120,25 +73,6 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("gh pr checkout 42")).toBe("42");
     expect(parsePullRequestReference("gh pr co 42")).toBe("42");
     expect(parsePullRequestReference("gh co 42")).toBe("42");
-  });
-
-  it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
-    expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
-    expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(
-      "https://git.cafe/acme/api/pulls/7",
-    );
-  });
-
-  it("accepts fj pr checkout commands", () => {
-    expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
-  });
-
-  it("accepts Azure DevOps Server pull request URLs on any host", () => {
-    const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
-    expect(parsePullRequestReference(url)).toBe(url);
-    expect(
-      parsePullRequestReference("https://dev.azure.com/acme/project/_git/repo/pullrequest/0"),
-    ).toBeNull();
   });
 
   it("rejects non-pull-request input", () => {

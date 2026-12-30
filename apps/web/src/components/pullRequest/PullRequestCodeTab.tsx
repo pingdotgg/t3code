@@ -1256,7 +1256,6 @@ function PullRequestCodeTab({
           : buildDiffReviewComment({
               id: `pull-request-selection:${diffReviewSelectionId(draftFileKey, anchor.range)}`,
               sectionId: `pull-request:${detail.number}`,
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- context title sent to the agent
               sectionTitle: `PR #${detail.number} review`,
               filePath: anchor.path,
               fileDiff: draftFile,
@@ -1492,9 +1491,6 @@ function PullRequestCodeTab({
         {draft && canSelectLines ? (
           <PullRequestDraftCommentAnnotation
             draft={draft}
-            environmentId={environmentId}
-            projectId={reference.projectId}
-            ownerKey={JSON.stringify([environmentId, reviewKey, draft])}
             kind="draft"
             rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
             completionScope={canCommentOnLines ? completionScope : null}

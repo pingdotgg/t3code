@@ -96,30 +96,6 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
     { id: "fastMode", label: msg({ context: "model option name" })`Fast Mode`, type: "boolean" },
     { id: "thinking", label: msg({ context: "model option name" })`Thinking`, type: "boolean" },
   ],
-  [ProviderDriverKind.make("githubCopilot")]: [
-    {
-      id: "reasoningEffort",
-      label: msg({ context: "model option name" })`Reasoning`,
-      type: "select",
-      choices: EFFORT_CHOICES,
-    },
-  ],
-  [ProviderDriverKind.make("pi")]: [
-    {
-      id: "thinking",
-      label: msg({ context: "model option name" })`Thinking`,
-      type: "select",
-      choices: [
-        { id: "off", label: msg({ context: "reasoning level" })`Off` },
-        { id: "minimal", label: msg({ context: "reasoning level" })`Minimal` },
-        { id: "low", label: msg({ context: "reasoning level" })`Low` },
-        { id: "medium", label: msg({ context: "reasoning level" })`Medium`, isDefault: true },
-        { id: "high", label: msg({ context: "reasoning level" })`High` },
-        { id: "xhigh", label: msg({ context: "reasoning level" })`Extra High` },
-        { id: "max", label: msg({ context: "reasoning level" })`Max` },
-      ],
-    },
-  ],
   [ProviderDriverKind.make("opencode")]: [
     {
       id: "variant",
@@ -306,10 +282,7 @@ export const MAX_CUSTOM_MODEL_LENGTH = 256;
 const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
   [ProviderDriverKind.make("codex")]: "gpt-6.7-codex-ultra-preview",
   [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5",
-  [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
-  [ProviderDriverKind.make("githubCopilot")]: "claude-sonnet-5.6",
-  [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
 };
 
 export const customModelPlaceholder = (driver: ProviderDriverKind | null): string =>
@@ -337,8 +310,6 @@ export const optionSources = (models: ReadonlyArray<ServerProviderModel>) =>
   models.filter(
     (model) => !model.isCustom && (model.capabilities?.optionDescriptors?.length ?? 0) > 0,
   );
-
-const EMPTY_CUSTOM_MODEL: CustomModelDraft = { slug: "", name: "", descriptors: [] };
 
 export const withOption = (
   draft: CustomModelDraft,
@@ -470,45 +441,6 @@ const savedForm = (model: CustomModelDefinition) =>
 export type CustomModelMode =
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly entry: CustomModelDefinition };
-
-export const customModelDraft = (mode: CustomModelMode): CustomModelDraft =>
-  mode.kind === "add" ? EMPTY_CUSTOM_MODEL : draftFromDefinition(mode.entry);
-
-/** Whether closing the form would lose something, incomplete options included. */
-function customModelDraftChanged(mode: CustomModelMode, draft: CustomModelDraft): boolean {
-  const content = ({ slug, name, descriptors }: CustomModelDraft) =>
-    JSON.stringify([
-      slug,
-      name,
-      descriptors.map(({ key: _key, choices, ...descriptor }) => [
-        descriptor,
-        choices.map(({ key: _choiceKey, ...choice }) => choice),
-      ]),
-    ]);
-  return content(draft) !== content(customModelDraft(mode));
-}
-
-/** What to ask before the form closes, or null when closing it loses nothing. */
-export const customModelCloseQuestion = (
-  mode: CustomModelMode,
-  draft: CustomModelDraft,
-  saving: boolean,
-) =>
-  saving
-    ? {
-        title: msg("Close while it's being saved?"),
-        message: msg("Closing doesn't stop it. You'll see a message if it fails."),
-        stay: msg("Keep open"),
-        leave: msg("Close"),
-      }
-    : customModelDraftChanged(mode, draft)
-      ? {
-          title: msg("Discard changes?"),
-          message: msg("Your unsaved changes will be lost."),
-          stay: msg("Keep editing"),
-          leave: msg("Discard changes"),
-        }
-      : null;
 
 export type SettledCustomModel =
   | { readonly kind: "problem"; readonly field: "slug" | "options" | "form"; readonly text: string }

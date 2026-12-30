@@ -1,4 +1,3 @@
-import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
   chunkTerminalWrite,
   terminalWritePhase,
@@ -68,14 +67,6 @@ export function resolveModifiedTerminalInput(input: {
 /** No DECSET 2004 state, so omit bracket markers. Strip unsafe controls and use CR; raw-mode TUIs read LF as Ctrl+J. */
 export function encodeTerminalPaste(text: string): string {
   return text.replace(UNSAFE_PASTE_BYTES, " ").replace(/\r\n|\n/g, "\r");
-}
-
-/** Returns null for unknown OSes so callers can try weaker signals. */
-export function hostPlatformFromOs(os: ExecutionEnvironmentPlatformOs | null): HostPlatform | null {
-  if (os === "darwin") return "mac";
-  if (os === "linux") return "linux";
-  if (os === "windows") return "windows";
-  return null;
 }
 
 type WriteChunk = (data: string, phase?: TerminalWriteInput["plainWrite"]) => Promise<boolean>;

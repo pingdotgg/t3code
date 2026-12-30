@@ -18,12 +18,6 @@ import {
 } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as CodexAdapterTestkit from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
-import {
-  type CursorAgentSdkReplayTranscript,
-  CursorOrchestratorReplayHarness,
-  makeCursorAgentSdkReplayRunner,
-} from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
-import * as CursorAdapterTestkit from "../src/orchestration-v2/Adapters/CursorAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -31,7 +25,6 @@ import { provideDeterministicTestRuntime } from "../testkit/DeterministicRuntime
 import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
-  CURSOR_MODEL_SELECTION,
   materializeFixtureInput,
   type MaterializedOrchestratorFixtureInput,
   PROVIDER_THREAD_RESUME_FIRST_PROMPT,
@@ -56,7 +49,6 @@ import {
   runOrchestratorV2ProviderReplayScenario,
 } from "../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
-import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
@@ -149,17 +141,6 @@ const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
     });
   return yield* ClaudeOrchestratorReplayHarness.decodeTranscript({ ...recorded, entries });
 });
-const readCursorTranscript = Effect.fn("readCursorRecoveryTranscript")(function* () {
-  const transcript = yield* readRawTranscript(
-    new URL("../testkit/fixtures/provider_thread_resume/cursor_transcript.ndjson", import.meta.url),
-  );
-  return yield* CursorOrchestratorReplayHarness.decodeTranscript(
-    materializeReplayTranscriptRuntimeInstructions(transcript, {
-      driver: ProviderDriverKind.make("cursor"),
-      model: CURSOR_MODEL_SELECTION.model,
-    }),
-  );
-});
 
 function splitAfterFirstIdle(materialized: MaterializedOrchestratorFixtureInput) {
   const splitIndex = materialized.steps.findIndex((step) => step.type === "await_thread_idle");
@@ -176,98 +157,6 @@ function splitAfterFirstIdle(materialized: MaterializedOrchestratorFixtureInput)
     phase2Commands: phase2Steps.flatMap((step) => (step.type === "dispatch" ? [step.command] : [])),
   };
 }
-
-const runCursorRecovery = Effect.fn("runCursorRecovery")(function* (input: {
-  readonly transcript: CursorAgentSdkReplayTranscript;
-  readonly runner: ReturnType<typeof makeCursorAgentSdkReplayRunner>;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const tempDir = yield* Effect.acquireRelease(
-    fs.makeTempDirectory({
-      prefix: "t3-orchestration-v2-cursor-recovery-",
-    }),
-    (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
-  );
-  yield* fs.makeDirectory(tempDir, { recursive: true });
-  const dbPath = path.join(tempDir, "state.sqlite");
-  const materialized = yield* materializeFixtureInput({
-    scenario: "provider_thread_resume",
-    fixtureInput: {
-      steps: [
-        { type: "message", text: PROVIDER_THREAD_RESUME_FIRST_PROMPT },
-        { type: "message", text: PROVIDER_THREAD_RESUME_SECOND_PROMPT },
-      ],
-    },
-    driver: ProviderDriverKind.make("cursor"),
-    modelSelection: CURSOR_MODEL_SELECTION,
-  });
-  const { phase1Commands, phase1Steps, phase2Commands, phase2Steps } =
-    splitAfterFirstIdle(materialized);
-  const options = {
-    databaseLayer: SqlitePersistence.layerFromPath(dbPath).pipe(
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  };
-  const harness = {
-    ...CursorOrchestratorReplayHarness,
-    makeProviderAdapterRegistryLayer: () =>
-      CursorAdapterTestkit.layer(input.transcript, {
-        runner: input.runner,
-        assertCompleteOnFinalize: false,
-      }),
-  };
-
-  yield* Effect.scoped(
-    runOrchestratorV2ProviderReplayScenario(
-      {
-        name: "provider_thread_resume/cursor:first-runtime",
-        transcript: input.transcript,
-        commands: phase1Commands,
-        steps: phase1Steps,
-        projectionThreadIds: materialized.projectionThreadIds,
-        runtimePolicyOverride: { cwd: tempDir },
-      },
-      harness,
-      options,
-    ),
-  );
-
-  const result = yield* Effect.scoped(
-    runOrchestratorV2ProviderReplayScenario(
-      {
-        name: "provider_thread_resume/cursor:second-runtime",
-        transcript: input.transcript,
-        commands: phase2Commands,
-        steps: phase2Steps,
-        projectionThreadIds: materialized.projectionThreadIds,
-        runtimePolicyOverride: { cwd: tempDir },
-      },
-      harness,
-      // A real restart requeues effects, like checkpoint capture, the first runtime left running.
-      { ...options, recoverOnStartup: true },
-    ),
-  );
-
-  assertBaseProjection({
-    result,
-    transcript: input.transcript,
-    runCount: 2,
-    runStatuses: ["completed", "completed"],
-  });
-  const projection = projectionFor(result, input.transcript.scenario);
-  assertSemanticProjectionIntegrity(projection);
-  assertRunOrdinals(projection, [1, 2]);
-  assertConversationMessageRoles(projection, ["user", "assistant", "user", "assistant"]);
-  assertTurnItemTypes(projection, ["user_message", "assistant_message"]);
-  assertUserMessagesInclude(projection, [
-    PROVIDER_THREAD_RESUME_FIRST_PROMPT,
-    PROVIDER_THREAD_RESUME_SECOND_PROMPT,
-  ]);
-  assertAssistantTextIncludes(projection, FIRST_FINAL);
-  assertAssistantTextIncludes(projection, SECOND_FINAL);
-  assert.lengthOf(projection.providerThreads, 1);
-});
 
 describe("orchestrator replay recovery", () => {
   it.effect(
@@ -356,24 +245,6 @@ describe("orchestrator replay recovery", () => {
         assertAssistantTextIncludes(projection, FIRST_FINAL);
         assertAssistantTextIncludes(projection, SECOND_FINAL);
         assert.lengthOf(projection.providerThreads, 1);
-      }).pipe(
-        provideDeterministicTestRuntime,
-        Effect.provide(
-          IdAllocator.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      ),
-  );
-
-  it.effect(
-    "resumes a provider-native Cursor thread after recreating the orchestrator runtime",
-    () =>
-      Effect.gen(function* () {
-        const transcript = yield* readCursorTranscript();
-        const runner = makeCursorAgentSdkReplayRunner(transcript);
-        yield* runCursorRecovery({ transcript, runner });
-        yield* runner.assertComplete;
       }).pipe(
         provideDeterministicTestRuntime,
         Effect.provide(

@@ -443,49 +443,6 @@ describe("attachmentUploadQueue", () => {
     }
   });
 
-  it("re-uploads an expired voice recording from its saved bytes after a reload", async () => {
-    const draftId = DraftId.make("draft-expired-recording");
-    const bytes = new File([new Uint8Array([1, 2, 3])], "recording-1.wav", { type: "audio/wav" });
-    const file: ComposerFileAttachment = {
-      type: "file",
-      id: "recording",
-      name: bytes.name,
-      mimeType: bytes.type,
-      sizeBytes: bytes.size,
-      file: null,
-      uploadedAttachmentId: "pending-expired-wav",
-      uploadEnvironmentId: firstEnvironment,
-    };
-    mocks.readVoiceRecording.mockResolvedValue(bytes);
-    mocks.executeAtomQuery.mockResolvedValueOnce({
-      _tag: "Failure",
-      error: { _tag: "AssetAttachmentNotFoundError" },
-    });
-    useComposerDraftStore.getState().addFiles(draftId, [file]);
-
-    try {
-      startAttachmentUpload({ environmentId: firstEnvironment, image: file, draftTarget: draftId });
-      await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
-      const settled = awaitAttachmentUploads([file.id]);
-      TestXmlHttpRequest.requests[0]!.complete();
-      await settled;
-
-      expect(readAttachmentUpload(file.id)).toMatchObject({
-        status: "ready",
-        attachmentId: "pending-environment-1-recording-1.wav",
-      });
-      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files).toMatchObject([
-        {
-          id: file.id,
-          uploadedAttachmentId: "pending-environment-1-recording-1.wav",
-          uploadEnvironmentId: firstEnvironment,
-        },
-      ]);
-    } finally {
-      useComposerDraftStore.getState().clearComposerContent(draftId);
-    }
-  });
-
   it("keeps the persisted upload when retrying after a transient verification failure", async () => {
     const draftId = DraftId.make("draft-transient-verification");
     const file: ComposerFileAttachment = {

@@ -1,6 +1,6 @@
 # Connection runtime
 
-Web, desktop, and mobile share one connection owner per environment in `packages/client-runtime`.
+Web and desktop share one connection owner per environment in `packages/client-runtime`.
 Platform code supplies storage, credentials, network signals, and lifecycle events; React views
 consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
 
@@ -16,35 +16,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died during suspension can give no close event. On mobile resume
-  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  one exception: a socket that died during suspension can give no close event. On desktop system wake, a slow probe races a replacement connection. A successful probe keeps
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
-- On phones, reconnects stop soon after the app goes to the background and resume when it is
-  opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting then
-  only costs battery and data. A move to a better route still goes through. Work that goes on in
-  the background and needs an environment, such as an unsent message or reading aloud, names it
-  with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
-- React Native stops JS timers on Android while the app is in the background, and iOS runs them
-  only until it suspends the app, which without background audio is after a short grace. Pings,
-  debounces, and periodic checks go quiet there, so anything that must reach a host as the app
-  backgrounds is sent from the AppState event, not behind a timer. The Nitro app's timers keep
-  running on Android.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
-  removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
-  only to relay registrations and must never discard directly paired environments.
-- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
-  compatible environment the T3 Connect account lists, so clients connect to all of them without
-  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
-  catalog records each removal so a removed environment is not saved again; registering it by hand
-  or the sign-out cleanup forgets the record.
-- The same listing drops the T3 Connect route of every saved environment missing from it, and what
-  was learned through that route. Only a list that loaded with the signed-in account's own token
-  counts. This is not an explicit removal: other routes, caches and drafts stay, and a machine
-  linked again is saved again. The catalog remembers a dropped environment only so that sign-out
-  clears its data like that of the listed ones.
+  removal closes the scope and clears credentials, caches, and drafts.
 
 ## HTTP authorization vs. socket lifetime
 

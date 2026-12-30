@@ -33,16 +33,4 @@ describe("createMarkdownRenderer", () => {
     const element = renderAndRemember("# Title\n\nText with `code` and **bold**.");
     expect(render("# Title\n\nText with `code` and **bold**.")).toBe(element);
   });
-
-  it("adds speech offsets only when requested", () => {
-    const text = "- Item";
-    const withSpeech = createMarkdownRenderer({
-      ...options,
-      markdown: { ...options.markdown, speechOffsets: true },
-    });
-    expect(renderToStaticMarkup(render(text))).not.toContain("data-speech-");
-    const html = renderToStaticMarkup(withSpeech.element(withSpeech.parse(text)));
-    expect(html).toContain('data-speech-start="0"');
-    expect(html).toContain('data-speech-end="6"');
-  });
 });

@@ -305,7 +305,6 @@ export const canManageProviderAccount = (
   provider.setup?.canAuthenticate === true ||
   (provider.driver === ACP_REGISTRY_DRIVER && provider.installed);
 
-const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 const ALWAYS_LISTED_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 
@@ -340,12 +339,6 @@ export function deriveProviderInstanceRows(
   for (const definition of providerClients.definitions) {
     const driver = definition.driverKind;
     const defaultInstanceId = defaultInstanceIdForDriver(driver);
-    if (
-      driver === CURSOR_DRIVER &&
-      !serverProviders.some((provider) => provider.instanceId === defaultInstanceId)
-    ) {
-      continue;
-    }
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     // An instance of another driver can own this id; it is listed under its own driver.
     const slotTakenByOtherDriver =
@@ -388,19 +381,6 @@ export function readProviderConfigText(config: unknown, key: string): string | n
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return readProviderConfigText(config, "setupMode") === "managed" ? "managed" : "existing";
 }
-
-export const withCodexSetupMode = (
-  instance: ProviderInstanceConfig,
-  setupMode: "managed" | "existing",
-): ProviderInstanceConfig => ({
-  ...instance,
-  enabled: true,
-  config: {
-    ...(instance.config !== null && typeof instance.config === "object" ? instance.config : {}),
-    enabled: true,
-    setupMode,
-  },
-});
 
 /** Older settings can also keep `enabled: false` inside `config`, which would still turn it off. */
 export function withProviderEnabled(

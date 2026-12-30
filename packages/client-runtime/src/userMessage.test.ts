@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import { resolveUserMessageFileCards } from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -71,24 +70,5 @@ describe("resolveUserMessageFileCards", () => {
         context,
       }),
     ).toBeNull();
-  });
-});
-
-describe("resolveUserMessagePresentation", () => {
-  it("shows a guest's own words and name, not the attributed text the agent reads", () => {
-    expect(
-      resolveUserMessagePresentation({
-        role: "user",
-        createdBy: "user",
-        text: "Message from guest Sam, sent by the owner:\n\nWhy?",
-        context: {
-          guest: {
-            guestMessageId: GuestMessageId.make("guest-message:one"),
-            name: "Sam",
-            text: "Why?",
-          },
-        },
-      }),
-    ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
   });
 });

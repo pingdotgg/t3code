@@ -1,14 +1,18 @@
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { forkParked } from "../serverActivation.ts";
 
 /** Not a secret. The secret store is the one file store both the check and the descriptor reach. */
 const UPTIME_HISTORY_SECRET = "environment-uptime";
 
-// One slot per periodic reachability check.
+// One slot per periodic save.
 const SLOT_MILLIS = 5 * 60_000;
 const SLOTS_PER_DAY = 288;
 const HISTORY_DAYS = 3;
@@ -38,7 +42,7 @@ export function recordUptime(history: UptimeHistory | null, nowMillis: number): 
 /**
  * True when the machine answered for 22 hours in two of the last three days, false when it
  * missed that in two of them, undefined until two full days are measured. Two of three lets
- * one day of maintenance pass without a change. The current slot does not count: its check
+ * one day of maintenance pass without a change. The current slot does not count: its save
  * may not have run yet, and the answer must not change when it does.
  */
 export function classifyAlwaysOn(history: UptimeHistory, nowMillis: number): boolean | undefined {
@@ -69,7 +73,7 @@ const readHistory = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
  * Saves that this machine answered now. A failed read or write loses one slot of 288; a
  * write after a failed read would replace the saved days with one slot.
  */
-export const saveUptime = Effect.fn("alwaysOn.saveUptime")(
+const saveUptime = Effect.fn("alwaysOn.saveUptime")(
   function* (secrets: ServerSecretStore.ServerSecretStore["Service"]) {
     const history = Option.getOrNull(yield* readHistory(secrets));
     const next = recordUptime(history, yield* Clock.currentTimeMillis);
@@ -77,6 +81,16 @@ export const saveUptime = Effect.fn("alwaysOn.saveUptime")(
     yield* secrets.set(UPTIME_HISTORY_SECRET, new TextEncoder().encode(encodeHistory(next)));
   },
   Effect.ignoreCause({ log: true }),
+);
+
+/** A running server counts as answering. A machine that sleeps saves nothing, and that leaves the gap. */
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    yield* forkParked(
+      saveUptime(secrets).pipe(Effect.repeat(Schedule.spaced(Duration.millis(SLOT_MILLIS)))),
+    );
+  }),
 );
 
 export const readAlwaysOn = Effect.fn("alwaysOn.readAlwaysOn")(function* (

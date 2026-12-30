@@ -51,17 +51,6 @@ export function withoutUsageProviders<E extends { readonly summary: UsageSummary
   );
 }
 
-export function toggleUsageProvider(
-  hidden: ReadonlySet<UsageProviderKind>,
-  provider: UsageProviderKind | null,
-) {
-  if (provider === null) return new Set(hidden.size === 0 ? UsageProviderKind.literals : []);
-  const next = new Set(hidden);
-  if (next.has(provider)) next.delete(provider);
-  else next.add(provider);
-  return next;
-}
-
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(
   result: { readonly cause: Cause.Cause<unknown> },

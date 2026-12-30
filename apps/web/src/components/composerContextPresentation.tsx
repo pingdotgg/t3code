@@ -16,10 +16,8 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { videoMimeType } from "@t3tools/shared/video";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -261,7 +259,7 @@ function ImageContextChip(props: {
 }) {
   const actions = use(ComposerContextActionsContext);
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const suffix = useUploadStatusSuffix(props.record.id, props.upload);
   return (
     <SharedTooltipTrigger
@@ -286,7 +284,7 @@ function FileContextChip(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const actions = use(ComposerContextActionsContext);
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
@@ -297,31 +295,7 @@ function FileContextChip(props: {
   const retry =
     !needsReattach && props.upload?.status === "failed" ? actions.retryFileUpload : undefined;
   const record = props.record;
-  const duration = voiceMessageDuration(record);
-  const displayName = duration === null ? record.name : messages(msg("Voice"));
-  if (duration !== null && !needsReattach && props.upload?.status !== "failed") {
-    return (
-      <InlineAudioPreview
-        name={record.name}
-        voiceDuration={duration}
-        file={record.file}
-        environmentId={record.uploadEnvironmentId ?? actions.environmentId ?? undefined}
-        resource={
-          !record.file && record.uploadedAttachmentId
-            ? {
-                _tag: "attachment",
-                attachmentId: record.uploadedAttachmentId,
-                fileName: record.name,
-                mimeType: record.mimeType,
-                disposition: "inline",
-              }
-            : undefined
-        }
-        onOpen={() => actions.openFile(record.id)}
-        onRemove={props.onRemove}
-      />
-    );
-  }
+  const displayName = record.name;
   return (
     <FileChip
       name={displayName}

@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.18",
+  "version": "1.0.0",
   "private": true,
   "files": [
     "dist"
@@ -8,7 +8,6 @@
   "type": "module",
   "exports": {
     "./acpRegistry": "./src/acpRegistry.ts",
-    "./agentFeedback": "./src/agentFeedback.ts",
     "./agentSessions": "./src/agentSessions.ts",
     "./agentTools": "./src/agentTools.ts",
     "./applicationEvent": "./src/applicationEvent.ts",
@@ -28,16 +27,11 @@
     "./desktopAppActivation": "./src/desktopAppActivation.ts",
     "./desktopBootstrap": "./src/desktopBootstrap.ts",
     "./desktopBrowser": "./src/desktopBrowser.ts",
-    "./device": "./src/device.ts",
     "./editor": "./src/editor.ts",
     "./environment": "./src/environment.ts",
-    "./environmentConnectHttp": "./src/environmentConnectHttp.ts",
     "./environmentHttp": "./src/environmentHttp.ts",
     "./filesystem": "./src/filesystem.ts",
     "./git": "./src/git.ts",
-    "./guestShare": "./src/guestShare.ts",
-    "./guestStream": "./src/guestStream.ts",
-    "./homeWidget": "./src/homeWidget.ts",
     "./ipc": "./src/ipc.ts",
     "./issue": "./src/issue.ts",
     "./keybindings": "./src/keybindings.ts",
@@ -64,9 +58,6 @@
     "./providerUsageLimits": "./src/providerUsageLimits.ts",
     "./pullRequest": "./src/pullRequest.ts",
     "./pullRequestReviewGuide": "./src/pullRequestReviewGuide.ts",
-    "./readAloud": "./src/readAloud.ts",
-    "./relay": "./src/relay.ts",
-    "./relayClient": "./src/relayClient.ts",
     "./remoteAccess": "./src/remoteAccess.ts",
     "./resourceTelemetry": "./src/resourceTelemetry.ts",
     "./review": "./src/review.ts",
@@ -78,7 +69,6 @@
     "./settings": "./src/settings.ts",
     "./settingsSecretValue": "./src/settingsSecretValue.ts",
     "./sourceControl": "./src/sourceControl.ts",
-    "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
@@ -91,8 +81,7 @@
     "./workflow": "./src/workflow.ts",
     "./workspaceFolders": "./src/workspaceFolders.ts",
     "./worktreeMcp": "./src/worktreeMcp.ts",
-    "./worktreeSetup": "./src/worktreeSetup.ts",
-    "./wrapped": "./src/wrapped.ts"
+    "./worktreeSetup": "./src/worktreeSetup.ts"
   },
   "dependencies": {
     "effect": "catalog:"

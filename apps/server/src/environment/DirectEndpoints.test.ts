@@ -3,14 +3,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { it as effectIt } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
@@ -20,12 +18,10 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
-import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { resolveBoundEndpoints } from "./DirectEndpoints.ts";
 
@@ -224,26 +220,6 @@ const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status
     new Response(status === 200 ? T3_DESCRIPTOR_BODY : null, { status }),
   );
 
-const layerConnect = (
-  tunnelWanted: Stream.Stream<boolean> = Stream.empty,
-  listen: PrivateNetworkListener.PrivateNetworkListener["Service"]["listen"] = () =>
-    Effect.die("unused"),
-) =>
-  Layer.merge(
-    Layer.succeed(PrivateNetworkListener.PrivateNetworkListener, { listen }),
-    Layer.succeed(ManagedEndpointRuntime.CloudManagedEndpointRuntime, {
-      applyConfig: () => Effect.die("unused"),
-      inspectConnector: Effect.succeed(null),
-      readinessChanged: Stream.empty,
-      recoveryRequests: Stream.empty,
-      requestRecovery: () => Effect.void,
-      restartConnector: () => Effect.succeed(false),
-      tunnelConnected: Stream.empty,
-      tunnelWanted,
-      withLinkStateLock: (effect) => effect,
-    }),
-  );
-
 const layerServeConfig = (host: string, servePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
@@ -282,7 +258,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("192.168.1.10"),
-              layerConnect(),
               NodeFileSystem.layer,
               layerTailscaleUp,
               Layer.succeed(
@@ -352,7 +327,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
-              layerConnect(),
               Layer.succeed(HostProcess.Platform, "linux"),
               Layer.succeed(HostProcess.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
@@ -433,7 +407,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("0.0.0.0", 3773),
-              layerConnect(),
               Layer.succeed(HostProcess.Platform, "darwin"),
               // Without a Tailscale IPv6 address only `tailscale status` identifies the tunnel.
               Layer.succeed(HostProcess.NetworkInterfaces, () => ({
@@ -473,108 +446,6 @@ describe("DirectEndpoints Tailscale Serve", () => {
           { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
         ]);
       }),
-  );
-});
-
-describe("DirectEndpoints over T3 Connect", () => {
-  const makeLinked = Effect.fnUntraced(function* (
-    platform: NodeJS.Platform,
-    files: Readonly<Record<string, string>> = {},
-  ) {
-    const tunnelWanted = yield* Queue.unbounded<boolean>();
-    const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
-    const service = yield* DirectEndpoints.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.effect(
-            ServerConfig.ServerConfig,
-            Effect.map(ServerConfig.ServerConfig, (config) => ({
-              ...config,
-              host: undefined,
-              loopbackByDefault: true,
-              tailscaleServeEnabled: false,
-            })),
-          ).pipe(Layer.provide(layerServeConfig("127.0.0.1"))),
-          Layer.succeed(ServerEnvironment.ServerEnvironment, {
-            getEnvironmentId: Effect.succeed(EnvironmentId.make("connect-test")),
-            getDescriptor: Effect.die("unused"),
-          }),
-          // Another process holds the port on the tailnet address.
-          layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
-            Queue.offer(listened, addresses).pipe(
-              Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),
-            ),
-          ),
-          Layer.succeed(HostProcess.Platform, platform),
-          Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
-          FileSystem.layerNoop({
-            exists: () => Effect.succeed(false),
-            readFileString: (path) => Effect.succeed(files[path] ?? ""),
-          }),
-          layerTailscaleUp,
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
-          ),
-        ),
-      ),
-    );
-    return { service, tunnelWanted, listened };
-  });
-
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
-    Effect.gen(function* () {
-      // Skip the real 169.254.169.254 probe so cloud VMs match non-cloud hosts.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
-            this: NodeNet.Socket,
-          ) {
-            return this.destroy();
-          }),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      const { service, tunnelWanted, listened } = yield* makeLinked("darwin");
-      expect(yield* service.resolve()).toEqual([]);
-      expect(yield* Queue.take(listened)).toEqual([]);
-
-      // A client that connected before the link hears about each change.
-      const discovery = yield* DirectEndpoints.startDiscovery(service);
-      const seen = yield* Queue.unbounded<ReadonlyArray<ServerDirectEndpoint>>();
-      yield* discovery.updates.pipe(
-        Stream.runForEach((endpoints) => Queue.offer(seen, endpoints)),
-        Effect.forkScoped,
-      );
-      expect(yield* Queue.take(seen)).toEqual([]);
-      expect(yield* Queue.take(listened)).toEqual([]);
-
-      // The listeners open with the link, before any device asks for an address.
-      yield* Queue.offer(tunnelWanted, true);
-      expect(yield* Queue.take(listened)).toEqual(["192.168.1.10", "100.101.102.103"]);
-      expect(yield* Queue.take(seen)).toEqual([
-        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-      ]);
-      yield* Queue.take(listened);
-
-      yield* Queue.offer(tunnelWanted, false);
-      expect(yield* Queue.take(listened)).toEqual([]);
-      expect(yield* Queue.take(seen)).toEqual([]);
-    }),
-  );
-
-  effectIt.effect.each([
-    [
-      "a known DMI vendor",
-      { "/sys/class/dmi/id/sys_vendor": "QEMU\n", "/proc/cpuinfo": "flags\t\t: fpu sse2\n" },
-    ],
-    ["the CPU flag alone", { "/proc/cpuinfo": "flags\t\t: fpu sse2 hypervisor lahf_lm\n" }],
-  ] as const)("opens only Tailscale on a virtual machine, told by %s", ([, files]) =>
-    Effect.gen(function* () {
-      const { tunnelWanted, listened } = yield* makeLinked("linux", files);
-      yield* Queue.offer(tunnelWanted, true);
-      expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
-    }),
   );
 });
 

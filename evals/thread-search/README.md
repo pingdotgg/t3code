@@ -1,6 +1,6 @@
 # Thread search
 
-Checks that searching for a word finds the thread the user means, near enough to the top to see. No model runs: each case writes its threads to an in-memory server database, searches it with the server's message index, and orders the results with each client's own code (web and desktop palette, thread lists, both mobile palettes).
+Checks that searching for a word finds the thread the user means, near enough to the top to see. No model runs: each case writes its threads to an in-memory server database, searches it with the server's message index, and orders the results with each client's own code (web and desktop palette, thread lists).
 
 ## Run
 

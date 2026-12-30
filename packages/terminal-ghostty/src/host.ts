@@ -7,8 +7,6 @@ export interface GhosttyHost {
   /** Rejects proportional fonts so the grid stays aligned; true accepts any family. */
   readonly isMonospaceFamily: (family: string) => boolean;
   readonly labels: () => { readonly input: string; readonly scrollback: string };
-  /** Called when `labels` would return new strings, such as after a locale change. */
-  readonly subscribeLabels: (listener: () => void) => () => void;
   readonly selectionMultiClickIntervalMs: number;
   /** Whether a middle click pastes the selection (Linux primary selection); desktop can turn it off. */
   readonly primaryPasteEnabled: () => boolean;
@@ -29,7 +27,6 @@ export const defaultGhosttyHost: GhosttyHost = {
   },
   isMonospaceFamily: () => true,
   labels: () => ({ input: "Terminal input", scrollback: "Terminal scrollback" }),
-  subscribeLabels: () => () => {},
   selectionMultiClickIntervalMs: 500,
   primaryPasteEnabled: () => true,
   windowZoomFactor: () => 1,

@@ -6,13 +6,10 @@ import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
-import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
 
-export interface MarkdownParseOptions extends WordsHastOptions {
-  readonly speechOffsets?: boolean;
-}
+export interface MarkdownParseOptions extends WordsHastOptions {}
 
 interface MarkdownRendererOptions {
   readonly markdown: MarkdownParseOptions;
@@ -32,7 +29,6 @@ interface Rendered {
 const rendered = new Map<string, Rendered>();
 let cachedChars = 0;
 let nextRendererId = 0;
-const addSpeechOffsets = rehypeSpeechOffsets();
 
 // A short block still holds a whole element tree.
 const ENTRY_OVERHEAD_CHARS = 200;
@@ -179,7 +175,6 @@ export function createMarkdownRenderer({
       return last.entry;
     }
     const tree = wordsHast(text, markdown);
-    if (markdown.speechOffsets) addSpeechOffsets(tree, offset);
     transformMarkdownUrls(tree, urlTransform, text);
     recordedLinkTrees.set(tree, { text, revision: 0 });
     if (last !== undefined && last.offset === offset && text.startsWith(last.text)) {

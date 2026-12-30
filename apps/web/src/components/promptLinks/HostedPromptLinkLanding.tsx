@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { getFormattingLocale } from "../../i18n/runtime";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
@@ -167,7 +167,7 @@ function HostedPromptLinkLanding({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const summary = summarize(appPath, m, locale);
   const historyEntryKey = useRouter().history.location.state.__TSR_key;
   // Only a choice remembered before this page opened launches the app; remembering it here must not.

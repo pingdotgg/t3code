@@ -55,23 +55,3 @@ export function createReviewDiffCache<Diff>(options: {
     },
   };
 }
-
-/**
- * Remembers the last result of applying a preview's metadata to each parsed diff. `version`
- * identifies the file totals: the server's `diffHash` covers them, so they are not compared.
- */
-export function createReviewMetadataCache<Diff extends object>() {
-  const applied = new WeakMap<
-    Diff,
-    { readonly version: unknown; readonly notice: string | null; readonly result: Diff }
-  >();
-  return (diff: Diff, version: unknown, notice: string | null, apply: () => Diff): Diff => {
-    const previous = applied.get(diff);
-    if (previous && previous.version === version && previous.notice === notice) {
-      return previous.result;
-    }
-    const result = apply();
-    applied.set(diff, { version, notice, result });
-    return result;
-  };
-}

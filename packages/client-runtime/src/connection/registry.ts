@@ -52,12 +52,9 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
-  hasRelayRoute,
   hasSavedBearerRoute,
-  isRelayLearnedRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
-  routesAfterSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -101,8 +98,6 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
 interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
-  readonly adopt?: number;
-  readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
 export class EnvironmentRegistry extends Context.Service<
@@ -114,30 +109,14 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
+     * Succeeds with `false` and changes nothing for a platform-managed environment.
+     * `knownAddressOnly` fails like `assertKnownAddress`. Every
      * route takes the registration's label, the name its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
-    /**
-     * Drops the T3 Connect routes of machines the account no longer lists. Their other routes and
-     * their cached data stay, and one linked again is saved again. `adopt` works as in `register`.
-     */
-    readonly dropUnlisted: (
-      listed: Pick<ReadonlySet<string>, "has">,
-      options: { readonly adopt: number },
-    ) => Effect.Effect<void>;
-    /** Dropped machines whose data is still here, which a T3 Connect sign-out clears too. */
-    readonly unlisted: Effect.Effect<
-      ReadonlyArray<EnvironmentId>,
-      Persistence.ConnectionPersistenceError
-    >;
-    /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
-    readonly relayGeneration: Effect.Effect<number>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
@@ -188,12 +167,6 @@ export class EnvironmentRegistry extends Context.Service<
     ) => Effect.Effect<
       Option.Option<ConnectionCatalogEntry>,
       Persistence.ConnectionPersistenceError
-    >;
-    readonly removeRelayEnvironments: () => Effect.Effect<
-      void,
-      | Persistence.ConnectionPersistenceError
-      | ConnectionAttemptError
-      | PlatformEnvironmentRemovalError
     >;
     readonly retryNow: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly setEnabled: (
@@ -703,32 +676,6 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
-  const relayGeneration = yield* Ref.make(0);
-  const relayAdoptionLock = yield* Semaphore.make(1);
-
-  const installStoredLocked = Effect.fn("EnvironmentRegistry.installStoredLocked")(function* (
-    environmentId: EnvironmentId,
-    targets: ReadonlyArray<ConnectionTarget>,
-  ) {
-    const pinned = (yield* storage.listPinned).includes(environmentId);
-    const entry = yield* loadEntry(targets, {
-      enabled: !(yield* storage.listDisabled).includes(environmentId),
-      pinned,
-    }).pipe(
-      Effect.mapError(
-        ({ message }) =>
-          new Persistence.ConnectionPersistenceError({ operation: "register-connection", message }),
-      ),
-    );
-    yield* Ref.update(persistedEnvironmentIds, (current) => new Set(current).add(environmentId));
-    if (pinned) {
-      yield* Ref.update(pinnedEnvironmentIds, (current) => new Set(current).add(environmentId));
-    }
-    yield* installEntryLocked(entry);
-    return true;
-  });
-
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
     options?: RegistrationOptions,
@@ -738,7 +685,7 @@ export const make = Effect.gen(function* () {
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
     const reported = registered.target.label;
-    const save = withLeaseLock(
+    return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
@@ -748,36 +695,8 @@ export const make = Effect.gen(function* () {
           yield* assertKnownAddress(incoming);
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (options?.adopt !== undefined) {
-          if (
-            options.adopt !== (yield* Ref.get(relayGeneration)) ||
-            previous !== undefined ||
-            (yield* storage.listRemoved).includes(environmentId)
-          ) {
-            return false;
-          }
-          const stored = (yield* storage.list).filter(
-            (target) => target.environmentId === environmentId,
-          );
-          // Another tab saved it first, maybe with a direct pairing. Use it as it is.
-          if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
-        }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
-        const pairing = options?.directPairing;
-        if (pairing !== undefined) {
-          if (pairing.generation !== (yield* Ref.get(relayGeneration))) return false;
-          if (
-            sameAddress === undefined ||
-            connectionRouteId(sameAddress.target) !== pairing.routeId ||
-            !isRelayLearnedRoute(sameAddress)
-          ) {
-            return yield* new ConnectionBlockedError({
-              reason: "configuration",
-              ...translatableDetail(msg("This route changed or was removed while pairing.")),
-            });
-          }
-        }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
         if (previous !== undefined) {
@@ -805,9 +724,6 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
-    return yield* options?.adopt === undefined && options?.directPairing === undefined
-      ? save
-      : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -1163,15 +1079,7 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
-        // A report can arrive after T3 Connect was dropped, and nothing learned over it may return.
         const { activeRoute } = input;
-        if (
-          (activeRoute.target._tag === "RelayConnectionTarget" ||
-            isRelayLearnedRoute(activeRoute)) &&
-          !hasRelayRoute(entry)
-        ) {
-          return Option.none<ConnectionCatalogEntry>();
-        }
         const routes = mergeLearnedRoutes({
           entry,
           activeRoute,
@@ -1244,45 +1152,6 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const dropConnectRoutes = Effect.fn("EnvironmentRegistry.dropConnectRoutes")(function* (
-    environmentId: EnvironmentId,
-  ) {
-    const entry = yield* userEntry(environmentId);
-    yield* registrations.remove(environmentId, { connectOnly: true });
-    // Read back, because another tab may have saved a route this one does not hold.
-    const kept = yield* Effect.forEach(
-      (yield* storage.list).filter((target) => target.environmentId === environmentId),
-      loadRoute,
-    );
-    const next = kept.length === 0 ? null : withRoutes(entry, kept);
-    if (next?.addressesChanged !== false) {
-      yield* forgetRoutingTrust(environmentId, "set-connection-routes");
-    }
-    if (next === null) return yield* uninstallLocked(environmentId);
-    yield* forgetLastConnectedRoute(environmentId, kept);
-    yield* installEntryLocked(next.entry);
-  });
-
-  const dropUnlisted: EnvironmentRegistry["Service"]["dropUnlisted"] = Effect.fn(
-    "EnvironmentRegistry.dropUnlisted",
-  )(
-    function* (listed, options) {
-      if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
-      for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
-        if (listed.has(environmentId) || !hasRelayRoute(entry)) continue;
-        yield* withLeaseLock(environmentId, dropConnectRoutes(environmentId)).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not drop a machine T3 Connect no longer lists.", {
-              environmentId,
-              error,
-            }),
-          ),
-        );
-      }
-    },
-    (drop) => relayAdoptionLock.withPermits(1)(drop),
-  );
-
   const reorderRoutes = Effect.fn("EnvironmentRegistry.reorderRoutes")(function* (
     environmentId: EnvironmentId,
     routeIds: ReadonlyArray<string>,
@@ -1337,59 +1206,6 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.uninterruptible),
     );
   });
-
-  const unlisted = Effect.gen(function* () {
-    // The machine this app runs on can be one of them, and keeps its data.
-    const current = yield* SubscriptionRef.get(entries);
-    return (yield* storage.listUnlisted).filter((environmentId) => !current.has(environmentId));
-  });
-
-  const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
-    function* () {
-      yield* Ref.update(relayGeneration, (current) => current + 1);
-      const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) => {
-          const routes = connectionRoutes(entry);
-          return routesAfterSignOut(routes).length !== routes.length;
-        })
-        .map((entry) => entry.target.environmentId);
-
-      yield* Effect.forEach(
-        relayEnvironmentIds,
-        (environmentId) =>
-          withLeaseLock(
-            environmentId,
-            Effect.gen(function* () {
-              const entry = yield* userEntry(environmentId);
-              const remaining = routesAfterSignOut(connectionRoutes(entry));
-              if (remaining.length === 0) return yield* removeLocked(environmentId);
-              yield* replaceRoutesLocked(entry, remaining);
-            }),
-          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
-      yield* Effect.forEach(
-        yield* unlisted,
-        (environmentId) =>
-          withLeaseLock(
-            environmentId,
-            // One added again while this waited for its lock is in use.
-            Effect.flatMap(SubscriptionRef.get(entries), (current) =>
-              current.has(environmentId) ? Effect.void : clearData(environmentId),
-            ),
-          ),
-        { concurrency: "unbounded", discard: true },
-      );
-      // The next sign-in adds every account environment again, removed ones included.
-      if ((yield* storage.listRemoved).length + (yield* storage.listUnlisted).length > 0) {
-        yield* registrations.forgetRemoved;
-      }
-    },
-    (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
-  );
 
   const retryNow = (environmentId: EnvironmentId) =>
     acquireSupervisor(environmentId).pipe(
@@ -1574,16 +1390,12 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
-    relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,
     remove,
     removeRoute,
     reorderRoutes,
     followServerLabel,
-    dropUnlisted,
-    unlisted,
-    removeRelayEnvironments,
     retryNow,
     setEnabled,
     setPinned,

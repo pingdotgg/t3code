@@ -184,15 +184,6 @@ const DIFFERENCES: readonly GroupDifferences[] = Array.from({ length: 16 }, (_, 
   return differences;
 });
 
-export function threadGroupRowLayout(
-  differences: GroupDifferences,
-  rowLayout: SidebarRowLayout,
-): SidebarRowLayout {
-  return rowLayout.hidden.some((token) => token.id === "subagents")
-    ? differences.layout
-    : (DIFFERENCES_WITH_SUBAGENTS.get(differences) ?? differences.layout);
-}
-
 function groupDifferences<T extends GroupMember>(
   members: readonly T[],
   projectKey: (thread: T) => string,
@@ -282,20 +273,6 @@ export function threadGroupCollapsed(
     (toggled?.has(threadGroupCollapseKey(section, groupId)) ?? false) !==
     threadGroupStartsCollapsed(section)
   );
-}
-
-const MAX_TOGGLED_THREAD_GROUPS = 200;
-
-/** Flips a group's saved toggle. Ids the list does not show stay saved; the cap bounds storage. */
-export function toggleThreadGroupCollapse(
-  toggled: readonly string[],
-  section: ThreadListSection,
-  groupId: string,
-): string[] {
-  const key = threadGroupCollapseKey(section, groupId);
-  return toggled.includes(key)
-    ? toggled.filter((id) => id !== key)
-    : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
 }
 
 type Listed = Grouped & {

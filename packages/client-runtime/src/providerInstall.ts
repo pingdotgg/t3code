@@ -47,7 +47,7 @@ const downloadPercent = ({
     : null;
 
 /** Whether signing in waits for the provider's program, which T3 Code can install there. */
-export const providerNeedsInstall = (
+const providerNeedsInstall = (
   provider: Pick<ServerProvider, "enabled" | "installed" | "setup">,
 ): boolean => provider.enabled && !provider.installed && provider.setup?.canInstall === true;
 
@@ -277,7 +277,7 @@ export function managedCodexStatus(
 }
 
 /** Whether a provider's page has anything to say about a program T3 Code downloads for it. */
-export const hasManagedProgram = (
+const hasManagedProgram = (
   provider: Pick<ServerProvider, "driver" | "setup"> | undefined,
   config: unknown,
 ): boolean =>

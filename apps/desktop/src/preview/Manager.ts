@@ -3,12 +3,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  DesktopPreviewAnnotationVoiceEventSchema,
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   type DesktopPreviewAnnotationTheme,
-  type DesktopPreviewAnnotationVoiceConfig,
-  type DesktopPreviewAnnotationVoiceState,
   type DesktopPreviewColorScheme,
   type DesktopPreviewFavicon,
   type DesktopPreviewFindResultEvent,
@@ -58,11 +55,7 @@ import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
-import {
-  MENU_ACTION_CHANNEL,
-  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-  PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
-} from "../ipc/channels.ts";
+import { MENU_ACTION_CHANNEL, PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
@@ -70,8 +63,6 @@ import * as BrowserSession from "./BrowserSession.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
-  ANNOTATION_VOICE_EVENT_CHANNEL,
-  ANNOTATION_VOICE_STATE_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
@@ -384,13 +375,8 @@ interface PendingRecording {
 }
 
 interface PickSession {
-  readonly voiceSessionId?: string | undefined;
   readonly cancel: Effect.Effect<void>;
 }
-
-const decodeAnnotationVoiceEvent = Schema.decodeUnknownOption(
-  DesktopPreviewAnnotationVoiceEventSchema,
-);
 
 interface BrowserControlSession {
   readonly webContentsId: number;
@@ -2465,35 +2451,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
   });
 
-  // Voice state reaches a guest only while its pick session, by id, still owns the tab.
-  const updateAnnotationVoice = Effect.fn("PreviewManager.updateAnnotationVoice")(function* (
-    state: DesktopPreviewAnnotationVoiceState,
-  ) {
-    const sessions = yield* Ref.get(pickSessionsRef);
-    if (sessions.get(state.tabId)?.voiceSessionId !== state.sessionId) return;
-    const wc = yield* requireWebContents(state.tabId);
-    yield* attempt({ operation: "annotationVoice.update", tabId: state.tabId }, () =>
-      wc.send(ANNOTATION_VOICE_STATE_CHANNEL, state),
-    );
-  });
-
-  const pickElement = Effect.fn("PreviewManager.pickElement")(function* (
-    tabId: string,
-    voice?: DesktopPreviewAnnotationVoiceConfig,
-  ) {
+  const pickElement = Effect.fn("PreviewManager.pickElement")(function* (tabId: string) {
     const wc = yield* requireWebContents(tabId);
     yield* cancelPickElement(tabId);
     const annotationTheme = yield* Ref.get(annotationThemeRef);
     return yield* Effect.callback<PreviewAnnotationSubmissionResult | null, PreviewManagerError>(
       (resume) => {
         const session: PickSession = {
-          voiceSessionId: voice?.sessionId,
           cancel: Effect.suspend(() => cancelPickSession()),
         };
         const cleanup = Effect.fn("PreviewManager.cleanupPickElement")(function* () {
           yield* attempt({ operation: "pickElement.cleanup", tabId, webContentsId: wc.id }, () => {
             wc.ipc.removeListener(ELEMENT_PICKED_CHANNEL, onMessage);
-            wc.ipc.removeListener(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.off("destroyed", onDestroyed);
             wc.off("did-start-navigation", onNavigated);
           }).pipe(Effect.ignore);
@@ -2606,25 +2575,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ),
           );
         };
-        // Only this guest's listener sees these; the renderer still checks the session id.
-        const onVoiceEvent = (_event: Electron.IpcMainEvent, value: unknown) => {
-          const decoded = decodeAnnotationVoiceEvent(value);
-          if (settled || !voice || Option.isNone(decoded)) return;
-          if (decoded.value.sessionId !== voice.sessionId) return;
-          runFork(
-            Effect.gen(function* () {
-              const window = yield* Ref.get(mainWindowRef);
-              if (Option.isNone(window) || window.value.isDestroyed()) return;
-              yield* attempt({ operation: "annotationVoice.forward", tabId }, () =>
-                window.value.webContents.send(
-                  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-                  tabId,
-                  decoded.value,
-                ),
-              ).pipe(Effect.ignore);
-            }),
-          );
-        };
         const onDestroyed = () => settle(null);
         const onNavigated = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
@@ -2644,16 +2594,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (settled) return;
           yield* attempt({ operation: "pickElement.register", tabId, webContentsId: wc.id }, () => {
             wc.ipc.on(ELEMENT_PICKED_CHANNEL, onMessage);
-            if (voice) wc.ipc.on(ANNOTATION_VOICE_EVENT_CHANNEL, onVoiceEvent);
             wc.once("destroyed", onDestroyed);
             wc.on("did-start-navigation", onNavigated);
             if (!wc.isFocused()) wc.focus();
-            wc.send(
-              START_PICK_CHANNEL,
-              annotationTheme,
-              annotationSendEnabled.get(tabId) === true,
-              voice,
-            );
+            wc.send(START_PICK_CHANNEL, annotationTheme, annotationSendEnabled.get(tabId) === true);
           });
         });
         runFork(
@@ -3970,7 +3914,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     closeDevTools,
     pickElement,
     readArtifact,
-    updateAnnotationVoice,
     prepareWebview,
     reapplyZoom,
     refresh,
@@ -4242,11 +4185,7 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly pickElement: (
       tabId: string,
-      voice?: DesktopPreviewAnnotationVoiceConfig,
     ) => Effect.Effect<PreviewAnnotationSubmissionResult | null, PreviewManagerError>;
-    readonly updateAnnotationVoice: (
-      state: DesktopPreviewAnnotationVoiceState,
-    ) => Effect.Effect<void, PreviewManagerError>;
     readonly cancelPickElement: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly captureScreenshot: (
       tabId: string,
@@ -4418,7 +4357,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setAnnotationTheme: operations.setAnnotationTheme,
     setAnnotationSendEnabled: operations.setAnnotationSendEnabled,
     pickElement: operations.pickElement,
-    updateAnnotationVoice: operations.updateAnnotationVoice,
     cancelPickElement: operations.cancelPickElement,
     captureScreenshot: operations.captureScreenshot,
     revealArtifact: operations.revealArtifact,

@@ -12,7 +12,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { DEFAULT_HOSTED_APP_URL } from "./hostedApp.ts";
 import { decodeMarkdownString, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
@@ -505,7 +505,7 @@ export interface ParsedThreadLinks {
 }
 
 /** Mobile yields between batches of blocks so large lists don't occupy the render thread. */
-export function* parseThreadLinks(markdown: string): Generator<void, ParsedThreadLinks> {
+function* parseThreadLinks(markdown: string): Generator<void, ParsedThreadLinks> {
   if (!hasThreadLinks(markdown)) return { markdown, spans: [] };
   // Micromark omits a leading byte order mark from its offsets.
   const bom = markdown.startsWith("\uFEFF") ? 1 : 0;

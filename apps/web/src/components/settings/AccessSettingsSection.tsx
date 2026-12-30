@@ -7,38 +7,25 @@ import {
 import {
   ACCESS_SETTINGS,
   type AccessSettingId,
-  accessSettingPresence,
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
   createAccessSettingWriter,
   isAccessSettingSaving,
-  tunnelOffQuestion,
-  tunnelProblems,
+  isAccessSettingShown,
 } from "@t3tools/client-runtime/access-settings";
 import {
   environmentWriteFailure,
   matrixState,
   matrixStateLabel,
 } from "@t3tools/client-runtime/environment-matrix";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
-import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
-import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { requestConfirmDialog } from "../../confirmDialog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
-import { relayEnvironmentDiscovery } from "../../state/relay";
 import { serverEnvironment } from "../../state/server";
-import { environmentSession } from "../../state/session";
-import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { textDirection } from "../../textDirection";
 import { Button } from "../ui/button";
 import {
@@ -55,7 +42,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { useDelayedStatus } from "../../hooks/useDelayedStatus";
-import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -64,39 +50,16 @@ export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
-  preparedConnectionValueAtom: environmentSession.preparedConnectionValueAtom,
-  linkStateAtom: cloudLinkStateAtom,
-  relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
-  cloudConfigured: hasCloudPublicConfig,
 });
 
-const {
-  save: saveSwitch,
-  refreshLink,
-  refreshLinks,
-} = createAccessSettingWriter({
+const { save: saveSwitch } = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
-  linkStateAtom: cloudLinkStateAtom,
-  commands: cloudLinkCommands,
   updateSettings: serverEnvironment.updateSettings,
-  refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
-  onTunnelsChanged: refreshManagedTunnelUsage,
 });
 
-/** One environment's part in the access settings, for its own T3 Connect row. */
-export function useAccessSettingsEnvironment(environmentId: EnvironmentId) {
-  return useAtomValue(settingsAtom).find(
-    ({ environment }) => environment.environmentId === environmentId,
-  );
-}
-
 const SEARCH_IDS = {
-  approval: "connect-device-approval",
-  tunnel: "t3-connect",
   preview: "preview-tunnel",
-  activity: "publish-agent-activity",
-  webhooks: "hold-webhooks-while-offline",
 } as const satisfies Record<AccessSettingId, string>;
 
 /** Switches that write to every environment at once, and what this client may do on each. */
@@ -105,17 +68,11 @@ export function AccessSettingsSection() {
   const m = useMessages();
   const setting = useSearchableSetting();
   const settings = useAtomValue(settingsAtom);
-  const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
   const [showsPermissions, setShowsPermissions] = useState(false);
-  useLiveRefresh(refreshLinks, { key: "access-settings", intervalMs: null, refreshOnShow: true });
   const environments = settings.map(({ environment }) => environment);
   const summary = permissionsSummary(environments);
   const descriptions: Record<AccessSettingId, string> = {
-    approval: gt`Devices that sign in to your T3 Connect account wait until someone already connected approves them.`,
-    tunnel: gt`Makes environments available to your other devices through T3 Connect.`,
     preview: gt`Lets other devices open an environment's local servers. Off: browser tabs stream from it instead.`,
-    activity: gt`Sends activity to mobile notifications and Live Activities. Works without T3 Connect.`,
-    webhooks: gt`Keeps webhook requests for up to 24 hours while an environment is offline, then delivers them.`,
   };
   return (
     <>
@@ -127,73 +84,17 @@ export function AccessSettingsSection() {
         >
           {ACCESS_SETTINGS.map(({ id }) => {
             const { title } = setting(SEARCH_IDS[id]);
-            const presence = accessSettingPresence(id, settings);
-            if (presence === "hidden") return null;
-            if (id !== "approval" && id !== "preview" && !signedIn) {
-              return id === "tunnel" ? (
-                <SettingsRow
-                  key={id}
-                  title={title}
-                  description={descriptions[id]}
-                  control={<SignInButton />}
-                />
-              ) : null;
-            }
+            if (!isAccessSettingShown(id, settings)) return null;
             return (
               <AccessSwitch
                 key={id}
                 id={id}
                 title={title}
-                description={presence === "checking" ? gt`Checking…` : descriptions[id]}
+                description={descriptions[id]}
                 settings={settings}
               />
             );
           })}
-          {tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) => (
-            <SettingsRow
-              key={environmentId}
-              title={gt`Tunnel not working`}
-              description={label}
-              status={
-                <span className="block whitespace-pre-line text-destructive">
-                  {message}{" "}
-                  <a
-                    href={helpUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline underline-offset-2"
-                  >
-                    <T>More info</T>
-                  </a>
-                </span>
-              }
-            />
-          ))}
-          {settings.map(({ environment: { environmentId, label }, linkFailure }) =>
-            linkFailure === null ? null : (
-              <SettingsRow
-                key={environmentId}
-                title={gt`Couldn't check T3 Connect`}
-                description={label}
-                status={
-                  <span className="block text-destructive">
-                    {errorDisplayMessage(linkFailure.error, m) ??
-                      gt`The environment request failed.`}
-                  </span>
-                }
-                control={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={linkFailure.retrying}
-                    onClick={() => refreshLink(environmentId)}
-                  >
-                    {linkFailure.retrying ? gt`Checking…` : gt`Try again`}
-                  </Button>
-                }
-              />
-            ),
-          )}
           <SettingsRow
             title={gt`Your permissions`}
             description={summary === null ? gt`Checking…` : m(summary)}
@@ -217,16 +118,6 @@ export function AccessSettingsSection() {
         </DialogPopup>
       </Dialog>
     </>
-  );
-}
-
-/** On its own, because a build without T3 Connect has no account provider to ask. */
-function SignInButton() {
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  return (
-    <Button size="sm" variant="outline" onClick={openAuthPrompt}>
-      <T>Sign in</T>
-    </Button>
   );
 }
 
@@ -281,7 +172,7 @@ function AccessSwitch(props: {
   const saving = isAccessSettingSaving(id, settings);
 
   const save = async (environments: ReadonlyArray<AccessEnvironment>, on: boolean) => {
-    const outcome = await saveSwitch(id, environments, on, m);
+    const outcome = await saveSwitch(id, environments, on);
     const failure = environmentWriteFailure(outcome, m);
     if (failure === null) return;
     toastManager.add(
@@ -299,25 +190,6 @@ function AccessSwitch(props: {
         },
       }),
     );
-  };
-  const change = async (on: boolean) => {
-    const environments = state.writes(on);
-    const question =
-      id === "tunnel" && !on
-        ? tunnelOffQuestion(
-            settings.filter(({ environment }) =>
-              environments.some(({ environmentId }) => environmentId === environment.environmentId),
-            ),
-            m,
-          )
-        : null;
-    if (question !== null) {
-      const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
-        variant: "destructive",
-      });
-      if (confirmed !== true) return;
-    }
-    await save(environments, on);
   };
   const slow = useDelayedStatus(id, saving ? true : null, 500) !== null;
   return (
@@ -343,7 +215,7 @@ function AccessSwitch(props: {
             checked={state.value}
             disabled={state.disabled}
             onCheckedChange={(on) => {
-              if (!saving) void change(on);
+              if (!saving) void save(state.writes(on), on);
             }}
           />
         </div>

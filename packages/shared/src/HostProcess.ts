@@ -17,13 +17,6 @@ export const Architecture = Context.Reference<NodeJS.Architecture>(
   },
 );
 
-export const KernelRelease = Context.Reference<string>(
-  "@t3tools/shared/HostProcess/KernelRelease",
-  {
-    defaultValue: () => NodeOS.release(),
-  },
-);
-
 // Both defaults need the same process report. A failed read can be transient.
 let cachedGlibcVersionRuntime: string | undefined;
 
@@ -50,14 +43,6 @@ export const LinuxLibc = Context.Reference<"gnu" | "musl">(
   "@t3tools/shared/HostProcess/LinuxLibc",
   {
     defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
-  },
-);
-
-/** The running glibc, such as `2.39`; undefined off glibc. */
-export const GlibcVersion = Context.Reference<string | undefined>(
-  "@t3tools/shared/HostProcess/GlibcVersion",
-  {
-    defaultValue: readGlibcVersionRuntime,
   },
 );
 

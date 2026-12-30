@@ -1,1 +1,0 @@
-ALTER TABLE "relay_managed_endpoint_allocations" ADD COLUMN "connector_token" text;

@@ -31,7 +31,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -360,7 +360,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       : null;
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   // NVDA splits browse mode lines at 100 characters, so the spoken details stay shorter than the tooltip.
   const description = [
