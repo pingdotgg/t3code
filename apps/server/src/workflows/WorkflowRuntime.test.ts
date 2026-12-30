@@ -211,6 +211,11 @@ it.effect(
           'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',
         );
         assert.include(banana.problems[0]?.message ?? "", 'Write one such as "5 minutes"');
+        const minute = yield* definitions.save(
+          "minute.ts",
+          'T3.workflow("minute", { version: 1, payload: Schema.Struct({}), resumeAfter: [{ minute: 5 }] }, () => Effect.void);\n',
+        );
+        assert.include(minute.problems[0]?.message ?? "", "does not take `minute`");
         const twoHooks = yield* definitions.save(
           "hooks.ts",
           'T3.workflow("hooks", { version: 1, payload: T3.WebhookRequest, triggers: [T3.webhook("in"), T3.webhook("in")] }, () => Effect.void);\n',
