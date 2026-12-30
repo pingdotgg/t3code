@@ -546,6 +546,24 @@ describe("GhosttyTerminalSurface visibility", () => {
     );
   });
 
+  it("repositions the input after a hidden font change during an open synchronized group", async () => {
+    const harness = createHarness();
+    Object.defineProperty(harness.mount, "clientHeight", { get: () => 400 });
+    const surface = await harness.create();
+    surface.setSharedGrid({ cols: 20, rows: 12 });
+    surface.write("\r\n".repeat(4) + "prompt");
+    harness.flushFrame();
+    const beforeTop = Number.parseFloat(surface.input.style.top);
+
+    surface.setVisible(false);
+    await surface.setFont({ size: 24 });
+    surface.write("\x1b[?2026hpartial");
+
+    surface.setVisible(true);
+    const afterTop = Number.parseFloat(surface.input.style.top);
+    expect(afterTop).toBeGreaterThan(beforeTop);
+  });
+
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
