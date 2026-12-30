@@ -262,6 +262,7 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
+        threadProviderInstanceId: projection.thread.providerInstanceId,
         projectId: projection.thread.projectId,
       });
       if (result.declined) {

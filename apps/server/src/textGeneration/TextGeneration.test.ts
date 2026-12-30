@@ -276,6 +276,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
+      threadProviderInstanceId: fallback,
       cwd: "/tmp",
       message: "hello",
       linkedContext: "",
