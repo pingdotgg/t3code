@@ -1931,12 +1931,14 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  readonly trimsRetainedAudio: boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
   defaultCompactLimit: false,
+  trimsRetainedAudio: true,
 };
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -1945,9 +1947,10 @@ function codexMcpServerNames(config: {
   readonly model_auto_compact_token_limit?: number | null;
 }): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
+  const trimsRetainedAudio = codexTrimsRetainedAudio(config);
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, trimsRetainedAudio };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1967,6 +1970,7 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    trimsRetainedAudio,
   };
 }
 
@@ -2895,7 +2899,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        let trimsRetainedAudio = true;
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2905,10 +2908,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map(({ config }) => {
-              trimsRetainedAudio = codexTrimsRetainedAudio(config);
-              return codexMcpServerNames(config);
-            }),
+            Effect.map(({ config }) => codexMcpServerNames(config)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -3088,6 +3088,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           {
             servers: ReadonlySet<string>;
+            trimsRetainedAudio: boolean;
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
             toolsFingerprint: string;
@@ -3111,11 +3112,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           },
         });
-        /**
-         * Paths of the clips Codex resends with every turn of a native thread. No entry means the
-         * thread's history is unknown, like after a restart.
-         */
-        const retainedClips = new Map<string, Array<string>>();
+        // A message can arrive both live and in a concurrent history read. Count its clips once.
+        const retainedClips = new Map<
+          string,
+          { complete: boolean; byItem: Map<string, string[]> }
+        >();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
@@ -3127,6 +3128,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
+            trimsRetainedAudio: previous?.trimsRetainedAudio ?? names.trimsRetainedAudio,
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? mcpSession !== undefined,
@@ -5135,7 +5137,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const readRetainedClips = Effect.fn("CodexAdapter.readRetainedClips")(function* (
           threadId: string,
         ) {
-          const clips: Array<string> = [];
+          const clips = new Map<string, string[]>();
           let cursor: string | null = null;
           do {
             const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
@@ -5146,7 +5148,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             for (const item of page.data.flatMap((turn) => turn.items.toReversed())) {
               // Compaction drops the audio before it.
               if (item.type === "contextCompaction") return clips;
-              if (item.type === "userMessage") clips.push(...localAudioPaths(item.content));
+              if (item.type === "userMessage") {
+                const paths = localAudioPaths(item.content);
+                if (paths.length > 0) clips.set(item.id, paths);
+              }
             }
             cursor = page.nextCursor ?? null;
           } while (cursor !== null);
@@ -5157,14 +5162,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         /** Whether the clips Codex resends leave less than `needed` of its decoded budget. */
         const retainedAudioExceeds = Effect.fn("CodexAdapter.retainedAudioExceeds")(
           function* (threadId: string, needed: number) {
-            if (trimsRetainedAudio) return false;
+            if (loadedConfig.get(threadId)?.trimsRetainedAudio !== false) return false;
             let clips = retainedClips.get(threadId);
-            if (clips === undefined) {
-              clips = yield* readRetainedClips(threadId);
+            if (!clips?.complete) {
+              clips ??= { complete: false, byItem: new Map() };
               retainedClips.set(threadId, clips);
+              const history = yield* readRetainedClips(threadId);
+              // A compaction replaces the entry and invalidates the in-flight snapshot.
+              if (retainedClips.get(threadId) === clips) {
+                for (const [id, paths] of history) clips.byItem.set(id, paths);
+                clips.complete = true;
+              } else {
+                clips = retainedClips.get(threadId);
+                if (!clips?.complete) return false;
+              }
             }
             let total = needed;
-            for (const path of clips) {
+            for (const path of Array.from(clips.byItem.values()).flat()) {
               const decoded =
                 decodedAudioBytesByPath.get(path) ??
                 (yield* nativeAudioBytes(
@@ -7293,13 +7307,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
             if (payload.item.type === "contextCompaction") {
-              retainedClips.set(payload.threadId, []);
+              retainedClips.set(payload.threadId, { complete: true, byItem: new Map() });
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
             }
             if (payload.item.type === "userMessage") {
-              retainedClips.get(payload.threadId)?.push(...localAudioPaths(payload.item.content));
+              const paths = localAudioPaths(payload.item.content);
+              if (paths.length > 0)
+                retainedClips.get(payload.threadId)?.byItem.set(payload.item.id, paths);
             }
             if (
               (payload.item.type === "subAgentActivity" ||
@@ -10452,7 +10468,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() => {
-                        retainedClips.set(response.thread.id, []);
+                        retainedClips.set(response.thread.id, {
+                          complete: true,
+                          byItem: new Map(),
+                        });
                         recordLoad(
                           response.thread.id,
                           mcpServerNames,

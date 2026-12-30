@@ -3506,7 +3506,19 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     { name: "custom provider", provider: "Gateway", between: "nothing", native: [1, 0] },
     { name: "after an unload", provider: "Gateway", between: "unload", native: [1, 0] },
     { name: "after a compaction", provider: "Gateway", between: "compaction", native: [1, 1] },
-    { name: "OpenAI provider", provider: "OpenAI", between: "nothing", native: [1, 1] },
+    { name: "OpenAI alongside Gateway", provider: "OpenAI", between: "workspace", native: [1, 1] },
+    {
+      name: "compaction during history read",
+      provider: "Gateway",
+      between: "compactLoading",
+      native: [1, 1],
+    },
+    {
+      name: "message during history read",
+      provider: "Gateway",
+      between: "messageLoading",
+      native: [1, 0],
+    },
   ])(
     "counts audio from earlier turns toward the decoded budget ($name)",
     ({ provider, between, native }) =>
@@ -3539,7 +3551,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
           return clip;
         });
-        const turns: Array<Record<string, unknown>> = [];
+        const turns: Array<{ id: string; status: string; items: Array<Record<string, unknown>> }> =
+          [];
+        const unload =
+          between === "unload" || between === "compactLoading" || between === "messageLoading";
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `codex-retained-audio-${provider}-${between}`,
           attachmentsDir,
@@ -3553,15 +3568,34 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             },
           ]),
           client: {
-            onRequest: (method, _params, _controller, fallback) =>
-              method === "config/read"
-                ? Effect.succeed({
-                    config: { model_provider: "hub", model_providers: { hub: { name: provider } } },
-                    origins: {},
-                  })
-                : method === "thread/turns/list"
-                  ? Effect.succeed({ data: turns.toReversed(), nextCursor: null })
-                  : fallback(),
+            onRequest: (method, params, client, fallback) => {
+              if (method === "config/read") {
+                const name = (params as { cwd?: string }).cwd === "/gateway" ? "Gateway" : provider;
+                return Effect.succeed({
+                  config: { model_provider: "hub", model_providers: { hub: { name } } },
+                  origins: {},
+                });
+              }
+              if (method !== "thread/turns/list") return fallback();
+              return Effect.gen(function* () {
+                const first = turns[0]!;
+                if (between === "compactLoading" || between === "messageLoading") {
+                  yield* client.emitItem({
+                    phase: "completed",
+                    threadId: (params as { threadId: string }).threadId,
+                    turnId: first.id,
+                    item:
+                      between === "compactLoading"
+                        ? { type: "contextCompaction", id: "compact" }
+                        : first.items[0]!,
+                  });
+                }
+                return {
+                  data: between === "messageLoading" ? [] : turns.toReversed(),
+                  nextCursor: null,
+                };
+              });
+            },
             onTurnStart: ({ threadId, turnId, params, controller }) =>
               Effect.gen(function* () {
                 const { input } = params as { readonly input: ReadonlyArray<unknown> };
@@ -3580,8 +3614,15 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         });
         yield* thread.turn("", { attachments: [yield* recording("voice-earlier", 1_080)] });
-        if (between === "unload") {
+        if (between === "workspace") {
+          yield* harness.ensureThread({
+            threadId: ThreadId.make("gateway"),
+            runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd: "/gateway" },
+          });
+        }
+        if (unload) {
           yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+          yield* thread.resume();
         }
         yield* thread.turn("", { attachments: [yield* recording("voice-later", 402)] });
         assert.deepEqual(
@@ -3598,7 +3639,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         );
         assert.lengthOf(
           controller.requests().filter((request) => request.method === "thread/turns/list"),
-          between === "unload" ? 1 : 0,
+          unload ? 1 : 0,
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
