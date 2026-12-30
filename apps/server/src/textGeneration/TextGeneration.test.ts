@@ -2,10 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import {
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-} from "@t3tools/contracts/model";
+import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -103,8 +100,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
-  "exhausted Codex hub",
-  "exhausted Claude hub",
+  "exhausted hub",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -113,19 +109,12 @@ const PREFLIGHT_PRIMARY_STATES = [
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
-    const behindHub = primaryState.endsWith("hub");
-    const hubDriver = ProviderDriverKind.make(
-      primaryState === "exhausted Claude hub" ? "claudeAgent" : "codex",
-    );
-    const primary = ProviderInstanceId.make(behindHub ? "hub_work" : "codex");
-    const endpoint = "http://hub.test";
-    const checkedAt = "1970-01-01T00:00:00Z";
+    const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
       instanceId: primary,
-      // A hub lists the base model of a thinking suffix.
-      model: behindHub ? "chat-model(high)" : "chat-model",
+      model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
     const threadDefault = {
@@ -134,13 +123,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const ids = behindHub
-      ? [primary, ProviderInstanceId.make("codex"), fallback]
-      : [primary, fallback];
-    const instances: ProviderInstance[] = ids.map((instanceId) => {
-      const driver = ProviderDriverKind.make(
-        instanceId === fallback ? "claudeAgent" : instanceId === primary ? hubDriver : "codex",
-      );
+    const endpoint = "http://hub.test";
+    const checkedAt = "1970-01-01T00:00:00Z";
+    let hubUsedPercent = 100;
+    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
+      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -149,16 +136,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         status: "ready",
         auth: { status: "authenticated" },
         version: null,
-        checkedAt,
+        checkedAt: "1970-01-01T00:00:00Z",
         models: [],
         slashCommands: [],
         skills: [],
-        ...(behindHub && instanceId !== fallback
-          ? {
-              auth: { status: "authenticated", endpoint },
-              usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
-            }
-          : {}),
         ...(primaryState === "pending" && instanceId === primary
           ? { installed: false, status: "warning", auth: { status: "unknown" } }
           : {}),
@@ -188,6 +169,13 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 checkedAt,
                 windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
               },
+            }
+          : {}),
+        // Codex cannot report its own usage behind a hub.
+        ...(primaryState === "exhausted hub" && instanceId === primary
+          ? {
+              auth: { status: "authenticated", endpoint },
+              usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
             }
           : {}),
       };
@@ -221,7 +209,6 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }
         : {}),
     });
-    let secondUsed = 100;
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -245,35 +232,26 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 kind: "cliproxy" as const,
                 label: "Hub",
                 origin: endpoint,
+                endpoint,
                 checkedAt,
-                accounts: [100, secondUsed].map((usedPercent, index) => ({
-                  id: String(index),
-                  driver: hubDriver,
-                  models: ["chat-model", DEFAULT_TEXT_GENERATION_MODEL],
-                  usageLimits: {
-                    checkedAt,
-                    windows: [
-                      {
-                        id: hubDriver === "codex" ? "primary" : "five_hour",
-                        kind: "session" as const,
-                        label: "Session",
-                        usedPercent,
-                        resetsAt: "1970-01-08T00:00:00Z",
-                      },
-                      // Claude reports its spend cap without a reset; plan windows decide.
-                      ...(hubDriver === "claudeAgent"
-                        ? [
-                            {
-                              id: "monthly_spend",
-                              kind: "monthly" as const,
-                              label: "Monthly spend",
-                              usedPercent: 100,
-                            },
-                          ]
-                        : []),
-                    ],
+                accounts: [
+                  {
+                    id: "account",
+                    driver: ProviderDriverKind.make("codex"),
+                    usageLimits: {
+                      checkedAt,
+                      windows: [
+                        {
+                          id: "primary",
+                          kind: "session" as const,
+                          label: "Session",
+                          usedPercent: hubUsedPercent,
+                          resetsAt: "1970-01-01T05:00:00Z",
+                        },
+                      ],
+                    },
                   },
-                })),
+                ],
               },
             ]),
           ),
@@ -298,14 +276,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
-    if (behindHub) {
-      secondUsed = 35;
+    if (primaryState === "exhausted hub") {
+      hubUsedPercent = 35;
       yield* generate;
-      // An old report says nothing about the hub now.
-      secondUsed = 100;
-      yield* TestClock.adjust("1 day");
-      yield* generate;
-      expect(calls).toEqual([threadDefault, selection, selection]);
+      expect(calls).toEqual([threadDefault, selection]);
       return;
     }
     expect(calls).toEqual([

@@ -103,8 +103,8 @@ export const make = Effect.gen(function* () {
       instances.some(
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
-    const sources = yield* currentUsageSources;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const sources = yield* currentUsageSources;
     const exhausted = (provider: ServerProvider | undefined, model: string) =>
       exhaustedUsageWindow(provider, now, model) !== undefined ||
       UsageLimitSources.hubPoolExhausted(provider, sources, model, now);

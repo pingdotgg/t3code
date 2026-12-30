@@ -15,12 +15,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import {
-  exhaustedUsageWindow,
-  hubRoutes,
-  instanceHubs,
-  windowLimitsModel,
-} from "@t3tools/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -427,6 +422,7 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
+/** The latest readings, for callers that only look and must not require the sources to exist. */
 export class Current extends Context.Reference<UsageLimitSources["Service"]["current"]>(
   "t3/usage/UsageLimitSources/Current",
   { defaultValue: () => Effect.succeed([]) },
@@ -469,26 +465,59 @@ export function hubPoolResetAt(
 // have gained an account or a reset.
 const HUB_READING_MAX_AGE_MS = 20 * 60_000;
 
-/** Whether a recent reading shows every account the instance's hub routes the model to as spent. */
+/** Until when one set of readings shows a hub pool as spent, so each pool is walked once per reading. */
+const spentPools = new WeakMap<ReadonlyArray<UsageLimitSourceSnapshot>, Map<string, number>>();
+
+function hubPoolSpentUntil(
+  provider: ServerProvider,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  model: string,
+): number {
+  // Hubs behind one origin differ by base path, and only the instance's own hub serves it.
+  const route = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}`;
+  const hubs = sources.filter((hub) => hub.endpoint === route);
+  // An account T3 Code cannot read may still serve the model.
+  if (hubs.some((hub) => hub.unreadProviders?.length)) return 0;
+  const routes = hubRoutes(hubs, provider.driver, model);
+  let until = Number.POSITIVE_INFINITY;
+  for (const { driver, usageLimits } of hubs.flatMap((hub) => hub.accounts).filter(routes)) {
+    // Only a Codex reading says whether a full allowance still serves requests.
+    if (driver !== provider.driver || usageLimits.unavailable) return 0;
+    const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
+    // Credits keep serving requests past a full allowance.
+    if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
+    const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
+    const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
+    if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
+    until = Math.min(until, recoversAt, staleAt);
+  }
+  return Number.isFinite(until) ? until : 0;
+}
+
+/**
+ * Whether a recent reading shows every account a Codex instance's hub routes the model to as
+ * spent. Codex cannot report its own usage behind a hub.
+ */
 export function hubPoolExhausted(
   provider: ServerProvider | undefined,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   model: string,
   now: number,
 ): boolean {
-  if (!provider) return false;
-  const hubs = instanceHubs(provider, sources);
-  if (hubs.some((hub) => hub.error || hub.unreadProviders?.length)) return false;
-  const accounts = hubs.flatMap((hub) => hub.accounts);
-  const usable = accounts.filter(
-    ({ driver, usageLimits }) =>
-      now - Date.parse(usageLimits.checkedAt) > HUB_READING_MAX_AGE_MS ||
-      !exhaustedUsageWindow({ ...provider, driver, usageLimits }, now, model)?.resetsAt,
-  );
-  // Model lists are only searched once some account is spent.
-  if (usable.length === accounts.length) return false;
-  const routes = hubRoutes(hubs, provider.driver, model);
-  return accounts.some(routes) && !usable.some(routes);
+  if (
+    provider?.driver !== "codex" ||
+    provider.auth.endpoint === undefined ||
+    provider.usageLimits?.unavailable?.reason !== "unsupported" ||
+    sources.length === 0
+  ) {
+    return false;
+  }
+  let pools = spentPools.get(sources);
+  if (!pools) spentPools.set(sources, (pools = new Map()));
+  const key = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}\n${model}`;
+  let until = pools.get(key);
+  if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(provider, sources, model)));
+  return now < until;
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

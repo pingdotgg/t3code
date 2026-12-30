@@ -343,7 +343,7 @@ const CODEX_HUB: HubProvider = {
         secondary: toWindow(usage.rate_limit?.secondary_window),
       },
     });
-    // A full included allowance can still serve requests. Reset credits are separate.
+    // A full included allowance still serves requests while credits pay. Reset credits are separate.
     const balance = usage.credits?.balance;
     const canContinue =
       usage.rate_limit?.allowed === true ||
