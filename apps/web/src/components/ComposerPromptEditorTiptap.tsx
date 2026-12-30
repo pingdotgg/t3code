@@ -1823,12 +1823,16 @@ function ComposerPromptEditorTiptapInner(
               /\S/.test(data) &&
               !view.composing
             ) {
-              event.preventDefault();
               const { ownerDocument } = view.dom;
+              let replayed = false;
               data.split(/\r\n?|\n/).forEach((line, index) => {
-                if (index > 0) ownerDocument.execCommand("insertParagraph");
-                if (line) ownerDocument.execCommand("insertText", false, line);
+                if (index > 0) replayed = ownerDocument.execCommand("insertParagraph") || replayed;
+                if (line)
+                  replayed = ownerDocument.execCommand("insertText", false, line) || replayed;
               });
+              // Firefox refuses these while a script's own execCommand runs; its native edit goes ahead.
+              if (!replayed) return false;
+              event.preventDefault();
               return true;
             }
             return false;
