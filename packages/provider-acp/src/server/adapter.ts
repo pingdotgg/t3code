@@ -1103,6 +1103,8 @@ export interface AcpAdapterOptions {
     readonly onCommandHoldCheck?: (outcome: "extended" | "released") => Effect.Effect<void>;
     /** A command-hold watcher entered (`true`) or left (`false`) its sleep between reads. */
     readonly onCommandHoldSleep?: (asleep: boolean) => Effect.Effect<void>;
+    /** A command-hold watcher recorded the initial progress baseline for a running command. */
+    readonly onCommandHoldBaselined?: (toolCallId: string) => Effect.Effect<void>;
     /** `cancelAfterPromptStarts`: Stop is holding `session/cancel` until the prompt starts. */
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
@@ -2224,6 +2226,8 @@ interface ActiveAcpTurn {
   promptUsage: EffectAcpSchema.Usage | undefined;
   promptUsageCount: number;
   backgroundFinalizeGeneration: number;
+  commandHoldGeneration: number;
+  commandHoldWake: Queue.Queue<void> | undefined;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
@@ -3735,8 +3739,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // so they keep agy from being recycled but, until awaited again, are not pending work.
         const holdExpiredCommandIds = new Set<string>();
         // Detached outliving commands that were still awaited when the turn settled post-reply,
-        // each with the clock millis of its latest progress.
-        const detachedAwaitedToolIds = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+        // each with its latest progress timestamp, registration generation, and watcher wake signal.
+        interface DetachedAwaitedCommandEntry {
+          readonly progressAt: number;
+          readonly registrationId: number;
+          readonly wake: Queue.Queue<void>;
+        }
+        let nextDetachedAwaitRegistration = 0;
+        const detachedAwaitedToolIds = yield* Ref.make<
+          ReadonlyMap<string, DetachedAwaitedCommandEntry>
+        >(new Map());
+        const clearDetachedAwaitedToolIds = Effect.fnUntraced(function* () {
+          const cleared = yield* Ref.getAndSet(detachedAwaitedToolIds, new Map());
+          for (const entry of cleared.values()) {
+            yield* Queue.offer(entry.wake, undefined);
+          }
+        });
         // Ended detached awaited command ids not yet claimed by an offered continuation wake.
         const unassignedEndedDetachedAwaitedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
         // Ended detached awaited command ids owned by the currently offered continuation wake.
@@ -4226,7 +4244,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(continuationRequested, false);
               yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
-              yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* clearDetachedAwaitedToolIds();
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
               yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
@@ -7071,6 +7089,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
+            context.commandHoldWake !== undefined &&
+            previousStatus !== "running" &&
+            toolStatus(toolCall.status) === "running" &&
+            flavor.postSettleCommandHold?.isCommand(toolCall) === true
+          ) {
+            yield* Queue.offer(context.commandHoldWake, undefined);
+          }
+          if (
             context.interrupted &&
             toolCall.status === "failed" &&
             flavor.isCancelledToolCall?.(rawPayload) === true &&
@@ -7949,21 +7975,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           let detachedAwaitedEnded = false;
           if (updatedStatus === "pending" || updatedStatus === "running") {
             const progressAt = yield* Clock.currentTimeMillis;
-            yield* Ref.update(detachedAwaitedToolIds, (current) =>
-              current.has(update.toolCallId)
-                ? new Map(current).set(update.toolCallId, progressAt)
-                : current,
-            );
+            yield* Ref.update(detachedAwaitedToolIds, (current) => {
+              const existing = current.get(update.toolCallId);
+              return existing === undefined
+                ? current
+                : new Map(current).set(update.toolCallId, { ...existing, progressAt });
+            });
           } else {
-            const wasAwaited = (yield* Ref.get(detachedAwaitedToolIds)).has(update.toolCallId);
-            if (wasAwaited) {
+            const removedEntry = yield* Ref.modify(detachedAwaitedToolIds, (current) => {
+              const existing = current.get(update.toolCallId);
+              if (existing === undefined) return [undefined, current] as const;
+              const next = new Map(current);
+              next.delete(update.toolCallId);
+              return [existing, next] as const;
+            });
+            if (removedEntry !== undefined) {
+              yield* Queue.offer(removedEntry.wake, undefined);
               detachedAwaitedEnded = true;
-              yield* Ref.update(detachedAwaitedToolIds, (current) => {
-                if (!current.has(update.toolCallId)) return current;
-                const next = new Map(current);
-                next.delete(update.toolCallId);
-                return next;
-              });
               // When continuations are enabled, the wake turn's finalize clears the roster once
               // the agent reacts; clearing early can finalize a delegated child before its reply.
               if (active === null && !postSettleContinuationEnabled) {
@@ -11172,7 +11200,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(continuationRequested, false);
               yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(detachedUnawaitedTools, new Map());
-              yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* clearDetachedAwaitedToolIds();
               yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
               yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
@@ -11266,6 +11294,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
+          context.commandHoldGeneration += 1;
+          if (context.commandHoldWake !== undefined) {
+            yield* Queue.offer(context.commandHoldWake, undefined);
+          }
           yield* cancelUnsettledReplyVerification(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
@@ -11628,13 +11660,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const sleepCommandHold = (remainingMs: number) => {
+        const sleepCommandHold = (remainingMs: number, wake: Queue.Queue<void>) => {
           const onSleep = options.testHooks?.onCommandHoldSleep;
           return (onSleep?.(true) ?? Effect.void).pipe(
             Effect.andThen(
-              Effect.sleep(Duration.millis(remainingMs)).pipe(
-                Effect.ensuring(onSleep?.(false) ?? Effect.void),
-              ),
+              Effect.raceFirst(
+                Effect.sleep(Duration.millis(remainingMs)),
+                Effect.asVoid(Queue.take(wake)),
+              ).pipe(Effect.ensuring(onSleep?.(false) ?? Effect.void)),
             ),
           );
         };
@@ -11643,7 +11676,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // awaiting it once it has been silent for the post-settle hold; the command keeps running.
         const releaseSilentDetachedAwaitedCommands = Effect.fnUntraced(function* (
           sessionId: string,
-          toolCallIds: ReadonlyArray<string>,
+          registrations: ReadonlyMap<string, number>,
+          wake: Queue.Queue<void>,
         ) {
           const hold = flavor.postSettleCommandHold;
           if (hold === undefined) return;
@@ -11658,15 +11692,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const next = new Map(current);
               for (const toolCallId of extended) {
                 const existing = next.get(toolCallId);
-                if (existing !== undefined && existing < refreshedAt) {
-                  next.set(toolCallId, refreshedAt);
+                if (
+                  existing !== undefined &&
+                  existing.registrationId === registrations.get(toolCallId) &&
+                  existing.progressAt < refreshedAt
+                ) {
+                  next.set(toolCallId, { ...existing, progressAt: refreshedAt });
                 }
               }
               return next;
             });
             for (const toolCallId of extended) {
               const latest = updated.get(toolCallId);
-              if (latest !== undefined) lastSeenProgressAt.set(toolCallId, latest);
+              if (latest !== undefined && latest.registrationId === registrations.get(toolCallId)) {
+                lastSeenProgressAt.set(toolCallId, latest.progressAt);
+              }
             }
           });
           const syncProgressBaselines = Effect.fnUntraced(function* (
@@ -11683,11 +11723,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const extended = new Set<string>();
             for (const { toolCallId, progressAt } of watched) {
               if (lastSeenProgressAt.get(toolCallId) === progressAt) continue;
+              const wasBaselined = lastProgress.has(toolCallId);
               const sample = yield* readHeldCommandProgress(sessionId, toolCallId);
               if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
                 extended.add(toolCallId);
               } else {
                 lastSeenProgressAt.set(toolCallId, progressAt);
+              }
+              if (!wasBaselined) {
+                yield* options.testHooks?.onCommandHoldBaselined?.(toolCallId) ?? Effect.void;
               }
             }
             if (extended.size === 0) return false;
@@ -11696,9 +11740,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
           while (true) {
             const awaited = yield* Ref.get(detachedAwaitedToolIds);
-            const watched = toolCallIds.flatMap((toolCallId) => {
-              const progressAt = awaited.get(toolCallId);
-              return progressAt === undefined ? [] : [{ toolCallId, progressAt }];
+            const watched = [...registrations].flatMap(([toolCallId, registrationId]) => {
+              const entry = awaited.get(toolCallId);
+              return entry !== undefined && entry.registrationId === registrationId
+                ? [{ toolCallId, progressAt: entry.progressAt }]
+                : [];
             });
             if (watched.length === 0) return;
             if (yield* syncProgressBaselines(watched)) {
@@ -11709,7 +11755,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const remaining =
               Math.min(...watched.map(({ progressAt }) => progressAt)) + timeoutMillis - now;
             if (remaining > 0) {
-              yield* sleepCommandHold(remaining);
+              yield* sleepCommandHold(remaining, wake);
               continue;
             }
             const overdue = watched
@@ -11739,8 +11785,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const next = new Map(current);
               const removed = new Set<string>();
               for (const toolCallId of candidates) {
-                const progressAt = next.get(toolCallId);
-                if (progressAt === undefined || progressAt + timeoutMillis > checkNow) continue;
+                const entry = next.get(toolCallId);
+                if (
+                  entry === undefined ||
+                  entry.registrationId !== registrations.get(toolCallId) ||
+                  entry.progressAt + timeoutMillis > checkNow
+                ) {
+                  continue;
+                }
                 next.delete(toolCallId);
                 removed.add(toolCallId);
               }
@@ -11817,16 +11869,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               const awaitedAt = yield* Clock.currentTimeMillis;
-              for (const toolCallId of toolCallIds) context.unawaitedToolCallIds.add(toolCallId);
-              yield* Ref.update(
-                detachedAwaitedToolIds,
-                (current) =>
-                  new Map([...current, ...toolCallIds.map((id) => [id, awaitedAt] as const)]),
-              );
-              yield* releaseSilentDetachedAwaitedCommands(context.nativeThreadId, toolCallIds).pipe(
-                Effect.interruptible,
-                Effect.forkIn(sessionScope),
-              );
+              const wake = yield* Queue.sliding<void>(1);
+              const registrations = new Map<string, number>();
+              for (const toolCallId of toolCallIds) {
+                context.unawaitedToolCallIds.add(toolCallId);
+                registrations.set(toolCallId, ++nextDetachedAwaitRegistration);
+              }
+              const replaced = yield* Ref.getAndUpdate(detachedAwaitedToolIds, (current) => {
+                const next = new Map(current);
+                for (const [toolCallId, registrationId] of registrations) {
+                  next.set(toolCallId, { progressAt: awaitedAt, registrationId, wake });
+                }
+                return next;
+              });
+              for (const toolCallId of registrations.keys()) {
+                const old = replaced.get(toolCallId);
+                if (old !== undefined) yield* Queue.offer(old.wake, undefined);
+              }
+              yield* releaseSilentDetachedAwaitedCommands(
+                context.nativeThreadId,
+                registrations,
+                wake,
+              ).pipe(Effect.interruptible, Effect.forkIn(sessionScope));
             }),
           );
         });
@@ -12001,17 +12065,39 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           function* (context: ActiveAcpTurn) {
             const hold = flavor.postSettleCommandHold;
             if (hold === undefined) return;
-            if (!context.promptSettled || context.finalized) return;
+            if (!context.promptSettled || context.finalized || context.interrupted) return;
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
             const initialQuietSince = yield* Clock.currentTimeMillis;
+            const promptSequence = context.promptSequence;
+            const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
+            const holdGeneration = ++context.commandHoldGeneration;
+            const wake = yield* Queue.sliding<void>(1);
+            const previousWake = context.commandHoldWake;
+            context.commandHoldWake = wake;
+            if (previousWake !== undefined) {
+              yield* Queue.offer(previousWake, undefined);
+            }
+            const stillSettledHold = () =>
+              !context.finalized &&
+              !context.interrupted &&
+              context.promptSettled &&
+              context.promptSequence === promptSequence &&
+              context.commandHoldGeneration === holdGeneration;
             // Armed even without a command yet: a pending reply can still start one.
             // Baseline reads run on the forked fiber so callers never hold runtime permits.
             yield* Effect.gen(function* () {
               let quietSince = initialQuietSince;
               let baselinedAt = quietSince;
               const lastProgress = new Map<string, AcpCommandProgress>();
+              const hasUnbaselinedRunningCommand = () => {
+                if (hold.readCommandProgress === undefined) return false;
+                for (const tool of context.tools.values()) {
+                  if (isRunningCommand(tool) && !lastProgress.has(tool.toolCallId)) return true;
+                }
+                return false;
+              };
               const sampleRunningCommands = Effect.fnUntraced(function* () {
                 if (hold.readCommandProgress === undefined) return false;
                 let advanced = false;
@@ -12021,10 +12107,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runningIds.add(tool.toolCallId);
                 }
                 for (const toolCallId of runningIds) {
+                  const wasBaselined = lastProgress.has(toolCallId);
                   const sample = yield* readHeldCommandProgress(context.nativeThreadId, toolCallId);
-                  if (context.finalized) return false;
+                  if (!stillSettledHold()) return false;
                   if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
                     advanced = true;
+                  }
+                  if (!wasBaselined) {
+                    yield* options.testHooks?.onCommandHoldBaselined?.(toolCallId) ?? Effect.void;
                   }
                 }
                 for (const toolCallId of lastProgress.keys()) {
@@ -12033,11 +12123,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return advanced;
               });
               yield* sampleRunningCommands();
-              while (!context.finalized) {
+              while (stillSettledHold()) {
                 quietSince = Math.max(quietSince, context.lastProgressAt);
-                if (quietSince !== baselinedAt) {
+                if (quietSince !== baselinedAt || hasUnbaselinedRunningCommand()) {
                   const advanced = yield* sampleRunningCommands();
-                  if (context.finalized) return;
+                  if (!stillSettledHold()) return;
                   if (advanced) {
                     quietSince = Math.max(yield* Clock.currentTimeMillis, context.lastProgressAt);
                     baselinedAt = quietSince;
@@ -12049,7 +12139,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const now = yield* Clock.currentTimeMillis;
                 const remaining = quietSince + timeoutMillis - now;
                 if (remaining > 0) {
-                  yield* sleepCommandHold(remaining);
+                  yield* sleepCommandHold(remaining, wake);
                   continue;
                 }
                 if (
@@ -12057,34 +12147,55 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   !hasDeferredBackgroundWork(context, isRunningCommand)
                 ) {
                   const advanced = yield* sampleRunningCommands();
-                  if (context.finalized) return;
+                  if (!stillSettledHold()) return;
                   if (advanced || context.lastProgressAt > quietSince) {
                     quietSince = Math.max(yield* Clock.currentTimeMillis, context.lastProgressAt);
                     baselinedAt = quietSince;
                     yield* options.testHooks?.onCommandHoldCheck?.("extended") ?? Effect.void;
                     continue;
                   }
-                  if (
-                    !context.tools.values().some(isRunningCommand) ||
-                    hasDeferredBackgroundWork(context, isRunningCommand)
-                  ) {
-                    quietSince = yield* Clock.currentTimeMillis;
-                    continue;
-                  }
-                  // No longer waited on, but still running: detach it so its runtime survives.
-                  for (const tool of context.tools.values()) {
-                    if (!isRunningCommand(tool)) continue;
-                    context.unawaitedToolCallIds.add(tool.toolCallId);
-                    holdExpiredCommandIds.add(tool.toolCallId);
-                  }
-                  yield* options.testHooks?.onCommandHoldCheck?.("released") ?? Effect.void;
-                  yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
-                  return;
+                  // Progress reads ran outside runtime permits; revalidate prompt state under
+                  // the callback permit so a concurrent steerWithPrompt cannot be finalized.
+                  const committed = yield* runRuntimeCallbackAtGeneration(
+                    runtimeGeneration,
+                    Effect.gen(function* () {
+                      if (!stillSettledHold()) return "stop" as const;
+                      if (context.lastProgressAt > quietSince) return "rearm" as const;
+                      if (
+                        !context.tools.values().some(isRunningCommand) ||
+                        hasDeferredBackgroundWork(context, isRunningCommand)
+                      ) {
+                        return "rearm" as const;
+                      }
+                      // No longer waited on, but still running: detach it so its runtime survives.
+                      for (const tool of context.tools.values()) {
+                        if (!isRunningCommand(tool)) continue;
+                        context.unawaitedToolCallIds.add(tool.toolCallId);
+                        holdExpiredCommandIds.add(tool.toolCallId);
+                      }
+                      yield* options.testHooks?.onCommandHoldCheck?.("released") ?? Effect.void;
+                      yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
+                      return "released" as const;
+                    }),
+                  );
+                  if (!Option.contains(committed, "rearm")) return;
+                  quietSince = Math.max(yield* Clock.currentTimeMillis, context.lastProgressAt);
+                  continue;
                 }
                 // Something else still holds the turn; count silence again once it clears.
                 quietSince = now;
               }
-            }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (context.commandHoldWake === wake) {
+                    context.commandHoldWake = undefined;
+                  }
+                }),
+              ),
+              Effect.forkIn(sessionScope),
+              Effect.asVoid,
+            );
           },
         );
 
@@ -13226,6 +13337,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptUsage: undefined,
               promptUsageCount: 0,
               backgroundFinalizeGeneration: 0,
+              commandHoldGeneration: 0,
+              commandHoldWake: undefined,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
@@ -13636,6 +13749,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
+                  context.commandHoldGeneration += 1;
+                  if (context.commandHoldWake !== undefined) {
+                    yield* Queue.offer(context.commandHoldWake, undefined);
+                  }
                   yield* cancelUnsettledReplyVerification(context);
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -14348,27 +14465,44 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Effect.uninterruptible(
                       Effect.gen(function* () {
                         const awaitedAt = yield* Clock.currentTimeMillis;
-                        const previous = yield* Ref.getAndUpdate(
+                        const wake = awaited ? yield* Queue.sliding<void>(1) : undefined;
+                        const { newlyWatched, clearedWakes } = yield* Ref.modify(
                           detachedAwaitedToolIds,
                           (current) => {
                             const next = new Map(current);
+                            const added = new Map<string, number>();
+                            const wakes: Array<Queue.Queue<void>> = [];
                             for (const toolCallId of toolCallIds) {
-                              if (awaited) next.set(toolCallId, awaitedAt);
-                              else next.delete(toolCallId);
+                              const existing = next.get(toolCallId);
+                              if (awaited) {
+                                if (existing !== undefined) {
+                                  next.set(toolCallId, { ...existing, progressAt: awaitedAt });
+                                } else {
+                                  const registrationId = ++nextDetachedAwaitRegistration;
+                                  next.set(toolCallId, {
+                                    progressAt: awaitedAt,
+                                    registrationId,
+                                    wake: wake!,
+                                  });
+                                  added.set(toolCallId, registrationId);
+                                }
+                              } else if (existing !== undefined) {
+                                next.delete(toolCallId);
+                                wakes.push(existing.wake);
+                              }
                             }
-                            return next;
+                            return [{ newlyWatched: added, clearedWakes: wakes }, next] as const;
                           },
                         );
-                        if (awaited) {
-                          const newlyWatched = toolCallIds.filter(
-                            (toolCallId) => !previous.has(toolCallId),
-                          );
-                          if (newlyWatched.length > 0) {
-                            yield* releaseSilentDetachedAwaitedCommands(
-                              context.nativeThreadId,
-                              newlyWatched,
-                            ).pipe(Effect.interruptible, Effect.forkIn(sessionScope));
-                          }
+                        for (const clearedWake of clearedWakes) {
+                          yield* Queue.offer(clearedWake, undefined);
+                        }
+                        if (newlyWatched.size > 0 && wake !== undefined) {
+                          yield* releaseSilentDetachedAwaitedCommands(
+                            context.nativeThreadId,
+                            newlyWatched,
+                            wake,
+                          ).pipe(Effect.interruptible, Effect.forkIn(sessionScope));
                         }
                       }),
                     );

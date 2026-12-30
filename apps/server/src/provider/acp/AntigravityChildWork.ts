@@ -1130,10 +1130,22 @@ const ERROR_STEP_STATUS = 7;
 const MAX_TOOL_CALL_ID_BYTES = 256;
 const MAX_COMMAND_SCAN_ROWS = 512;
 const MAX_COMMAND_SCAN_WINDOW = 2_048;
+const MAX_TERMINAL_SCAN_SLICES = 32;
+const MAX_TERMINAL_SCAN_SLICE_BYTES = 4 * 1024 * 1024;
 const MAX_REMEMBERED_COMMAND_STEPS = 256;
 const UNAVAILABLE_COMMAND_PROGRESS: AcpCommandProgress = { status: "unavailable" };
 const ENDED_COMMAND_PROGRESS: AcpCommandProgress = { status: "ended" };
 const rememberedCommandSteps = new Map<string, number>();
+
+interface CommandTerminalScanCursor {
+  readonly toolCallId: string;
+  systemCheckedIdx: number;
+  toolCheckedIdx: number;
+  readonly pendingManageTaskIdxs: Set<number>;
+  terminal: boolean;
+}
+
+const rememberedTerminalScans = new Map<string, CommandTerminalScanCursor>();
 
 function rememberCommandStep(cacheKey: string, stepIdx: number) {
   rememberedCommandSteps.delete(cacheKey);
@@ -1143,6 +1155,20 @@ function rememberCommandStep(cacheKey: string, stepIdx: number) {
     if (oldest !== undefined) rememberedCommandSteps.delete(oldest);
   }
 }
+
+function rememberTerminalScan(scanKey: string, cursor: CommandTerminalScanCursor) {
+  rememberedTerminalScans.delete(scanKey);
+  rememberedTerminalScans.set(scanKey, cursor);
+  if (rememberedTerminalScans.size > MAX_REMEMBERED_COMMAND_STEPS) {
+    const [oldest] = rememberedTerminalScans.keys();
+    if (oldest !== undefined) rememberedTerminalScans.delete(oldest);
+  }
+}
+
+const yieldToEventLoop = () =>
+  new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
 
 const blobOf = (row: unknown, column: string) =>
   row !== null && typeof row === "object" && column in row
@@ -1282,95 +1308,193 @@ function findCommandStep(
   return undefined;
 }
 
-function checkTerminalBackgroundTaskStep(
+async function checkTerminalBackgroundTaskStep(
   database: NodeSqlite.DatabaseSync,
   sessionId: string,
+  scanKey: string,
+  toolCallId: string,
   step: {
     readonly idx: number;
     readonly hasFormat: boolean;
     readonly hasStatus: boolean;
     readonly hasMetadata: boolean;
   },
-): "live" | "terminal" | "unknown" {
+  signal: AbortSignal,
+): Promise<"live" | "terminal" | "unknown"> {
+  const maxRow = database.prepare("SELECT max(idx) AS maxIdx FROM steps").get();
+  const maxIdx = typeof maxRow?.maxIdx === "number" ? maxRow.maxIdx : step.idx;
+  let cursor = rememberedTerminalScans.get(scanKey);
+  if (
+    cursor === undefined ||
+    cursor.toolCallId !== toolCallId ||
+    maxIdx < cursor.systemCheckedIdx ||
+    maxIdx < cursor.toolCheckedIdx
+  ) {
+    cursor = {
+      toolCallId,
+      systemCheckedIdx: step.idx,
+      toolCheckedIdx: step.idx,
+      pendingManageTaskIdxs: new Set(),
+      terminal: false,
+    };
+  }
+  rememberTerminalScan(scanKey, cursor);
+  if (cursor.terminal) return "terminal";
+
   const taskId = `${sessionId}/task-${step.idx}`;
   const formatFilter = step.hasFormat ? "AND step_format = 0" : "";
-
-  // 1. Check `SYSTEM_MESSAGE` completion/cancel/failure notices by parsing their actual header.
-  let systemRows = 0;
-  let systemBytes = 0;
-  for (const row of database
-    .prepare(
-      `SELECT length(step_payload) AS size,
-         CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
-       FROM steps
-       WHERE idx > ? AND step_type = ? ${formatFilter}
-       ORDER BY idx DESC`,
-    )
-    .iterate(MAX_STEP_BYTES, step.idx, SYSTEM_MESSAGE_STEP_TYPE)) {
-    systemRows += 1;
-    const size = row !== null && typeof row === "object" && "size" in row ? Number(row.size) : 0;
-    systemBytes += size;
-    if (
-      systemRows > MAX_COMMAND_SCAN_ROWS ||
-      size > MAX_STEP_BYTES ||
-      systemBytes > MAX_SCAN_BYTES
-    ) {
-      return "unknown";
-    }
-    const payload = payloadOf(row);
-    const content = payload === undefined ? undefined : stepSystemMessageText(payload);
-    if (
-      content !== undefined &&
-      systemNoticeBackgroundTask(content, BACKGROUND_TASK_TERMINAL) === taskId
-    ) {
-      return "terminal";
-    }
-  }
-
-  // 2. Check paired `manage_task` cancel results (`Task "<id>" cancelled.`) in case ACP dropped exit.
-  const selectCancelColumns = `idx, ${step.hasStatus ? "status" : "NULL"} AS status,
-    ${step.hasMetadata ? "CASE WHEN length(metadata) <= ? THEN metadata END" : "NULL"} AS metadata,
-    CASE WHEN ${step.hasMetadata ? "metadata IS NULL AND " : ""}length(step_payload) <= ? THEN step_payload END AS step_payload`;
-  const cancelSizeParams = step.hasMetadata ? [MAX_STEP_BYTES, MAX_STEP_BYTES] : [MAX_STEP_BYTES];
   const fetchPayload = database.prepare(
     `SELECT CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
      FROM steps WHERE idx = ? ${formatFilter}`,
   );
-  let toolRows = 0;
-  let toolBytes = 0;
-  for (const row of database
-    .prepare(
-      `SELECT ${selectCancelColumns}
-       FROM steps
-       WHERE idx > ? AND step_type = ? ${formatFilter}
-       ORDER BY idx DESC`,
-    )
-    .iterate(...cancelSizeParams, step.idx, GENERIC_TOOL_STEP_TYPE)) {
-    toolRows += 1;
-    if (toolRows > MAX_COMMAND_SCAN_ROWS) return "unknown";
-    const meta = blobOf(row, "metadata");
-    const inlinePayload = meta === undefined ? blobOf(row, "step_payload") : undefined;
-    toolBytes += (meta?.byteLength ?? 0) + (inlinePayload?.byteLength ?? 0);
-    if (toolBytes > MAX_SCAN_BYTES) return "unknown";
-    const status = rowStatus(row);
-    if (status !== null && status !== DONE_STEP_STATUS) continue;
-    if (rowToolCallName(row) !== "manage_task") continue;
-    const idx =
-      row !== null && typeof row === "object" && "idx" in row && typeof row.idx === "number"
-        ? row.idx
-        : undefined;
-    const payload =
-      inlinePayload ??
-      (idx === undefined ? undefined : payloadOf(fetchPayload.get(MAX_STEP_BYTES, idx)));
-    if (payload === undefined) return "unknown";
-    if (inlinePayload === undefined) {
-      toolBytes += payload.byteLength;
-      if (toolBytes > MAX_SCAN_BYTES) return "unknown";
+  const fetchPendingManageTask = database.prepare(
+    `SELECT ${step.hasStatus ? "status" : "NULL"} AS status,
+       CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
+     FROM steps WHERE idx = ? ${formatFilter}`,
+  );
+
+  // 0. Re-check any `manage_task` step that was still running when an earlier sample saw it.
+  for (const pendingIdx of cursor.pendingManageTaskIdxs) {
+    const row = fetchPendingManageTask.get(MAX_STEP_BYTES, pendingIdx);
+    if (row === undefined) {
+      cursor.pendingManageTaskIdxs.delete(pendingIdx);
+      continue;
     }
+    const status = rowStatus(row);
+    if (status === CANCELED_STEP_STATUS || status === ERROR_STEP_STATUS) {
+      cursor.pendingManageTaskIdxs.delete(pendingIdx);
+      continue;
+    }
+    if (status !== null && status !== DONE_STEP_STATUS) continue;
+    const payload = payloadOf(row);
+    if (payload === undefined) return "unknown";
+    cursor.pendingManageTaskIdxs.delete(pendingIdx);
     const resultText = stepGenericToolResultText(payload);
     if (resultText !== undefined && BACKGROUND_TASK_CANCELLED.exec(resultText)?.[1] === taskId) {
+      cursor.terminal = true;
       return "terminal";
     }
+  }
+
+  // 1. Incrementally scan `SYSTEM_MESSAGE` notices in event-loop-friendly ascending slices.
+  const nextSystemRows = database.prepare(
+    `SELECT idx, length(step_payload) AS size,
+       CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
+     FROM steps
+     WHERE idx > ? AND step_type = ? ${formatFilter}
+     ORDER BY idx ASC
+     LIMIT ?`,
+  );
+  for (let slice = 0; slice < MAX_TERMINAL_SCAN_SLICES; slice += 1) {
+    if (signal.aborted) return "unknown";
+    if (slice > 0) {
+      await yieldToEventLoop();
+      if (signal.aborted) return "unknown";
+    }
+    let rows = 0;
+    let sliceBytes = 0;
+    let hitByteBound = false;
+    for (const row of nextSystemRows.iterate(
+      MAX_STEP_BYTES,
+      cursor.systemCheckedIdx,
+      SYSTEM_MESSAGE_STEP_TYPE,
+      MAX_COMMAND_SCAN_ROWS,
+    )) {
+      const idx =
+        row !== null && typeof row === "object" && "idx" in row && typeof row.idx === "number"
+          ? row.idx
+          : undefined;
+      const size = row !== null && typeof row === "object" && "size" in row ? Number(row.size) : 0;
+      if (idx === undefined || size > MAX_STEP_BYTES) return "unknown";
+      if (rows > 0 && sliceBytes + size > MAX_TERMINAL_SCAN_SLICE_BYTES) {
+        hitByteBound = true;
+        break;
+      }
+      rows += 1;
+      sliceBytes += size;
+      const payload = payloadOf(row);
+      const content = payload === undefined ? undefined : stepSystemMessageText(payload);
+      if (
+        content !== undefined &&
+        systemNoticeBackgroundTask(content, BACKGROUND_TASK_TERMINAL) === taskId
+      ) {
+        cursor.terminal = true;
+        return "terminal";
+      }
+      cursor.systemCheckedIdx = Math.max(cursor.systemCheckedIdx, idx);
+    }
+    if (!hitByteBound && rows < MAX_COMMAND_SCAN_ROWS) break;
+    if (slice === MAX_TERMINAL_SCAN_SLICES - 1) return "unknown";
+  }
+
+  // 2. Incrementally scan generic tool steps for paired `manage_task` cancel results.
+  const selectCancelColumns = `idx, ${step.hasStatus ? "status" : "NULL"} AS status,
+    ${step.hasMetadata ? "CASE WHEN length(metadata) <= ? THEN metadata END" : "NULL"} AS metadata,
+    CASE WHEN ${step.hasMetadata ? "metadata IS NULL AND " : ""}length(step_payload) <= ? THEN step_payload END AS step_payload`;
+  const cancelSizeParams = step.hasMetadata ? [MAX_STEP_BYTES, MAX_STEP_BYTES] : [MAX_STEP_BYTES];
+  const nextToolRows = database.prepare(
+    `SELECT ${selectCancelColumns}
+     FROM steps
+     WHERE idx > ? AND step_type = ? ${formatFilter}
+     ORDER BY idx ASC
+     LIMIT ?`,
+  );
+  for (let slice = 0; slice < MAX_TERMINAL_SCAN_SLICES; slice += 1) {
+    if (signal.aborted) return "unknown";
+    if (slice > 0) {
+      await yieldToEventLoop();
+      if (signal.aborted) return "unknown";
+    }
+    let rows = 0;
+    let sliceBytes = 0;
+    let hitByteBound = false;
+    for (const row of nextToolRows.iterate(
+      ...cancelSizeParams,
+      cursor.toolCheckedIdx,
+      GENERIC_TOOL_STEP_TYPE,
+      MAX_COMMAND_SCAN_ROWS,
+    )) {
+      const idx =
+        row !== null && typeof row === "object" && "idx" in row && typeof row.idx === "number"
+          ? row.idx
+          : undefined;
+      if (idx === undefined) return "unknown";
+      const meta = blobOf(row, "metadata");
+      const inlinePayload = meta === undefined ? blobOf(row, "step_payload") : undefined;
+      const rowBytes = (meta?.byteLength ?? 0) + (inlinePayload?.byteLength ?? 0);
+      if (rows > 0 && sliceBytes + rowBytes > MAX_TERMINAL_SCAN_SLICE_BYTES) {
+        hitByteBound = true;
+        break;
+      }
+      rows += 1;
+      sliceBytes += rowBytes;
+      if (rowToolCallName(row) === "manage_task") {
+        const status = rowStatus(row);
+        if (status === CANCELED_STEP_STATUS || status === ERROR_STEP_STATUS) {
+          cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
+          continue;
+        }
+        if (status !== null && status !== DONE_STEP_STATUS) {
+          cursor.pendingManageTaskIdxs.add(idx);
+          cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
+          continue;
+        }
+        const payload = inlinePayload ?? payloadOf(fetchPayload.get(MAX_STEP_BYTES, idx));
+        if (payload === undefined) return "unknown";
+        if (inlinePayload === undefined) sliceBytes += payload.byteLength;
+        const resultText = stepGenericToolResultText(payload);
+        if (
+          resultText !== undefined &&
+          BACKGROUND_TASK_CANCELLED.exec(resultText)?.[1] === taskId
+        ) {
+          cursor.terminal = true;
+          return "terminal";
+        }
+      }
+      cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
+    }
+    if (!hitByteBound && rows < MAX_COMMAND_SCAN_ROWS) break;
+    if (slice === MAX_TERMINAL_SCAN_SLICES - 1) return "unknown";
   }
 
   return "live";
@@ -1441,15 +1565,15 @@ export const readAntigravityBackgroundCommandProgress = Effect.fn(
   ) {
     return UNAVAILABLE_COMMAND_PROGRESS;
   }
-  const read = async (): Promise<AcpCommandProgress> => {
+  const read = async (signal: AbortSignal): Promise<AcpCommandProgress> => {
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return UNAVAILABLE_COMMAND_PROGRESS;
+    if (profileRoot === undefined || signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
     const file = await antigravityManagedPath(
       profileRoot,
       ["antigravity-acp", "conversations", `${input.sessionId}.db`],
       "file",
     );
-    if (file === undefined) return UNAVAILABLE_COMMAND_PROGRESS;
+    if (file === undefined || signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
     let stepIdx: number | undefined;
     const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
     try {
@@ -1463,13 +1587,21 @@ export const readAntigravityBackgroundCommandProgress = Effect.fn(
       ) {
         return ENDED_COMMAND_PROGRESS;
       }
-      const state = checkTerminalBackgroundTaskStep(database, input.sessionId, step);
+      const state = await checkTerminalBackgroundTaskStep(
+        database,
+        input.sessionId,
+        `${file.path}\0${step.idx}`,
+        input.toolCallId,
+        step,
+        signal,
+      );
       if (state === "terminal") return ENDED_COMMAND_PROGRESS;
       if (state === "unknown") return UNAVAILABLE_COMMAND_PROGRESS;
       stepIdx = step.idx;
     } finally {
       database.close();
     }
+    if (signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
     const taskLog = await antigravityManagedPath(
       profileRoot,
       [
@@ -1491,7 +1623,7 @@ export const readAntigravityBackgroundCommandProgress = Effect.fn(
     };
   };
   return yield* Effect.tryPromise({
-    try: read,
+    try: (signal) => read(signal),
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => UNAVAILABLE_COMMAND_PROGRESS));
 });

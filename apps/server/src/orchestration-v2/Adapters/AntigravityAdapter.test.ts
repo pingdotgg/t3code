@@ -64,6 +64,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { readAntigravityBackgroundCommandProgress } from "../../provider/acp/AntigravityChildWork.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
@@ -354,6 +355,53 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     writeStep(index, 132, status, field(5, field(4, field(1, Buffer.from(toolCallId)))));
   const writeSystemMessageStep = (index: number, content: string) =>
     writeStep(index, 101, 3, field(114, field(1, Buffer.from(content))));
+  const writeGenericToolSteps = (startIndex: number, count: number) =>
+    Effect.sync(() => {
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+        );
+        const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+        db.exec("BEGIN");
+        for (let offset = 0; offset < count; offset += 1) {
+          const index = startIndex + offset;
+          const payload = field(
+            5,
+            field(
+              4,
+              Buffer.concat([
+                field(1, Buffer.from(`call_read_${index}`)),
+                field(2, Buffer.from("read_file")),
+              ]),
+            ),
+          );
+          insert.run(index, 132, 3, 0, payload);
+        }
+        db.exec("COMMIT");
+      } finally {
+        db.close();
+      }
+    });
+  const writeManageTaskCancelStep = (index: number, taskId: string) =>
+    writeStep(
+      index,
+      132,
+      3,
+      Buffer.concat([
+        field(
+          5,
+          field(
+            4,
+            Buffer.concat([
+              field(1, Buffer.from(`call_kill_${index}`)),
+              field(2, Buffer.from("manage_task")),
+            ]),
+          ),
+        ),
+        field(140, field(2, field(1, Buffer.from(`Task "${taskId}" cancelled.`)))),
+      ]),
+    );
   return {
     dir,
     dbPath,
@@ -369,6 +417,8 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     writePlannerStep,
     writeCommandStep,
     writeSystemMessageStep,
+    writeGenericToolSteps,
+    writeManageTaskCancelStep,
   };
 });
 
@@ -405,6 +455,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const commandHoldChecks = yield* Queue.unbounded<"extended" | "released">();
+  const commandHoldBaselines = yield* Queue.unbounded<string>();
   const commandHoldAsleep = yield* Latch.make(false);
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
@@ -497,6 +548,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
           onCommandHoldCheck: (outcome) => Queue.offer(commandHoldChecks, outcome),
+          onCommandHoldBaselined: (toolCallId) => Queue.offer(commandHoldBaselines, toolCallId),
           onCommandHoldSleep: (asleep) =>
             Effect.asVoid(asleep ? commandHoldAsleep.open : commandHoldAsleep.close),
           onParkedSubagentPollSleep: (asleep) =>
@@ -544,6 +596,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     promptCallbacks,
     inactivityChecks,
     commandHoldChecks,
+    commandHoldBaselines,
     commandHoldAsleep,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
@@ -1982,8 +2035,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal(yield* Queue.take(agy.commandHoldChecks), "extended");
         yield* agy.commandHoldAsleep.await;
 
-        // An interim ACP update followed by later log growth must extend when rebaselining runs,
-        // rather than discarding the observed growth and releasing a minute later.
+        // An interim ACP update plus >512 unrelated generic-tool steps must not disable progress
+        // checks or discard observed log growth when rebaselining runs.
+        yield* profile.writeGenericToolSteps(3, 600);
         yield* TestClock.adjust("1 minute");
         yield* agy.send(u.tcu(agy.command.toolCallId, "in_progress"));
         yield* TestClock.adjust("28 minutes");
@@ -2012,6 +2066,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       reason: "the initial baseline read was unavailable and the log did not grow",
       mode: "unavailable-baseline" as const,
     },
+    {
+      reason: "a manage_task cancel is recorded more than 512 tool steps later",
+      mode: "canceled-after-512" as const,
+    },
   ])("still expires a post-settle hold at 30 minutes when $reason", ({ mode }) =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile(`t3-agy-post-settle-${mode}-`);
@@ -2019,7 +2077,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         { WaitMsBeforeAsync: 10000 },
         { profileDirectory: profile.dir },
       );
-      if (mode === "ended") {
+      if (mode !== "unavailable-baseline") {
         yield* profile.writeCommandStep(2, agy.command.toolCallId);
       }
       yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "line 1\n");
@@ -2036,6 +2094,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           3,
           `[Message] timestamp=2026-12-29T22:00:00Z sender=${SESSION_ID}/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id "${SESSION_ID}/task-2" finished with result:\ndone`,
         );
+      } else if (mode === "canceled-after-512") {
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "line 1\nfinal line\n");
+        yield* profile.writeGenericToolSteps(3, 600);
+        yield* profile.writeManageTaskCancelStep(603, `${SESSION_ID}/task-2`);
       } else {
         // Step becomes readable mid-hold while task-2.log stays unchanged since before the hold.
         yield* profile.writeCommandStep(2, agy.command.toolCallId);
@@ -2046,6 +2108,106 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "baselines commands started during a pending reply and aborts hold expiry if steered mid-read",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-post-settle-steer-");
+        let pendingReply = true;
+        let readCount = 0;
+        const expiryReadStarted = yield* Deferred.make<void>();
+        const allowExpiryRead = yield* Deferred.make<void>();
+        const steerPromptStarted = yield* Deferred.make<void>();
+        const finishSteerPrompt = yield* Deferred.make<void>();
+        const cmd = {
+          toolCallId: "call_late_cmd",
+          kind: "execute",
+          title: "run late build",
+          rawInput: { CommandLine: "make check", WaitMsBeforeAsync: 10000 },
+        } as const;
+
+        let prompts = 0;
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          flavorOverrides: {
+            hasPendingReply: () => Effect.sync(() => pendingReply),
+            postSettleCommandHold: {
+              timeout: "30 minutes",
+              isCommand: (tool) => tool.kind === "execute",
+              readCommandProgress: (sessionId, toolCallId) =>
+                Effect.gen(function* () {
+                  readCount += 1;
+                  if (readCount === 3) {
+                    yield* Deferred.succeed(expiryReadStarted, undefined);
+                    yield* Deferred.await(allowExpiryRead);
+                  }
+                  return yield* readAntigravityBackgroundCommandProgress({
+                    profileDirectory: profile.dir,
+                    sessionId,
+                    toolCallId,
+                  });
+                }),
+            },
+          },
+          runtime: {
+            onPrompt: Effect.fn("postSettleSteer.onPrompt")(function* (_p, _o, ctrl) {
+              prompts += 1;
+              const emit = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              if (prompts === 1) {
+                yield* emit(u.msg("Starting soon."));
+                yield* emit(AGY_USAGE);
+                return END_TURN;
+              }
+              yield* Deferred.succeed(steerPromptStarted, undefined);
+              yield* Deferred.await(finishSteerPrompt);
+              yield* emit(u.cmdDone(cmd));
+              yield* emit(u.msg("Steer completed."));
+              yield* emit(AGY_USAGE);
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* agy.thread.startTurn("start later");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.commandHoldAsleep.await;
+
+        // Command starts while the post-settle watcher is already sleeping on the pending reply.
+        yield* TestClock.adjust("1 minute");
+        pendingReply = false;
+        yield* profile.writeCommandStep(2, cmd.toolCallId);
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "line 1\n");
+        yield* agy.send(u.tc(cmd.toolCallId, cmd.title, cmd.kind, "in_progress", cmd.rawInput));
+        assert.equal(yield* Queue.take(agy.commandHoldBaselines), cmd.toolCallId);
+        yield* agy.commandHoldAsleep.await;
+
+        // Log growth before minute 30 must extend at minute 31 because baseline happened at start.
+        yield* TestClock.adjust("19 minutes");
+        yield* profile.writeFile(SESSION_ID, "tasks", "task-2.log", "line 1\nline 2\n");
+        yield* TestClock.adjust("11 minutes");
+        assert.equal(yield* Queue.take(agy.commandHoldChecks), "extended");
+        yield* agy.commandHoldAsleep.await;
+
+        // Next expiry check pauses mid-read while a steer reopens the same settled turn context.
+        yield* TestClock.adjust("30 minutes");
+        yield* Deferred.await(expiryReadStarted);
+        yield* turn.steer("Check the summary too");
+        yield* Deferred.await(steerPromptStarted);
+        yield* Deferred.succeed(allowExpiryRead, undefined);
+        yield* Effect.yieldNow;
+
+        assert.isEmpty(agy.harness.eventsOf("turn.terminal"));
+        assert.equal(yield* Queue.size(agy.commandHoldChecks), 0);
+
+        yield* Deferred.succeed(finishSteerPrompt, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(turn), "Steer completed.");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("handles two parallel background commands finishing 500 ms apart", () =>
@@ -4176,6 +4338,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     () =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-detached-log-");
+        const endFollowUp = yield* Deferred.make<void>();
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           {
@@ -4183,6 +4346,12 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             agentVersion: "1.5.29",
             holdsFirstPrompt: true,
             skipInitialUsage: true,
+            onFollowUpPrompt: ({ send }) =>
+              send(u.msg("Re-awaiting now.")).pipe(
+                Effect.andThen(Deferred.await(endFollowUp)),
+                Effect.andThen(send(AGY_USAGE)),
+                Effect.as(END_TURN),
+              ),
           },
         );
         const turn1 = yield* agy.thread.startTurn("turn 1");
@@ -4207,6 +4376,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           },
         ]);
 
+        assert.equal(yield* Queue.take(agy.commandHoldBaselines), agy.command.toolCallId);
         yield* agy.commandHoldAsleep.await;
 
         // Task log grows across two 30-minute hold windows (the second with an interim ACP update).
@@ -4223,29 +4393,63 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* TestClock.adjust("1 minute");
         assert.equal(yield* Queue.take(agy.commandHoldChecks), "extended");
         yield* agy.commandHoldAsleep.await;
-        yield* TestClock.adjust("2 minutes");
 
-        assert.deepEqual(
-          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
-            .pendingBackgroundTasks,
-          [
-            {
-              taskId: agy.command.toolCallId,
-              kind: "command",
-              description: agy.command.title,
-              awaited: true,
-            },
-          ],
+        // Clearing and restoring awaited status after prior output must not let the old watcher
+        // count earlier growth as progress in the new registration.
+        yield* TestClock.adjust("30 seconds");
+        yield* profile.writeFile(
+          SESSION_ID,
+          "tasks",
+          "task-1.log",
+          "step 1\nstep 2\nstep 3\nstep 3.5\n",
         );
+        yield* TestClock.adjust("30 seconds");
+        const turn2 = yield* agy.thread.startTurn("re-await");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Re-awaiting now.",
+        );
+        const taskIds = [`${SESSION_ID}/task-1`];
+        assert.deepEqual(
+          (yield* agy.harness.session.awaitBackgroundTasks!({
+            providerThread: agy.thread.currentProviderThread(),
+            taskIds,
+            awaited: false,
+          })).matched,
+          taskIds,
+        );
+        assert.deepEqual(
+          (yield* agy.harness.session.awaitBackgroundTasks!({
+            providerThread: agy.thread.currentProviderThread(),
+            taskIds,
+            awaited: true,
+          })).matched,
+          taskIds,
+        );
+        assert.equal(yield* Queue.take(agy.commandHoldBaselines), agy.command.toolCallId);
+        yield* Deferred.succeed(endFollowUp, undefined);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        yield* agy.commandHoldAsleep.await;
+
+        const afterReawaitUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+        assert.deepEqual([...afterReawaitUpdates].at(-1)?.providerThread.pendingBackgroundTasks, [
+          {
+            taskId: agy.command.toolCallId,
+            kind: "command",
+            description: agy.command.title,
+            awaited: true,
+          },
+        ]);
         assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
 
-        // Once the task log stops changing for the rest of the 30-minute hold window, awaiting expires.
-        yield* TestClock.adjust("28 minutes");
+        // With no output after re-awaiting, the new registration expires after 30 minutes (not 60).
+        yield* TestClock.adjust("30 minutes");
         assert.equal(yield* Queue.take(agy.commandHoldChecks), "released");
         const released = yield* agy.harness.awaitEventOf(
           "provider_thread.updated",
           (event) =>
-            !settledUpdates.has(event) &&
+            !afterReawaitUpdates.has(event) &&
             (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
         );
         assert.deepEqual(released.providerThread.pendingBackgroundTasks ?? [], []);
