@@ -226,15 +226,20 @@ function modelMentionsAsModels(
 ): void {
   if (node.type === "text") {
     if (!block) return;
-    const opener = block.cut ? node.value.search(/[`[<]/) : -1;
-    const literalFrom = block.opened ? 0 : opener < 0 ? Infinity : opener;
+    const text = node.value;
+    let read = 0;
+    // Skips the slugs already written, which may hold brackets, as in `opus[1m]`.
+    const opensBefore = (end?: number) =>
+      (block.opened ||= block.cut && /[`[<]/.test(text.slice(read, end)));
     // The message scans the text on each side of a quote or context chip by itself.
-    node.value = node.value.replace(/[^\uE000-\uF8FF]+/g, (run, offset: number) =>
-      composerModelMentionsToPlainText(run, (_source, { instanceId, model, start }) =>
-        offset + start < literalFrom && knowsModel(instanceId, model) ? model : undefined,
-      ),
+    node.value = text.replace(/[^\uE000-\uF8FF]+/g, (run, offset: number) =>
+      composerModelMentionsToPlainText(run, (_source, { instanceId, model, start, end }) => {
+        if (opensBefore(offset + start) || !knowsModel(instanceId, model)) return undefined;
+        read = offset + end;
+        return model;
+      }),
     );
-    if (opener >= 0) block.opened = true;
+    opensBefore();
   } else if (node.type === "root") {
     for (const child of node.children) modelMentionsAsModels(child, knowsModel, cut);
   } else if (node.type === "element" && node.tagName !== "code" && node.tagName !== "a") {

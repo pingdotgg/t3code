@@ -51,6 +51,7 @@ describe("resolveTimelineMinimapPreview", () => {
       "codex/gpt-5.5",
       "codex/o3",
       "codex/o4",
+      "codex/o4[1m]",
     ]);
     const knowsModel = (instanceId: string, model: string) => known.has(`${instanceId}/${model}`);
     const preview = resolveTimelineMinimapPreview(
@@ -74,12 +75,12 @@ describe("resolveTimelineMinimapPreview", () => {
         id: "turn-2",
         rowIndex: 1,
         userText: `${link(1_482)} \`model:codex/o1\`.`,
-        assistantText: `${link(1_464)} model:codex/o4 \`use model:codex/o1 --help\``,
+        assistantText: `${link(1_445)} model:codex/o4[1m] model:codex/o4 \`use model:codex/o1 --help\``,
       },
       knowsModel,
     );
     expect(cut?.userText).toBe("Details model:codex/o1.");
-    expect(cut?.assistantText).toBe("Details o4 `use model:codex/o1");
+    expect(cut?.assistantText).toBe("Details o4[1m] o4 `use model:codex/o1");
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
