@@ -76,6 +76,7 @@ import { withWorkspaceLease } from "./workspaceLease.ts";
 // to leave Git's server-wide process slots to running threads.
 const REPOSITORY_CONCURRENCY = 4;
 const LAYOUT_COMMAND_TIMEOUT_MS = 600_000;
+const RELINK_TIMEOUT_MS = 5 * 60_000;
 
 /** What a new task folder will hold, decided before anything is created. */
 export interface TaskFolderPlan {
@@ -288,7 +289,10 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<
+      void,
+      TaskFolderError | TaskFolderCheckoutBlockedError | TaskFolderLinkLostError | E
+    >;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -310,6 +314,17 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
   override get message(): string {
     const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
     return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
+}
+
+/** The thread's own checkout, which Git no longer has registered and could not be relinked. */
+export class TaskFolderLinkLostError extends Schema.TaggedError<TaskFolderLinkLostError>()(
+  "TaskFolderLinkLostError",
+  { worktreePath: Schema.String, folder: Schema.String },
+) {
+  override get message(): string {
+    const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
+    return `${folder} lost its link to its Git repository, and it could not be restored. Your files are still there. Move the folder somewhere safe and try again.`;
   }
 }
 
@@ -712,6 +727,116 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return head === branch ? null : `${checkout.worktreePath} is not on the branch ${branch}`;
   });
+
+  /**
+   * `git worktree prune` can drop a live worktree's registration, as from a sandbox that cannot
+   * see the checkout. A newer worktree can then take the same slot, so its branch is not the
+   * thread's. A slot still on the thread's branch belongs to a checkout this one is a copy of.
+   */
+  const lostLink = Effect.fn("TaskFolders.lostLink")(function* (
+    checkout: TaskFolderCheckout,
+    branch: string,
+  ) {
+    const pointer = yield* gitDirPointer(checkout.worktreePath);
+    if (pointer === null) return false;
+    const worktrees = path.dirname(pointer);
+    const common = yield* commonGitDir(checkout.repositoryPath);
+    if (
+      path.basename(worktrees) !== "worktrees" ||
+      (yield* comparable(path.dirname(worktrees))) !== (yield* comparable(common))
+    )
+      return false;
+    const slotBranch = yield* git
+      .currentBranch(checkout.worktreePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    return slotBranch !== branch;
+  });
+  /**
+   * Gives a checkout that lost its link a registration of its own again: Git registers an empty
+   * folder beside it on the thread's branch, and the checkout then takes that registration over
+   * with its files untouched. False when it cannot.
+   */
+  const relinkPrunedWorktree = Effect.fn("TaskFolders.relinkPrunedWorktree")(
+    function* (checkout: TaskFolderCheckout, branch: string) {
+      const slot = yield* gitDirPointer(checkout.worktreePath);
+      // Its submodules would work on those of the newer worktree in its old slot.
+      if (slot === null || (yield* fileSystem.exists(path.join(slot, "modules")))) return false;
+      const run = (cwd: string, args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+        gitDriver.execute({
+          operation: "TaskFolders.relinkPrunedWorktree",
+          cwd,
+          args,
+          allowNonZeroExit,
+          appendTruncationMarker: true,
+          timeoutMs: RELINK_TIMEOUT_MS,
+        });
+      // Settings of its own, such as a sparse checkout, went with the registration. Without them
+      // Git would report every file left out of the checkout as deleted.
+      const ownSettings = yield* run(
+        checkout.repositoryPath,
+        [
+          "config",
+          "--type=bool",
+          "--get-regexp",
+          "^(extensions.worktreeconfig|core.sparsecheckout)$",
+        ],
+        true,
+      );
+      if (/ true$/mu.test(ownSettings.stdout)) return false;
+      // Without the local branch, `git worktree add` could make one from a remote's.
+      if (
+        !(yield* git.hasCommit({ cwd: checkout.repositoryPath, refName: `refs/heads/${branch}` }))
+      )
+        return false;
+      const root = yield* real(checkout.worktreePath);
+      return yield* Effect.acquireUseRelease(
+        // Beside the checkout, so a relative gitfile reads the same from both.
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(root),
+          prefix: `${path.basename(root)}-`,
+        }),
+        Effect.fnUntraced(function* (staging) {
+          yield* run(checkout.repositoryPath, [
+            "worktree",
+            "add",
+            "--no-checkout",
+            "--",
+            staging,
+            branch,
+          ]);
+          yield* run(staging, ["read-tree", "HEAD"]);
+          // Refreshes the new index, and fails on a submodule whose Git directory was pruned too.
+          yield* run(staging, [`--work-tree=${root}`, "status", "--porcelain", "-uno"]);
+          const adminDir = yield* gitDirPointer(staging);
+          if (adminDir === null) return false;
+          const backlink = path.join(adminDir, "gitdir");
+          const registered = yield* fileSystem.readFileString(backlink);
+          yield* fileSystem.writeFileString(
+            backlink,
+            registered.replace(/[^/]+\/\.git\s*$/u, () => `${path.basename(root)}/.git\n`),
+          );
+          yield* fileSystem.rename(path.join(staging, ".git"), path.join(root, ".git"));
+          yield* Effect.logWarning("relinked a worktree whose Git registration was pruned", {
+            worktreePath: root,
+            branch,
+          });
+          return true;
+        }),
+        // The gitfile leaves `staging` last, so while it is there the registration is unused.
+        Effect.fnUntraced(
+          function* (staging) {
+            const unused = yield* gitDirPointer(staging);
+            if (unused !== null) yield* fileSystem.remove(unused, { recursive: true, force: true });
+            yield* fileSystem.remove(staging, { recursive: true, force: true });
+          },
+          Effect.ignore({ log: true }),
+        ),
+      );
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("could not relink a pruned worktree", { cause }).pipe(Effect.as(false)),
+    ),
+  );
 
   const mapped = (taskFolder: Pick<TaskFolder, "root" | "anchor">, source: string) =>
     path.join(taskFolder.root, path.relative(taskFolder.anchor, source));
@@ -2180,12 +2305,17 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
-        return yield* new TaskFolderCheckoutBlockedError({
+        const lost = yield* lostLink(checkout, branch);
+        if (lost && (yield* relinkPrunedWorktree(checkout, branch))) return;
+        const blocked = {
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
             ? path.relative(taskFolder.projectPath, checkout.worktreePath)
             : checkout.worktreePath,
-        });
+        };
+        return yield* lost
+          ? new TaskFolderLinkLostError(blocked)
+          : new TaskFolderCheckoutBlockedError(blocked);
       }
       // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem

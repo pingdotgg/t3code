@@ -1982,3 +1982,55 @@ it.live.each([
     }),
   ),
 );
+
+it.live("restores a worktree whose Git registration was pruned", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const subrepo = yield* repository("shop/subrepo");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(subrepo);
+      const { taskFolder } = yield* create("feature");
+      const checkout = path.join(taskFolder.root, "subrepo");
+      yield* fileSystem.writeFileString(path.join(checkout, "README.md"), "edited\n");
+      yield* fileSystem.writeFileString(path.join(checkout, "draft.md"), "keep me\n");
+      const adminDir = yield* run(checkout, "rev-parse", "--absolute-git-dir");
+      yield* fileSystem.remove(adminDir, { recursive: true });
+
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const restore = taskFolders.restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("an existing checkout is never recreated"),
+      });
+      const entries = yield* fileSystem.readDirectory(taskFolder.root);
+
+      // Two checkouts on one branch would move each other's HEAD.
+      const other = path.join(tmp, "other");
+      yield* run(subrepo, "worktree", "add", other, "feature");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderLinkLostError");
+      yield* run(subrepo, "worktree", "remove", other);
+
+      // The files a sparse checkout left out would come back as deletions.
+      for (const setting of ["extensions.worktreeConfig", "core.sparseCheckout"]) {
+        yield* run(subrepo, "config", setting, "true");
+        assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderLinkLostError");
+        yield* run(subrepo, "config", "--unset", setting);
+      }
+      assert.equal(yield* worktreeCount(subrepo), 1);
+
+      // The next thread's worktree takes the freed slot, which the old checkout still points at.
+      const next = path.join((yield* create("second")).taskFolder.root, "subrepo");
+      assert.equal(yield* run(next, "rev-parse", "--absolute-git-dir"), adminDir);
+
+      yield* restore;
+      assert.equal(yield* run(next, "status", "--porcelain", "--branch"), "## second");
+      assert.equal(yield* run(checkout, "symbolic-ref", "--short", "HEAD"), "feature");
+      assert.equal(yield* run(checkout, "status", "--porcelain"), "M README.md\n?? draft.md");
+      assert.equal(yield* worktreeCount(subrepo), 3);
+      assert.deepEqual(yield* fileSystem.readDirectory(taskFolder.root), entries);
+    }),
+  ),
+);
