@@ -11,9 +11,11 @@ import {
   androidMathJson,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
+  markdownAppLink,
   markdownLinksJson,
   markdownLinkUrls,
   markdownParts,
+  markdownPartsWithTemplates,
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
@@ -27,6 +29,29 @@ it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
+
+it("splits a reply around a saved template, keeping its links, images and quotes", () => {
+  const directive =
+    '::artifact-template{skill_name="artifact-template-memo" skill_directory="/skills/memo" display_name="Memo" artifact_kind="document"}';
+  const fenced = `~~~\n${directive}\n~~~`;
+  const parts = markdownPartsWithTemplates(
+    `See [docs][d].\n\n${fenced}\n\n${directive}\n\n![](https://example.com/a.png)\n\n${directive}\nDone.\n\n[d]: https://example.com`,
+  );
+  expect(
+    parts.map((part) => [part.line, part.kind === "markdown" ? part.text.trim() : part.kind]),
+  ).toEqual([
+    [0, `[d]: https://example.com\n\nSee [docs][d].\n\n${fenced}`],
+    [6, "template"],
+    [8, "image"],
+    [10, "template"],
+    [11, "[d]: https://example.com\n\nDone.\n\n[d]: https://example.com"],
+  ]);
+  expect(markdownCitationRange(parts, 4, () => "same", 0, 4)).toEqual({
+    text: "same\nsame",
+    start: 5,
+    end: 9,
+  });
 });
 
 it("keeps artifact tasks read-only without changing links or code examples", () => {
@@ -299,6 +324,21 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
+  it("marks inline code and formatted app links as tappable without replacing their text", () => {
+    const url = "/Applications/Foo.app";
+    const color = "#0096af";
+    for (const text of ["`/Applications/Foo.app`", "[**Launch**](/Applications/Foo.app)"]) {
+      expect(JSON.parse(markdownLinksJson(text, color))).toEqual([
+        { url, color, appLink: true, icon: "context-chip-icons/app-window.png", iconTint: color },
+      ]);
+    }
+    expect([
+      ...markdownLinkUrls("`/Applications/Foo XL.app` and `/Applications/tool run.sh`"),
+    ]).toEqual(["/Applications/Foo XL.app"]);
+    const icon = "https://host.test/icon.png";
+    expect(markdownAppLink(url, color, icon)).toEqual({ url, color, appLink: true, icon });
+  });
+
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(

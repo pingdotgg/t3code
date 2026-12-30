@@ -689,6 +689,10 @@ describe("DesktopUpdates", () => {
           assert.equal(interruptedState.status, "available");
           assert.isNull(interruptedState.message);
 
+          harness.emit("download-progress", { percent: 45 });
+          yield* flushCallbacks;
+          assert.deepEqual(yield* updates.getState, interruptedState);
+
           const retry = yield* updates.download;
           assert.isTrue(retry.accepted);
           assert.isTrue(retry.completed);

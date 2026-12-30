@@ -734,6 +734,51 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "keeps console problems and failed requests when a large ARIA tree fills the snapshot",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const problems = [
+          { level: "error", text: "boom-load", timestamp: "t" },
+          { level: "warning", text: "deprecated", timestamp: "t" },
+        ];
+        const request = { url: "http://localhost/", method: "GET", failed: false, timestamp: "t" };
+        const failures = [
+          { ...request, status: 404 },
+          { ...request, status: null, failed: true },
+        ];
+        yield* serveSnapshots("mcp-preserve-failures", {
+          ...snapshotResult,
+          accessibilityTree: '- button "Order" [ref=t3-snapshot-e0]\n'.repeat(2_000),
+          visibleText: "Order\n".repeat(2_000),
+          consoleEntries: [
+            ...problems,
+            ...Array.from({ length: 30 }, () => ({ level: "log", text: "ok", timestamp: "t" })),
+          ],
+          networkEntries: [
+            ...failures,
+            ...Array.from({ length: 30 }, () => ({ ...request, status: 200 })),
+          ],
+        });
+        const snapshot = yield* callSnapshot({ includeImage: false });
+        expect(snapshot.structuredContent).toMatchObject({
+          consoleEntries: problems,
+          networkEntries: failures,
+        });
+        const body = snapshot.content[1];
+        const text = body?.type === "text" ? body.text : "";
+        expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+          McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
+        );
+        const { accessibilityTree } = decodeJsonText(text) as {
+          readonly accessibilityTree: string;
+        };
+        expect(accessibilityTree.length).toBeGreaterThan(5_000);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(
     Effect.gen(function* () {
