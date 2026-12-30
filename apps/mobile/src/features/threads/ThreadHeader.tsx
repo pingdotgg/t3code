@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -148,7 +148,7 @@ export function ThreadHeader(props: {
     }
     const ref = { environmentId, threadId: thread.id };
 
-    const lineage = (threadId: ThreadId) =>
+    const lineage = (threadId: typeof ref.threadId) =>
       appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }))
         ?.lineage;
     const regenerating = thread.titleRegeneration != null;
