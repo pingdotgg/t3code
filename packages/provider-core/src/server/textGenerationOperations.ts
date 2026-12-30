@@ -11,12 +11,14 @@ import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
+  buildCommandSummaryPrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
 import {
+  sanitizeCommandSummary,
   sanitizeCommitSubject,
   sanitizePrTitle,
   sanitizeThreadTitle,
@@ -236,6 +238,22 @@ export function fromRunner(
       });
     });
 
+  const generateCommandSummary: ProviderTextGeneration["generateCommandSummary"] = Effect.fn(
+    `${name}.generateCommandSummary`,
+  )(function* (input) {
+    const generated = yield* run({
+      operation: "generateCommandSummary",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      responseTimeout: input.responseTimeout,
+      ...buildCommandSummaryPrompt({
+        command: input.command,
+        context: input.context,
+      }),
+    });
+    return { summary: sanitizeCommandSummary(generated.summary) };
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -255,5 +273,6 @@ export function fromRunner(
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCommandSummary,
   } satisfies ProviderTextGeneration;
 }

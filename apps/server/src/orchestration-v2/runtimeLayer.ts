@@ -30,6 +30,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as CommandSummaryService from "./CommandSummaryService.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
@@ -401,6 +402,10 @@ const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
   ),
 );
 
+const layerCommandSummaryProvided = CommandSummaryService.layer.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
+);
+
 const layerMcpSignInProvided = McpSignIn.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -421,6 +426,7 @@ export const layerCore = Layer.mergeAll(
   DelegateLaunches.layer,
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
+  layerCommandSummaryProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,

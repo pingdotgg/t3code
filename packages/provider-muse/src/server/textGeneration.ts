@@ -31,11 +31,13 @@ import {
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
+  buildCommandSummaryPrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
 } from "@t3tools/provider-core/server/textGenerationPrompts";
 import {
+  sanitizeCommandSummary,
   sanitizeCommitSubject,
   sanitizePrTitle,
   toJsonSchemaObject,
@@ -398,6 +400,21 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateCommandSummary: ProviderTextGeneration["generateCommandSummary"] = Effect.fn(
+    "MuseTextGeneration.generateCommandSummary",
+  )(function* (input) {
+    const generated = yield* runMuseJson({
+      operation: "generateCommandSummary",
+      ...buildCommandSummaryPrompt({ command: input.command, context: input.context }),
+      modelSelection: input.modelSelection,
+    }).pipe(
+      timeoutResponse({
+        operation: "generateCommandSummary",
+        responseTimeout: input.responseTimeout,
+      }),
+    );
+    return { summary: sanitizeCommandSummary(generated.summary) };
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
@@ -407,5 +424,6 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateCommandSummary,
   } satisfies ProviderTextGeneration;
 });

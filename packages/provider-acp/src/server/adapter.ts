@@ -2407,6 +2407,30 @@ const ACP_SUBAGENT_TRAILING_DRAIN_POLL_MS = [
   500, 1_000, 1_500, 2_000, 2_000, 3_000, 4_000, 5_000, 5_000, 6_000,
 ] as const;
 
+const ACP_GENERIC_COMMAND_TITLE =
+  /^(?:run(?:ning)?\s+)?(?:run_command|execute|exec_command|command|shell|bash|terminal|sh|zsh|powershell|pwsh)$/iu;
+
+function acpCommandDescription(
+  rawInput: Record<string, unknown> | undefined,
+  command: string,
+  title: string | undefined,
+) {
+  const fromInput = commandDescription(rawInput);
+  if ("description" in fromInput) return fromInput;
+  const trimmedTitle = title?.trim();
+  const trimmedCommand = command.trim();
+  if (
+    !trimmedTitle ||
+    trimmedTitle === trimmedCommand ||
+    trimmedTitle === `Run ${trimmedCommand}` ||
+    trimmedTitle === `Running ${trimmedCommand}` ||
+    ACP_GENERIC_COMMAND_TITLE.test(trimmedTitle)
+  ) {
+    return {};
+  }
+  return { description: trimmedTitle };
+}
+
 function buildAcpStandardToolTurnItem(input: {
   readonly base: {
     readonly id: OrchestrationV2TurnItem["id"];
@@ -2525,11 +2549,12 @@ function buildAcpStandardToolTurnItem(input: {
     case "execute": {
       const exitCode = acpProjectedCommandExitCode(status, rawOutput);
       const output = textFromUnknown(rawOutput) || textFromUnknown(toolCall.data.content);
+      const commandInput = toolCall.command ?? monitorCommand;
       return {
         ...base,
         type: "command_execution",
-        input: toolCall.command ?? monitorCommand,
-        ...commandDescription(rawInputRecord),
+        input: commandInput,
+        ...acpCommandDescription(rawInputRecord, commandInput, toolCall.title),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };
@@ -2585,11 +2610,12 @@ function buildAcpStandardToolTurnItem(input: {
       if (projectAsCommandExecution) {
         const exitCode = acpProjectedCommandExitCode(status, rawOutput);
         const output = textFromUnknown(rawOutput) || textFromUnknown(toolCall.data.content);
+        const commandInput = toolCall.command ?? monitorCommand;
         return {
           ...base,
           type: "command_execution",
-          input: toolCall.command ?? monitorCommand,
-          ...commandDescription(rawInputRecord),
+          input: commandInput,
+          ...acpCommandDescription(rawInputRecord, commandInput, toolCall.title),
           ...(output === undefined ? {} : { output }),
           ...(exitCode === undefined ? {} : { exitCode }),
           ...(inputVariant === "monitor" ? { monitor: true } : {}),

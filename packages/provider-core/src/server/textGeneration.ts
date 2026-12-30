@@ -123,10 +123,27 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface CommandSummaryGenerationInput {
+  cwd: string;
+  command: string;
+  context?: string | undefined;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface CommandSummaryGenerationResult {
+  summary: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly generateCommandSummary: (
+    input: CommandSummaryGenerationInput,
+  ) => Effect.Effect<CommandSummaryGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

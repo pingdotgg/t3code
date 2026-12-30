@@ -150,6 +150,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 5 * 60_000,
   });
+  const commandSummary = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:command-summary",
+    tag: ORCHESTRATION_V2_WS_METHODS.summarizeCommand,
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    idleTtlMs: 10 * 60_000,
+  });
   const refreshThreadLookup = ({
     environmentId,
     input,
@@ -304,6 +310,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       target.input.revision === undefined || target.input.revision === "live"
         ? liveTurnItem(target)
         : settledTurnItem(target),
+    commandSummary,
     fullThreadDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:full-thread-diff",
       tag: ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,

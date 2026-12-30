@@ -745,6 +745,16 @@ function withoutT3McpToolSummary(
     ) {
       return rawInput;
     }
+    return stripAntigravityToolSummary(rawInput);
+  }
+  const record = rawInput as Record<string, unknown>;
+  if (
+    update.kind === "execute" &&
+    !("ServerName" in record) &&
+    !("ToolName" in record) &&
+    !("server" in record)
+  ) {
+    return rawInput;
   }
   return stripAntigravityToolSummary(rawInput);
 }

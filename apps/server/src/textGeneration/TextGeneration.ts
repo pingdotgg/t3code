@@ -25,6 +25,8 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 export type {
   BranchNameGenerationInput,
   BranchNameGenerationResult,
+  CommandSummaryGenerationInput,
+  CommandSummaryGenerationResult,
   CommitMessageGenerationInput,
   CommitMessageGenerationResult,
   PrContentGenerationInput,
@@ -47,7 +49,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "generateCommandSummary";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -228,6 +231,14 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+      );
+    }),
+    generateCommandSummary: Effect.fn("TextGeneration.generateCommandSummary")(function (input) {
+      return generate(
+        "generateCommandSummary",
+        input.modelSelection,
+        input.projectId,
+        (service, modelSelection) => service.generateCommandSummary({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

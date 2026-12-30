@@ -4650,6 +4650,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   prewarmDraft: "orchestration.prewarmDraft",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
+  summarizeCommand: "orchestration.summarizeCommand",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -5364,6 +5365,18 @@ export const OrchestrationV2GetTurnItemResult = Schema.Struct({
 });
 export type OrchestrationV2GetTurnItemResult = typeof OrchestrationV2GetTurnItemResult.Type;
 
+export const OrchestrationV2SummarizeCommandInput = Schema.Struct({
+  threadId: ThreadId,
+  itemId: TurnItemId,
+});
+export type OrchestrationV2SummarizeCommandInput = typeof OrchestrationV2SummarizeCommandInput.Type;
+
+export const OrchestrationV2SummarizeCommandResult = Schema.Struct({
+  summary: Schema.NullOr(Schema.String),
+});
+export type OrchestrationV2SummarizeCommandResult =
+  typeof OrchestrationV2SummarizeCommandResult.Type;
+
 const WORKFLOW_SCRIPT_ERROR_MESSAGES = {
   "invalid-path": "Workflow scripts must be absolute .js paths.",
   "root-unavailable": "Script root unavailable.",
@@ -5540,6 +5553,10 @@ export const OrchestrationV2RpcSchemas = {
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
+  },
+  summarizeCommand: {
+    input: OrchestrationV2SummarizeCommandInput,
+    output: OrchestrationV2SummarizeCommandResult,
   },
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,

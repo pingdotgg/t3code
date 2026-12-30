@@ -71,6 +71,8 @@ const environmentQuery = vi.hoisted(() => ({
   data: null as unknown,
   titles: null as Atom.Atom<AsyncResult.AsyncResult<Record<ThreadId, string>, never>> | null,
   titleEnvironments: [] as EnvironmentId[],
+  commandSummaries: new Map<string, string | null>(),
+  commandSummaryCalls: [] as string[],
 }));
 vi.mock(import("~/state/orchestration"), async (original) => {
   const actual = await original();
@@ -84,6 +86,11 @@ vi.mock(import("~/state/orchestration"), async (original) => {
         environmentQuery.titleEnvironments.push(target.environmentId);
         return environmentQuery.titles;
       },
+      commandSummary: ((target: { readonly input: { readonly itemId: TurnItemId } }) => {
+        const key = String(target.input.itemId);
+        environmentQuery.commandSummaryCalls.push(key);
+        return { __commandSummaryKey: key } as never;
+      }) as typeof actual.orchestrationEnvironment.commandSummary,
     },
   };
 });
@@ -106,15 +113,34 @@ vi.mock(import("~/state/presentation"), async (original) => {
 });
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: environmentQuery.data,
-    dataUpdatedAt: 0,
-    error: environmentQuery.error,
-    failure: null,
-    isPending: false,
-    isSuccess: false,
-    refresh: () => {},
-  })) as never,
+  useEnvironmentQuery: ((atom: unknown) => {
+    if (
+      atom !== null &&
+      typeof atom === "object" &&
+      "__commandSummaryKey" in atom &&
+      typeof atom.__commandSummaryKey === "string"
+    ) {
+      const summary = environmentQuery.commandSummaries.get(atom.__commandSummaryKey) ?? null;
+      return {
+        data: { summary },
+        dataUpdatedAt: 0,
+        error: null,
+        failure: null,
+        isPending: false,
+        isSuccess: true,
+        refresh: () => {},
+      };
+    }
+    return {
+      data: environmentQuery.data,
+      dataUpdatedAt: 0,
+      error: environmentQuery.error,
+      failure: null,
+      isPending: false,
+      isSuccess: false,
+      refresh: () => {},
+    };
+  }) as never,
 }));
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
@@ -402,6 +428,86 @@ describe("MessagesTimeline work rows", () => {
     await click(screen.button(/Tool calls/));
     await vi.waitFor(() => expect(screen.text()).toContain("Check package 36"));
     expect(scroller()).toBeNull();
+  });
+
+  it("summarizes both completed and running commands when enabled and expands to the raw command", async () => {
+    setup();
+    environmentQuery.commandSummaries.clear();
+    environmentQuery.commandSummaryCalls.length = 0;
+    environmentQuery.commandSummaries.set("cmd-done", "Switching S24 Ultra to native iOS 402");
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      summarizeRunningCommands: true,
+    });
+    onTestFinished(() => {
+      environmentQuery.commandSummaries.clear();
+      environmentQuery.commandSummaryCalls.length = 0;
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    });
+
+    const props = baseProps();
+    const runId = RunId.make("active");
+    const rawCompletedCommand =
+      "/home/user/tools/oneios-tool/target/release/oneios-tool phone switch -s R5CX315X6FT --version-code 402";
+    const entries = [
+      message("Switch the phone.", { runId }, "prompt"),
+      work("cmd-done", {
+        runId,
+        label: rawCompletedCommand,
+        command: rawCompletedCommand,
+        itemType: "command_execution",
+        toolLifecycleStatus: "completed",
+        tone: "tool",
+        projectedItem: v2Item("command_execution", {
+          id: "cmd-done",
+          status: "completed",
+          input: rawCompletedCommand,
+          output: "Switched successfully",
+          exitCode: 0,
+        }),
+      }),
+      work("cmd-running", {
+        runId,
+        label: "git log -n 15 --oneline",
+        command: "git log -n 15 --oneline",
+        itemType: "command_execution",
+        toolLifecycleStatus: "inProgress",
+        tone: "tool",
+        projectedItem: v2Item("command_execution", {
+          id: "cmd-running",
+          status: "running",
+          input: "git log -n 15 --oneline",
+          description: "Inspect commits implementing command summaries",
+        }),
+      }),
+    ];
+
+    await using screen = await renderElement(
+      <div style={{ height: 500, width: 900, display: "flex", flexDirection: "column" }}>
+        <MessagesTimeline {...props} timelineEntries={entries} isWorking runningRunId={runId} />
+      </div>,
+    );
+
+    // Collapsed live row shows the native provider description without requesting a model summary.
+    await vi.waitFor(() =>
+      expect(screen.text()).toContain("Inspect commits implementing command summaries"),
+    );
+    expect(environmentQuery.commandSummaryCalls).not.toContain("cmd-running");
+
+    // Expand Tool calls group: completed command shows its model-generated summary, not the raw command.
+    await click(screen.button(/Inspect commits implementing command summaries/));
+    await vi.waitFor(() =>
+      expect(screen.text()).toContain("Switching S24 Ultra to native iOS 402"),
+    );
+    expect(screen.text()).not.toContain("--version-code 402");
+    expect(environmentQuery.commandSummaryCalls).toContain("cmd-done");
+
+    // Clicking the summarized completed command reveals the raw command and output.
+    await click(screen.button(/Switching S24 Ultra to native iOS 402/));
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("oneios-tool phone switch");
+      expect(screen.text()).toContain("Switched successfully");
+    });
   });
 
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {

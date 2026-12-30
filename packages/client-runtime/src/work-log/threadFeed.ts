@@ -311,6 +311,12 @@ type ThreadFeedEntryContent =
       readonly inlineThought?: boolean;
       readonly thought?: string;
       readonly streamingThoughtItemId?: TurnItemId;
+      readonly liveCommand?: {
+        readonly threadId: ThreadId;
+        readonly itemId: TurnItemId;
+        readonly command: string;
+        readonly description?: string;
+      };
     }
   | {
       /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
@@ -1300,7 +1306,12 @@ function toFeedActivity(
   };
 }
 
-function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, resolve: M): string {
+function singleToolCallLabel(
+  activity: ThreadFeedActivity,
+  expanded: boolean,
+  resolve: M,
+  summarizeRunningCommands = false,
+): string {
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))
@@ -1309,9 +1320,19 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
+  const item = activity.projectedItem.item;
+  const command = activity.workEntry.command?.trim();
+  if (
+    summarizeRunningCommands &&
+    !expanded &&
+    command &&
+    item.type === "command_execution" &&
+    toolGroupAction(activity.workEntry) !== "read"
+  ) {
+    return summarizeRunningCommand(command, resolve, item.description);
+  }
   const description = workEntryCommandDescription(activity.workEntry, resolve);
   if (description) return compactWorkEntryText(description);
-  const command = activity.workEntry.command?.trim();
   return command
     ? truncate(commandDisplayText(command), WORK_LOG_LABEL_MAX_LENGTH)
     : activity.summary;
@@ -3491,7 +3512,7 @@ function appendToolGroupRows(
           singleActivity.toolLike &&
           (toolGroupAction(singleActivity.workEntry) !== "edit" ||
             workEntryFileAction(singleActivity.workEntry))
-        ? singleToolCallLabel(singleActivity, expanded, resolve)
+        ? singleToolCallLabel(singleActivity, expanded, resolve, summarizeRunningCommands)
         : singleActivity !== null && !singleActivity.toolLike
           ? singleActivity.workEntry.label
           : groupSummary.summary;
@@ -3554,6 +3575,18 @@ function appendToolGroupRows(
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
     ...(streamingThoughtItemId !== undefined ? { streamingThoughtItemId } : {}),
+    ...(command && latestActivity.projectedItem.item.type === "command_execution"
+      ? {
+          liveCommand: {
+            threadId: latestActivity.projectedItem.sourceThreadId,
+            itemId: latestActivity.projectedItem.sourceItemId,
+            command,
+            ...(latestActivity.projectedItem.item.description !== undefined
+              ? { description: latestActivity.projectedItem.item.description }
+              : {}),
+          },
+        }
+      : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (
@@ -4061,10 +4094,31 @@ function commandPreview(command: string) {
   return truncate(commandDisplayText(command), 200);
 }
 
-export function workRowCommandLabel(row: ThreadFeedActivity) {
-  const command =
-    row.groupedToolDetail && row.lifecycleStatus === "inProgress"
-      ? row.workEntry.command?.trim()
-      : undefined;
-  return command ? commandPreview(command) : row.groupStandIn?.label;
+export function workRowCommandLabel(
+  row: ThreadFeedActivity,
+  options?: {
+    readonly summarize?: boolean;
+    readonly expanded?: boolean;
+    readonly modelSummary?: string | null;
+    readonly resolve?: M;
+  },
+) {
+  const item = row.projectedItem.item;
+  const command = row.workEntry.command?.trim();
+  if (
+    options?.summarize &&
+    !options.expanded &&
+    command &&
+    item.type === "command_execution" &&
+    toolGroupAction(row.workEntry) !== "read"
+  ) {
+    return summarizeRunningCommand(
+      command,
+      options.resolve ?? mSource,
+      options.modelSummary ?? item.description,
+    );
+  }
+  const liveCommand =
+    row.groupedToolDetail && row.lifecycleStatus === "inProgress" ? command : undefined;
+  return liveCommand ? commandPreview(liveCommand) : row.groupStandIn?.label;
 }

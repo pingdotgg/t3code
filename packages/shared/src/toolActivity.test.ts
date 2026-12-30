@@ -5,10 +5,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyToolActivity,
+  commandDescription,
   commandNotificationLabel,
   fileChangeOperation,
   mergeToolActivityData,
   truncatedCommandNotificationPrefix,
+  usableCommandDescription,
 } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
@@ -125,6 +127,28 @@ describe("toolActivity", () => {
           ],
         }),
       ),
+    ).toBeUndefined();
+  });
+
+  it("extracts command descriptions from description, toolSummary, and explanation", () => {
+    expect(commandDescription({ description: "Run unit tests" })).toEqual({
+      description: "Run unit tests",
+    });
+    expect(commandDescription({ toolSummary: "Search command summarization code" })).toEqual({
+      description: "Search command summarization code",
+    });
+    expect(commandDescription({ explanation: "Inspect build artifacts" })).toEqual({
+      description: "Inspect build artifacts",
+    });
+    expect(commandDescription({ description: "   ", toolSummary: "Fallback summary" })).toEqual({
+      description: "Fallback summary",
+    });
+    expect(
+      usableCommandDescription("Switching phone to native iOS 402", "oneios-tool phone switch"),
+    ).toBe("Switching phone to native iOS 402");
+    expect(usableCommandDescription("Running command", "oneios-tool phone switch")).toBeUndefined();
+    expect(
+      usableCommandDescription("oneios-tool --version-code 402", "oneios-tool --version-code 402"),
     ).toBeUndefined();
   });
 });

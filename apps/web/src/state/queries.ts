@@ -667,3 +667,21 @@ export function useTurnItemDetail(
         : orchestrationEnvironment.turnItem({ environmentId: target.environmentId, input }),
   );
 }
+
+export function useCommandSummary(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+  } | null,
+): string | null {
+  const result = useEnvironmentQuery(
+    target === null
+      ? null
+      : orchestrationEnvironment.commandSummary({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, itemId: target.itemId },
+        }),
+  );
+  return result.data?.summary ?? null;
+}

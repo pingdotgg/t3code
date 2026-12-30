@@ -2621,6 +2621,7 @@ function renderFeedEntry(
         inlineThought={entry.inlineThought}
         thought={entry.thought}
         streamingThoughtItemId={entry.streamingThoughtItemId}
+        liveCommand={entry.liveCommand}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />
     );

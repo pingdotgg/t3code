@@ -1,4 +1,5 @@
 import { mSource, msg, type M } from "gt-i18n";
+import { usableCommandDescription } from "@t3tools/shared/toolActivity";
 import {
   SHELL_PROGRAMS,
   SHELL_COMMAND_WRAPPERS,
@@ -1902,26 +1903,17 @@ function pipeSearch(pipe: string | undefined) {
   return searchSubjects(tokens.slice(1)).query;
 }
 
+export function hasUsableCommandDescription(code: string, description?: string | null): boolean {
+  return usableCommandDescription(description, code, commandDisplayText(code)) !== undefined;
+}
+
 export function summarizeRunningCommand(
   code: string,
   resolve: M = mSource,
-  description?: string,
+  description?: string | null,
 ): string {
-  const intent = description?.trim();
-  if (
-    intent &&
-    intent.length <= 140 &&
-    intent !== code.trim() &&
-    intent !== commandDisplayText(code) &&
-    /\p{L}/u.test(intent) &&
-    !/^(?:searching files|running (?:command|ps)|reading files|listing files|command)$/iu.test(
-      intent,
-    ) &&
-    !/[\p{Cc}\p{Cf}{}`$|;<>]|(?:^|\s)--?\w|(?:password|secret|token|api[_-]?key|bearer|authorization)\s*[:= ]|[\w-]{32}/iu.test(
-      intent,
-    )
-  )
-    return intent;
+  const intent = usableCommandDescription(description, code, commandDisplayText(code));
+  if (intent) return intent;
   const parsed = parseProgram(code);
   if (!parsed || !/^[\w.+-]{1,48}$/u.test(parsed.name)) return resolve(msg("Running command"));
 

@@ -11,6 +11,7 @@ import { Plan } from "./TaskSteps";
 import { ShellCommandText } from "./ShellCommandBlock";
 import {
   commandDisplayText,
+  hasUsableCommandDescription,
   summarizeRunningCommand,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { referenceDragProps } from "./referenceDrag";
@@ -85,7 +86,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { useTurnItemDetail } from "../../state/queries";
+import { useCommandSummary, useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -441,10 +442,26 @@ function TerminalRow(
   const failed =
     workEntryDisplayIndicatesToolFailure(workEntry) || (exit !== undefined && exit !== 0);
   const enabled = useClientSettings((settings) => settings.summarizeRunningCommands);
-  const summarize = enabled && props.running === true && !failed;
+  const summarize = enabled;
   const { expanded, setExpanded } = useEntryDisclosure(props, false);
+  const projectedItem = workEntry.projectedItem;
+  const modelSummary = useCommandSummary(
+    summarize &&
+      !expanded &&
+      ctx.turnItemSource === undefined &&
+      projectedItem !== undefined &&
+      !hasUsableCommandDescription(command.input, command.description)
+      ? {
+          environmentId: ctx.activeThreadEnvironmentId,
+          threadId: projectedItem.sourceThreadId,
+          itemId: projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const summary =
-    summarize && !expanded ? summarizeRunningCommand(command.input, m, command.description) : null;
+    summarize && !expanded
+      ? summarizeRunningCommand(command.input, m, modelSummary ?? command.description)
+      : null;
   const code = commandDisplayText(command.input);
   return (
     <TraceCollapsible

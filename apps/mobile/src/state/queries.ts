@@ -15,6 +15,8 @@ import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/
 import {
   type EnvironmentId,
   type ProjectId,
+  type ThreadId,
+  type TurnItemId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
@@ -584,4 +586,22 @@ export function useTurnItemDetail(
           },
         }),
   );
+}
+
+export function useCommandSummary(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+  } | null,
+): string | null {
+  const result = useEnvironmentQuery(
+    target === null
+      ? null
+      : orchestrationEnvironment.commandSummary({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, itemId: target.itemId },
+        }),
+  );
+  return result.data?.summary ?? null;
 }

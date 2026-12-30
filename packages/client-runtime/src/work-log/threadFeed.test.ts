@@ -34,6 +34,7 @@ import {
   formatItemCopyText,
   resolveWorkRowCopyText,
   workEntryRowLabel,
+  workRowCommandLabel,
   workRowDetail,
   threadFeedCompactionLabels,
   createThreadFeedCache,
@@ -2052,6 +2053,45 @@ describe("buildThreadFeed", () => {
       activities: [{ live: true, groupStandIn: { label: "Running checks" } }],
     });
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
+
+    const completedFeed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(
+        {
+          ...base("cmd-done", startedAt, 1),
+          status: "completed",
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
+          type: "command_execution",
+          input: "/opt/tools/oneios-tool phone switch --version-code 402",
+        },
+        1,
+      ),
+    ]);
+    const completedSummarized = deriveThreadFeedPresentation(
+      completedFeed,
+      null,
+      new Set([runId]),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, summarizeRunningCommands: true },
+    );
+    const completedGroup = completedSummarized.find((entry) => entry.type === "activity-group");
+    expect(completedGroup).toMatchObject({
+      activities: [{ groupStandIn: { label: "Running oneios-tool" } }],
+    });
+    const completedActivity =
+      completedGroup?.type === "activity-group" ? completedGroup.activities[0] : undefined;
+    expect(
+      completedActivity
+        ? workRowCommandLabel(completedActivity, {
+            summarize: true,
+            expanded: false,
+            modelSummary: "Switching phone to native iOS 402",
+          })
+        : undefined,
+    ).toBe("Switching phone to native iOS 402");
   });
 
   it("counts follow-ups queued to one linked-environment thread as one active agent", () => {

@@ -1,5 +1,6 @@
 import {
   commandDisplayText,
+  hasUsableCommandDescription,
   summarizeRunningCommand,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -75,6 +76,7 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { useCommandSummary } from "../../state/queries";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -696,6 +698,21 @@ export function LiveWorkEntryTimelineRow({
 
   const summarize = useClientSettings((settings) => settings.summarizeRunningCommands);
   const item = row.entry.projectedItem?.item;
+  const commandItem = item?.type === "command_execution" && item.input.trim() ? item : null;
+  const liveCommandSummary = useCommandSummary(
+    summarize &&
+      !row.expanded &&
+      ctx.turnItemSource === undefined &&
+      commandItem !== null &&
+      row.entry.projectedItem !== undefined &&
+      !hasUsableCommandDescription(commandItem.input, commandItem.description)
+      ? {
+          environmentId: ctx.activeThreadEnvironmentId,
+          threadId: row.entry.projectedItem.sourceThreadId,
+          itemId: row.entry.projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -800,11 +817,11 @@ export function LiveWorkEntryTimelineRow({
       <LiveActivityRow
         label={
           command ? (
-            summarize && row.active && !failed ? (
+            summarize ? (
               summarizeRunningCommand(
                 command,
                 m,
-                item?.type === "command_execution" ? item.description : undefined,
+                liveCommandSummary ?? commandItem?.description ?? undefined,
               )
             ) : (
               <bdi dir="ltr" className="font-mono">

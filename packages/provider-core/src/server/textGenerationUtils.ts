@@ -73,6 +73,23 @@ export function sanitizeThreadTitle(raw: string): string {
   return `${graphemePrefix(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
+const MAX_COMMAND_SUMMARY_CHARS = 120;
+
+export function sanitizeCommandSummary(raw: string): string {
+  const normalized = raw
+    .trim()
+    .split(/\r?\n/g)[0]
+    ?.trim()
+    .replace(/^(['"`])((?:(?!\1).)*)\1$/, "$2")
+    .trim()
+    .replace(/[.]+$/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!normalized) return "";
+  if (normalized.length <= MAX_COMMAND_SUMMARY_CHARS) return normalized;
+  return `${graphemePrefix(normalized, MAX_COMMAND_SUMMARY_CHARS - 1).trimEnd()}…`;
+}
+
 function cliLabel(cliName: string): string {
   const capitalized = cliName.charAt(0).toUpperCase() + cliName.slice(1);
   return `${capitalized} CLI (\`${cliName}\`)`;

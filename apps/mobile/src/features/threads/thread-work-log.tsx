@@ -62,11 +62,13 @@ import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/co
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -77,6 +79,8 @@ import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { highlightCommand, type HighlightedLines, withTokenStarts } from "../../lib/highlights";
 import {
   commandHighlightLanguage,
+  hasUsableCommandDescription,
+  summarizeRunningCommand,
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
 
@@ -102,7 +106,7 @@ import {
   toolArgumentLanguage,
   turnItemOutputImages,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { useTurnItemDetail } from "../../state/queries";
+import { useCommandSummary, useTurnItemDetail } from "../../state/queries";
 import {
   resolveThreadWorkGroupInitialScroll,
   type ThreadWorkGroupScrollPosition,
@@ -1266,6 +1270,26 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
+  const summarizeRunningCommands = useAtomValue(
+    mobilePreferencesAtom,
+    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands === true,
+  );
+  const commandItem =
+    row.projectedItem.item.type === "command_execution" ? row.projectedItem.item : null;
+  const commandModelSummary = useCommandSummary(
+    summarizeRunningCommands &&
+      !expanded &&
+      commandItem !== null &&
+      commandItem.input.trim().length > 0 &&
+      toolGroupAction(row.workEntry) !== "read" &&
+      !hasUsableCommandDescription(commandItem.input, commandItem.description)
+      ? {
+          environmentId: props.environmentId,
+          threadId: row.projectedItem.sourceThreadId,
+          itemId: row.projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const fetchedDetail = useTurnItemDetail(
     expanded && row.fetchesDetail && !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
@@ -1449,7 +1473,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     );
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
-  const rowLabel = heading ?? readTitle ?? workRowCommandLabel(row);
+  const rowLabel =
+    heading ??
+    readTitle ??
+    workRowCommandLabel(row, {
+      summarize: summarizeRunningCommands,
+      expanded,
+      modelSummary: commandModelSummary,
+      resolve: messages,
+    });
   const previewText = rowLabel ?? workEntryRowLabel(workEntry, false, messages);
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
@@ -1888,10 +1920,35 @@ export function ThreadWorkGroupToggle(props: {
   readonly inlineThought?: boolean | undefined;
   readonly thought?: string | undefined;
   readonly streamingThoughtItemId?: TurnItemId | undefined;
+  readonly liveCommand?:
+    | {
+        readonly threadId: ThreadId;
+        readonly itemId: TurnItemId;
+        readonly command: string;
+        readonly description?: string;
+      }
+    | undefined;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
+  const summarizeRunningCommands = useAtomValue(
+    mobilePreferencesAtom,
+    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.summarizeRunningCommands === true,
+  );
+  const liveCommandSummary = useCommandSummary(
+    summarizeRunningCommands &&
+      !props.expanded &&
+      props.liveCommand !== undefined &&
+      !hasUsableCommandDescription(props.liveCommand.command, props.liveCommand.description)
+      ? {
+          environmentId: props.environmentId,
+          threadId: props.liveCommand.threadId,
+          itemId: props.liveCommand.itemId,
+        }
+      : null,
+  );
   const liveReasoningText = useAtomValue(
     props.detailRef != null && props.streamingThoughtItemId !== undefined
       ? environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingThoughtItemId)
@@ -1902,7 +1959,15 @@ export function ThreadWorkGroupToggle(props: {
       ? formatLiveThoughtPreview(liveReasoningText) || props.thought
       : props.thought;
   const thought = props.inlineThought ? undefined : preview;
-  const summary = props.inlineThought ? (preview ?? props.summary) : props.summary;
+  const summary = props.inlineThought
+    ? (preview ?? props.summary)
+    : summarizeRunningCommands && !props.expanded && props.liveCommand !== undefined
+      ? summarizeRunningCommand(
+          props.liveCommand.command,
+          messages,
+          liveCommandSummary ?? props.liveCommand.description,
+        )
+      : props.summary;
   const toolIcon = props.toolIcon ?? serverIcon;
   const statusLabel = props.hasFailure ? gt`${{ preview: summary }}, tool call failed` : summary;
   const accessibilityLabel = thought ? `${thought} ${statusLabel}` : statusLabel;

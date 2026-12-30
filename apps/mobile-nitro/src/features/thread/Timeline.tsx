@@ -9,6 +9,10 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import {
+  hasUsableCommandDescription,
+  summarizeRunningCommand,
+} from "@t3tools/client-runtime/work-log/command-label";
 import { workRowCommandLabel } from "@t3tools/client-runtime/work-log/thread-feed";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
@@ -45,7 +49,13 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+  type TurnItemId,
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -77,6 +87,7 @@ import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
@@ -1236,12 +1247,52 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   );
 });
 
+const NO_COMMAND_SUMMARY_ATOM = Atom.make<
+  AsyncResult.AsyncResult<{ readonly summary: string | null }, never>
+>(AsyncResult.initial());
+
+function useCommandSummary(
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+  } | null,
+): string | null {
+  const result = useAtomValue(
+    target === null
+      ? NO_COMMAND_SUMMARY_ATOM
+      : orchestrationEnvironment.commandSummary({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, itemId: target.itemId },
+        }),
+  );
+  return AsyncResult.isSuccess(result) ? result.value.summary : null;
+}
+
 const WorkToggle = memo(function WorkToggle(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "work-toggle" }>;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { threadRef, toggleGroup } = useActions();
   const { entry } = props;
+  const summarizeRunningCommands = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.summarizeRunningCommands,
+  );
+  const liveCommand = entry.liveCommand;
+  const liveCommandSummary = useCommandSummary(
+    summarizeRunningCommands &&
+      !entry.expanded &&
+      liveCommand !== undefined &&
+      !hasUsableCommandDescription(liveCommand.command, liveCommand.description)
+      ? {
+          environmentId: threadRef.environmentId,
+          threadId: liveCommand.threadId,
+          itemId: liveCommand.itemId,
+        }
+      : null,
+  );
   const liveReasoningText = useAtomValue(
     entry.streamingThoughtItemId !== undefined
       ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
@@ -1251,6 +1302,15 @@ const WorkToggle = memo(function WorkToggle(props: {
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
       : entry.thought;
+  const summaryLabel = entry.inlineThought
+    ? (thought ?? entry.summary)
+    : summarizeRunningCommands && !entry.expanded && liveCommand !== undefined
+      ? summarizeRunningCommand(
+          liveCommand.command,
+          m,
+          liveCommandSummary ?? liveCommand.description,
+        )
+      : entry.summary;
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
@@ -1270,7 +1330,7 @@ const WorkToggle = memo(function WorkToggle(props: {
       <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
         <ShimmerWorkContent
           active={entry.shimmer}
-          label={entry.inlineThought ? (thought ?? entry.summary) : entry.summary}
+          label={summaryLabel}
           icon={
             entry.inlineThought
               ? null
@@ -1563,6 +1623,24 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
+  const summarizeRunningCommands = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.summarizeRunningCommands,
+  );
+  const commandModelSummary = useCommandSummary(
+    summarizeRunningCommands &&
+      !expanded &&
+      item.type === "command_execution" &&
+      item.input.trim().length > 0 &&
+      toolGroupAction(row.workEntry) !== "read" &&
+      !hasUsableCommandDescription(item.input, item.description)
+      ? {
+          environmentId: threadRef.environmentId,
+          threadId: row.projectedItem.sourceThreadId,
+          itemId: row.projectedItem.sourceItemId,
+        }
+      : null,
+  );
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
@@ -1591,7 +1669,14 @@ const WorkRow = memo(function WorkRow(props: {
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
   const label =
-    readTitle || (workRowCommandLabel(row) ?? workEntryRowLabel(workEntry, expanded, m));
+    readTitle ||
+    (workRowCommandLabel(row, {
+      summarize: summarizeRunningCommands,
+      expanded,
+      modelSummary: commandModelSummary,
+      resolve: m,
+    }) ??
+      workEntryRowLabel(workEntry, expanded, m));
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)

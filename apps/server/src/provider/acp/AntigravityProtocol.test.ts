@@ -1133,6 +1133,25 @@ describe("Antigravity served reads", () => {
       }).toolCall,
     );
     expect(foreignCall.data.rawInput).toEqual({ message: "Hello", toolSummary: "Send greeting" });
+
+    const untitledCommand = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_cmd_1",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { CommandLine: "git status", toolSummary: "Check git status" },
+          },
+        }),
+      ).toolCall,
+    );
+    expect(untitledCommand.data.rawInput).toEqual({
+      CommandLine: "git status",
+      toolSummary: "Check git status",
+    });
   });
 });
 

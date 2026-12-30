@@ -40,8 +40,37 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 export function commandDescription(input: unknown) {
-  const description = asRecord(input)?.description;
-  return typeof description === "string" && description.trim() ? { description } : {};
+  const record = asRecord(input);
+  for (const candidate of [record?.description, record?.toolSummary, record?.explanation]) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      return { description: candidate.trim() };
+    }
+  }
+  return {};
+}
+
+export function usableCommandDescription(
+  description: string | null | undefined,
+  code: string,
+  displayCode?: string,
+): string | undefined {
+  const intent = description?.trim();
+  if (
+    intent &&
+    intent.length <= 140 &&
+    intent !== code.trim() &&
+    (displayCode === undefined || intent !== displayCode) &&
+    /\p{L}/u.test(intent) &&
+    !/^(?:searching files|running (?:command|ps)|reading files|listing files|command)$/iu.test(
+      intent,
+    ) &&
+    !/[\p{Cc}\p{Cf}{}`$|;<>]|(?:^|\s)--?\w|(?:password|secret|token|api[_-]?key|bearer|authorization)\s*[:= ]|[\w-]{32}/iu.test(
+      intent,
+    )
+  ) {
+    return intent;
+  }
+  return undefined;
 }
 
 function asTrimmedString(value: unknown): string | undefined {
