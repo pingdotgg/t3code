@@ -115,6 +115,7 @@ it.effect.each([
                 host: "github.com",
                 operation: "detail",
                 status,
+                githubErrors: ["Resource not accessible by personal access token"],
                 githubErrorTypes,
               }),
             ),
@@ -130,6 +131,13 @@ it.effect.each([
       })
       .pipe(Effect.flip);
     expect(error.reason).toBe(reason);
+    // The list shows only the hint, so it has to carry GitHub's own reason for a refusal.
+    if (reason === "forbidden") {
+      expect(error.accessHint).toContain("may be missing a permission");
+      expect(error.accessHint).toContain("Resource not accessible by personal access token");
+    } else {
+      expect(error.accessHint).toBeUndefined();
+    }
   }),
 );
 

@@ -146,9 +146,12 @@ function gitHubProviderFailure(
         ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
       };
     case "GitHubApiResponseError":
-      return {
-        reason: GitHubRequestPolicy.isForbiddenResponse(error) ? "forbidden" : "failed",
-      };
+      return GitHubRequestPolicy.isForbiddenResponse(error)
+        ? {
+            reason: "forbidden",
+            accessHint: `The credential T3 Code used for ${error.host} may be missing a permission, such as read access to pull requests. ${error.message}`,
+          }
+        : { reason: "failed" };
     case "GitHubApiNotFoundError":
       return { reason: "not-found", accessHint: error.accessHint };
     default:
