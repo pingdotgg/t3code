@@ -15,8 +15,10 @@ import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
   PullRequestSummary,
+  pullRequestConversationThreads,
   type PullRequestActor,
   type PullRequestActionInput,
+  type PullRequestConversationThread,
   type PullRequestListInput,
   type PullRequestListStatsInput,
   type PullRequestListStatsResult,
@@ -28,6 +30,10 @@ import {
   type PullRequestMergeMethod,
   type PullRequestLabel,
   type PullRequestLabelCandidateList,
+  type PullRequestReviewerCandidate,
+  type PullRequestReviewerCandidateList,
+  type PullRequestReviewerRequestInput,
+  type PullRequestThreadResolutionInput,
   type PullRequestRefreshEvent,
   type PullRequestRefreshRepository,
   type PullRequestRefreshScope,
@@ -149,18 +155,6 @@ function writableQueryFamily<A, E>(
   return normalizePullRequestQuery((target) => writable(family(target)));
 }
 
-/** Restart pre-mutation reads before patching so they cannot restore stale values. */
-function updateCached<A, E>(
-  registry: AtomRegistry.AtomRegistry,
-  shown: Atom.Writable<AsyncResult.AsyncResult<A, E>>,
-  update: (value: A) => A,
-  refresh = false,
-) {
-  const atom = (uneditedReaders.get(shown) ?? shown) as typeof shown;
-  if (refresh || registry.get(atom).waiting) registry.refresh(atom);
-  registry.update(atom, AsyncResult.map(update));
-}
-
 interface ActionReplyPatch {
   /** The read this reader is waiting on, if any. */
   readonly pendingRead: (registry: AtomRegistry.AtomRegistry) => object | undefined;
@@ -198,6 +192,11 @@ export interface PullRequestPendingEdit {
     readonly applied: boolean;
     readonly labels: ReadonlyArray<PullRequestLabel>;
   };
+  readonly thread?: { readonly id: string; readonly resolved: boolean };
+  readonly reviewers?: {
+    readonly requested: boolean;
+    readonly people: ReadonlyArray<PullRequestReviewerCandidate>;
+  };
 }
 
 type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
@@ -205,6 +204,10 @@ type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
 interface EditableReader {
   readonly environmentId: EnvironmentId;
   readonly concerns: (reference: PullRequestRef) => boolean;
+  /** The server's refresh events re-read it. */
+  readonly refreshedByServer?: boolean;
+  /** An accepted edit names somebody the loaded value lacks, whom only a read can place. */
+  readonly rereads?: (value: never, edit: PullRequestPendingEdit) => boolean;
   readonly edit: (
     value: never,
     edits: ReadonlyArray<PullRequestPendingEdit>,
@@ -317,6 +320,80 @@ function withLabelCandidateEdit(
   return changed ? { ...value, candidates } : value;
 }
 
+function withThreadEdit(
+  value: PullRequestActivity,
+  edit: PullRequestPendingEdit,
+): PullRequestActivity {
+  if (edit.thread === undefined) return value;
+  const { id, resolved } = edit.thread;
+  const changes = (thread: PullRequestConversationThread) =>
+    thread.id === id && thread.isResolved !== resolved;
+  const apply = <T extends PullRequestConversationThread>(threads: ReadonlyArray<T>) =>
+    threads.map((thread) => (changes(thread) ? { ...thread, isResolved: resolved } : thread));
+  if (!pullRequestConversationThreads(value).some(changes)) return value;
+  return {
+    ...value,
+    reviewThreads: apply(value.reviewThreads),
+    ...(value.overviewThreads === undefined
+      ? {}
+      : { overviewThreads: apply(value.overviewThreads) }),
+  };
+}
+
+const sameLogin = (left: PullRequestActor, right: PullRequestActor) =>
+  left.login.toLowerCase() === right.login.toLowerCase();
+
+function withReviewerEdit<
+  T extends { readonly reviewers?: ReadonlyArray<PullRequestActor> | undefined },
+>(
+  value: T,
+  edit: PullRequestPendingEdit,
+  keeps: (actor: PullRequestActor) => boolean = () => false,
+): T {
+  const held = value.reviewers;
+  if (edit.reviewers === undefined || held === undefined) return value;
+  const { requested, people } = edit.reviewers;
+  const reviewers = requested
+    ? [
+        ...held,
+        ...people
+          .filter((person) => !held.some((actor) => sameLogin(actor, person)))
+          .map(({ id: _id, kind: _kind, isRequested: _isRequested, ...actor }) => actor),
+      ]
+    : held.filter((actor) => !people.some((person) => sameLogin(actor, person)) || keeps(actor));
+  return reviewers.length === held.length ? value : { ...value, reviewers };
+}
+
+const sameCandidate = (left: PullRequestReviewerCandidate, right: PullRequestReviewerCandidate) =>
+  left.id === right.id && left.kind === right.kind;
+
+function withReviewerCandidateEdit(
+  value: PullRequestReviewerCandidateList,
+  edit: PullRequestPendingEdit,
+): PullRequestReviewerCandidateList {
+  if (edit.reviewers === undefined) return value;
+  const { requested, people } = edit.reviewers;
+  const changes = (candidate: PullRequestReviewerCandidate) =>
+    candidate.isRequested !== requested &&
+    people.some((person) => sameCandidate(person, candidate));
+  // Somebody the host's search found is not on the loaded page, where requested people come first.
+  const added = requested
+    ? people.filter(
+        (person) => !value.candidates.some((candidate) => sameCandidate(person, candidate)),
+      )
+    : [];
+  if (added.length === 0 && !value.candidates.some(changes)) return value;
+  return {
+    ...value,
+    candidates: [
+      ...added.map((person) => ({ ...person, isRequested: true })),
+      ...value.candidates.map((candidate) =>
+        changes(candidate) ? { ...candidate, isRequested: requested } : candidate,
+      ),
+    ],
+  };
+}
+
 /**
  * The reader with every write in flight for its pull request applied. Writes go to the reader
  * underneath, so a refused edit never stays behind in what the host said.
@@ -384,6 +461,7 @@ function settleEdit(
   environmentId: EnvironmentId,
   edit: PullRequestPendingEdit | null,
   readsAfterWrite = false,
+  committed = false,
 ) {
   if (edit === null) return;
   const pending = registry.get(pullRequestPendingEditsAtom(environmentId));
@@ -394,9 +472,14 @@ function settleEdit(
     const writable = atom as Atom.Writable<AsyncResult.AsyncResult<never, unknown>>;
     const unchanged =
       Option.isSome(shown) && reader.edit(shown.value, [edit], pending) === shown.value;
-    if (unchanged) continue;
-    // A read still waiting may predate the write, unless the caller started it after the commit.
-    if (!readsAfterWrite && registry.get(writable).waiting) registry.refresh(writable);
+    const lacking = Option.isSome(shown) && reader.rereads?.(shown.value, edit) === true;
+    if (unchanged && !lacking) continue;
+    const { waiting } = registry.get(writable);
+    // A read still waiting may predate the write, unless the caller or the server's announcement
+    // started it after the commit. One that already answered without the edit may mean the host
+    // changed or dropped it, so ask again: the server still holds that answer.
+    const announced = committed && reader.refreshedByServer === true;
+    if (lacking || (announced ? !waiting : !readsAfterWrite && waiting)) registry.refresh(writable);
     if (Option.isNone(shown)) continue;
     registry.update(
       writable,
@@ -475,6 +558,30 @@ function updateEdit(input: PullRequestUpdateInput): PullRequestPendingEdit | nul
     ...(input.title === undefined ? {} : { title: input.title }),
     ...(input.body === undefined ? {} : { body: input.body }),
   };
+}
+
+function threadEdit(input: PullRequestThreadResolutionInput): PullRequestPendingEdit {
+  return {
+    reference: pullRequestReference(input),
+    thread: { id: input.threadId, resolved: input.resolved },
+  };
+}
+
+/** Reviewers as the picker knows them; one typed by id has no login to show before a read. */
+type ReviewerRequestInput = Omit<PullRequestReviewerRequestInput, "reviewers"> & {
+  readonly reviewers: ReadonlyArray<
+    PullRequestReviewerRequestInput["reviewers"][number] | PullRequestReviewerCandidate
+  >;
+};
+
+function reviewerEdit(input: ReviewerRequestInput): PullRequestPendingEdit | null {
+  const people = input.reviewers.filter((reviewer) => "login" in reviewer);
+  return people.length === 0
+    ? null
+    : {
+        reference: pullRequestReference(input),
+        reviewers: { requested: input.requested, people },
+      };
 }
 
 function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
@@ -815,6 +922,7 @@ function actionPatchedQuery<Input, A, E>(
             {
               environmentId: target.environmentId,
               concerns: (reference) => options.concerns(target.input, reference),
+              refreshedByServer: options.refreshedByServer?.(target.input) !== false,
               edit: (value, edits, pending) => edit(target.input, value, edits, pending),
             },
             options.idleTtlMs,
@@ -1588,7 +1696,25 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
   );
   const activity = (target: Parameters<typeof heldActivity>[0]) =>
-    activityReaders(heldActivity(target));
+    activityReaders(
+      editedQuery(heldActivity(target), {
+        environmentId: target.environmentId,
+        concerns: (reference) => samePullRequest(target.input, reference),
+        refreshedByServer: true,
+        edit: (value, edits) =>
+          edits.reduce(
+            (current, edit) =>
+              // Someone who reviewed stays listed once their request is taken back.
+              withReviewerEdit(withThreadEdit(current, edit), edit, (actor) =>
+                current.comments.some(
+                  ({ kind, author }) =>
+                    kind !== "issue-comment" && author !== null && sameLogin(author, actor),
+                ),
+              ),
+            value,
+          ),
+      }),
+    );
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1665,8 +1791,17 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         edit: (_input, value, edits) =>
           edits.reduce(
             (current, edit) =>
-              withLabelEdit(
-                withEdit(current, edit, ["state", "isDraft", "autoMergeEnabled", "title", "body"]),
+              withReviewerEdit(
+                withLabelEdit(
+                  withEdit(current, edit, [
+                    "state",
+                    "isDraft",
+                    "autoMergeEnabled",
+                    "title",
+                    "body",
+                  ]),
+                  edit,
+                ),
                 edit,
               ),
             value,
@@ -1795,12 +1930,23 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       ...(onAnswer.reviewGuide === undefined ? {} : { onAnswer: onAnswer.reviewGuide }),
     }),
   );
-  const reviewerCandidates = writableQueryFamily(
+  const reviewerCandidateQueries = writableQueryFamily(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:reviewer-candidates",
       tag: WS_METHODS.pullRequestsReviewerCandidates,
       execute: (input) => routedRequest(WS_METHODS.pullRequestsReviewerCandidates, input),
       staleTimeMs: 60_000,
+    }),
+  );
+  const reviewerCandidates = normalizePullRequestQuery((target) =>
+    editedQuery(reviewerCandidateQueries(target), {
+      environmentId: target.environmentId,
+      concerns: (reference) => samePullRequest(target.input, reference),
+      edit: (value, edits) => edits.reduce(withReviewerCandidateEdit, value),
+      rereads: ({ candidates }: PullRequestReviewerCandidateList, { reviewers }) =>
+        reviewers?.people.some(
+          (person) => !candidates.some((candidate) => sameCandidate(person, candidate)),
+        ) === true,
     }),
   );
   // Asked only when the menu's first page is not everybody, so a query cannot be answered from it.
@@ -2203,90 +2349,33 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     reviewerCandidates,
     /** The host's search for reviewers past the first page, keyed by what was typed. */
     reviewerSearch,
-    requestReviewers: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:request-reviewers",
-      tag: WS_METHODS.pullRequestsRequestReviewers,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsRequestReviewers, input),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-      onSuccess: (target, registry) =>
-        Effect.sync(() => {
-          const { reviewers, requested } = target.input;
-          const candidatesAtom = reviewerCandidates(target);
-          const candidates = AsyncResult.getOrElse(registry.get(candidatesAtom), () => null);
-          const selected =
-            candidates?.candidates.filter((candidate) =>
-              reviewers.some(
-                (reviewer) => reviewer.id === candidate.id && reviewer.kind === candidate.kind,
-              ),
-            ) ?? [];
-          const missingIdentities = selected.length < reviewers.length;
-          // Somebody found only by the host's search is not in the loaded list yet; the host
-          // puts requested reviewers first, so reading it again brings them in.
-          updateCached(
-            registry,
-            candidatesAtom,
-            (value) => ({
-              ...value,
-              candidates: value.candidates.map((candidate) =>
-                selected.includes(candidate) ? { ...candidate, isRequested: requested } : candidate,
-              ),
-            }),
-            missingIdentities,
-          );
-          const selectedLogins = new Set(
-            selected.map((candidate) => candidate.login.toLowerCase()),
-          );
-          const updateReviewers = (
-            actors: ReadonlyArray<PullRequestActor>,
-            keep = (_actor: PullRequestActor) => false,
-          ) =>
-            requested
-              ? [
-                  ...actors,
-                  ...selected
-                    .filter(
-                      (candidate) =>
-                        !actors.some(
-                          (actor) => actor.login.toLowerCase() === candidate.login.toLowerCase(),
-                        ),
-                    )
-                    .map(({ login, name, avatarUrl }) => ({ login, name, avatarUrl })),
-                ]
-              : actors.filter(
-                  (actor) => !selectedLogins.has(actor.login.toLowerCase()) || keep(actor),
-                );
-          for (const atom of loadedDetails(registry, target)) {
-            updateCached(
-              registry,
-              atom,
-              (value) => ({
-                ...value,
-                reviewers: updateReviewers(value.reviewers),
-              }),
-              missingIdentities,
-            );
-          }
-          updateCached(
-            registry,
-            activity(target),
-            (value) => ({
-              ...value,
-              reviewers:
-                value.reviewers === undefined
-                  ? undefined
-                  : updateReviewers(value.reviewers, (actor) =>
-                      value.comments.some(
-                        (comment) =>
-                          (comment.kind === "review" || comment.kind === "review-comment") &&
-                          comment.author?.login.toLowerCase() === actor.login.toLowerCase(),
-                      ),
-                    ),
-            }),
-            missingIdentities,
-          );
-        }),
-    }),
+    requestReviewers: showWhileInFlight(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:pull-requests:request-reviewers",
+        tag: WS_METHODS.pullRequestsRequestReviewers,
+        execute: ({ reviewers, ...input }: ReviewerRequestInput) =>
+          routedRequest(WS_METHODS.pullRequestsRequestReviewers, {
+            ...input,
+            reviewers: reviewers.map(({ id, kind }) => ({ id, kind })),
+          }),
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+        onStart: (target, registry) => registry.get(refRefreshTrigger(target)),
+        onSuccess: (target, registry, _result, revision) =>
+          Effect.sync(() => {
+            const edit = reviewerEdit(target.input);
+            if (edit === null) {
+              for (const atom of loadedDetails(registry, target)) registry.refresh(atom);
+              registry.refresh(activity(target));
+              return;
+            }
+            // The server announces a write before it replies to it.
+            const committed = registry.get(refRefreshTrigger(target)) !== revision;
+            settleEdit(registry, target.environmentId, edit, false, committed);
+          }),
+      }),
+      (_registry, { input }) => reviewerEdit(input),
+    ),
     reviewGuide,
     generateReviewGuide: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:generate-review-guide",
@@ -2294,7 +2383,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       execute: (input) => routedRequest(WS_METHODS.pullRequestsGenerateReviewGuide, input),
       onSuccess: (target, registry, result) =>
         Effect.sync(() => {
-          updateCached(registry, reviewGuide(target), () => result, true);
+          const guide = reviewGuide(target);
+          registry.refresh(guide);
+          registry.update(
+            guide,
+            AsyncResult.map(() => result),
+          );
         }),
     }),
     labelCandidates,
@@ -2315,13 +2409,19 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       }),
       labelEdit,
     ),
-    setThreadResolution: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:set-thread-resolution",
-      tag: WS_METHODS.pullRequestsSetThreadResolution,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-    }),
+    setThreadResolution: showWhileInFlight(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:pull-requests:set-thread-resolution",
+        tag: WS_METHODS.pullRequestsSetThreadResolution,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsSetThreadResolution, input),
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+        // Callers re-read the activity once the host accepts, which replaces any older read.
+        onSuccess: ({ environmentId, input }, registry) =>
+          Effect.sync(() => settleEdit(registry, environmentId, threadEdit(input), true)),
+      }),
+      (_registry, { input }) => threadEdit(input),
+    ),
     setReaction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:set-reaction",
       tag: WS_METHODS.pullRequestsSetReaction,

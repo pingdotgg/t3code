@@ -98,6 +98,7 @@ interface ReactionSurface {
   readonly reference: PullRequestRef;
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
+  readonly editingIds: ReadonlySet<string>;
   readonly setEditingIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
 }
 
@@ -640,6 +641,7 @@ function ReviewThreadEvent({
                 reference={reactions.reference}
                 detail={detail}
                 thread={thread}
+                disabled={[event, ...thread.replies].some(({ id }) => reactions.editingIds.has(id))}
                 onRefresh={reactions.onRefresh}
               />
             }
@@ -977,6 +979,7 @@ export function PullRequestTimelineTab({
     reference,
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
+    editingIds,
     setEditingIds,
   };
   const editable = new Map(

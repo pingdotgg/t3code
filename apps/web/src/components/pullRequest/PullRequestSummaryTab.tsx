@@ -891,6 +891,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         reference={reference}
         detail={detail}
         thread={thread}
+        disabled={thread.comments.some((comment) => comment.id === editingCommentId)}
         onRefresh={onRefresh}
       />
     );

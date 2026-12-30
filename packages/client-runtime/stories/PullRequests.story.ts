@@ -1240,6 +1240,78 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
+    it.effect("shows resolved threads and review requests until the host's own answer", () => {
+      const thread = {
+        id: "thread-1",
+        path: "src/app.ts",
+        line: 1,
+        side: "right" as const,
+        isResolved: false,
+        isOutdated: false,
+        comments: [],
+      };
+      const maria = { login: "maria", name: null, avatarUrl: null };
+      const candidate = { ...maria, id: "maria", kind: "user" as const, isRequested: false };
+      const resolve = { ...ACTION_REFERENCE, threadId: thread.id, resolved: true };
+      const request = { ...ACTION_REFERENCE, reviewers: [candidate], requested: true };
+      const readers = ["detail", "activity"];
+
+      return Story.make({ name: "pr-optimistic-thread-reviewer", hosts: [ORIGIN_HOST] })(
+        ...connectOrigin({
+          refreshStream: "hub",
+          gate: "mutations",
+          failMutation: new PullRequestOperationError({ operation: "write", detail: "Refused." }),
+          detail: makeDetail({ unresolvedThreadsBlockMerge: true }),
+          reviewThreads: [thread],
+          reviewers: [],
+          reviewerCandidates: { candidates: [], truncated: true },
+        }),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+          { kind: "activity", as: "activity", input: ACTION_REFERENCE },
+          { kind: "reviewerCandidates", as: "candidates", input: ACTION_REFERENCE },
+        ]),
+        PullRequests.awaitStreamSubscription(ORIGIN_HOST, "refresh"),
+        PullRequests.mutate(ORIGIN_HOST, "setThreadResolution", resolve, { fork: "resolving" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", request, {
+          fork: "requesting",
+          startImmediately: true,
+        }),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: true }] }),
+        PullRequests.expectAtom("detail", { unresolvedThreadsBlockMerge: true }),
+        PullRequests.expectAtom("candidates", { candidates: [{ isRequested: true }] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork(["resolving", "requesting"]),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: false }] }),
+        PullRequests.expectAtom("candidates", { candidates: [] }),
+
+        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations", failMutation: null }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", request, { fork: "requesting" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        // The read after the commit lands before the reply, and the host left the reviewer out.
+        PullRequests.publishRefresh(ORIGIN_HOST, 1, 1, readers),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("requesting"),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.expectAtom("candidates", { candidates: [{ isRequested: true }] }),
+        ...[...readers, "candidates"].map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.expectAtom("candidates", { candidates: [] }),
+        PullRequests.mutate(ORIGIN_HOST, "setThreadResolution", resolve),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: true }] }),
+        PullRequests.expectHostStats(ORIGIN_HOST, {
+          detail: 3,
+          activity: 3,
+          reviewerCandidates: 2,
+        }),
+      );
+    });
+
     it.effect("keeps optimistic closed state in checks panel while re-read remains pending", () =>
       Story.make({
         name: "pr-optimistic-checks-panel",

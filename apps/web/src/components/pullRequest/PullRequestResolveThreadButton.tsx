@@ -5,14 +5,19 @@ import type {
   PullRequestConversationThread,
 } from "@t3tools/contracts/pullRequest";
 import { canResolvePullRequestThread } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { useMessages, msg, useGT } from "gt-react";
-import { useState } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 
+import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { readableFailure } from "./pullRequestDetail.logic";
 
 /**
  * Resolves or unresolves a thread from the conversation, so threads without a diff line (such as
@@ -23,17 +28,18 @@ export function PullRequestResolveThreadButton({
   reference,
   detail,
   thread,
+  disabled,
   onRefresh,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   detail: PullRequestDetailView;
   thread: Pick<PullRequestConversationThread, "id" | "isResolved" | "canResolve">;
+  disabled: boolean;
   onRefresh: () => void;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const [pending, setPending] = useState(false);
   const setThreadResolution = useAtomCommand(pullRequestEnvironment.setThreadResolution, {
     reportFailure: false,
   });
@@ -42,14 +48,19 @@ export function PullRequestResolveThreadButton({
   }
 
   const toggle = async () => {
-    setPending(true);
     const result = await setThreadResolution({
       environmentId,
       input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
     });
-    setPending(false);
     if (result._tag === "Failure") {
-      toastManager.add({ type: "error", title: m(msg("The conversation could not be updated")) });
+      toastManager.add({
+        type: "error",
+        title: m(msg("The conversation could not be updated")),
+        description: readableFailure(
+          isAtomCommandInterrupted(result) ? undefined : squashAtomCommandFailure(result),
+          m(msg("Something went wrong. Try again.")),
+        ),
+      });
       return;
     }
     onRefresh();
@@ -60,8 +71,10 @@ export function PullRequestResolveThreadButton({
       size="xs"
       variant="ghost"
       className="shrink-0"
-      disabled={pending}
-      onClick={() => void toggle()}
+      disabled={disabled}
+      onClick={(event) => {
+        if (!isTrailingDoubleClick(event.detail)) void toggle();
+      }}
     >
       {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
     </Button>

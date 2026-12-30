@@ -22,7 +22,10 @@ import { type MessageResolver } from "~/i18n/messages";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
@@ -93,20 +96,13 @@ export function PullRequestReviewerPicker({
     search: searchResult,
   });
 
-  const send = async (people: ReadonlyArray<PullRequestReviewerCandidate>, requested: boolean) => {
-    for (const batch of changeBatches(people)) await sendBatch(batch, requested);
-  };
   const sendBatch = async (
     people: ReadonlyArray<PullRequestReviewerCandidate>,
     requested: boolean,
   ) => {
     const result = await requestReviewers({
       environmentId,
-      input: {
-        ...reference,
-        reviewers: people.map(({ id, kind }) => ({ id, kind })),
-        requested,
-      },
+      input: { ...reference, reviewers: people, requested },
     });
     if (result._tag === "Success") return;
     const logins = people.map((person) => person.login).join(", ");
@@ -115,14 +111,16 @@ export function PullRequestReviewerPicker({
       title: requested
         ? resolve(msg`Could not ask ${{ logins }} for a review`)
         : resolve(msg`Could not take back the review request to ${{ logins }}`),
-      description: readableFailure(
-        squashAtomCommandFailure(result),
-        resolve(
-          msg(
-            "The host refused it. Check that you have write access on this repository, and that they still have access to it.",
+      description: isAtomCommandInterrupted(result)
+        ? resolve(msg("Something went wrong. Try again."))
+        : readableFailure(
+            squashAtomCommandFailure(result),
+            resolve(
+              msg(
+                "The host refused it. Check that you have write access on this repository, and that they still have access to it.",
+              ),
+            ),
           ),
-        ),
-      ),
     });
   };
 
@@ -144,10 +142,12 @@ export function PullRequestReviewerPicker({
     // A search result is keyed by what was typed, so the writes do not reach it on their own.
     const refreshSearch =
       hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
-    // Removing first lets a host that keeps one reviewer take the new one.
-    void send(remove, false)
-      .then(() => send(add, true))
-      .then(() => refreshSearch?.());
+    // Sent in order, one after another. Removing first lets a host that keeps one reviewer take
+    // the new one.
+    void Promise.all([
+      ...changeBatches(remove).map((batch) => sendBatch(batch, false)),
+      ...changeBatches(add).map((batch) => sendBatch(batch, true)),
+    ]).then(() => refreshSearch?.());
   };
 
   return (

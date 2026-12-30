@@ -10,6 +10,7 @@ import {
   PullRequestListStatsResult,
   PullRequestOperationError,
   PullRequestPreview,
+  PullRequestReviewerCandidateList,
   PullRequestRefreshSignal,
   PullRequestRoutingIdentityResult,
   PullRequestRoutingResult,
@@ -23,6 +24,7 @@ import {
   type PullRequestListStatsInput,
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
+  type PullRequestThreadResolutionInput,
   type PullRequestUpdateInput,
 } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -74,7 +76,11 @@ import {
   type PullRequestAnswerHandlers,
 } from "../../src/state/pullRequests.ts";
 import { createPullRequestRouter } from "../../src/state/pullRequestRouting.ts";
-import { executeAtomQuery, queryPersistenceKey } from "../../src/state/runtime.ts";
+import {
+  executeAtomQuery,
+  queryPersistenceKey,
+  type AtomCommand,
+} from "../../src/state/runtime.ts";
 import { createEnvironmentSessionAtoms } from "../../src/state/session.ts";
 import { FakeWebSocket, type FakeHost, type HostRpcHandler } from "../FakeHost.ts";
 import { Host, doStep, expectStep } from "./Actors.ts";
@@ -107,6 +113,7 @@ const enc = {
   checks: Schema.encodeSync(Schema.NullOr(PullRequestChecks)),
   stack: Schema.encodeSync(Schema.NullOr(PullRequestStack)),
   labelCandidates: Schema.encodeSync(PullRequestLabelCandidateList),
+  reviewerCandidates: Schema.encodeSync(PullRequestReviewerCandidateList),
   linkedThreads: Schema.encodeSync(PullRequestLinkedThreadsResult),
   issueLinkedThreads: Schema.encodeSync(IssueLinkedThreadsResult),
   refreshSignal: Schema.encodeSync(PullRequestRefreshSignal),
@@ -321,7 +328,10 @@ const defaultHostConfig = (traceLabel: string) => {
     listRow: makeListEntry(),
     stack: null as PullRequestStack | null,
     labelCandidates: { candidates: [], truncated: false } as PullRequestLabelCandidateList,
+    reviewerCandidates: { candidates: [], truncated: false } as PullRequestReviewerCandidateList,
     comments: [] as PullRequestActivity["comments"],
+    reviewThreads: [] as PullRequestActivity["reviewThreads"],
+    reviewers: undefined as PullRequestActivity["reviewers"],
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
@@ -377,6 +387,7 @@ const SCALAR_COUNTS = {
   detail: 0,
   crossDetail: 0,
   activity: 0,
+  reviewerCandidates: 0,
   listStats: 0,
   stack: 0,
   preview: 0,
@@ -419,6 +430,8 @@ type RunActionInput = Parameters<PullRequestAtoms["runAction"]["run"]>[1]["input
 type SetLabelsInput = Parameters<PullRequestAtoms["setLabels"]["run"]>[1]["input"];
 type IssueLinkedThreadsInput = Parameters<IssueAtoms["linkedThreads"]>[0]["input"];
 
+type RequestReviewersInput = Parameters<PullRequestAtoms["requestReviewers"]["run"]>[1]["input"];
+
 type RoutedInputs = {
   readonly runAction: PullRequestActionInput;
   readonly summary: PullRequestRef;
@@ -429,6 +442,8 @@ type MutationInputs = {
   readonly runAction: RunActionInput;
   readonly update: PullRequestUpdateInput;
   readonly setLabels: SetLabelsInput;
+  readonly requestReviewers: RequestReviewersInput;
+  readonly setThreadResolution: PullRequestThreadResolutionInput;
 };
 
 interface MountedAtomEntry {
@@ -783,12 +798,17 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       comments: cfg.comments,
       commentCount: cfg.comments.length,
       commentsTruncated: false,
-      reviewThreads: [],
+      reviewThreads: cfg.reviewThreads,
+      ...(cfg.reviewers === undefined ? {} : { reviewers: cfg.reviewers }),
       commits: [],
       reactions: [],
     });
   });
   onSync(WS_METHODS.pullRequestsLabelCandidates, () => enc.labelCandidates(cfg.labelCandidates));
+  onSync(WS_METHODS.pullRequestsReviewerCandidates, () => {
+    sim.counts.reviewerCandidates += 1;
+    return enc.reviewerCandidates(cfg.reviewerCandidates);
+  });
   onSync(WS_METHODS.pullRequestsReportState, (payload) => {
     Queue.offerUnsafe(sim.reportedStates, payload);
     return null;
@@ -886,7 +906,12 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     }),
   );
 
-  for (const method of [WS_METHODS.pullRequestsUpdate, WS_METHODS.pullRequestsSetLabels] as const) {
+  for (const method of [
+    WS_METHODS.pullRequestsUpdate,
+    WS_METHODS.pullRequestsSetLabels,
+    WS_METHODS.pullRequestsRequestReviewers,
+    WS_METHODS.pullRequestsSetThreadResolution,
+  ] as const) {
     host.setRpcHandler(method, ({ socket, request }) =>
       Effect.gen(function* () {
         if (cfg.gate === "mutations") yield* waitGate("mutation");
@@ -1004,6 +1029,7 @@ type RefAtomKind =
   | "previewCard"
   | "activity"
   | "labelCandidates"
+  | "reviewerCandidates"
   | "checks"
   | "linkedThreads";
 
@@ -1400,23 +1426,16 @@ export const PullRequests = {
   ): StoryStep {
     return doStep(`PR ${kind} on ${hostRef.environmentId}`, (state) => {
       const session = requireClient(state, options?.client);
-      const target = { environmentId: hostRef.environmentId, input };
-      const effect =
-        kind === "runAction"
-          ? session.atoms.runAction.run(
-              session.registry,
-              target as { environmentId: EnvironmentId; input: RunActionInput },
-            )
-          : kind === "update"
-            ? session.atoms.update.run(
-                session.registry,
-                target as { environmentId: EnvironmentId; input: PullRequestUpdateInput },
-              )
-            : session.atoms.setLabels.run(
-                session.registry,
-                target as { environmentId: EnvironmentId; input: SetLabelsInput },
-              );
-      return runOrFork(session, effect, options);
+      const command = session.atoms[kind] as AtomCommand<
+        { readonly environmentId: EnvironmentId; readonly input: MutationInputs[K] },
+        unknown,
+        PullRequestOperationError
+      >;
+      return runOrFork(
+        session,
+        command.run(session.registry, { environmentId: hostRef.environmentId, input }),
+        options,
+      );
     });
   },
 

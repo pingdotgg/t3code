@@ -59,6 +59,7 @@ function setup() {
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -240,6 +241,53 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await act(async () => saved.resolve(AsyncResult.success(undefined)));
   await expect.element(screen.container.querySelector("textarea")!).toHaveValue("Second comment");
   await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
+});
+
+it("resolves a conversation once on a double-click, and not while its comment is being edited", async () => {
+  const comment = { id: "reply", author: detail.author, createdAt: detail.createdAt, url: null };
+  const value: PullRequestDetailView = {
+    ...detail,
+    reviewThreads: [
+      {
+        id: "thread",
+        path: "a.ts",
+        line: 3,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          { ...comment, id: "root", author: null, body: "Rename this" },
+          { ...comment, body: "Done" },
+        ],
+      },
+    ],
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, resolve: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, resolve: true },
+  };
+  const timeline = (
+    <PullRequestTimelineTab
+      scrollerRef={() => {}}
+      detail={value}
+      environmentId={EnvironmentId.make("environment")}
+      reference={value}
+      order="oldest"
+      onOpenCommit={() => {}}
+      onRefresh={() => {}}
+    />
+  );
+  for (const view of [tab(value), timeline]) {
+    setup();
+    await using screen = await renderUi(<div style={{ height: 600 }}>{view}</div>);
+    const resolve = screen.getByRole("button", { name: "Resolve", exact: true });
+    await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+    await expect.element(resolve).toBeDisabled();
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+    await resolve.dblClick();
+    expect(state.update).toHaveBeenCalledOnce();
+  }
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

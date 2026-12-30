@@ -124,40 +124,33 @@ export function PullRequestReviewersScreen() {
           known.find((entry) => `${entry.kind}:${entry.id}` === key)?.isRequested ??
           person.isRequested,
       );
-      const send = async (
-        people: ReadonlyArray<PullRequestReviewerCandidate>,
+      const sendBatch = async (
+        batch: ReadonlyArray<PullRequestReviewerCandidate>,
         requested: boolean,
       ) => {
-        for (const batch of changeBatches(people)) {
-          const response = await runAtomCommand(
-            appAtomRegistry,
-            pullRequests.requestReviewers,
-            {
-              ...target,
-              input: {
-                ...target.input,
-                reviewers: batch.map(({ id, kind }) => ({ id, kind })),
-                requested,
-              },
-            },
-            { reportFailure: false },
-          );
-          const failure = commandError(response);
-          if (failure === null) continue;
-          const logins = batch.map((person) => person.login).join(", ");
-          showAlert(
-            requested
-              ? mNow(msg`Couldn't request a review from ${{ logins }}`)
-              : mNow(msg`Couldn't remove the review request from ${{ logins }}`),
-            failure,
-          );
-        }
+        const response = await runAtomCommand(
+          appAtomRegistry,
+          pullRequests.requestReviewers,
+          { ...target, input: { ...target.input, reviewers: batch, requested } },
+          { reportFailure: false },
+        );
+        const failure = commandError(response);
+        if (failure === null) return;
+        const logins = batch.map((person) => person.login).join(", ");
+        showAlert(
+          requested
+            ? mNow(msg`Couldn't request a review from ${{ logins }}`)
+            : mNow(msg`Couldn't remove the review request from ${{ logins }}`),
+          failure,
+        );
       };
       if (add.length + remove.length === 0) return;
-      // Removing first lets a host that keeps one reviewer take the new one.
-      void send(remove, false)
-        .then(() => send(add, true))
-        .then(() => appAtomRegistry.refresh(pullRequests.detail(target)));
+      // Sent in order, one after another. Removing first lets a host that keeps one reviewer take
+      // the new one.
+      void Promise.all([
+        ...changeBatches(remove).map((batch) => sendBatch(batch, false)),
+        ...changeBatches(add).map((batch) => sendBatch(batch, true)),
+      ]).then(() => appAtomRegistry.refresh(pullRequests.detail(target)));
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on leaving
     [],

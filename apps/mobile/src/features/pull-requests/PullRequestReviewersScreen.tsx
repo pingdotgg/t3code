@@ -7,7 +7,10 @@ import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import {
@@ -34,7 +37,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useEnvironmentQuery } from "../../state/query";
+import { ENVIRONMENT_REQUEST_INTERRUPTED, useEnvironmentQuery } from "../../state/query";
 import { useDebouncedValue } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestAvatar } from "./PullRequestPresentation";
@@ -147,9 +150,11 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
       setError(
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt`Couldn't update this review request. Try again.`,
+        isAtomCommandInterrupted(response)
+          ? m(ENVIRONMENT_REQUEST_INTERRUPTED)
+          : cause instanceof Error
+            ? (errorDisplayMessage(cause, m) ?? cause.message)
+            : gt`Couldn't update this review request. Try again.`,
       );
       return;
     }
@@ -177,7 +182,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             ...target,
             input: {
               ...target.input,
-              reviewers: people.map(({ id, kind }) => ({ id, kind })),
+              reviewers: people,
               requested,
             },
           });
@@ -188,24 +193,22 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             requested
               ? gt`Couldn't request a review from ${{ logins }}`
               : gt`Couldn't remove the review request from ${{ logins }}`,
-            cause instanceof Error
-              ? (errorDisplayMessage(cause, m) ?? cause.message)
-              : gt`The provider refused the change.`,
+            isAtomCommandInterrupted(response)
+              ? m(ENVIRONMENT_REQUEST_INTERRUPTED)
+              : cause instanceof Error
+                ? (errorDisplayMessage(cause, m) ?? cause.message)
+                : gt`The provider refused the change.`,
           );
-        };
-        const send = async (
-          people: ReadonlyArray<PullRequestReviewerCandidate>,
-          requested: boolean,
-        ) => {
-          for (const batch of changeBatches(people)) await sendBatch(batch, requested);
         };
         // A search result is keyed by what was typed, so the writes do not reach it on their own.
         const refreshSearch =
           hostQuery !== null && add.length + remove.length > 0 ? searchResult.refresh : null;
-        // Removing first lets a host that keeps one reviewer take the new one.
-        void send(remove, false)
-          .then(() => send(add, true))
-          .then(() => refreshSearch?.());
+        // Sent in order, one after another. Removing first lets a host that keeps one reviewer
+        // take the new one.
+        void Promise.all([
+          ...changeBatches(remove).map((batch) => sendBatch(batch, false)),
+          ...changeBatches(add).map((batch) => sendBatch(batch, true)),
+        ]).then(() => refreshSearch?.());
       }),
     [navigation, draft, latest, request, target, hostQuery, searchResult.refresh, gt, m],
   );
