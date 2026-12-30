@@ -485,6 +485,8 @@ export const make = Effect.gen(function* () {
   );
   const stateRef = yield* Ref.make(initialRuntimeState());
   const launchedStateRef = yield* Ref.make(initialRuntimeState());
+  // Turning Serve on forgets the tailnet before the launch's route is turned off.
+  const forgottenTailnetRef = yield* Ref.make<string | null>(null);
   // Serialize read-persist-write changes so stale runtime state cannot overwrite another update.
   const changePermit = yield* Semaphore.make(1);
 
@@ -601,7 +603,9 @@ export const make = Effect.gen(function* () {
     yield* disableOwnedTailscaleServe({
       servePort,
       target: { host: DESKTOP_LOOPBACK_HOST, port: launched.port },
-      tailnet: yield* tailnetStore.read.pipe(Effect.orElseSucceed(() => null)),
+      tailnet:
+        (yield* tailnetStore.read.pipe(Effect.orElseSucceed(() => null))) ??
+        (yield* Ref.get(forgottenTailnetRef)),
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       Effect.catch((cause) =>
@@ -626,7 +630,12 @@ export const make = Effect.gen(function* () {
           // Last, so a failed save keeps the remembered tailnet.
           Effect.tap(() =>
             input.enabled
-              ? tailnetStore.forget.pipe(
+              ? tailnetStore.read.pipe(
+                  Effect.orElseSucceed(() => null),
+                  Effect.flatMap((tailnet) =>
+                    Ref.update(forgottenTailnetRef, (earlier) => tailnet ?? earlier),
+                  ),
+                  Effect.andThen(tailnetStore.forget),
                   Effect.tapError(() =>
                     desktopSettings
                       .setTailscaleServe({

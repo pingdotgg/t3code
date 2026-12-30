@@ -518,7 +518,9 @@ describe("tailscale", () => {
       let active = "home";
       let switchTo: string | null = null;
       let remembered: string | null = null;
-      const served = new Set<string>();
+      // Open to the internet, as a hand-run `tailscale funnel` leaves it.
+      let funnel = true;
+      const served = new Set<string>(["home"]);
       const layer = Layer.mergeAll(
         layerMockSpawner((_command, args) => {
           if (args[0] === "status") {
@@ -530,12 +532,20 @@ describe("tailscale", () => {
                 Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
               },
             };
-            return { stdout: JSON.stringify(served.has(active) ? { Web: web } : {}) };
+            const config = {
+              TCP: { "8443": { HTTPS: true } },
+              Web: web,
+              AllowFunnel: { [`desktop.${active}.ts.net:8443`]: funnel },
+            };
+            return { stdout: JSON.stringify(served.has(active) ? config : {}) };
           }
           active = switchTo ?? active;
           switchTo = null;
           if (args.at(-1) === "off") served.delete(active);
-          else served.add(active);
+          else {
+            served.add(active);
+            funnel = false;
+          }
           return {};
         }),
         Layer.mock(NetService.NetService, {}),
@@ -552,6 +562,7 @@ describe("tailscale", () => {
 
       yield* Effect.gen(function* () {
         assert.isTrue(yield* start);
+        assert.isFalse(funnel);
         active = "work";
         yield* TestClock.adjust("1 minute");
         assert.deepEqual([...served], ["home"]);

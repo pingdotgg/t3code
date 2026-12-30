@@ -588,7 +588,13 @@ export const disableTailscaleServeTcp = (servePort: number) =>
 
 const TailscaleServeConfigJson = Schema.Struct({
   TCP: Schema.optional(
-    Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        HTTPS: Schema.optional(Schema.Boolean),
+        TCPForward: Schema.optional(Schema.String),
+      }),
+    ),
   ),
   Web: Schema.optional(
     Schema.Record(
@@ -829,6 +835,11 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
   },
 );
 
+const allowsFunnel = (config: typeof TailscaleServeConfigJson.Type | null, servePort: number) =>
+  Object.entries(config?.AllowFunnel ?? {}).some(
+    ([hostPort, allowed]) => allowed && hostPort.endsWith(`:${String(servePort)}`),
+  );
+
 /**
  * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
  * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
@@ -842,12 +853,10 @@ export const readTailscaleServePortIsShareable = Effect.fn(
   if (Option.isNone(status)) {
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
   }
-  const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
   return (
-    Object.keys(status.value?.Web ?? {}).some(onPort) &&
-    !Object.entries(status.value?.AllowFunnel ?? {}).some(
-      ([hostPort, allowed]) => allowed && onPort(hostPort),
-    )
+    Object.keys(status.value?.Web ?? {}).some((hostPort) =>
+      hostPort.endsWith(`:${String(servePort)}`),
+    ) && !allowsFunnel(status.value, servePort)
   );
 });
 
@@ -859,21 +868,35 @@ const readOwnTailscaleServeRoute = (
   servePort: number,
   target: { readonly host: string; readonly port: number },
 ) =>
-  Effect.all([readTailscaleServeRoutesTo(target), readCurrentTailscaleStatus], {
-    concurrency: 2,
-  }).pipe(
-    Effect.map(([routes, status]) => ({
-      status,
-      active: tailnetOfMagicDnsName(status.magicDnsName),
-      ours: routes.some(
-        (entry) =>
-          entry.servePort === servePort &&
-          entry.mount === "/" &&
-          entry.owner === undefined &&
-          entry.ambiguous === undefined &&
-          entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
-      ),
-    })),
+  Effect.all(
+    [
+      readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT),
+      readCurrentTailscaleStatus,
+    ],
+    { concurrency: 2 },
+  ).pipe(
+    Effect.flatMap(([rawServeStatus, status]) => {
+      const routes = parseTailscaleServeRoutesTo(rawServeStatus, target);
+      if (routes === undefined) {
+        return Effect.fail(new TailscaleStatusParseError({ cause: "unreadable serve status" }));
+      }
+      const config = Option.getOrNull(decodeTailscaleServeStatusJson(rawServeStatus));
+      return Effect.succeed({
+        status,
+        active: tailnetOfMagicDnsName(status.magicDnsName),
+        ours: routes.some(
+          (entry) =>
+            entry.servePort === servePort &&
+            entry.mount === "/" &&
+            entry.owner === undefined &&
+            entry.ambiguous === undefined &&
+            entry.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+        ),
+        // As `ensureTailscaleServe` leaves the port: HTTPS, and not open to the internet.
+        privateHttps:
+          config?.TCP?.[String(servePort)]?.HTTPS === true && !allowsFunnel(config, servePort),
+      });
+    }),
   );
 
 /** Turns off the root route on `servePort` if it still forwards to `target`, on `tailnet` if given. */
@@ -936,6 +959,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   let tailnet: string | undefined;
   // `serve` acts on whichever account is active when it runs, so a switch can misplace a publish.
   let mayHaveStrayed = false;
+  let wasPrivateHttps = false;
   const readOwnRoute = readOwnTailscaleServeRoute(route.servePort, target);
   const removeStray = readOwnRoute.pipe(
     Effect.tap(({ active, ours }) =>
@@ -974,8 +998,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const publish = Effect.fnUntraced(function* (done: "configured" | "repaired") {
     // Finding our route afterwards only proves where this publish went if it was not there before.
     const before = yield* readOwnRoute;
-    let published = before.ours && before.active === tailnet;
-    if (!published && before.active === tailnet) {
+    wasPrivateHttps = before.privateHttps;
+    const canPublish = before.status.running !== false && before.active === tailnet;
+    let published = canPublish && before.ours && before.privateHttps;
+    if (canPublish && !published) {
       const strayedBefore = mayHaveStrayed;
       mayHaveStrayed = true;
       yield* ensureTailscaleServe({
@@ -986,13 +1012,18 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
       }).pipe(
         Effect.tapError((cause) =>
           Effect.sync(() => {
-            // Only a command that was cut short may still have published.
-            if (cause._tag !== "TailscaleCommandTimeoutError") mayHaveStrayed = strayedBefore;
+            // Only these prove that the command never ran; after any other it may have published.
+            if (
+              cause._tag === "TailscaleCommandSpawnError" ||
+              cause._tag === "TailscaleServeHttpsDisabledError"
+            ) {
+              mayHaveStrayed = strayedBefore;
+            }
           }),
         ),
       );
       published = yield* removeStray.pipe(
-        Effect.map(({ active, ours }) => ours && active === tailnet),
+        Effect.map(({ active, ours, privateHttps }) => ours && privateHttps && active === tailnet),
         Effect.orElseSucceed(() => false),
       );
       if (published) mayHaveStrayed = strayedBefore;
@@ -1022,7 +1053,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
         Effect.catch((cause) => {
           // A route an earlier run left on this port already reaches this server. Setting it
           // again can fail, e.g. without a Tailscale operator, while the route still serves.
-          if (holder === "ours") {
+          if (holder === "ours" && wasPrivateHttps) {
             return Effect.succeed({ route, published: true });
           }
           // Only an install that cannot proxy to this host fails the same way every time.
@@ -1062,11 +1093,16 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   if (configured === null) return false;
 
   // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or holding only dead routes takes it.
+  // empty or holding only dead routes takes it. A route found there is checked until one is right.
+  let confirmed = configured.published;
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
-      holder === "none" || holder === "dead" ? publish("repaired") : Effect.void,
+      holder === "none" || holder === "dead" || (holder === "ours" && !confirmed)
+        ? publish("repaired").pipe(
+            Effect.tap((published) => Effect.sync(() => void (confirmed ||= published))),
+          )
+        : Effect.void,
     ),
     Effect.ignore,
     Effect.forever,
