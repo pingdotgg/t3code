@@ -2089,7 +2089,7 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
   addHeadingIds(hast);
-  addTextDirection(hast as never);
+  addTextDirection(hast as never, extensions.userMessage);
   groupChipPunctuation(hast as never);
   return hast;
 }

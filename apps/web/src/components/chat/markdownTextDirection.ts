@@ -62,21 +62,55 @@ function isolateInlineCode(node: HastNode): void {
  * stay out of the count and isolated left to right, so their punctuation stays put.
  */
 export function rehypeTextDirection() {
-  return (tree: HastNode) => {
-    blockTextDirections(tree);
+  return (tree: HastNode, lines = false) => {
+    blockTextDirections(tree, lines);
     isolateInlineCode(tree);
   };
 }
 
+/**
+ * The composer gives every line its own direction, and a sent message shows the lines of one
+ * paragraph with breaks between them. When those lines disagree, each becomes a block with its
+ * own direction, so it stays on the side it was typed on. A line without letters continues the
+ * one above, as in the composer.
+ */
+function lineTextDirections(paragraph: HastNode) {
+  const lines: HastNode[][] = [[]];
+  for (const child of paragraph.children ?? []) {
+    lines.at(-1)!.push(child);
+    if (child.tagName === "br") lines.push([]);
+  }
+  if (lines.length === 1) return;
+  if (lines.at(-1)!.length === 0) lines.pop();
+  let previous: "rtl" | "ltr" | undefined;
+  const directions = lines.map((children) => {
+    const line = { children };
+    previous = directionOf(line, true) ?? directionOf(line, false) ?? previous;
+    return previous;
+  });
+  if (!directions.includes("rtl") || !directions.includes("ltr")) return;
+  paragraph.children = lines.map((children, index) => ({
+    type: "element",
+    tagName: "span",
+    properties: { className: ["block"], dir: directions[index] },
+    children,
+  }));
+}
+
 /** Each top-level block's direction: an authored ltr or rtl dir, else what its prose says. */
-function blockTextDirections(tree: HastNode) {
+function blockTextDirections(tree: HastNode, lines: boolean) {
   for (const block of tree.children ?? []) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
     // A block whose letters are all inside inline math, like `$x$`, takes the formula's direction.
-    const dir = directionOf(block, true) ?? directionOf(block, false);
+    const script = scriptOf(block, true);
+    const dir =
+      (script === "rtl" ? textDirection(proseText(block, true)) : script) ??
+      directionOf(block, false);
     if (dir) block.properties = { ...block.properties, dir };
+    // Only a paragraph already found to hold a right-to-left letter can have lines that disagree.
+    if (lines && script === "rtl" && block.tagName === "p") lineTextDirections(block);
   }
 }
 

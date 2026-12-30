@@ -47,7 +47,7 @@ import { messageSenderReference, threadReferenceRef } from "@t3tools/client-runt
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection } from "~/textDirection";
+import { hasRightToLeftLetter, markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
@@ -598,11 +598,55 @@ function QueuedMessageText(props: {
   }
   parts.push(text.slice(cursor));
   const prose = parts.filter((part) => typeof part === "string").join(" ");
+  const lines = hasRightToLeftLetter(prose) && text.includes("\n") ? queuedLines(parts) : null;
   return (
     <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
-      {parts}
+      {lines
+        ? lines.map((line, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- lines never reorder
+            <span key={index} className="block" dir={line.dir}>
+              {line.parts}
+            </span>
+          ))
+        : parts}
     </p>
   );
+}
+
+const FENCE_LINE = /^[ \t]*(?:```|~~~)/;
+
+/**
+ * The composer gives each line its own direction. When a queued message's lines disagree, each
+ * keeps its own, so it stays on the side it was typed on; null when they agree. A line without
+ * letters continues the one above, and fenced code stays left to right, as in the composer.
+ */
+function queuedLines(parts: ReadonlyArray<ReactNode>) {
+  const lines: ReactNode[][] = [[]];
+  for (const part of parts) {
+    if (typeof part !== "string") {
+      lines.at(-1)!.push(part);
+      continue;
+    }
+    const [first, ...rest] = part.split("\n");
+    lines.at(-1)!.push(first);
+    for (const piece of rest) {
+      lines.at(-1)!.push("\n");
+      lines.push([piece]);
+    }
+  }
+  let previous: "ltr" | "rtl" | undefined;
+  let fenced = false;
+  const directed = lines.map((line) => {
+    const prose = line.filter((part) => typeof part === "string").join(" ");
+    const fence = FENCE_LINE.test(prose);
+    if (fence) fenced = !fenced;
+    if (fence || fenced) return { parts: line, dir: "ltr" as const };
+    previous = markdownProseDirection(prose) ?? previous;
+    return { parts: line, dir: previous };
+  });
+  return directed.some((line) => line.dir === "rtl") && directed.some((line) => line.dir === "ltr")
+    ? directed
+    : null;
 }
 
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */

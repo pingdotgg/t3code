@@ -254,6 +254,35 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   expect(bubble.element().textContent).toBe(fragment);
 });
 
+it("keeps each line of a queued message on its own side", async () => {
+  setup();
+  const lines = ["السلام عليكم، البيلد طايح عندي", "error TS2322: Type mismatch.", "وش الحل؟"];
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: lines.join("\n"),
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+  const paragraph = screen.container.querySelector("p")!;
+  expect(Array.from(paragraph.children, (line) => line.getAttribute("dir"))).toEqual([
+    "rtl",
+    "ltr",
+    "rtl",
+  ]);
+  expect(paragraph.textContent).toBe(lines.join("\n"));
+  const box = paragraph.getBoundingClientRect();
+  const english = paragraph.children[1]!.firstChild!;
+  const range = document.createRange();
+  range.selectNodeContents(english);
+  expect(range.getBoundingClientRect().left - box.left).toBeLessThan(1);
+});
+
 it("shows model mentions in a queued message as chips", async () => {
   setup();
   state.workflow = {
