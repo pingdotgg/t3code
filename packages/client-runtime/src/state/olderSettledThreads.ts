@@ -465,7 +465,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        const older = get(olderSettledAtom(environmentId as EnvironmentId));
+        const state = shellStateValue(get(shellStateAtom(environmentId as EnvironmentId)));
+        // A cached shell (not connected yet, or offline) has no loadable pages (`pagesAtom`
+        // returns NO_PAGES for generation 0), so its unloaded counts must not inflate the
+        // Settled total or leave a "Show more" control that can never load them.
+        const older =
+          state !== null && state.generation > 0
+            ? get(olderSettledAtom(environmentId as EnvironmentId))
+            : null;
         const pages = get(pagesAtom(pagesKey));
         const prior = previous.get(environmentId as EnvironmentId);
         changed ||= prior?.older !== older || prior.pages !== pages;
