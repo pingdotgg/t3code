@@ -274,7 +274,7 @@ export function FileMarkdownPreview(props: {
   };
   const onLinkPress = (markdown: string, href: string) => {
     if (!openMedia(href, isMarkdownImageLink(markdown, href)))
-      void tryOpenWebLink(href, "markdown-link");
+      void tryOpenWebLink(normalizeNativeMarkdownUrl(href), "markdown-link");
   };
 
   const refreshControl = props.onRefresh ? (

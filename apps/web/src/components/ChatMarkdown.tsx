@@ -113,7 +113,7 @@ import {
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
-import { markdownImageGallery, markdownImageItems } from "./chat/markdownImageGallery";
+import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
@@ -1829,16 +1829,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
               handleMarkdownFragmentClick(event, href);
               return;
             }
-            const linkedImage =
-              !hasText && href && faviconHost !== null && mediaKindFromPath(href) === "image"
-                ? event.target instanceof HTMLImageElement
-                  ? event.target
-                  : event.currentTarget.querySelector("img")
-                : null;
             if (
               href &&
-              linkedImage !== null &&
-              markdownImageItems.has(linkedImage) &&
+              (!hasText ||
+                node?.children.some(
+                  (child) => child.type === "element" && child.tagName === "img",
+                )) &&
+              faviconHost !== null &&
+              mediaKindFromPath(href) !== null &&
+              mediaKindFromPath(href) !== "audio" &&
               !event.defaultPrevented &&
               !event.metaKey &&
               !event.ctrlKey &&
@@ -1847,7 +1846,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
             ) {
               event.preventDefault();
               event.stopPropagation();
-              openMarkdownMedia(href, undefined, linkedImage);
+              openMarkdownMedia(
+                href,
+                undefined,
+                event.target instanceof HTMLImageElement
+                  ? event.target
+                  : event.currentTarget.querySelector("img"),
+              );
               return;
             }
             if (
