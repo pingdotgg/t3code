@@ -38,6 +38,12 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
+### Compare accounts on web and desktop
+
+To see each account’s session and weekly limits together, download the [Account Ledger theme](./examples/account-ledger.json) as raw JSON. Open **Settings → Appearance → Add theme → Choose files**, select the JSON file and click **Add theme**. Switch back to your previous theme to undo the change.
+
+Account Ledger uses the T3 Code palette and replaces the pooled headline and pace markers with individual percentages and reset times. It supports up to 20 accounts per provider. Narrow views stack limits. The example targets the English interface and depends on the current Limits layout. Mobile ignores custom CSS.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.
