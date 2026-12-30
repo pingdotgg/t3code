@@ -26,8 +26,6 @@ import { alert, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
 import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
 const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
   Atom.withLabel("nitro:draft-git:no-status"),
 );
@@ -131,15 +129,13 @@ export function useDraftGitMenu(
       return;
     }
     const { title, description } = result.value.toast;
-    clearTimeout(toastTimer);
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const dismiss = showToast({
       message: description ? `${title}\n${description}` : title,
       actionTitle: "",
       onAction: () => {},
-      onDismiss: () => clearTimeout(timer),
+      onDismiss: () => {},
     });
-    toastTimer = timer = setTimeout(dismiss, 5_000);
+    setTimeout(dismiss, 5_000);
   };
 
   const afterFirstMessage = m(msg("Available after the first message"));

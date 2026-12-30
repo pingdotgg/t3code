@@ -132,19 +132,16 @@ export function useThreadGit(threadRef: ScopedThreadRef) {
 }
 
 const RESULT_DISMISS_MS = 5_000;
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** apps/mobile's git result toast: five seconds, with View when the action left a PR. */
 function showResult(title: string, description?: string, prUrl?: string, onOpen?: () => void) {
-  clearTimeout(toastTimer);
-  let timer: ReturnType<typeof setTimeout> | undefined;
   const dismiss = showToast({
     message: description ? `${title}\n${description}` : title,
     actionTitle: prUrl ? m(msg({ context: "verb, opens the pull request" })`View`) : "",
     onAction: () => onOpen?.(),
-    onDismiss: () => clearTimeout(timer),
+    onDismiss: () => {},
   });
-  toastTimer = timer = setTimeout(dismiss, RESULT_DISMISS_MS);
+  setTimeout(dismiss, RESULT_DISMISS_MS);
 }
 
 function showFailure(message: string) {

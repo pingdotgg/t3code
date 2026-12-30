@@ -36,7 +36,6 @@ import {
 } from "./hardwareKeyboardCommands.ts";
 
 const NO_THREAD = Atom.make(null);
-let copyToastTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -123,15 +122,13 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        clearTimeout(copyToastTimer);
-        let timer: ReturnType<typeof setTimeout> | undefined;
         const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",
           onAction: () => {},
-          onDismiss: () => clearTimeout(timer),
+          onDismiss: () => {},
         });
-        copyToastTimer = timer = setTimeout(dismiss, 2_500);
+        setTimeout(dismiss, 2_500);
         return;
       }
 
