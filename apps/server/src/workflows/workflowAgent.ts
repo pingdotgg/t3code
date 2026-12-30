@@ -224,7 +224,8 @@ const NOTHING_FITS = WorkflowStore.jsonText({ not: {} });
 // A result journaled when the wait for a turn still ran inside its activity, which kept the
 // engine from stopping, and every workflow call with it, until the turn ended.
 const Opened = Schema.Union([AgentResult, Schema.Struct({ ending: Schema.Literal("watching") })]);
-// A pause journaled before every even-round resume skipped its unused odd retry round.
+// "even" skips to the next even round. A resume journaled as void, before "even" existed, went on
+// to the round right after it, and its replay must too.
 const Resumed = Schema.Union([Schema.Literal("even"), Schema.Void]);
 const decodeTurnEnd = Schema.decodeUnknownEffect(Schema.toCodecJson(TurnEnd));
 const encodeWatch = Schema.encodeEffect(Schema.toCodecJson(TurnWatch));
