@@ -196,6 +196,8 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
         if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
         startedWith = flags;
+        // A backend that refused an owned home stays stopped while the user answers the prompt.
+        if (!(yield* backend.snapshot).desiredRunning) return;
         yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
         yield* backend.stop();
         yield* backend.start;
@@ -492,10 +494,12 @@ const scopedProgram = Effect.scoped(
 
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
       stopAllPoolInstances().pipe(
+        Effect.andThen(serverExposure.disableRetiredTailscaleServe),
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),
