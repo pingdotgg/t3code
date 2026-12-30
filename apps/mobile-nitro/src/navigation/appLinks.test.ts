@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { matchesChangeRequestParams, parseAppLink } from "./appLinks.ts";
+import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
@@ -253,107 +253,5 @@ describe("threadDeepLinkOnScreen", () => {
     expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
     expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
     expect(threadDeepLinkOnScreen([home])).toBeUndefined();
-  });
-});
-
-describe("matchesChangeRequestParams", () => {
-  it("requires full PullRequest identity including projectId and host", () => {
-    const parsePr = (url: string) => {
-      const link = parseAppLink(url);
-      if (link?.kind !== "pull-request") throw new Error(`Expected pull-request link: ${url}`);
-      return link;
-    };
-
-    const openWithoutHost = {
-      environmentId: "env-1",
-      projectId: "proj-a",
-      repository: "acme/app",
-      number: 42,
-    };
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-a/acme%2Fapp/42"),
-        openWithoutHost,
-      ),
-    ).toBe(true);
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-b/acme%2Fapp/42"),
-        openWithoutHost,
-      ),
-    ).toBe(false);
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-a/acme%2Fapp/42?host=ghe.example.com"),
-        openWithoutHost,
-      ),
-    ).toBe(false);
-
-    const openWithHost = { ...openWithoutHost, host: "github.com" };
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-a/acme%2Fapp/42?host=github.com"),
-        openWithHost,
-      ),
-    ).toBe(true);
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-a/acme%2Fapp/42"),
-        openWithHost,
-      ),
-    ).toBe(false);
-    expect(
-      matchesChangeRequestParams(
-        parsePr("t3nitro://pull-requests/env-1/proj-a/acme%2Fapp/42?host=ghe.example.com"),
-        openWithHost,
-      ),
-    ).toBe(false);
-  });
-
-  it("requires full Issue identity including projectId, tracker, and host", () => {
-    const parseIssue = (url: string) => {
-      const link = parseAppLink(url);
-      if (link?.kind !== "issue") throw new Error(`Expected issue link: ${url}`);
-      return link;
-    };
-
-    const openIssue = {
-      environmentId: "env-1",
-      projectId: "proj-a",
-      tracker: "github",
-      host: "github.com",
-      scope: "acme/app",
-      issueKey: "17",
-    };
-    expect(
-      matchesChangeRequestParams(
-        parseIssue("t3nitro://issues/env-1/proj-a/github/acme%2Fapp/17?host=github.com"),
-        openIssue,
-      ),
-    ).toBe(true);
-    expect(
-      matchesChangeRequestParams(
-        parseIssue("t3nitro://issues/env-1/proj-b/github/acme%2Fapp/17?host=github.com"),
-        openIssue,
-      ),
-    ).toBe(false);
-    expect(
-      matchesChangeRequestParams(
-        parseIssue("t3nitro://issues/env-1/proj-a/gitlab/acme%2Fapp/17?host=github.com"),
-        openIssue,
-      ),
-    ).toBe(false);
-    expect(
-      matchesChangeRequestParams(
-        parseIssue("t3nitro://issues/env-1/proj-a/github/acme%2Fapp/17?host=ghe.example.com"),
-        openIssue,
-      ),
-    ).toBe(false);
-    expect(
-      matchesChangeRequestParams(
-        parseIssue("t3nitro://issues/env-1/proj-a/github/acme%2Fapp/17"),
-        openIssue,
-      ),
-    ).toBe(false);
   });
 });

@@ -228,20 +228,6 @@ function withHost<A extends object>(link: A, host: string | null): A & { readonl
   return host ? { ...link, host } : link;
 }
 
-export function matchesChangeRequestParams(
-  link: Extract<AppLink, { readonly kind: "pull-request" | "issue" }>,
-  params: Readonly<Record<string, unknown>>,
-): boolean {
-  if (params.environmentId !== link.environmentId || params.projectId !== link.projectId)
-    return false;
-  if ((params.host ?? "") !== (link.host ?? "")) return false;
-  return link.kind === "pull-request"
-    ? params.repository === link.repository && params.number === link.number
-    : params.tracker === link.tracker &&
-        params.scope === link.scope &&
-        params.issueKey === link.issueKey;
-}
-
 /**
  * The screen `href` opens: a `t3nitro://`, `t3code://`, or `https://app.t3.codes/...` URL, or an
  * app path such as a notification's `/threads/<environmentId>/<threadId>`. `null` for unsupported URLs.

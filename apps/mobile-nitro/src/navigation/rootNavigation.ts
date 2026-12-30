@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { sameChangeRequestRoute } from "@t3tools/client-runtime/change-request-routes";
 import {
   EnvironmentId,
   ProjectId,
@@ -31,7 +32,7 @@ import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
-import { type AppLink, matchesChangeRequestParams, parseAppLink } from "./appLinks.ts";
+import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
@@ -588,7 +589,8 @@ export function openAppLink(link: AppLink): void {
         { name: "PullRequest", params },
         [],
         (route) =>
-          route.name === "PullRequest" && matchesChangeRequestParams(link, routeParams(route)),
+          route.name === "PullRequest" &&
+          sameChangeRequestRoute("PullRequest", routeParams(route), params),
       );
       return;
     }
@@ -611,7 +613,8 @@ export function openAppLink(link: AppLink): void {
         targetTab,
         { name: "Issue", params },
         [],
-        (route) => route.name === "Issue" && matchesChangeRequestParams(link, routeParams(route)),
+        (route) =>
+          route.name === "Issue" && sameChangeRequestRoute("Issue", routeParams(route), params),
       );
       return;
     }
