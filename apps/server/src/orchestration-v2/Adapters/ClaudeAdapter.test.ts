@@ -7056,6 +7056,39 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
+          // A consent box is asked every time: no session choice, and an answer is not reused
+          const consent = {
+            ...approvalOnly,
+            message: "Approve this call?",
+            requestedSchema: {
+              type: "object",
+              properties: { approve: { type: "boolean", default: false } },
+              required: ["approve"],
+            },
+          } satisfies ElicitationRequest;
+          for (const decision of ["acceptForSession", "accept", "decline"] as const) {
+            const asked = yield* h.claude.requestElicitation(consent).pipe(Effect.forkScoped);
+            const request = yield* nextReq();
+            const { turnItem } = yield* h.harness.awaitEventOf(
+              "turn_item.updated",
+              ({ turnItem: item }) =>
+                item.type === "approval_request" && item.requestId === request.id,
+            );
+            assert.deepEqual(
+              turnItem.type === "approval_request"
+                ? turnItem.options?.map((option) => option.decision)
+                : undefined,
+              ["cancel", "decline", "accept"],
+            );
+            yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+            assert.deepEqual(
+              yield* Fiber.join(asked),
+              decision === "decline"
+                ? { action: "decline" }
+                : { action: "accept", content: { approve: true } },
+            );
+          }
+
           // URL and value forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
