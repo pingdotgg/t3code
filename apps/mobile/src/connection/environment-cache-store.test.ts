@@ -12,9 +12,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadDetailSnapshot,
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -23,9 +25,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import { WsRpcClientGroup } from "../../../../packages/client-runtime/src/rpc/clientGroup";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
@@ -40,6 +44,17 @@ const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
+const threadStreamSuccess = WsRpcClientGroup.requests.get(
+  ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+)!.successSchema;
+if (!RpcSchema.isStreamSchema(threadStreamSuccess)) throw new Error("subscribeThread must stream");
+const encodeThreadMessage = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
+);
+const receiveThreadMessage = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(threadStreamSuccess.success)),
+);
+const isThreadStreamItem = Schema.is(OrchestrationV2ThreadStreamItem);
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -382,6 +397,29 @@ describe("mobile SQLite environment cache store", () => {
         snapshot,
       );
       expect(memory.removed).toEqual([]);
+    }),
+  );
+
+  it.effect("reopens a thread from the cache as the socket delivered it", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const snapshot = threadSnapshotWithItems();
+      const received = yield* encodeThreadMessage({
+        kind: "snapshot",
+        ...snapshot,
+        idTable: true,
+      }).pipe(Effect.flatMap(receiveThreadMessage));
+      if (!isThreadStreamItem(received) || received.kind !== "snapshot") {
+        throw new Error("expected a thread snapshot");
+      }
+
+      yield* store.saveThread(ENVIRONMENT_ID, { ...snapshot, projection: received.projection });
+      expect(Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID))).toEqual(
+        snapshot,
+      );
     }),
   );
 
