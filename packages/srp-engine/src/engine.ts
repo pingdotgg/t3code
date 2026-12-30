@@ -1553,7 +1553,20 @@ export interface SrpAgentContext {
   readonly budget: SrpContextBudget;
 }
 
-export const buildAgentContext = (root: string): SrpAgentContext => {
+export interface SrpAgentContextOptions {
+  /**
+   * Imported DeepWiki documentation is a local mirror for agents without
+   * Devin's harness. Devin cloud/SSH agents already have that harness and
+   * its wiki, so their prompts carry governance only, never the mirror.
+   * Defaults to true for local providers.
+   */
+  readonly includeImportedDocumentation?: boolean;
+}
+
+export const buildAgentContext = (
+  root: string,
+  options?: SrpAgentContextOptions,
+): SrpAgentContext => {
   const read = readSrp(root);
   if (read.status === "no-declaration") {
     const text = [
@@ -1580,9 +1593,12 @@ export const buildAgentContext = (root: string): SrpAgentContext => {
   const byteLength = (value: string): number => new TextEncoder().encode(value).length;
   // Imported documentation: index summary only, never the wiki itself.
   // The agent searches or reads one page record when a topic is relevant.
-  const importedPages = knowledgeRecords(read)
-    .filter((entry) => isImportedPageRecord(entry.record))
-    .map((entry) => entry.page);
+  const importedPages =
+    options?.includeImportedDocumentation === false
+      ? []
+      : knowledgeRecords(read)
+          .filter((entry) => isImportedPageRecord(entry.record))
+          .map((entry) => entry.page);
   const importedProvenance = importedPages[0];
   const knowledgeLines: string[] =
     importedPages.length === 0

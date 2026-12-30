@@ -116,6 +116,14 @@ veredito bloqueado mesmo com aprovação. Erros viram
 
 ## Importador DeepWiki dentro do protocolo
 
+Separação de audiência (decisão do Marcus, 2026-12-30): agentes Devin
+(nuvem e SSH) NÃO carregam a documentação importada no prompt — eles já
+têm o harness e a wiki do Devin; recebem só o bloco de
+contratos/governança do SRP. Agentes locais de outros providers recebem
+a documentação importada no contexto. No `.srp/` ela permanece marcada
+gerado/importado com proveniência: espelho para quem não tem Devin, a
+fonte continua sendo a wiki.
+
 Documentação gerada e padronizada entra direto, sem proposta segurada
 nem aprovação arquivo a arquivo (aprovação humana continua para o
 gerador SRP e para diffs cloud): `devinCloud.importWiki {cwd, repoName}`

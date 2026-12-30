@@ -494,6 +494,14 @@ describe("srp-engine", () => {
     expect(context.text).not.toContain("BODY_ONLY_MARKER");
     expect(context.budget.usedBytes).toBeLessThanOrEqual(context.budget.maxBytes);
     expect(context.budget.sections["knowledge"]).toBeGreaterThan(0);
+    // Devin cloud/SSH agents already run Devin's harness and wiki: their
+    // prompt carries contracts/governance only, never the imported mirror.
+    const governanceOnly = buildAgentContext(root, { includeImportedDocumentation: false });
+    expect(governanceOnly.text).not.toContain("Imported documentation");
+    expect(governanceOnly.text).not.toContain("deepwiki-index.json");
+    expect(governanceOnly.text).not.toContain("srp.searchKnowledge");
+    expect(governanceOnly.text).toContain("Process gates:");
+    expect(governanceOnly.budget.sections["knowledge"]).toBe(0);
     expect(validateSrp(root).ok).toBe(true);
   });
 

@@ -148,11 +148,16 @@ export const DEVIN_CLOUD_STRUCTURED_OUTPUT_SCHEMA = {
  * The session prompt: the task, the SRP contract block when the
  * repository declares `.srp/`, and the return-as-proposal rule. The
  * cloud agent discovers; it does not authorize, merge, or approve.
+ * Governance only: imported DeepWiki documentation is a mirror for
+ * agents without Devin and is never loaded into a Devin prompt, since
+ * the cloud agent already runs Devin's harness and wiki.
  */
 export const buildDevinCloudPrompt = (input: DevinCloudCreateInput): string => {
   const sections = [input.prompt.trim()];
   if (input.repositoryRoot !== undefined) {
-    const context = buildAgentContext(input.repositoryRoot);
+    const context = buildAgentContext(input.repositoryRoot, {
+      includeImportedDocumentation: false,
+    });
     if (context.status === "declared") sections.push(context.text);
   }
   sections.push(

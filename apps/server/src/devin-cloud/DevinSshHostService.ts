@@ -240,6 +240,9 @@ const runToCompletion = (
  * The session instruction: the task, the local repository's declared
  * `<srp>` context when there is one, and the return-as-proposal rule.
  * The host agent discovers; it does not authorize, commit, or merge.
+ * Governance only: imported DeepWiki documentation is a mirror for
+ * agents without Devin and is never loaded into a Devin prompt, since
+ * the host agent already runs Devin's harness and wiki.
  */
 export const buildDevinSshInstruction = (input: {
   readonly prompt: string;
@@ -247,7 +250,9 @@ export const buildDevinSshInstruction = (input: {
 }): string => {
   const sections = [input.prompt.trim()];
   if (input.repositoryRoot !== undefined) {
-    const context = buildAgentContext(input.repositoryRoot);
+    const context = buildAgentContext(input.repositoryRoot, {
+      includeImportedDocumentation: false,
+    });
     if (context.status === "declared") sections.push(context.text);
   }
   sections.push(
