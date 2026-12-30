@@ -378,6 +378,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   let ready = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
   let engineScope: Scope.Closeable | undefined;
   let running: ReadonlyArray<WorkflowDefinition> = [];
+  /** Whether a file in the folder is missing from `running`, so its triggers were not taken out. */
+  let runningIncomplete = true;
   let imported = false;
   /** Each file and its local imports as last looked at, so one that did not change is not loaded again. */
   const seen = new Map<string, { source: string; helpers: ReadonlyMap<string, HelperSource> }>();
@@ -394,6 +396,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   const good = new Map<string, ReadonlyArray<WorkflowDefinition>>();
   /** Files that loaded or went away since, kept apart until the change as a whole is taken. */
   const pending = new Map<string, ReadonlyArray<WorkflowDefinition> | null>();
+  /** The definition files last listed, or undefined while the folder has not been read. */
+  let listedFiles: ReadonlyArray<string> | undefined;
+  const lacksFile = (files: ReadonlyMap<string, unknown>) =>
+    listedFiles === undefined || listedFiles.some((name) => !files.has(name));
   const broken = new Map<string, WorkflowDefinitionProblem>();
   /** Files whose change clashes with another file or drops what a run needs, and why. */
   const held = new Map<string, Array<WorkflowDefinitionProblem>>();
@@ -437,11 +443,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   /** A fresh engine for these definitions in its own scope, or the failure that stopped it. */
   const build = Effect.fn("WorkflowRuntime.build")(function* (
     definitions: ReadonlyArray<WorkflowDefinition>,
+    incomplete: boolean,
   ) {
     const scope = yield* Scope.fork(outer);
     const layerEngine = yield* engine;
-    // Not taken in once since the server started, a file has its definitions missing, not removed.
-    const incomplete = [...broken.keys(), ...held.keys()].some((name) => !good.has(name));
     imported = true;
     const built = yield* Effect.suspend(() =>
       Layer.buildWithScope(layerEngine(definitions, incomplete), scope),
@@ -452,20 +457,23 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
   });
 
   const boot = Effect.fn("WorkflowRuntime.boot")(
-    function* (definitions: ReadonlyArray<WorkflowDefinition>) {
+    function* (definitions: ReadonlyArray<WorkflowDefinition>, incomplete: boolean) {
       const next = Deferred.makeUnsafe<Workflows.Workflows["Service"]>();
       ready = next;
       const previous = running;
+      const previousIncomplete = runningIncomplete;
       if (engineScope !== undefined) yield* Scope.close(engineScope, Exit.void);
       engineScope = undefined;
       running = [];
+      runningIncomplete = true;
       if (definitions.length === 0 && !imported && !(yield* kept)) {
         yield* Deferred.succeed(next, Workflows.disabled);
         return null;
       }
-      const built = yield* build(definitions);
+      const built = yield* build(definitions, incomplete);
       if (Exit.isSuccess(built)) {
         running = definitions;
+        runningIncomplete = incomplete;
         yield* Deferred.succeed(next, Context.get(built.value, Workflows.Workflows));
         if (definitions.length > 0) {
           yield* Effect.logInfo("Workflows registered", {
@@ -476,9 +484,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
         return null;
       }
       // What ran before comes back, so definitions that cannot start take nothing down.
-      const restored = yield* build(previous);
+      const restored = yield* build(previous, previousIncomplete);
       if (Exit.isSuccess(restored)) {
         running = previous;
+        runningIncomplete = previousIncomplete;
         yield* Deferred.succeed(next, Context.get(restored.value, Workflows.Workflows));
       } else {
         // Nobody may be left waiting on an engine that never came up.
@@ -539,6 +548,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       return false;
     }
     const present = definitionNames(listed.value);
+    listedFiles = present;
     // A leading dot keeps a file out on purpose; any other code file left out is a surprise.
     const wasMisnamed = misnamed;
     misnamed = listed.value
@@ -633,7 +643,10 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       yield* report;
       return true;
     }
-    const failed = yield* boot(gathered(next).flatMap((file) => file.definitions));
+    const failed = yield* boot(
+      gathered(next).flatMap((file) => file.definitions),
+      lacksFile(next),
+    );
     unstarted = failed !== null;
     // Kept pending until an engine runs them, so a retry still checks them against the runs of
     // the definitions that came back.
@@ -665,7 +678,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
 
   yield* lock.withPermits(1)(reload());
   // No file defines anything yet, though runs kept from before may still be read.
-  if (!(yield* Deferred.isDone(ready))) yield* boot([]);
+  if (!(yield* Deferred.isDone(ready))) yield* boot([], lacksFile(good));
 
   // The folder, not a file: an editor that saves by renaming replaces the file it was watching.
   // Its subfolders too, where shared helpers live, so a helper edit alone reaches the rescan.

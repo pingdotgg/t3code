@@ -577,11 +577,16 @@ it.effect.each([
   Effect.gen(function* () {
     const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
     let kept: WorkflowStore.WorkflowStore["Service"] | undefined;
+    let failStarts = 0;
     const { fileSystem, at, runtime } = yield* setup({
       wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
       store: Layer.effect(
         WorkflowStore.WorkflowStore,
-        Effect.tap(WorkflowStore.make, (store) => Effect.sync(() => void (kept = store))),
+        Effect.suspend(() =>
+          failStarts-- > 0
+            ? Effect.die(new Error("database temporarily unavailable"))
+            : Effect.tap(WorkflowStore.make, (store) => Effect.sync(() => void (kept = store))),
+        ),
       ),
     });
     const saved = Effect.gen(function* () {
@@ -610,6 +615,8 @@ it.effect.each([
         yield* waitForProblem(workflows, true);
         yield* workflows.sweep;
         assert.deepStrictEqual(yield* saved, first);
+        // The repaired file's first engine does not start, so the one without it comes back.
+        failStarts = 1;
         yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
         yield* Queue.offer(changed, { _tag: "Update", path: at("monthly.ts") });
         yield* waitForProblem(workflows, false);

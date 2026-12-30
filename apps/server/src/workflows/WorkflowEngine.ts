@@ -428,8 +428,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted();
     return earlier[0] ?? id;
   };
-  // A schedule taken out and put back is new again: its first run is one interval away. One whose
-  // file was not taken in was not taken out, and which those are cannot be told, so all are kept.
+  // A schedule taken out and put back is new again: its first run is one interval away. While
+  // a file is missing, which triggers it defines cannot be told, so all are kept.
   if (!incomplete) {
     yield* store.triggersKeep(
       latestDefinitions.flatMap((definition) =>
@@ -1732,7 +1732,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
  * Only one process may run this layer against a database. `incomplete` says that a definitions
- * file was not taken in, so what is missing here was not taken out.
+ * file could not be taken in, so a trigger missing here may still be defined.
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
