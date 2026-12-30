@@ -179,11 +179,12 @@ function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): nu
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
-  const inactive = /^Pages inactive:\s+(\d+)\./m.exec(output)?.[1];
-  const speculative = /^Pages speculative:\s+(\d+)\./m.exec(output)?.[1];
-  if (!pageSize || !free || !inactive || !speculative) return null;
-  // vm_stat excludes speculative from free; add it once, without overlapping purgeable pages.
-  const available = (Number(free) + Number(inactive) + Number(speculative)) * Number(pageSize);
+  const purgeable = /^Pages purgeable:\s+(\d+)\./m.exec(output)?.[1];
+  const fileBacked = /^File-backed pages:\s+(\d+)\./m.exec(output)?.[1];
+  if (!pageSize || !free || !purgeable || !fileBacked) return null;
+  // Inactive pages include anonymous ones macOS must compress or swap before reuse; file-backed
+  // already includes speculative pages, which vm_stat leaves out of free.
+  const available = (Number(free) + Number(purgeable) + Number(fileBacked)) * Number(pageSize);
   return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 

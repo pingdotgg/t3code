@@ -6,6 +6,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -49,6 +50,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -68,7 +70,16 @@ import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -100,11 +111,13 @@ import {
   citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
+import { renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ToolActivityIconView, useMcpServerIcon } from "./ToolActivityIcon.tsx";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
@@ -143,6 +156,8 @@ export interface TimelineActions {
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  /** The card of a template Codex saved, which fills the composer where the thread has one. */
+  readonly renderTemplate: (template: CodexArtifactTemplate) => ReactNode;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -962,6 +977,8 @@ const UserMessage = memo(function UserMessage(props: {
 });
 
 const noStreamingText = Atom.make<string | null>(null);
+const noThread = Atom.make(null);
+const selectThreadTitle = (shell: { readonly title: string } | null) => shell?.title.trim();
 
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -969,7 +986,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -996,6 +1013,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           mediaSizes={message.mediaSizes}
           onCite={onCite}
           reply={message.projectedItem}
+          renderTemplate={renderTemplate}
         />
       ) : null}
       {attachments.map((attachment) =>
@@ -1207,36 +1225,39 @@ function ShimmerWorkContent(props: {
   readonly icon: string;
   /** Sits in the work log's fixed-width icon column. */
   readonly iconSlot?: boolean;
+  /** The tool's own image, drawn in place of `icon` once it has loaded. */
+  readonly toolIcon?: ToolActivityIcon | undefined;
+  readonly environmentId?: EnvironmentId;
 }) {
   const theme = useTheme();
-  const copy = (highlighted: boolean) => (
-    <View layout={SHIMMER_CONTENT}>
-      {props.iconSlot ? (
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={props.icon}
-            size={14}
-            color={highlighted ? theme.foreground : theme.iconSubtle}
-          />
-        </View>
-      ) : (
-        <Icon
-          name={props.icon}
-          size={14}
-          color={highlighted ? theme.foreground : theme.iconSubtle}
+  const copy = (highlighted: boolean) => {
+    const color = highlighted ? theme.foreground : theme.iconSubtle;
+    const icon =
+      props.toolIcon && props.environmentId ? (
+        <ToolActivityIconView
+          environmentId={props.environmentId}
+          icon={props.toolIcon}
+          fallback={props.icon}
+          color={color}
         />
-      )}
-      <Text
-        fontSize={14}
-        color={highlighted ? theme.foreground : theme.muted}
-        numberOfLines={1}
-        iosRenderer="label"
-        layout={SHRINK}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
+      ) : (
+        <Icon name={props.icon} size={14} color={color} />
+      );
+    return (
+      <View layout={SHIMMER_CONTENT}>
+        {props.iconSlot ? <View layout={ICON_SLOT}>{icon}</View> : icon}
+        <Text
+          fontSize={14}
+          color={highlighted ? theme.foreground : theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={SHRINK}
+        >
+          {props.label}
+        </Text>
+      </View>
+    );
+  };
   return (
     <View layout={SHIMMER_SLOT}>
       <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
@@ -1295,6 +1316,10 @@ const WorkToggle = memo(function WorkToggle(props: {
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
       : entry.thought;
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    entry.toolIcon === undefined ? entry.toolSourceKey : undefined,
+  );
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
@@ -1317,6 +1342,8 @@ const WorkToggle = memo(function WorkToggle(props: {
           label={entry.summary}
           icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
           iconSlot
+          toolIcon={entry.toolIcon ?? serverIcon}
+          environmentId={threadRef.environmentId}
         />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
@@ -1345,7 +1372,7 @@ function tail(text: string): string {
     : `…\n${lines.slice(-OUTPUT_TAIL_LINES).join("\n")}`;
 }
 
-function DetailText(props: {
+export function DetailText(props: {
   readonly text: string;
   readonly tone?: "muted" | "foreground" | "danger";
 }) {
@@ -1436,6 +1463,7 @@ function WorkRowDetail(props: {
             workspaceRoot={workspaceRoot}
             text={text}
             streaming={reasoning.streaming}
+            renderTemplate={renderArtifactTemplate}
           />
         ) : null}
         {status ? <DetailText text={status} /> : null}
@@ -1503,7 +1531,7 @@ function WorkRowDetail(props: {
   );
 }
 
-function CommandOutputNotice({ path }: { path: string | null }) {
+export function CommandOutputNotice({ path }: { path: string | null }) {
   const m = useMessages();
   const [copied, setCopied] = useState(false);
   return (
@@ -1648,7 +1676,21 @@ const WorkRow = memo(function WorkRow(props: {
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
       : noStreamingText,
   );
+  // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
+  const readTarget = threadReadTarget(item, threadRef.environmentId);
+  const readShellTitle = useAtomValue(
+    readTarget === null ? noThread : environmentThreadShells.quietThreadShellAtom(readTarget.ref),
+    selectThreadTitle,
+  );
+  const readTitle = readShellTitle || readTarget?.title;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
+  const sourceIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
+  // The icon T3 found for the row's MCP server, when the provider sent none.
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    sourceIcon === undefined ? row.workEntry.toolSource?.key : undefined,
+  );
+  const toolImage = sourceIcon ?? serverIcon;
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
@@ -1656,14 +1698,6 @@ const WorkRow = memo(function WorkRow(props: {
       ? { ...row.workEntry, detail: liveReasoningText }
       : row.workEntry;
   const tool = resolveWorkEntryToolPresentation(workEntry);
-  // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
-  const readTarget = threadReadTarget(item, threadRef.environmentId);
-  const readTitle =
-    readTarget === null
-      ? null
-      : appAtomRegistry
-          .get(environmentThreadShells.threadShellAtom(readTarget.ref))
-          ?.title.trim() || readTarget.title;
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
@@ -1686,6 +1720,7 @@ const WorkRow = memo(function WorkRow(props: {
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
+  const glyphColor = tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle);
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
@@ -1738,15 +1773,27 @@ const WorkRow = memo(function WorkRow(props: {
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
       {row.live && !expanded ? (
-        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+        <ShimmerWorkContent
+          active
+          label={label}
+          icon={icon}
+          iconSlot
+          toolIcon={toolImage}
+          environmentId={threadRef.environmentId}
+        />
       ) : (
         <>
           <View layout={ICON_SLOT}>
-            <Icon
-              name={icon}
-              size={14}
-              color={tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)}
-            />
+            {toolImage ? (
+              <ToolActivityIconView
+                environmentId={threadRef.environmentId}
+                icon={toolImage}
+                fallback={icon}
+                color={glyphColor}
+              />
+            ) : (
+              <Icon name={icon} size={14} color={glyphColor} />
+            )}
           </View>
           {commandNotice ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
@@ -1780,7 +1827,7 @@ const WorkRow = memo(function WorkRow(props: {
             <Text
               fontSize={14}
               color={tone ?? theme.muted}
-              numberOfLines={expanded ? 0 : 1}
+              numberOfLines={expanded || notifiedThreadId !== undefined ? 0 : 1}
               layout={FLEX_ONE}
             >
               {label}
@@ -1797,7 +1844,11 @@ const WorkRow = memo(function WorkRow(props: {
           fontSize={14}
           fontWeight="medium"
           color={
-            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
+            mcpSignIn.signedIn
+              ? theme.online
+              : mcpSignIn.turnedOff
+                ? theme.muted
+                : theme.primaryText
           }
         >
           {mcpSignIn.signedIn
@@ -1912,6 +1963,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           workspaceRoot={workspaceRoot}
           onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
+          renderTemplate={renderArtifactTemplate}
         />
         <View layout={{ flexDirection: "row" }}>
           <Button
@@ -2165,7 +2217,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
 
 function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
   const theme = useTheme();
-  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const m = useMessages();
   const onCite = useCiteSelection(MessageId.make(props.itemId));
   const hasText = props.text.trim().length > 0;
@@ -2176,6 +2228,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={props.text}
+        renderTemplate={renderTemplate}
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>

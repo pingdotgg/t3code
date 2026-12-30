@@ -91,7 +91,10 @@ export declare class NavigationBarItems extends View {
   setOnSearchActiveChanged(listener: ((active: boolean) => void) | undefined): void;
   /** Called with the field's text when the keyboard's Search key is pressed. */
   setOnSearchSubmitted(listener: ((text: string) => void) | undefined): void;
-  /** Fills the open search field with `text`, which then reports it like typing would. */
+  /**
+   * Fills the search field with `text`, which then reports it like typing would. A closed Android
+   * field takes and reports it on opening.
+   */
   setSearchText(text: string): void;
   setOnFilterSelected(listener: ((id: string) => void) | undefined): void;
   setOnActionSelected(listener: ((id: string) => void) | undefined): void;
