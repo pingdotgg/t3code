@@ -306,6 +306,7 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
+          // Fading an account's badge would make its letters too faint to read.
           // Android clips a faded view to its bounds, and the badge hangs outside the icon's.
           <View
             layout={{
@@ -314,7 +315,7 @@ function RailItemView(props: RailRowMap["rail"]) {
               justifyContent: "center",
               alignItems: "center",
             }}
-            style={{ opacity: props.selected ? 1 : 0.72 }}
+            style={{ opacity: props.selected || props.badge?.showBadge ? 1 : 0.72 }}
           >
             <ProviderInstanceIcon
               driver={props.driver}
