@@ -105,21 +105,20 @@ export function PullRequestStackMenu({
     mergeLayers.some((layer) => layer.isDraft);
   const staleReason = notice ?? gt`Checking the stack with the host…`;
   const rebaseDisabled = pending || stale || hasUnknownHead || hasClosed || unmerged.length === 0;
-  const run = async () => {
-    if (
-      pending ||
-      !confirmation ||
+  const confirmTarget = confirmation === "update-branch" ? top : selectedLayer;
+  // False without a confirmation, so the button does not dim while the dialog closes.
+  const confirmDisabled =
+    confirmation !== null &&
+    (!confirmTarget?.headSha ||
       (confirmation === "merge"
         ? !canMerge || mergeDisabled
         : confirmation === "enable-auto-merge"
           ? !canAutoMerge || autoMergeArmed || mergeDisabled
-          : !canRebase || rebaseDisabled)
-    )
-      return;
+          : !canRebase || rebaseDisabled));
+  const run = async () => {
+    if (!confirmation || !confirmTarget || confirmDisabled) return;
     const action = confirmation;
     const merging = action !== "update-branch";
-    const target = merging ? selectedLayer : top;
-    if (!target?.headSha) return;
     const actionHeads = (merging ? mergeLayers : unmerged).flatMap((layer) =>
       layer.headSha ? [{ number: layer.number, headSha: layer.headSha }] : [],
     );
@@ -138,7 +137,7 @@ export function PullRequestStackMenu({
       environmentId,
       input: {
         ...reference,
-        number: target.number,
+        number: confirmTarget.number,
         stackNumber: stack.number,
         expectedStackHeads: actionHeads,
         ...mergeHeadPin(action, shownHeadSha),
@@ -462,7 +461,7 @@ export function PullRequestStackMenu({
             <Button variant="outline" onClick={() => setConfirmation(null)}>
               <T>Cancel</T>
             </Button>
-            <Button onClick={() => void run()}>
+            <Button disabled={confirmDisabled} onClick={() => void run()}>
               {confirmation === "merge"
                 ? gt`Merge stack`
                 : confirmation === "enable-auto-merge"
