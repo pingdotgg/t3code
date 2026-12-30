@@ -2806,7 +2806,7 @@
   "db1c267a8ced14b6": ["zurückgezogen von ", ["by"]],
   "7ac83c5d3de4625e": [["names"], " und ", ["count"], " weitere"],
   "2b2b26d531b9208f": [["count"], " parallel"],
-  "fcec2af28d2309e2": [["count"], " laufen"],
+  "fcec2af28d2309e2": [["count"], " ", ["count", "plural", { "one": "läuft", "other": "laufen" }]],
   "68bbd009a6d1b2d9": "Gestoppt",
   "e7306bac986e531e": "Übersprungen",
   "381cb077d77f652c": "Abgebrochen",
