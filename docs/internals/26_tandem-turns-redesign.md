@@ -191,7 +191,9 @@ speech is the last-resort path, today's Tandem thread, which is kept unchanged.
   (question 10). When it does speak, it must not hear itself
   (echo cancellation first; the text echo filter is a second line) or talk over the user; the Gemini
   Live pill's local barge-in (`LiveVoiceAudio.swift`, ~120 ms of loud input cuts playback) is the
-  existing piece to reuse.
+  existing piece to reuse. With echo cancellation on, macOS turns down everything played outside the
+  microphone's own audio engine, so replies play inside it while it listens (`ReplyPlayer.swift`). The
+  text filter (`TandemRelevance.ts`) is the same rule as the call's `relevance.py`; change both.
 
 ## Irreversible steps and approval (decided)
 

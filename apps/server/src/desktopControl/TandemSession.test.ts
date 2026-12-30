@@ -137,6 +137,53 @@ it.effect("asks once more when an utterance ends on words the model saw as tenta
   }).pipe(Effect.scoped),
 );
 
+it.effect("asks nothing about Tandem's own voice, and hears the user talk over it", () =>
+  Effect.gen(function* () {
+    const { session, reads, events } = yield* makeSession();
+    const output = yield* session.outputs.pipe(
+      Stream.filter(({ kind }) => kind === "last-resort"),
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* session.told("Sam wrote back, he is not free on Friday.", true);
+    // "not" would otherwise cut off the answer on its way.
+    yield* session.hear(said("Sam wrote back"));
+    yield* session.hear(said("Sam wrote back he is not"));
+    assert.deepStrictEqual(
+      yield* Queue.takeAll(reads).pipe(Effect.timeoutOption(0)),
+      Option.none(),
+    );
+    yield* session.hear(said("Sam wrote back he is not try Monday", true));
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), ["Sam wrote back he is not try Monday|"]);
+    // An echo is never handed to the pill's thread either, before or after the model fails.
+    yield* session.told("The refund went out this morning.", true);
+    yield* session.hear({ ...said("the refund went out", true), id: "u2" });
+    yield* Queue.offer(events, { kind: "failed", reason: "slow" });
+    assert.deepStrictEqual(
+      yield* Fiber.join(output),
+      Option.some<TandemSession.SessionOutput>({
+        kind: "last-resort",
+        text: "Sam wrote back he is not try Monday",
+      }),
+    );
+    assert.isTrue(yield* session.hear({ ...said("the refund went out", true), id: "u3" }));
+    assert.isFalse(yield* session.hear({ ...said("the refund went out stop"), id: "u4" }));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("still asks again at the end of a request whose last words were not worth an ask", () =>
+  Effect.gen(function* () {
+    const { session, reads } = yield* makeSession();
+    yield* session.hear(said("open the report"));
+    yield* session.hear(said("open the report um"));
+    yield* session.hear(said("open the report um", true));
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), [
+      "|open the report",
+      "open the report um|",
+    ]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("takes no words while asleep, until the source hears the user call it back", () =>
   Effect.gen(function* () {
     const { session, decide, events, reads } = yield* makeSession();

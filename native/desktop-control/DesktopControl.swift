@@ -627,6 +627,7 @@ func handle(_ line: RequestLines.Line) async {
       launcher.realtimeVoice = realtime
       let session = request["session"] as? Bool ?? false
       if launcher.sessionVoice && !session { tandemCards.clearAll() }
+      launcher.cancelsEcho = session && request["aloud"] as? Bool ?? false
       launcher.sessionVoice = session
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }

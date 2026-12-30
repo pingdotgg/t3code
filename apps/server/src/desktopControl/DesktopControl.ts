@@ -432,6 +432,8 @@ export class MacHelper extends Context.Service<
       provider: TandemVoiceProvider,
       /** The live session listens: the pill sends every change of the transcript. */
       session?: boolean,
+      /** The live session reads replies aloud, so its microphone cancels their echo. */
+      aloud?: boolean,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** The live voice connection opening and closing. */
     readonly live: Stream.Stream<LiveVoiceBridge.LiveVoiceEvent>;
@@ -1244,7 +1246,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     yield* (
       current?.tandemLiveSession === true && Option.isSome(liveSession)
-        ? helper.voice(false, true, "apple", true)
+        ? helper.voice(false, true, "apple", true, current.tandemVoiceReplies)
         : helper.voice(
             current?.desktopControlCarefulVoice === true,
             current?.desktopControlRealtimeVoice === true,
@@ -1270,6 +1272,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         current.desktopControlRealtimeVoice,
         current.desktopControlVoiceProvider,
         current.tandemLiveSession,
+        current.tandemVoiceReplies,
         current.desktopControlClickFinderUrl,
         current.desktopControlClickFinderViaTruSphere,
         current.desktopControlStreamFps,
@@ -2670,6 +2673,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       if (!pill && !spoken) yield* helper.answer(text);
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
+      if (Option.isSome(liveSession)) yield* liveSession.value.told(text, spoken);
       return { spoken, shown: pill && said?.spoken !== true };
     });
     const result = before ?? (yield* deliver);
@@ -2710,6 +2714,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       };
     }
     const said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
+    if (said.spoken && Option.isSome(liveSession)) {
+      yield* liveSession.value.told(VOICE_PREVIEW, true);
+    }
     return {
       spoken: said.spoken,
       ...(said.firstSoundMs === undefined ? {} : { firstSoundMs: said.firstSoundMs }),
@@ -3193,9 +3200,17 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     realtime: boolean,
     provider: TandemVoiceProvider,
     session = false,
+    aloud = false,
   ) =>
     request(
-      { op: "voice", careful, realtime, provider, ...(session ? { session } : {}) },
+      {
+        op: "voice",
+        careful,
+        realtime,
+        provider,
+        ...(session ? { session } : {}),
+        ...(aloud ? { aloud } : {}),
+      },
       Duration.seconds(10),
     ).pipe(Effect.flatMap(done));
   const liveSession = (grant: TruSphereVoiceSessionGrant) =>

@@ -33,6 +33,7 @@ import * as TandemBubbles from "./TandemBubbles.ts";
 import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import { CALLED_BACK, leftBoard } from "./TandemRules.ts";
+import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
@@ -70,7 +71,10 @@ export class TandemSession extends Context.Service<
   {
     /** Desktop control and the live session setting are both on. */
     readonly on: Effect.Effect<boolean>;
-    /** Takes words; false when the pill's thread has to, because no source can decide. */
+    /**
+     * Takes words; false when the pill's thread has to, because no source can decide. Tandem's own
+     * voice is always taken.
+     */
     readonly hear: (words: Words) => Effect.Effect<boolean>;
     /** The pill opened: gets a source ready, trying again after a failure. */
     readonly opened: Effect.Effect<void>;
@@ -78,6 +82,8 @@ export class TandemSession extends Context.Service<
     readonly screen: (summary: string) => Effect.Effect<void>;
     /** A bubble told the user something. */
     readonly reported: (threadId: ThreadId, text: string) => Effect.Effect<void>;
+    /** Tandem told the user this. Said aloud, the microphone may hear it too. */
+    readonly told: (text: string, aloud: boolean) => Effect.Effect<void>;
     readonly taskNews: (news: TaskNews) => Effect.Effect<void>;
     /** One line of news for the next decision. */
     readonly noted: (line: string) => Effect.Effect<void>;
@@ -120,6 +126,11 @@ export const make = Effect.gen(function* () {
   /** The newest words no decision has read, for the last resort. */
   const unread = yield* Ref.make<Words | undefined>(undefined);
   const typed = yield* Ref.make(false);
+  const told = yield* Ref.make(TandemRelevance.NOTHING_TOLD);
+  /** When the utterance being said began. */
+  const speech = yield* Ref.make({ id: "", startedAt: 0 });
+  /** The last change worth a decision. */
+  const worth = yield* Ref.make({ id: "", rev: 0 });
   const asked = yield* Ref.make<
     { readonly heard: TandemHeard; readonly words: number; readonly typed: boolean } | undefined
   >(undefined);
@@ -282,7 +293,9 @@ export const make = Effect.gen(function* () {
 
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const basis = yield* Ref.get(asked);
-    if (basis?.heard.rev === (yield* Ref.get(transcript)).rev) yield* Ref.set(unread, undefined);
+    if (basis !== undefined && basis.heard.rev >= (yield* Ref.get(worth)).rev) {
+      yield* Ref.set(unread, undefined);
+    }
     const actions = yield* Effect.forEach(input.actions, judged);
     const id = `d${yield* Ref.updateAndGet(decisionCount, (count) => count + 1)}`;
     const made = yield* Ref.get(decisions);
@@ -317,26 +330,44 @@ export const make = Effect.gen(function* () {
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
     // Asleep, nothing said goes any further, not even into memory.
-    if (!words.typed && (yield* SubscriptionRef.get(state)).board.listening === "sleeping") {
-      return true;
-    }
-    if ((yield* SubscriptionRef.get(state)).board.path === "thread") return false;
+    const { board } = yield* SubscriptionRef.get(state);
+    if (!words.typed && board.listening === "sleeping") return true;
     const at = yield* Clock.currentTimeMillis;
+    const { startedAt: began } = yield* Ref.updateAndGet(speech, (now) =>
+      now.id === words.id ? now : { id: words.id, startedAt: at },
+    );
+    const utterance = TandemTranscript.split(words.text);
+    const said = {
+      utterance,
+      startedAt: began,
+      approvalWaits: board.bubbles.some(({ approval }) => approval !== undefined),
+    };
+    const lastTold = yield* Ref.get(told);
+    if (board.path === "thread") {
+      return !words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance });
+    }
     const heard = TandemTranscript.hear(yield* Ref.get(transcript), { ...words, at });
     yield* Ref.set(transcript, heard.transcript);
-    if (heard.changedFrom === null) {
+    const from = heard.changedFrom;
+    if (from !== null) {
+      yield* Ref.update(decisions, (all) =>
+        all.map((one) => (one.words > from ? { ...one, rewritten: true } : one)),
+      );
+    }
+    if (
+      from === null ||
+      (!words.typed && TandemRelevance.skips(lastTold, { ...said, fresh: heard.fresh }))
+    ) {
       yield* Ref.update(unread, (waiting) => (waiting?.id === words.id ? words : waiting));
       const last = (yield* Ref.get(asked))?.heard;
+      const { id, rev } = yield* Ref.get(worth);
       // The model may have waited for these words to settle, and no more are coming.
-      if (words.final && last?.tentative === true && last.rev === heard.transcript.rev) {
+      if (words.final && id === words.id && last?.tentative === true && last.rev >= rev) {
         yield* source.changed(false);
       }
       return true;
     }
-    const from = heard.changedFrom;
-    yield* Ref.update(decisions, (all) =>
-      all.map((one) => (one.words > from ? { ...one, rewritten: true } : one)),
-    );
+    yield* Ref.set(worth, { id: words.id, rev: heard.transcript.rev });
     yield* Ref.set(unread, words);
     yield* Ref.set(typed, words.typed);
     yield* source.changed(heard.correction || words.typed);
@@ -411,6 +442,10 @@ export const make = Effect.gen(function* () {
       yield* SubscriptionRef.set(state, TandemBoardLogic.reported(now, bubble.id, text));
       yield* tell(`${bubble.id} (${bubble.goal}) told the user: ${text}`);
     }, lock.withPermits(1)),
+    told: Effect.fn("TandemSession.told")(function* (text, aloud) {
+      const at = yield* Clock.currentTimeMillis;
+      yield* Ref.update(told, (before) => TandemRelevance.tell(text, { aloud, at }, before));
+    }),
     taskNews: Effect.fn("TandemSession.taskNews")(function* ({ task, threadId, ...said }) {
       const now = yield* nowIso;
       yield* edit((current) =>
