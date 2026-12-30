@@ -2079,12 +2079,17 @@ function ComposerPromptEditorTiptapInner(
             }
             // Parse shown Markdown first, or the split leaves each half with one delimiter.
             if (instance) {
-              return instance
-                .chain()
-                .command(collapseShownMarkdownSource)
-                .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
-                .scrollIntoView()
-                .run();
+              return (
+                instance
+                  .chain()
+                  .command(collapseShownMarkdownSource)
+                  .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
+                  .scrollIntoView()
+                  .run() ||
+                // An empty bullet under a checkbox can do neither. Leave the list here, or the
+                // keymap does it for Enter only and adds a line break for Shift+Enter.
+                instance.chain().liftEmptyBlock().scrollIntoView().run()
+              );
             }
             return splitBlockKeepMarks(view.state, (tr) => {
               view.dispatch(tr.scrollIntoView());
