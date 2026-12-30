@@ -143,9 +143,9 @@ import {
   SettingsSection,
   useSettingsControlLock,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -571,7 +571,13 @@ function ProjectDictionaryRow() {
 function CleanupModelRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments, configPending } = useSettingsScope();
+  const {
+    environment,
+    connectedEnvironments,
+    configPending,
+    targets: scopeTargets,
+    target,
+  } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -656,6 +662,7 @@ function CleanupModelRow() {
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                  settingLabel={gt`Cleanup model`}
                   getModelDisabledReason={modelDisabledReason}
                   onInstanceModelChange={(instanceId, model) =>
                     setModel(pickModelSelection(selection, instanceId, model))
@@ -680,11 +687,15 @@ function CleanupModelRow() {
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
+                    ? separateModelSeed({
+                        key: "speechPostProcessingModelSelection",
+                        targets: scopeTargets,
+                        source: target,
+                        settings,
+                        providers: textGenerationProviders,
+                        entries: instanceEntries,
+                        preferred: selection,
+                      })
                     : null,
                 })
               }
@@ -1430,6 +1441,7 @@ function TranscriptionTest(props: {
 }
 
 export function VoiceSettingsPanel() {
+  const subsection = useSettingsSubsection();
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -1551,6 +1563,7 @@ export function VoiceSettingsPanel() {
     "transcription-test",
     "voice-dictionary",
     "speech-project-dictionary",
+    "speech-cleanup-instructions",
     "speech-post-processing-model",
     "speech-correction-word",
   ];
@@ -1574,12 +1587,13 @@ export function VoiceSettingsPanel() {
           : !model || model.state === "missing-model"
             ? "speech-models"
             : undefined,
+        "speech-cleanup-instructions": cleanupEnabled ? undefined : "speech-post-processing",
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
       }}
     >
-      <SettingsSection id="voice-transcription" title={gt`Transcription`}>
+      <SettingsSection {...subsection("voice-transcription")}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
@@ -2021,6 +2035,8 @@ export function VoiceSettingsPanel() {
           {cleanupEnabled ? (
             <AdvancedGroup title={gt`Cleanup`}>
               <SettingsRow
+                // The model list above can push Cleanup off screen after the initial scroll.
+                id={catalog.loading ? undefined : setting("speech-cleanup-instructions").id}
                 title={gt`Instructions`}
                 devicePreference
                 description={
@@ -2085,7 +2101,7 @@ export function VoiceSettingsPanel() {
               </SettingsRow>
               {settingsScope !== null ? <CleanupModelRow /> : null}
               <SettingsRow
-                {...setting("speech-correction-word")}
+                id={catalog.loading ? undefined : setting("speech-correction-word").id}
                 title={gt`Correction cue`}
                 devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
