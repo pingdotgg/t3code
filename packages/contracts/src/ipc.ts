@@ -1124,11 +1124,23 @@ export type DesktopThreadNotificationTarget = typeof DesktopThreadNotificationTa
 
 export const DesktopThreadNotification = Schema.Struct({
   ...DesktopThreadNotificationTarget.fields,
+  visitedAtMs: Schema.NullOr(Schema.Finite),
+  completion: Schema.Boolean,
   tag: Schema.String.check(Schema.isPattern(/^[a-f0-9]{16}$/)),
   title: Schema.String.check(Schema.isMaxLength(128)),
   body: Schema.String.check(Schema.isMaxLength(1024)),
 });
 export type DesktopThreadNotification = typeof DesktopThreadNotification.Type;
+
+export type DesktopThreadNotificationEvent =
+  | { type: "activated"; target: DesktopThreadNotificationTarget }
+  | { type: "failed"; notification: DesktopThreadNotification }
+  | {
+      type: "restore";
+      notifications: ReadonlyArray<
+        Omit<DesktopThreadNotification, "completion" | "title" | "body">
+      >;
+    };
 
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
@@ -1150,11 +1162,11 @@ export interface DesktopBridge {
   onNotificationBadgeClear: (listener: () => void) => () => void;
   /** Used only on Windows, where Electron drops clicks on a web notification that timed out. */
   threadNotifications?: {
-    /** Resolves to false when Windows did not show it. */
+    /** Returns whether native delivery started. Windows can report a failure later. */
     show: (notification: DesktopThreadNotification) => Promise<boolean>;
     close: (id: string) => Promise<void>;
     setReady: (ready: boolean) => Promise<void>;
-    onActivated: (listener: (target: DesktopThreadNotificationTarget) => void) => () => void;
+    onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => () => void;
   };
   onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;

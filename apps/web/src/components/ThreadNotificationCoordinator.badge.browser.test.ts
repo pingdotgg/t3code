@@ -2,7 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   DesktopThreadNotification,
-  DesktopThreadNotificationTarget,
+  DesktopThreadNotificationEvent,
 } from "@t3tools/contracts/ipc";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -87,6 +87,7 @@ vi.mock(import("../state/projects"), async (original) => {
 });
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
+  ensureClientSettingsHydrated: async () => undefined,
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
@@ -344,15 +345,16 @@ it("uses native Windows completion notifications without a persistent browser ba
     async () => true,
   );
   const revealWindow = vi.fn(async () => undefined);
-  let activate: ((target: DesktopThreadNotificationTarget) => void) | undefined;
+  const close = vi.fn(async () => undefined);
+  let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
     threadNotifications: {
       show,
-      close: async () => undefined,
+      close,
       setReady: async () => undefined,
-      onActivated: (listener: (target: DesktopThreadNotificationTarget) => void) => {
-        activate = listener;
+      onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => {
+        emit = listener;
         return () => undefined;
       },
     },
@@ -378,20 +380,29 @@ it("uses native Windows completion notifications without a persistent browser ba
   );
   expect(TestNotification.sent).toEqual([]);
   const shown = show.mock.calls[0]![0];
-  activate!({ id: shown.id, environmentId: shown.environmentId, threadId: shown.threadId });
+  emit!({ type: "activated", target: shown });
   expect(revealWindow).toHaveBeenCalledTimes(1);
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
     params: { environmentId: "one", threadId: "thread" },
   });
   expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  const retained = { ...shown, id: "36dd0c75-70bf-4123-a79f-53444c5b3ab7" };
+  emit!({ type: "restore", notifications: [retained] });
+  expect(close).not.toHaveBeenCalled();
+  app.setEnvironmentIds(["two"]);
+  expect(close).toHaveBeenCalledWith(retained.id);
+  emit!({ type: "failed", notification: retained });
+  expect(TestNotification.sent).toEqual([]);
 });
 
 it("falls back to a tracked browser notification when native delivery fails", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
+  let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
-    async () => false,
+    async () => true,
   );
   const close = vi.fn(async () => undefined);
   using _bridge = stubGlobal("desktopBridge", {
@@ -400,7 +411,10 @@ it("falls back to a tracked browser notification when native delivery fails", as
       show,
       close,
       setReady: async () => undefined,
-      onActivated: () => () => undefined,
+      onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => {
+        emit = listener;
+        return () => undefined;
+      },
     },
     onNotificationBadgeClear: () => () => undefined,
     revealWindow: async () => undefined,
@@ -410,7 +424,10 @@ it("falls back to a tracked browser notification when native delivery fails", as
   state.shells.set("one", shell({ hasPendingApprovals: true }));
   await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
   const shown = show.mock.calls[0]![0];
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent).toHaveLength(0);
+  emit!({ type: "failed", notification: shown });
+  emit!({ type: "failed", notification: shown });
+  expect(TestNotification.sent).toHaveLength(1);
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Approval needed");
   expect(notification.options).toMatchObject({
@@ -421,14 +438,10 @@ it("falls back to a tracked browser notification when native delivery fails", as
   expect(state.badge.mock.calls).not.toContainEqual([0]);
   expect(state.sound).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledWith(shown.id);
-  notification.dispatchEvent(new Event("click"));
-  expect(state.navigate).toHaveBeenCalledWith({
-    to: "/$environmentId/$threadId",
-    params: { environmentId: "one", threadId: "thread" },
-  });
+  expect(notification.close).not.toHaveBeenCalled();
   state.mode = "off";
   app.changeSettings();
-  expect(notification.close).toHaveBeenCalled();
+  expect(notification.close).toHaveBeenCalledOnce();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 

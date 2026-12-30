@@ -3,7 +3,6 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopThreadNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -20,6 +19,8 @@ const input: DesktopThreadNotification = {
   environmentId: EnvironmentId.make("remote-environment"),
   threadId: ThreadId.make("thread-1"),
   title: "Thread completed",
+  visitedAtMs: null,
+  completion: true,
   body: 'a & <b> "quoted"',
 };
 
@@ -130,7 +131,10 @@ it.effect(
         assert.deepStrictEqual(sent, []);
         yield* service.setRendererReady(true);
         assert.deepStrictEqual(sent, [
-          { id: input.id, environmentId: input.environmentId, threadId: input.threadId },
+          {
+            type: "activated",
+            target: { id: input.id, environmentId: input.environmentId, threadId: input.threadId },
+          },
         ]);
         assert.strictEqual(notification.closeCount, 1);
         webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
@@ -146,6 +150,18 @@ it.effect(
         notifications[2]!.emit("click", {});
         assert.strictEqual(sent.length, 3);
         assert.strictEqual(native.mainActivations, 2);
+        yield* service.show(input);
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        yield* service.setRendererReady(true);
+        const { id, tag, environmentId, threadId, visitedAtMs } = input;
+        assert.deepStrictEqual(sent.at(-1), {
+          type: "restore",
+          notifications: [{ id, tag, environmentId, threadId, visitedAtMs }],
+        });
+        notifications[3]!.emit("failed", {});
+        assert.deepStrictEqual(sent.at(-1), { type: "failed", notification: input });
+        notifications[2]!.emit("failed", {});
+        assert.strictEqual(sent.length, 5);
       }),
     ).pipe(Effect.provide(layer));
   },
@@ -206,9 +222,8 @@ it.effect(
         assert.strictEqual(notifications[1]!.closeCount, 1);
         native.showLater = true;
         const late = { ...input, id: "5b0c9c0e-3f2a-4d0e-9a55-0f2f6f7f3c11" };
-        const shown = yield* service.show(late).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* service.show(late);
         yield* service.close(late.id);
-        assert.strictEqual(yield* Fiber.join(shown), false);
         assert.strictEqual(notifications[2]!.closeCount, 0);
         notifications[2]!.emit("show", {});
         assert.strictEqual(notifications[2]!.closeCount, 1);

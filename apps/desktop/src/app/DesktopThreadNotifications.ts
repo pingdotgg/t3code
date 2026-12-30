@@ -1,6 +1,7 @@
 import {
   DesktopThreadNotificationTarget,
   type DesktopThreadNotification,
+  type DesktopThreadNotificationEvent,
 } from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,7 +17,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronNotification from "../electron/ElectronNotification.ts";
-import { THREAD_NOTIFICATION_ACTIVATED_CHANNEL } from "../ipc/channels.ts";
+import { THREAD_NOTIFICATION_EVENT_CHANNEL } from "../ipc/channels.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const PREFIX = "t3-thread-v1:";
@@ -45,10 +46,9 @@ function readActivation(arguments_: string): DesktopThreadNotificationTarget | n
 }
 
 interface PendingNotification {
-  readonly target: DesktopThreadNotificationTarget;
+  readonly input: DesktopThreadNotification;
   readonly notification: Electron.Notification;
-  readonly settle: (shown: boolean) => void;
-  shown: boolean;
+  state: "sending" | "shown" | "failed";
 }
 
 export class DesktopThreadNotifications extends Context.Service<
@@ -88,17 +88,24 @@ const make = Effect.gen(function* () {
   };
   const close = (id: string) => {
     for (const [tag, entry] of pending) {
-      if (entry.target.id !== id) continue;
+      if (entry.input.id !== id) continue;
       pending.delete(tag);
-      entry.settle(false);
       // Windows still posts a toast closed before its "show", and then nothing can withdraw it.
-      if (entry.shown) entry.notification.close();
-      else entry.notification.once("show", () => entry.notification.close());
+      if (entry.state === "shown") entry.notification.close();
+      else if (entry.state === "sending")
+        entry.notification.once("show", () => entry.notification.close());
     }
+  };
+  const send = (event: DesktopThreadNotificationEvent) =>
+    listening?.send(THREAD_NOTIFICATION_EVENT_CHANNEL, event);
+  const reportFailure = (entry: PendingNotification) => {
+    if (!listening || pending.get(entry.input.tag) !== entry) return;
+    pending.delete(entry.input.tag);
+    send({ type: "failed", notification: entry.input });
   };
   const flush = () => {
     if (!queued || !listening) return;
-    listening.send(THREAD_NOTIFICATION_ACTIVATED_CHANNEL, queued);
+    send({ type: "activated", target: queued });
     queued = null;
   };
   const activate = (target: DesktopThreadNotificationTarget) => {
@@ -133,7 +140,6 @@ const make = Effect.gen(function* () {
         Effect.sync(() => {
           stopListening();
           // Timed-out notices stay in Action Center and carry their own restart destination.
-          for (const entry of pending.values()) entry.settle(false);
           pending.clear();
         }),
       );
@@ -146,8 +152,8 @@ const make = Effect.gen(function* () {
         pending.get(input.tag) ??
         (pending.size >= MAX_NOTIFICATIONS ? pending.values().next().value : undefined);
       if (replaced) {
-        remember(replaced.target.id);
-        close(replaced.target.id);
+        remember(replaced.input.id);
+        close(replaced.input.id);
       }
       const target = {
         id: input.id,
@@ -169,31 +175,25 @@ const make = Effect.gen(function* () {
         silent: true,
         toastXml: `<toast launch="${xmlText(launch)}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,
       });
-      return yield* Effect.callback<boolean>((resume) => {
-        const settle = (shown: boolean) => resume(Effect.succeed(shown));
-        const forget = () => {
-          if (pending.get(input.tag)?.target.id === input.id) pending.delete(input.tag);
-        };
-        const entry: PendingNotification = { target, notification, settle, shown: false };
-        pending.set(input.tag, entry);
-        notification.once("show", () => {
-          entry.shown = true;
-          settle(true);
-        });
-        notification.once("failed", () => {
-          forget();
-          settle(false);
-        });
-        // Live WinRT body clicks can bypass the activation handler; both paths share the id.
-        notification.on("click", () => activate(target));
-        notification.on("close", (event) => {
-          if (event.reason === "timedOut") return;
-          if (event.reason === "userCanceled") remember(target.id);
-          forget();
-          settle(false);
-        });
-        notification.show();
+      const entry: PendingNotification = { input, notification, state: "sending" };
+      pending.set(input.tag, entry);
+      notification.once("show", () => {
+        entry.state = "shown";
       });
+      // WinRT can fail asynchronously after Show succeeds and Electron emits "show".
+      notification.once("failed", () => {
+        entry.state = "failed";
+        reportFailure(entry);
+      });
+      // Live WinRT body clicks can bypass the activation handler; both paths share the id.
+      notification.on("click", () => activate(target));
+      notification.on("close", (event) => {
+        if (event.reason === "timedOut") return;
+        if (event.reason === "userCanceled") remember(target.id);
+        if (pending.get(input.tag) === entry) pending.delete(input.tag);
+      });
+      notification.show();
+      return true;
     }),
     close: Effect.fn("DesktopThreadNotifications.close")((id: string) =>
       Effect.sync(() => {
@@ -211,6 +211,21 @@ const make = Effect.gen(function* () {
       if (contents !== listening) {
         stopListening();
         listening = contents;
+        if (pending.size > 0) {
+          send({
+            type: "restore",
+            notifications: Array.from(pending.values(), ({ input }) => ({
+              id: input.id,
+              tag: input.tag,
+              environmentId: input.environmentId,
+              threadId: input.threadId,
+              visitedAtMs: input.visitedAtMs,
+            })),
+          });
+          for (const entry of pending.values()) {
+            if (entry.state === "failed") reportFailure(entry);
+          }
+        }
         const onNavigation = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {

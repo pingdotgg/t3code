@@ -141,12 +141,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.SHOW_THREAD_NOTIFICATION_CHANNEL, notification),
     close: (id) => ipcRenderer.invoke(IpcChannels.CLOSE_THREAD_NOTIFICATION_CHANNEL, id),
     setReady: (ready) => ipcRenderer.invoke(IpcChannels.THREAD_NOTIFICATION_READY_CHANNEL, ready),
-    onActivated: (listener) => {
-      const handler = (_event: Electron.IpcRendererEvent, target: Parameters<typeof listener>[0]) =>
-        listener(target);
-      ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_ACTIVATED_CHANNEL, handler);
+    onEvent: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, event: Parameters<typeof listener>[0]) =>
+        listener(event);
+      ipcRenderer.on(IpcChannels.THREAD_NOTIFICATION_EVENT_CHANNEL, handler);
       return () =>
-        ipcRenderer.removeListener(IpcChannels.THREAD_NOTIFICATION_ACTIVATED_CHANNEL, handler);
+        ipcRenderer.removeListener(IpcChannels.THREAD_NOTIFICATION_EVENT_CHANNEL, handler);
     },
   },
   onSystemResume: (listener) => {
