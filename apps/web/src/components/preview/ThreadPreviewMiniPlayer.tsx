@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -62,6 +62,7 @@ import {
   PREVIEW_MINI_PLAYER_CORNER_RADIUS,
   PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resolveDeviceMiniPlayerCornerRadius,
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
@@ -69,6 +70,7 @@ import {
   miniPlayerDeviceViewId,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
+  useControlBarHeight,
   useHeldSourceSize,
   useStreamedSourceSize,
 } from "./threadPreviewMiniPlayerState";
@@ -119,6 +121,7 @@ function BrowserMiniPlayer({
   tabId,
   miniPlayer,
 }: Props & { readonly tabId: string }) {
+  const m = useMessages();
   const gt = useGT();
   const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
   const foreign = threadRef !== hostRef;
@@ -235,6 +238,7 @@ function BrowserMiniPlayer({
                   true,
                 )
               }
+              onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
               onPopup={(popupTabId) =>
                 foreign
                   ? whenPreviewTabKnown(threadRef, popupTabId, () =>
@@ -352,7 +356,7 @@ function MiniPlayerShell({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
-  readonly sourceSize: PreviewMiniPlayerSize;
+  readonly sourceSize: PreviewMiniPlayerSourceSize;
   readonly label: string;
   /** Absent for another thread's browser, which the host's panel cannot hold. */
   readonly onOpenInPanel: (() => void) | undefined;

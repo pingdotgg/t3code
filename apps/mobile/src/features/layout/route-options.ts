@@ -154,14 +154,17 @@ export function immersiveRoute(
      * spans the full width. Where the rail stays, the screen spans it and insets its content.
      */
     readonly fullWidth?: boolean;
+    /** Keep the side rail and let the screen apply its own safe area. */
+    readonly spansRail?: boolean;
   } = {},
 ) {
   return {
     presentation: "fullScreenModal",
     headerShown: false,
     gestureEnabled: false,
-    ...(options.fullWidth
-      ? { sheetPrefersHorizontalBars: true, nativeContentInsetHorizontally: false }
+    ...(options.fullWidth ? { sheetPrefersHorizontalBars: true } : undefined),
+    ...(options.fullWidth || options.spansRail
+      ? { nativeContentInsetHorizontally: false }
       : undefined),
     ...(options.hideSystemBars
       ? { autoHideHomeIndicator: true, navigationBarHidden: true, statusBarHidden: true }

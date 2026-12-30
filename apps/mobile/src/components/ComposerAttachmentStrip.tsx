@@ -1,12 +1,16 @@
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import { imageMimeType } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
 import { Image, Pressable, ScrollView, View } from "react-native";
 
@@ -27,7 +31,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { PresentationSource } from "./ui/NativePresentation";
 import type { FilePreviewSource } from "./ui/FilePreviewModal";
 import { isPdfFile } from "../lib/filePreview";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   retryComposerAttachmentUpload,
   useComposerAttachmentUploadState,
@@ -66,10 +70,23 @@ type ComposerAttachmentThumbnailProps = {
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
+  const m = useMessages();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
+  const { attachment } = props;
+  const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
+  const name = duration === null ? attachment.name : gt`Audio`;
   return (
-    <View style={{ width: props.size, height: props.size }}>
-      <ComposerAttachmentContent {...props} />
+    <View style={duration === null ? { width: props.size, height: props.size } : undefined}>
+      {duration !== null && attachment.type === "file" ? (
+        <ThreadInlineFilePreview
+          draft
+          source={{ kind: "document", attachment }}
+          voiceDuration={duration}
+          onOpen={props.onPressDocument ? () => props.onPressDocument?.(attachment) : undefined}
+        />
+      ) : (
+        <ComposerAttachmentContent {...props} />
+      )}
       {upload?.status === "failed" ? (
         <View
           pointerEvents="none"
@@ -82,16 +99,23 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           accessibilityRole={upload.status === "failed" ? "button" : "text"}
           accessibilityLabel={
             upload.status === "failed"
-              ? gt`Retry uploading ${{ name: props.attachment.name }}`
-              : gt`Uploading ${{ name: props.attachment.name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
+              ? gt`Retry uploading ${{ name }}`
+              : gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
           }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
+          accessibilityHint={
+            upload.status === "failed"
+              ? upload.i18nMessage
+                ? resolveMarkedText(upload.i18nMessage, m)
+                : upload.reason
+              : undefined
+          }
           disabled={upload.status !== "failed"}
           onPress={() =>
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
           <SymbolView
             name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
@@ -296,6 +320,7 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
@@ -322,7 +347,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               className="relative"
               style={{
                 paddingTop: removeButtonGutter,
-                paddingRight: removeButtonGutter,
+                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
               }}
             >
               <ComposerAttachmentThumbnail
@@ -336,7 +361,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt`Remove ${{ name: attachment.name }}`}
+                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                 style={{
                   top: removeButtonPlacement === "gutter" ? 0 : 4,

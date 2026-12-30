@@ -1,11 +1,12 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -76,6 +77,11 @@ const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toStrin
 // and wall time that passes while the host sleeps still counts.
 const idleMs = (since: AliveMark, now: AliveMark): number =>
   Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
+
+const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
+  wallMs: next.wallMs,
+  monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
+});
 
 const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
   NetAddress.isUnspecified(address)
@@ -174,7 +180,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       record.expired = true;
       return undefined;
     }
-    record.lastAlive = alive;
+    record.lastAlive = latestAliveMark(record.lastAlive, alive);
     return record.scope;
   });
 
@@ -184,7 +190,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       for (const tokenHash of tokensByThread.get(threadId) ?? []) {
         const record = records.get(tokenHash);
         if (record === undefined) continue;
-        record.lastAlive = alive;
+        record.lastAlive = latestAliveMark(record.lastAlive, alive);
         record.expired = false;
       }
     },
