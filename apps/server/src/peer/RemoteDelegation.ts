@@ -247,28 +247,27 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** The instance there of the driver the caller named, preferring the one this thread runs on, as a task here does. */
+  /** Resolves and validates the target provider instance on the linked environment via its capabilities. */
   const resolveRemoteInstance = Effect.fn("RemoteDelegation.resolveRemoteInstance")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
     requested: {
-      readonly driverKind: ProviderDriverKind;
+      readonly driverKind: ProviderDriverKind | undefined;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
     },
   ) {
     const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
-    if (requested.providerInstanceId !== undefined) {
-      const named = providers.find(
-        (provider) => provider.providerInstanceId === requested.providerInstanceId,
-      );
+    if (requested.providerInstanceId !== undefined || requested.driverKind === undefined) {
+      const targetInstanceId = requested.providerInstanceId ?? requested.inheritedInstanceId;
+      const named = providers.find((provider) => provider.providerInstanceId === targetInstanceId);
       if (named === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "provider_unavailable",
-          message: `Provider instance ${requested.providerInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
+          message: `Provider instance ${targetInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
         });
       }
-      if (named.driverKind !== requested.driverKind) {
+      if (requested.driverKind !== undefined && named.driverKind !== requested.driverKind) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
@@ -336,14 +335,11 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
-      const instanceId =
-        target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
-          : yield* resolveRemoteInstance(scope, target.environmentId, {
-              driverKind: target.driverKind,
-              providerInstanceId: target.providerInstanceId,
-              inheritedInstanceId: inherited.instanceId,
-            });
+      const instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
+        driverKind: target.driverKind,
+        providerInstanceId: target.providerInstanceId,
+        inheritedInstanceId: inherited.instanceId,
+      });
       const model =
         target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
       if (model === undefined) {
