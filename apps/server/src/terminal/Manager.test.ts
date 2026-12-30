@@ -1090,7 +1090,7 @@ it.layer(
         const shell = path.join(baseDir, "startup-shell");
         yield* fs.writeFileString(
           shell,
-          '#!/bin/sh\nread answer\necho "answer=$answer"\nread release\nstty -icanon -echo\necho "bytes=$(head -c 5005 | wc -c | tr -d " ")."\n',
+          '#!/bin/sh\nread answer\necho "answer=$answer"\nread check\necho checked\nread release\nstty -icanon -echo\necho "bytes=$(head -c 5005 | wc -c | tr -d " ")."\n',
         );
         yield* fs.chmod(shell, 0o755);
         const commands: string[] = [];
@@ -1110,9 +1110,11 @@ it.layer(
           }),
         );
         let output = "";
+        const checked = yield* Deferred.make<void>();
         const exited = yield* Deferred.make<void>();
         const unsubscribe = yield* manager.subscribe((event) => {
           if (event.type === "output") output += event.data;
+          if (output.includes("checked")) Deferred.doneUnsafe(checked, Effect.void);
           return event.type === "exited"
             ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
             : Effect.void;
@@ -1124,7 +1126,10 @@ it.layer(
         const pending = yield* manager
           .write({ ...target, data: `${"x".repeat(5_004)}\r` })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        // The script reads whole lines until this one, so the long line has to be held.
+        yield* manager.write({ ...target, data: "check\r" });
+        yield* Deferred.await(checked);
+        // The script reads whole lines until "go", so the long line has to be held.
+        expect(pending.pollUnsafe()).toBeUndefined();
         yield* manager.write({ ...target, data: "go\r" });
         yield* Fiber.join(pending);
         yield* Deferred.await(exited);
