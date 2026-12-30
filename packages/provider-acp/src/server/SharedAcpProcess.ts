@@ -416,7 +416,13 @@ const serve = Effect.fnUntraced(function* (agent: AcpAgentProcess, processScope:
       const exited = Effect.exit(child.exitCode).pipe(Effect.as(true));
       // It owns its sessions until the agent has closed them. No answer can open one after that.
       const closing = Effect.gen(function* () {
-        yield* Effect.forEach(opening, Deferred.await).pipe(Effect.raceFirst(exited));
+        const answered = Effect.forEach(opening, Deferred.await).pipe(Effect.raceFirst(exited));
+        if (Option.isNone(yield* Effect.timeoutOption(answered, SESSION_RELEASE_TIMEOUT))) {
+          // The agent is stuck on it. Ending the process would fail the turns of the other clients,
+          // so they stay, and whoever retries the session gets a new process.
+          closed = true;
+          yield* answered;
+        }
         const sessions = [...owners].flatMap(([id, owner]) =>
           owner.connection === connection ? [id] : [],
         );

@@ -73,7 +73,8 @@ and permission claims match what the protocol can enforce.
   thread may see, such as its MCP credential, stays out of the process environment and reaches the
   commands of that thread's session instead. Share only an agent proven to keep the sessions of one
   process apart: MCP headers, working directory, cancel, and `session/close` ending the session's
-  background work.
+  background work. `agy` keeps the MCP commands it starts until it exits, so a thread that needs one
+  gets its own process.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
   read-only installs (such as Nix) manual-only.

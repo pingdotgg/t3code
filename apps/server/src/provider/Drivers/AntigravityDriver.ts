@@ -40,6 +40,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import type { McpServer } from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
@@ -124,17 +125,23 @@ const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
 /**
  * Threads that agree on this share a process. While agy connects a session's HTTP MCP servers it
  * starts no turn in any session, for up to 10 seconds, so a dead server only slows its own users.
+ * T3's own address for a server differs per worktree, so its name counts there.
  */
 const sharedProcessKey = (
   executable: AntigravityInstallation.AntigravityExecutable,
-  environment: NodeJS.ProcessEnv,
-  httpMcpServers: AntigravityAdapterRuntimeInput["httpMcpServers"] = [],
+  { process, session }: ReturnType<typeof splitSessionEnvironment>,
+  mcpServers: ReadonlyArray<McpServer>,
 ) =>
   JSON.stringify([
     executable.executablePath,
     executable.version,
-    environment,
-    httpMcpServers.flatMap((server) => ("url" in server ? [server.url] : [])).toSorted(),
+    process,
+    mcpServers
+      .map((server) => {
+        const url = "url" in server ? String(server.url) : "";
+        return url.startsWith(`${session.T3_ACP_MCP_ENDPOINT}/`) ? String(server.name) : url;
+      })
+      .toSorted(),
   ]);
 
 const RememberedRuntimeModes = Schema.fromJsonString(
@@ -840,6 +847,9 @@ export const AntigravityDriver: ProviderDriver<
       );
       const { makeAntigravityAcpRuntime, spawnAcpAgent } = yield* loadAcpSupport;
       let sharedLogFile: string | undefined;
+      const mcpServers = (runtimeInput.httpMcpServers ?? []).filter(
+        (server) => !profileMcpNames.includes(String(server.name)),
+      );
       const shared =
         options?.shareProcess === true &&
         antigravitySharesProcess({
@@ -847,6 +857,7 @@ export const AntigravityDriver: ProviderDriver<
           authMethod: auth.authMethod,
           version: executable.version,
           environment: processEnvironment,
+          mcpServers,
         })
           ? splitSessionEnvironment(spawn.env ?? {}, processEnvironment)
           : undefined;
@@ -862,7 +873,7 @@ export const AntigravityDriver: ProviderDriver<
               threadId: shared.session.T3CODE_THREAD_ID,
               connect: sharedProcesses
                 .connect({
-                  key: sharedProcessKey(executable, shared.process, runtimeInput.httpMcpServers),
+                  key: sharedProcessKey(executable, shared, mcpServers),
                   start: startSharedProcess(
                     spawnAcpAgent,
                     // The process outlives this thread, so it must not hold on to its worktree.

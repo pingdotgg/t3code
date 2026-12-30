@@ -291,6 +291,34 @@ describe("makeSharedAcpProcesses", () => {
     }),
   );
 
+  it.effect("retries a session in a new process when the agent never answers for it", () =>
+    Effect.gen(function* () {
+      let stuck = true;
+      const { agents, connect } = yield* setup((message, count) =>
+        stuck && message.method === "session/resume"
+          ? undefined
+          : answerLikeAnAgent(message, count),
+      );
+      const other = yield* connect("other");
+      yield* other.runtime.start();
+      const abandoned = yield* connect("a", "saved");
+      yield* abandoned.runtime.start().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* agents[0]!.next("session/resume");
+      yield* abandoned.close;
+      yield* TestClock.adjust("20 seconds");
+      stuck = false;
+
+      const again = yield* connect("a", "saved");
+      yield* again.runtime.start();
+      expect(agents).toHaveLength(2);
+      yield* agents[1]!.say(chunk("saved", "mine"));
+      expect(yield* Queue.take(again.updates)).toBe("saved:mine");
+      // The first process still serves whoever was on it.
+      yield* agents[0]!.say(chunk("session-1", "still here"));
+      expect(yield* Queue.take(other.updates)).toBe("session-1:still here");
+    }),
+  );
+
   it.effect.each([
     { answer: "no answer", error: undefined },
     { answer: "a refusal", error: { code: -32603, message: "busy" } },
