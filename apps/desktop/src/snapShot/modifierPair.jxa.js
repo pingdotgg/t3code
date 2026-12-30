@@ -11,10 +11,10 @@ function monitorModifiers(observe) {
     ObjC.import("ApplicationServices");
     if (!$.AXIsProcessTrusted()) return null;
     // Keep typing and modifier changes in event order even if callbacks arrive late.
-    // Only the event kind and modifier flags matter. Never read key codes or characters.
+    // Never read key codes or characters.
     return $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(
       $.NSEventMaskFlagsChanged | $.NSEventMaskKeyDown,
-      (event) => observe(event.modifierFlags, event.type === $.NSEventTypeKeyDown),
+      (event) => observe(event.modifierFlags, event.type === $.NSEventTypeKeyDown, event.timestamp),
     );
   } catch {
     return null;
@@ -28,15 +28,27 @@ function run(argv) {
   const keyDowns = () => $.CGEventSourceCounterForEventType(0, $.kCGEventKeyDown);
   // Subscribe before sampling so a release during setup can't block the next shortcut.
   const monitor = monitorModifiers(observe);
-  let active = false;
+  let previous = flags() & both;
+  let startedAt;
   // A hold already in progress at startup or used for typing must end before we can capture.
-  let blocked = (flags() & both) !== 0;
-  function observe(modifiers, typed) {
+  let blocked = previous !== 0;
+  function observe(modifiers, typed, timestamp) {
     const held = modifiers & both;
+    if (previous === 0) startedAt = timestamp;
     if (held === 0) blocked = false;
     else if (typed) blocked = true;
-    if (held === both && !active && !blocked) console.log("trigger");
-    active = held === both;
+    if (held === both && previous !== both && !blocked) {
+      // AppKit omits system shortcuts such as Command-Tab. Only count a key-down
+      // inside this hold, not one typed after the pair while callbacks were queued.
+      if (timestamp !== undefined) {
+        const lastKeyDown =
+          $.NSProcessInfo.processInfo.systemUptime -
+          $.CGEventSourceSecondsSinceLastEventType(0, $.kCGEventKeyDown);
+        blocked = lastKeyDown >= startedAt && lastKeyDown <= timestamp;
+      }
+      if (!blocked) console.log("trigger");
+    }
+    previous = held;
   }
 
   const polling = !monitor || monitor.isNil();
