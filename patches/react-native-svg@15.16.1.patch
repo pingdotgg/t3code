@@ -123,6 +123,32 @@ index 9a5db7ad3b7d4478b98a7e4a2ea4ecad6a531525..d401f5627afc97fef1c69bdd8e3efae8
              : parent.letterSpacing;
    }
  }
+diff --git a/android/src/main/java/com/horcrux/svg/ForeignObjectView.java b/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
+index ea5d150b1620e12998897e8deffb2c16d9418d99..bb204b416399ece1cfdd11ee0a4e2ed0cf67816c 100644
+--- a/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
++++ b/android/src/main/java/com/horcrux/svg/ForeignObjectView.java
+@@ -115,7 +115,7 @@ class ForeignObjectView extends GroupView {
+         }
+       } else if (child instanceof SvgView) {
+         SvgView svgView = (SvgView) child;
+-        svgView.drawChildren(canvas);
++        svgView.drawChildren(canvas, svg.getCurrentBitmap());
+         if (svgView.isResponsible()) {
+           svg.enableTouchEvents();
+         }
+diff --git a/android/src/main/java/com/horcrux/svg/GroupView.java b/android/src/main/java/com/horcrux/svg/GroupView.java
+index 1c90e0afae6905b36da6469cb428c2003758b893..c5e3801ce2d3648410e19bdc00835a669e343ee3 100644
+--- a/android/src/main/java/com/horcrux/svg/GroupView.java
++++ b/android/src/main/java/com/horcrux/svg/GroupView.java
+@@ -160,7 +160,7 @@ class GroupView extends RenderableView {
+             ((GroupView) viewNode).mergeProperties(self);
+           }
+         }
+-        svgView.drawChildren(canvas);
++        svgView.drawChildren(canvas, svg.getCurrentBitmap());
+         if (svgView.isResponsible()) {
+           svg.enableTouchEvents();
+         }
 diff --git a/android/src/main/java/com/horcrux/svg/MarkerView.java b/android/src/main/java/com/horcrux/svg/MarkerView.java
 index 8c796236f9f4b58717ac3fbab65e33d11ba032f2..d886e13d2cd1390a396716ecf4a379205e6a8aeb 100644
 --- a/android/src/main/java/com/horcrux/svg/MarkerView.java
@@ -283,6 +309,78 @@ index 5fe876b22ec20890ab561d2315c56d29646491bb..edfff3fc88ee2ea1cae42dc3d23024e5
            }
            return list;
          }
+diff --git a/android/src/main/java/com/horcrux/svg/SvgView.java b/android/src/main/java/com/horcrux/svg/SvgView.java
+index f04da14fcbc42f05e36839f71256363528169f0b..1125abbd7b097e7b810fdf990a8b65057d26cc99 100644
+--- a/android/src/main/java/com/horcrux/svg/SvgView.java
++++ b/android/src/main/java/com/horcrux/svg/SvgView.java
+@@ -278,8 +278,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+       return null;
+     }
+     Bitmap bitmap = Bitmap.createBitmap((int) width, (int) height, Bitmap.Config.ARGB_8888);
+-    mCurrentBitmap = bitmap;
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     return bitmap;
+   }
+
+@@ -299,15 +298,26 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     return mCanvas.getMatrix();
+   }
+
+-  synchronized void drawChildren(final Canvas canvas) {
++  // Filters read the backdrop from the bitmap being drawn, including for nested SVGs and exports.
++  synchronized void drawChildren(final Canvas canvas, final Bitmap bitmap) {
++    Bitmap previous = mCurrentBitmap;
++    mCurrentBitmap = bitmap;
++    try {
++      drawChildren(canvas);
++    } finally {
++      mCurrentBitmap = previous;
++    }
++  }
++
++  private void drawChildren(final Canvas canvas) {
+     mRendered = true;
+     mCanvas = canvas;
+     Matrix mViewBoxMatrix = new Matrix();
++    boolean nested = getParent() instanceof VirtualView;
+     if (mAlign != null) {
+       RectF vbRect = getViewBox();
+       float width = canvas.getWidth();
+       float height = canvas.getHeight();
+-      boolean nested = getParent() instanceof VirtualView;
+       if (nested) {
+         width = (float) PropHelper.fromRelative(mbbWidth, width, 0f, mScale, 12);
+         height = (float) PropHelper.fromRelative(mbbHeight, height, 0f, mScale, 12);
+@@ -320,6 +330,10 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+       mInvertible = mViewBoxMatrix.invert(mInvViewBoxMatrix);
+       canvas.concat(mViewBoxMatrix);
+     }
++    if (nested) {
++      // Filter bounds are in bitmap pixels, so include the enclosing SVG's transform.
++      canvas.getMatrix(mViewBoxMatrix);
++    }
+
+     for (int i = 0; i < getChildCount(); i++) {
+       View node = getChildAt(i);
+@@ -352,7 +366,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+
+     clearChildCache();
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     clearChildCache();
+     this.invalidate();
+     ByteArrayOutputStream stream = new ByteArrayOutputStream();
+@@ -366,7 +380,7 @@ public class SvgView extends ReactViewGroup implements ReactCompoundView, ReactC
+     Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+
+     clearChildCache();
+-    drawChildren(new Canvas(bitmap));
++    drawChildren(new Canvas(bitmap), bitmap);
+     clearChildCache();
+     this.invalidate();
+     ByteArrayOutputStream stream = new ByteArrayOutputStream();
 diff --git a/android/src/main/java/com/horcrux/svg/SvgViewManager.java b/android/src/main/java/com/horcrux/svg/SvgViewManager.java
 index 1ee4622a147c3a834963073d2cc2d22a13f0e05e..b602a71bbbcd2a7d3cfd1e0f85fa3e6feb6eee15 100644
 --- a/android/src/main/java/com/horcrux/svg/SvgViewManager.java
