@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   type RelayAgentActivityState,
@@ -17,6 +17,8 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.ts";
@@ -131,24 +133,76 @@ export const advance = (by: Duration.Input): Runner.StoryStep =>
 export const cron = (): Runner.StoryStep =>
   step("cron", "run scheduled cron jobs", (state) => state.ctx.runCron().pipe(Effect.orDie));
 
-export const reap = (expected?: Record<string, unknown>): Runner.StoryStep =>
+/**
+ * Runs one reaper sweep. While a Cloudflare operation is slowed, the clock advances only when every
+ * call in flight waits on it, and the step fails if calls are still in flight after `within`.
+ */
+export const reap = (
+  expected?: Record<string, unknown>,
+  options?: { readonly within?: Duration.Input },
+): Runner.StoryStep =>
   step(
     "reap",
     expected === undefined ? "sweep managed tunnels" : `sweep → ${Match.summarize(expected)}`,
     (state) =>
       Effect.gen(function* () {
-        const result = yield* state.ctx
+        const sweep = state.ctx
           .run(
             Effect.flatMap(ManagedEndpointReaper.ManagedEndpointReaper, (reaper) => reaper.sweep),
           )
           .pipe(Effect.orDie);
-        state.lastSweep = result;
-        if (expected !== undefined && !Match.partial(expected, result)) {
+        const slow = state.ctx.cloudflare.slowTunnelOp;
+        let result: ManagedEndpointReaper.ManagedEndpointSweepResult;
+        if (slow === undefined) {
+          result = yield* sweep;
+        } else {
+          let done = false;
+          const fiber = yield* Effect.forkChild(
+            sweep.pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  done = true;
+                  Queue.offerUnsafe(slow.changes, undefined);
+                }),
+              ),
+            ),
+          );
+          const limitMs =
+            options?.within === undefined
+              ? Number.POSITIVE_INFINITY
+              : Duration.toMillis(Duration.fromInputUnsafe(options.within));
+          let elapsedMs = 0;
+          while (true) {
+            while (!done && (slow.inFlight === 0 || slow.inFlight !== slow.waiting)) {
+              yield* Queue.take(slow.changes);
+            }
+            if (done || elapsedMs >= limitMs) break;
+            const step = yield* TestClock.testClockWith((clock) =>
+              Effect.sync(() => {
+                const now = clock.currentTimeMillisUnsafe();
+                return Math.max(0, (clock.stateUnsafe().sleeps[0]?.[0] ?? now) - now);
+              }),
+            );
+            yield* TestClock.adjust(step);
+            elapsedMs += step;
+          }
+          if (!done) {
+            yield* Fiber.interrupt(fiber);
+            return yield* Runner.failStep({
+              label: "reaper sweep",
+              message: `sweep was still waiting on Cloudflare after ${elapsedMs / 1000}s`,
+            });
+          }
+          result = yield* Fiber.join(fiber);
+        }
+        const released = yield* state.ctx.drainTunnelReleaseQueue().pipe(Effect.orDie);
+        state.lastSweep = { ...result, ...released };
+        if (expected !== undefined && !Match.partial(expected, state.lastSweep)) {
           return yield* Runner.failStep({
             label: "reaper sweep",
             message: "reaper sweep result did not match",
             expected: Match.summarize(expected),
-            actual: Match.summarize(result),
+            actual: Match.summarize(state.lastSweep),
           });
         }
       }),
@@ -302,6 +356,7 @@ export const User = {
     options?: {
       readonly signer?: Runner.HostRef;
       readonly tamperEnvironmentId?: string;
+      readonly hostClockOffsetSeconds?: number;
       readonly challenge?: string;
       readonly jti?: string;
       readonly notificationsEnabled?: boolean;
@@ -314,6 +369,7 @@ export const User = {
         readonly providerKind: "manual" | "cloudflare_tunnel" | "t3_relay";
       };
       readonly registerResponder?: boolean;
+      readonly renewOnly?: boolean;
     },
   ): Runner.StoryStep =>
     step("user", `${user.userId} completes link for ${host.id}`, (state) =>
@@ -326,7 +382,7 @@ export const User = {
             message: "no link challenge available; call User.startLink first",
           });
         }
-        const now = yield* state.nowSeconds;
+        const now = (yield* state.nowSeconds) + (options?.hostClockOffsetSeconds ?? 0);
         let proof = yield* Crypto.signLinkProof({
           host: hostIdentity,
           ...(options?.signer ? { signer: state.ensureHost(options.signer) } : {}),
@@ -360,6 +416,7 @@ export const User = {
             notificationsEnabled: options?.notificationsEnabled ?? true,
             liveActivitiesEnabled: options?.liveActivitiesEnabled ?? true,
             managedTunnelsEnabled: options?.managedTunnelsEnabled ?? true,
+            ...(options?.renewOnly === undefined ? {} : { renewOnly: options.renewOnly }),
           }),
         });
         if (res.status === 200) {
@@ -390,11 +447,16 @@ export const User = {
     ok(),
   ],
 
-  unlink: (user: Runner.UserRef, host: Runner.HostRef): Runner.StoryStep =>
+  unlink: (
+    user: Runner.UserRef,
+    host: Runner.HostRef,
+    options?: { readonly linkedAt: () => string },
+  ): Runner.StoryStep =>
     step("user", `${user.userId} unlinks ${host.id}`, (state) =>
       Effect.gen(function* () {
         const identity = state.ensureUser(user);
-        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}`, {
+        const query = options ? `?linkedAt=${encodeURIComponent(options.linkedAt())}` : "";
+        yield* state.http("DELETE", `/v1/client/environment-links/${host.id}${query}`, {
           headers: { authorization: `Bearer ${identity.sessionToken}` },
         });
       }),
@@ -495,13 +557,18 @@ export const User = {
   connect: (
     user: Runner.UserRef,
     host: Runner.HostRef,
-    options?: { readonly dpop?: Runner.DpopRef },
+    options?: {
+      readonly dpop?: Runner.DpopRef;
+      readonly jti?: string;
+      readonly replayLast?: boolean;
+    },
   ): Runner.StoryStep =>
     step("user", `${user.userId} connects to ${host.id}`, (state) =>
       Effect.gen(function* () {
         const dpopRef = options?.dpop ?? DEFAULT_DPOP;
         const session = state.ensureDpop(dpopRef);
         yield* state.dpopHttp(user, dpopRef, "POST", `/v1/environments/${host.id}/connect`, {
+          ...options,
           body: { clientProofKeyThumbprint: session.key.thumbprint },
         });
       }),
@@ -783,6 +850,7 @@ export const Host = {
     options?: {
       readonly cloudUser?: Runner.UserRef;
       readonly origin?: RelayManagedEndpointOrigin;
+      readonly dnsMissing?: boolean;
     },
   ): Runner.StoryStep =>
     step("host", `${host.id} recovers managed tunnel`, (state) =>
@@ -798,6 +866,7 @@ export const Host = {
           nowSeconds: now,
           action: "recover",
           origin,
+          ...(options?.dnsMissing === undefined ? {} : { dnsMissing: options.dnsMissing }),
         });
         const res = yield* state.http("POST", `/v1/environments/${host.id}/tunnel`, {
           headers: {
@@ -827,51 +896,72 @@ export const Host = {
     options?: Partial<RelayAgentActivityState> & {
       readonly overrideBodyState?: RelayAgentActivityState;
       readonly jti?: string;
+      /** Publishes `null`, which removes the thread. */
+      readonly removed?: boolean;
+      /** How far the host's clock is from the relay's when it signs. */
+      readonly clockOffsetSeconds?: number;
+      /** Keeps this request under a name for `replayActivity`. */
+      readonly captureAs?: string;
     },
   ): Runner.StoryStep =>
     step(
       "host",
-      `${host.id} publishes ${options?.phase ?? "running"} activity on ${threadId}`,
+      `${host.id} publishes ${options?.removed ? "removed" : (options?.phase ?? "running")} activity on ${threadId}`,
       (state) =>
         Effect.gen(function* () {
           const hostIdentity = state.ensureHost(host);
           const linked = state.getLinkedHost(host);
           const nowMs = yield* Clock.currentTimeMillis;
           const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-          const { overrideBodyState, jti, ...stateOverrides } = options ?? {};
-          const activity = Crypto.makeActivityState(host.id, threadId, {
-            updatedAt: nowIso,
-            ...stateOverrides,
-          });
+          const {
+            overrideBodyState,
+            jti,
+            removed,
+            clockOffsetSeconds,
+            captureAs,
+            ...stateOverrides
+          } = options ?? {};
+          const activity = removed
+            ? null
+            : Crypto.makeActivityState(host.id, threadId, {
+                updatedAt: nowIso,
+                ...stateOverrides,
+              });
           const proof = yield* Crypto.signActivityPublishProof({
             host: hostIdentity,
             threadId,
             state: activity,
-            nowSeconds: Math.floor(nowMs / 1_000),
+            nowSeconds: Math.floor(nowMs / 1_000) + (clockOffsetSeconds ?? 0),
             ...(jti === undefined ? {} : { jti }),
           });
-          yield* state.http(
-            "POST",
-            `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
-            {
-              headers: {
-                authorization: `Bearer ${linked.environmentCredential}`,
-                "content-type": "application/json",
-              },
-              body: encodeJson({
-                state: overrideBodyState ?? activity,
-                proof,
-              }),
+          const request = {
+            url: `/v1/environments/${host.id}/threads/${encodeURIComponent(threadId)}/agent-activity`,
+            headers: {
+              authorization: `Bearer ${linked.environmentCredential}`,
+              "content-type": "application/json",
             },
-          );
+            body: encodeJson({ state: overrideBodyState ?? activity, proof }),
+          };
+          if (captureAs !== undefined) state.capturedPublishes.set(captureAs, request);
+          yield* state.http("POST", request.url, request);
         }),
     ),
+
+  /** Sends a request captured by `publishActivity` again, byte for byte. */
+  replayActivity: (name: string): Runner.StoryStep =>
+    step("host", `replays captured publish "${name}"`, (state) => {
+      const request = state.capturedPublishes.get(name);
+      return request === undefined
+        ? Effect.die(new Error(`No captured publish "${name}"`))
+        : state.http("POST", request.url, request).pipe(Effect.asVoid);
+    }),
 
   requestEnrollment: (
     host: Runner.HostRef,
     options?: {
       readonly address?: string;
       readonly ip?: string;
+      readonly hostName?: string;
       readonly rawProof?: string;
     },
   ): Runner.StoryStep =>
@@ -888,6 +978,7 @@ export const Host = {
               host: hostIdentity,
               nowSeconds: now,
               address: options?.address ?? "Owner@Example.Test",
+              ...(options?.hostName !== undefined ? { hostName: options.hostName } : {}),
             }));
           const res = yield* state.http("POST", "/v1/host-requests", {
             headers: {
@@ -1177,6 +1268,20 @@ export const Cloudflare = {
             );
           }
           return undefined;
+        };
+      }),
+    ),
+
+  /** Makes every later call of `op` take `delay` of clock time, as Cloudflare does under load. */
+  slowTunnelOp: (op: string, delay: Duration.Input): Runner.StoryStep =>
+    step("cloudflare", `slow ${op} by ${String(delay)}`, (state) =>
+      Effect.gen(function* () {
+        state.ctx.cloudflare.slowTunnelOp = {
+          op,
+          delay,
+          inFlight: 0,
+          waiting: 0,
+          changes: yield* Queue.unbounded<void>(),
         };
       }),
     ),

@@ -7,11 +7,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t3tools/contracts";
-import { VcsUnsupportedOperationError } from "@t3tools/contracts";
+import {
+  type VcsDriverKind,
+  type VcsError,
+  type VcsRepositoryIdentity,
+  VcsUnsupportedOperationError,
+} from "@t3tools/contracts/vcs";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
@@ -130,9 +135,27 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
+  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
+  const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
+    function* (cwd: string) {
+      let folder = yield* fileSystem.realPath(cwd);
+      while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
+        const parent = path.dirname(folder);
+        if (parent === folder) return true;
+        folder = parent;
+      }
+      return false;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
+  // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
   const detectionCache = yield* Cache.makeWith<
     string,
-    { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
+    | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
+    | { readonly handle: null }
+    | null,
     VcsError
   >(
     (key) =>
@@ -140,7 +163,7 @@ const make = Effect.gen(function* () {
         const { cwd, kind } = parseDetectionCacheKey(key);
         const driver = yield* get(kind);
         const handle = yield* detectWithDriver(kind, driver, cwd);
-        if (handle === null) return null;
+        if (handle === null) return (yield* hasNoGitEntry(cwd)) ? { handle } : null;
         const disk = yield* readDiskState(cwd, handle.repository);
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
@@ -156,17 +179,26 @@ const make = Effect.gen(function* () {
   const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
+      const kind = normalizeDetectionKind(requestedKind);
+      // Submit must never join a speculative probe, which can be cancelled at any time.
+      if (yield* VcsProcess.CheckpointPreparation) {
+        return yield* detectWithDriver(kind, yield* get(kind), input.cwd);
+      }
       // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
-      const key = detectionCacheKey(input.cwd, normalizeDetectionKind(requestedKind));
+      const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
-      const disk = yield* readDiskState(input.cwd, cached.handle.repository);
-      if (
-        disk?.repositoryOnDisk &&
-        disk.gitEntries.length === cached.gitEntries.length &&
-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
-      ) {
-        return cached.handle;
+      if (cached.handle === null) {
+        if (yield* hasNoGitEntry(input.cwd)) return null;
+      } else {
+        const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+        if (
+          disk?.repositoryOnDisk &&
+          disk.gitEntries.length === cached.gitEntries.length &&
+          disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+        ) {
+          return cached.handle;
+        }
       }
       yield* Cache.invalidate(detectionCache, key);
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;

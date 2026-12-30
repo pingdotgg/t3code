@@ -57,3 +57,40 @@ Platform splits live in layers 1, 2 and 4, as `.ios` and `.android` files.
   and UIKit shows them over the visible pane.
 - A route opened from the inspector sheet must wait for the sheet to close, through
   `InspectorSheetContext`. Presenting over a closing sheet races its dismissal on iOS.
+
+## Choice controls in the Nitro client
+
+What decides the control is the kind of choice, not the page it is on:
+
+- **On or off** is a switch.
+- **One from a short, fixed set** is a `ChoiceMenuRow`: the row shows the current value and its menu
+  explains the options.
+- **One from a list that is long, grows, or needs a search** (languages, branches, threads,
+  environments) is a list with a checkmark, usually on a page or sheet the row opens.
+- **One the user has to see to choose** (color swatches, access levels with an explanation each) is a
+  checkmark list on the page.
+- **Several** is a list with circles (`ChoiceRow` with `multiple`), never a menu, which closes on the
+  first pick. A plain checkmark says only one can be picked.
+
+## Bottom insets in the Nitro client
+
+`apps/mobile-nitro` draws its own tab bars, so the system safe area alone cannot place anything at
+the bottom. Native code decides what covers a screen, and feature code asks
+[`ui/bottomInsets.ts`](../../apps/mobile-nitro/src/ui/bottomInsets.ts) (`useSafeArea` has no
+bottom edge):
+
+- **The screen's bottom safe area includes the app's chrome over it.** On iOS, the floating tab
+  bar is added to tab roots' `additionalSafeAreaInsets` (`ComposeTab.syncTabRootInsets`). On
+  Android, the docked bar takes layout space, and `FloatingChrome` in the renderer patch counts the
+  compose button over a screen. A feature never adds a bar's or a button's height.
+- **A tab bar beside content is a line, not an inset.** Beside the iPhone Duo's rail, and beside an
+  Android split's sidebar bar, bottom chrome ends level with the bar instead of above it.
+  `bottomBarLine()` reports that line; `useFloatingBottom` applies it. The unfolded Duo's sidebar
+  has its own search toolbar on that line, so chrome and list ends there clear the toolbar. The
+  sidebar's safe area falls short of the toolbar's glass and touch area, so `bottomInsets.ts` treats
+  the toolbar as a minimum there. Do not pad lists for it elsewhere.
+- **Views hosted outside a screen** (window-level toasts and pills) cannot read a screen's safe
+  area. On iOS they ask `BottomChrome.restingLine`, which measures the same bar and rail.
+
+Inside a `KeyboardInset`, keep the resting gap above the safe area: the keyboard lift measures from
+it, and on iOS the inset view lowers its last child to the rail line itself.

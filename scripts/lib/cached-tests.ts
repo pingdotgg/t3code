@@ -76,12 +76,14 @@ export function matchesTestPath(file: string, filters: Array<string>) {
   );
 }
 
+// The request arrives as a file because Linux caps one environment string at 128 KiB, which the
+// checkout's full test list nearly fills.
 export function cachedTestTasks(
-  raw: string | undefined,
+  requestFile: string | undefined,
   root = NodePath.resolve(import.meta.dirname, "../.."),
 ): Record<string, CachedTestTask> {
-  if (!raw) return {};
-  const request: unknown = JSON.parse(raw);
+  if (!requestFile) return {};
+  const request: unknown = JSON.parse(NodeFS.readFileSync(requestFile, "utf8"));
   if (
     typeof request !== "object" ||
     request === null ||
@@ -101,7 +103,10 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const files: Array<string> = [];
+  // Vite+ takes ready tasks in descending name order. Rank before grouping so
+  // the server sequencer's longest files keep priority throughout the shard.
+  const ranks = new Map<string, number>();
+  const rankWidth = String(request.files.length).length;
   for (const file of request.files) {
     if (
       typeof file !== "string" ||
@@ -111,15 +116,21 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    if (!ranks.has(file)) ranks.set(file, request.files.length - ranks.size);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...ranks.keys()].sort();
   const packages = new Map<string, Array<string>>();
+  const owners = new Map<string, string>();
   for (const file of sorted) {
-    let directory = NodePath.dirname(NodePath.join(root, file));
-    while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
-      directory = NodePath.dirname(directory);
+    const folder = NodePath.dirname(NodePath.join(root, file));
+    let directory = owners.get(folder);
+    if (directory === undefined) {
+      directory = folder;
+      while (directory !== root && !NodeFS.existsSync(NodePath.join(directory, "package.json"))) {
+        directory = NodePath.dirname(directory);
+      }
+      owners.set(folder, directory);
     }
     const entries = packages.get(directory) ?? [];
     entries.push(file);
@@ -152,7 +163,8 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
-      tasks[`test-cache:${key}`] = {
+      const rank = group.reduce((best, file) => Math.max(best, ranks.get(file)!), 0);
+      tasks[`test-cache:${String(rank).padStart(rankWidth, "0")}-${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),

@@ -1,13 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -118,6 +114,29 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     );
   });
 
+  it.effect("refuses to move a thread to another folder while background work runs", () => {
+    const story = Story.make({
+      name: "lifecycle-move-background-work",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          hasPendingBackgroundWork: Effect.succeed(true),
+        },
+      },
+    });
+    const t1 = Thread.ref("move-with-background-work");
+    return story(
+      Story.runningTurn(t1, "start a background command"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.updateMetadata(t1, { branch: "feature", worktreePath: "/tmp/feature" })),
+      Story.rejected("OrchestratorDispatchError", /still running background agents or commands/),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.worktreePath);
+      }),
+    );
+  });
+
   it.effect("unsettles a settled native child when the parent resumes its task", () => {
     const story = Story.make({ name: "lifecycle-native-child-resume" });
     const parent = Thread.ref("native-resume-parent");
@@ -158,6 +177,111 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.shell(child, (shell) => {
         assert.isNull(shell.activityRunStatus);
         assert.isNull(shell.activityRunStartedAt);
+      }),
+    );
+  });
+
+  it.effect("scheduled runs with no reply keep the last result until the thread settles", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-result" });
+    const t1 = Thread.ref("quiet-run-keeps-result");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:quiet") };
+    const report = [
+      Story.emit(Provider.assistantMessage(t1, "The disk is almost full.")),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+    ];
+    const quietRun = (text: RegExp) => [
+      Story.turnStarts(t1, text),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+    ];
+    const lastResultIs = (runIndex: number | null) =>
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.deepEqual(
+          shell.lastResultAt,
+          runIndex === null ? null : p.runs[runIndex]?.completedAt,
+        );
+      });
+    return story(
+      Story.runningTurn(t1, "report"),
+      ...report,
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      ...quietRun(/check 1/),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      ...quietRun(/check 2/),
+      lastResultIs(0),
+      Story.when(Thread.visit(t1)),
+      Story.when(Thread.markUnread(t1)),
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.lastVisitedAt,
+          DateTime.subtract(shell.lastResultAt!, { milliseconds: 1 }),
+        );
+      }),
+
+      // This report ends while the next check already waits in the queue.
+      Story.when(Thread.send(t1, "second report")),
+      Story.turnStarts(t1, "second report"),
+      Story.when(Thread.queue(t1, "check 3", scheduled)),
+      ...report,
+      ...quietRun(/check 3/),
+      lastResultIs(3),
+
+      // A failed check reopens the settled thread without bringing the report back.
+      Story.when(Thread.send(t1, "third report")),
+      Story.turnStarts(t1, "third report"),
+      ...report,
+      Story.when(Thread.settle(t1)),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 4", scheduled)),
+      Story.turnStarts(t1, /check 4/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.when(Thread.send(t1, "check 5", scheduled)),
+      ...quietRun(/check 5/),
+      lastResultIs(null),
+      Story.when(Thread.markUnread(t1)),
+      Story.rejected("OrchestratorDispatchError", /has no completed run to mark unread/),
+    );
+  });
+
+  it.effect("a scheduled run with no reply keeps an unseen failure of the run before it", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-failure" });
+    const t1 = Thread.ref("quiet-run-keeps-failure");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:hosts") };
+    return story(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.visit(t1)),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      Story.turnStarts(t1, /check 1/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      Story.turnStarts(t1, /check 2/),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.equal(p.runs[1]?.status, "failed");
+        assert.deepEqual(shell.lastResultAt, p.runs[1]?.completedAt);
       }),
     );
   });
@@ -421,6 +545,86 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           assert.isNull(shell.lastErrorClass ?? null);
           assert.isNull(shell.usageLimitResetAt ?? null);
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a thread with a running turn stops it as Stop does and leaves no active turn on unarchive",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-running-turn" });
+      const t1 = Thread.ref("archive-running-turn");
+      return story(
+        Story.runningTurn(t1, "keep working"),
+        Story.when(Thread.archive(t1)),
+        // Stop's interrupt mode: a detach's plain interrupt leaves a provider's background work running.
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["interrupted"]),
+        Story.when(Thread.unarchive(t1)),
+        Story.shell(t1, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a thread while its turn is starting never starts the provider turn",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-starting-turn" });
+      const parent = Thread.ref("archive-starting-parent");
+      const fork = Thread.ref("archive-starting-fork");
+      return story(
+        Story.runningTurn(parent, "seed thread"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "start on fork")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+
+        // The fork's run is still starting: startTurn has not been called.
+        Story.when(Thread.archive(fork)),
+        Story.runs(fork, ["interrupted"]),
+        Story.when(Thread.unarchive(fork)),
+        Story.shell(fork, (shell) => assert.isNull(shell.activeRunId)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a restarting turn that holds a delegated result leaves it interrupted",
+    () => {
+      const story = Story.make({
+        name: "lifecycle-archive-restarting-cohort",
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: {
+              turns: { supportsActiveSteering: false, supportsSteeringByInterruptRestart: true },
+            },
+          },
+        },
+      });
+      const parent = Thread.ref("archive-restarting-parent");
+      const child = Thread.ref("archive-restarting-child");
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // The steer puts the run back to starting while its old turn is being interrupted.
+        Story.when(Thread.steer(parent, "redirect")),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(parent, ["interrupted", "cancelled"]),
+        Story.when(Thread.unarchive(parent)),
+        Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
       );
     },
   );

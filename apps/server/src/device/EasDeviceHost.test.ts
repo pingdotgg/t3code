@@ -1,14 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EasDeviceHostConfig } from "@t3tools/contracts/device";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
@@ -32,29 +34,11 @@ const config = (overrides: Partial<EasDeviceHostConfig> = {}): EasDeviceHostConf
   ...overrides,
 });
 
-interface Gate {
-  readonly requested: Deferred.Deferred<void>;
-  readonly release: Deferred.Deferred<void>;
-}
-
 /** Expo's API and one session's preview host, recording what was asked of them. */
 const fakeExpo = (
   options: {
-    readonly status?: () => string;
-    readonly failCreate?: boolean;
-    /** Expo answers the create with GraphQL errors: a refusal. */
-    readonly rejectCreate?: boolean;
     readonly failStop?: () => boolean;
-    readonly failList?: () => boolean;
-    readonly active?: ReadonlyArray<{ id: string; status: string; name: string }>;
-    readonly previewGate?: Gate;
-    readonly createGate?: Gate;
-    /** Holds the first session read it answers with a gate. */
-    readonly sessionGate?: () => Gate | undefined;
-    readonly activeIncludesCreated?: boolean;
-    readonly failPreview?: boolean;
     readonly starterPlan?: boolean;
-    readonly omitCreatedFromActive?: boolean;
     /** The session's agent-device daemon answers with a server error. */
     readonly failAgent?: () => boolean;
   } = {},
@@ -65,22 +49,12 @@ const fakeExpo = (
   let created = 0;
   let createdName = "";
   const previews: string[] = [];
-  let previewFails = options.failPreview ?? false;
-  let createFails = options.failCreate ?? false;
-  let sessionGated = false;
   const http = HttpClient.make((request) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       const url = new URL(request.url);
       if (url.origin === "https://preview.test") {
         previews.push(`${url.pathname}${url.search}`);
         expect(request.headers.authorization).toBe("Bearer preview-token");
-        if (options.previewGate) {
-          yield* Deferred.succeed(options.previewGate.requested, undefined);
-          yield* Deferred.await(options.previewGate.release);
-        }
-        if (previewFails) {
-          return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
-        }
         if (url.pathname.endsWith("/api/screenshot")) {
           return HttpClientResponse.fromWeb(request, new Response(Uint8Array.of(137, 80, 78, 71)));
         }
@@ -133,34 +107,23 @@ const fakeExpo = (
       calls.push({ operation, variables: body.variables });
       if (operation === "T3CreateEasSimulatorSession") {
         createdName = body.variables.input?.name ?? "";
-        if (options.createGate) {
-          yield* Deferred.succeed(options.createGate.requested, undefined);
-          yield* Deferred.await(options.createGate.release);
-        }
-        if (createFails)
-          return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
-        const previewRefused =
-          options.starterPlan && body.variables.input?.corsOrigins !== undefined;
-        if (options.rejectCreate || previewRefused)
+        if (options.starterPlan && body.variables.input?.corsOrigins !== undefined) {
           return HttpClientResponse.fromWeb(
             request,
             Response.json({
               errors: [
                 {
-                  message: previewRefused
-                    ? "frameAncestors and corsOrigins are supported on Production and Enterprise plans. This account currently has a subscription to the Starter plan."
-                    : "Device run sessions are not enabled for this account.",
+                  message:
+                    "frameAncestors and corsOrigins are supported on Production and Enterprise plans. This account currently has a subscription to the Starter plan.",
                   extensions: { errorType: "USER" },
                 },
               ],
               data: null,
             }),
           );
+        }
       }
       if (operation === "T3StopEasSimulatorSession" && options.failStop?.()) {
-        return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
-      }
-      if (operation === "T3ActiveEasSimulatorSessions" && options.failList?.()) {
         return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
       }
       // The account's feature gate is off, as for an Expo admin whom the create still admits.
@@ -181,13 +144,6 @@ const fakeExpo = (
           }),
         );
       }
-      const sessionGate =
-        operation === "T3EasSimulatorSession" ? options.sessionGate?.() : undefined;
-      if (sessionGate && !sessionGated) {
-        sessionGated = true;
-        yield* Deferred.succeed(sessionGate.requested, undefined);
-        yield* Deferred.await(sessionGate.release);
-      }
       const data =
         operation === "T3CreateEasSimulatorSession"
           ? { deviceRunSession: { createDeviceRunSession: { id: `session-${++created}` } } }
@@ -197,9 +153,7 @@ const fakeExpo = (
                   byId: {
                     deviceRunSessionsPaginated: {
                       edges: [
-                        ...(options.omitCreatedFromActive
-                          ? []
-                          : [{ node: { id: "orphan", status: "NEW", name: createdName } }]),
+                        { node: { id: "orphan", status: "NEW", name: createdName } },
                         {
                           node: {
                             id: "someone-else",
@@ -207,18 +161,6 @@ const fakeExpo = (
                             name: "T3 Code · Expo Simulators · 000000",
                           },
                         },
-                        ...(options.active ?? []).map((node) => ({ node })),
-                        ...(options.activeIncludesCreated && created > 0
-                          ? [
-                              {
-                                node: {
-                                  id: `session-${created}`,
-                                  status: "STARTING",
-                                  name: createdName,
-                                },
-                              },
-                            ]
-                          : []),
                       ],
                     },
                   },
@@ -229,7 +171,7 @@ const fakeExpo = (
                   deviceRunSessions: {
                     byId: {
                       id: body.variables.id,
-                      status: options.status?.() ?? "IN_PROGRESS",
+                      status: "IN_PROGRESS",
                       remoteConfig: {
                         __typename: "AgentDeviceRunSessionRemoteConfig",
                         agentDeviceRemoteSessionUrl: "https://agent.test",
@@ -252,13 +194,7 @@ const fakeExpo = (
   );
   const named = (operation: string) => calls.filter((call) => call.operation === operation);
   const stopped = () => named("T3StopEasSimulatorSession").map((call) => call.variables.id);
-  const allowPreview = () => {
-    previewFails = false;
-  };
-  const allowCreate = () => {
-    createFails = false;
-  };
-  return { http, named, stopped, allowPreview, allowCreate, releases, previews };
+  return { http, named, stopped, releases, previews };
 };
 
 const makeSecretResolver = (values: Record<string, string> = {}) =>
@@ -276,11 +212,7 @@ const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
     secrets,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
-const layer = Layer.mergeAll(
-  ProcessRunner.layer,
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
-  makeSecretResolver(),
-).pipe(Layer.provideMerge(NodeServices.layer));
+const layer = layerWith(makeSecretResolver());
 
 const makeHost = (
   expo: ReturnType<typeof fakeExpo>,

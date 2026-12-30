@@ -14,7 +14,8 @@ import * as Queue from "effect/Queue";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -25,6 +26,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -119,12 +121,13 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WorkflowStepMessageMigration),
     ),
     database,
   );
   const made = WorkflowRuntime.make(
-    Effect.succeed((definitions) =>
-      WorkflowEngine.layer(definitions, options.store).pipe(
+    Effect.succeed((definitions, before) =>
+      WorkflowEngine.layer(definitions, options.store, before).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
@@ -198,11 +201,21 @@ it.effect(
           'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
+        const weekday = yield* definitions.save(
+          "weekday.ts",
+          'T3.workflow("weekday", { version: 1, payload: T3.Tick, triggers: [T3.daily("09:00", 1)] }, () => Effect.void);\n',
+        );
+        assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
           'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',
         );
         assert.include(banana.problems[0]?.message ?? "", 'Write one such as "5 minutes"');
+        const minute = yield* definitions.save(
+          "minute.ts",
+          'T3.workflow("minute", { version: 1, payload: Schema.Struct({}), resumeAfter: [{ minute: 5 }] }, () => Effect.void);\n',
+        );
+        assert.include(minute.problems[0]?.message ?? "", "does not take `minute`");
         const twoHooks = yield* definitions.save(
           "hooks.ts",
           'T3.workflow("hooks", { version: 1, payload: T3.WebhookRequest, triggers: [T3.webhook("in"), T3.webhook("in")] }, () => Effect.void);\n',
@@ -492,7 +505,8 @@ it.effect("a change held back by a run goes in once that run ends, with no furth
 );
 
 // A rescan loads a file again only when it or a helper it imports changed, so a load that fails
-// on a missing helper must count that helper as imported for its creation to be seen.
+// on a missing helper must count that helper as imported for its creation to be seen. The text it
+// got must be the file's own, types included, or every rescan would load the file again.
 it.live("a load that cannot find a helper counts it among the files it imports", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* makeFolder();
@@ -510,16 +524,18 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       const file = process.argv.at(-1);
       const helpers = NodePath.join(NodePath.dirname(file), "helpers");
       const program = Effect.gen(function* () {
-        const missing = new Set();
+        const missing = new Map();
         const failed = yield* loadDefinitions(file, 1, missing).pipe(Effect.flip);
         NodeFS.mkdirSync(helpers);
-        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value = "ready";\\n');
-        const found = new Set();
+        NodeFS.writeFileSync(NodePath.join(helpers, "value.ts"), 'export const value: string = "ready";\\n');
+        const found = new Map();
         const loaded = yield* loadDefinitions(file, 2, found);
+        const root = NodePath.dirname(NodeFS.realpathSync(file));
+        const relative = ([path, source]) => [NodePath.relative(root, path).split(NodePath.sep).join("/"), source];
         return [
           failed._tag,
-          [...missing].map((path) => NodePath.relative(NodePath.dirname(file), path)),
-          [...found].map((path) => NodePath.relative(NodePath.dirname(file), path)),
+          [...missing].map(relative),
+          [...found].map(relative),
           loaded.length,
         ];
       });
@@ -541,13 +557,156 @@ it.live("a load that cannot find a helper counts it among the files it imports",
       stdout.trim(),
       JSON.stringify([
         "WorkflowDefinitionsLoadError",
-        ["helpers/value.ts"],
-        ["helpers/value.ts"],
+        [["helpers/value.ts", null]],
+        [["helpers/value.ts", 'export const value: string = "ready";\n']],
         1,
       ]),
       stderr,
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const other = (triggers: string) =>
+  `T3.workflow("other", { version: 1, payload: T3.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
+const monthly = `T3.workflow("monthly", { version: 1, payload: T3.Tick, triggers: [T3.every("30 days")] }, () =>
+  Effect.void,
+);
+`;
+it.effect.each([
+  ["does not load", "T3.workflow(("],
+  ["defines what another file does", hold + monthly],
+] as const)("a schedule keeps its next time while its file %s at start", ([, unusable]) =>
+  Effect.gen(function* () {
+    const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    let kept: WorkflowStore.WorkflowStore["Service"] | undefined;
+    let failStarts = 0;
+    const { fileSystem, at, runtime } = yield* setup({
+      wrap: (fileSystem) => ({ ...fileSystem, watch: () => Stream.fromQueue(changed) }),
+      store: Layer.effect(
+        WorkflowStore.WorkflowStore,
+        Effect.suspend(() =>
+          failStarts-- > 0
+            ? Effect.die(new Error("database temporarily unavailable"))
+            : Effect.tap(WorkflowStore.make, (store) => Effect.sync(() => void (kept = store))),
+        ),
+      ),
+    });
+    const saved = Effect.gen(function* () {
+      const ids = yield* kept!.triggerIds;
+      return yield* Effect.forEach(ids.toSorted(), (id) =>
+        Effect.map(kept!.triggerNext(id), (next) => [id, next] as const),
+      );
+    });
+    const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+      use.pipe(
+        Effect.provide(runtime),
+        Effect.scoped,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+      );
+    yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+    yield* fileSystem.writeFileString(at("other.ts"), other('T3.every("60 days")'));
+    const first = yield* boot(
+      Effect.andThen(
+        Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep),
+        saved,
+      ),
+    );
+    assert.lengthOf(first, 2);
+    const monthlyOnly = first.filter(([id]) => id.startsWith("monthly/"));
+    yield* fileSystem.writeFileString(at("monthly.ts"), unusable);
+    yield* TestClock.adjust("1 day");
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* waitForProblem(workflows, true);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* saved, first);
+        // A trigger taken out of a file that does load is gone, though the other file is not in yet.
+        yield* fileSystem.writeFileString(at("other.ts"), other(""));
+        yield* Queue.offer(changed, { _tag: "Update", path: at("other.ts") });
+        yield* workflows.watch.pipe(
+          Stream.mapEffect(() => saved),
+          Stream.filter((times) => times.length < 2),
+          Stream.runHead,
+        );
+        assert.deepStrictEqual(yield* saved, monthlyOnly);
+        // The repaired file's first engine does not start, so the one without it comes back.
+        failStarts = 1;
+        yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+        yield* Queue.offer(changed, { _tag: "Update", path: at("monthly.ts") });
+        yield* waitForProblem(workflows, false);
+        yield* workflows.sweep;
+        assert.deepStrictEqual(yield* saved, monthlyOnly);
+        // Taken out while every file loads, it is gone.
+        yield* fileSystem.remove(at("monthly.ts"));
+        yield* Queue.offer(changed, { _tag: "Remove", path: at("monthly.ts") });
+        yield* workflows.watch.pipe(
+          Stream.mapEffect(() => saved),
+          Stream.filter((times) => times.length === 0),
+          Stream.runHead,
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["file", "folder"] as const)(
+  "a schedule whose %s cannot be read at start is kept until its file is deleted",
+  (unreadable) =>
+    Effect.gen(function* () {
+      const changed = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let kept: WorkflowStore.WorkflowStore["Service"] | undefined;
+      let failing = false;
+      const { fileSystem, at, runtime } = yield* setup({
+        wrap: (fileSystem) => ({
+          ...fileSystem,
+          watch: () => Stream.fromQueue(changed),
+          readFileString: (file, encoding) =>
+            fileSystem.readFileString(
+              failing && unreadable === "file" && file.endsWith("monthly.ts")
+                ? `${file}.none`
+                : file,
+              encoding,
+            ),
+          readDirectory: (directory, options) =>
+            fileSystem.readDirectory(
+              failing && unreadable === "folder" ? `${directory}.none` : directory,
+              options,
+            ),
+        }),
+        store: Layer.effect(
+          WorkflowStore.WorkflowStore,
+          Effect.tap(WorkflowStore.make, (store) => Effect.sync(() => void (kept = store))),
+        ),
+      });
+      const saved = Effect.suspend(() => kept!.triggerIds);
+      const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
+        use.pipe(
+          Effect.provide(runtime),
+          Effect.scoped,
+          Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+        );
+      yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+      yield* boot(Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep));
+      failing = true;
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* workflows.sweep;
+          assert.lengthOf(yield* saved, 1);
+          yield* fileSystem.remove(at("monthly.ts"));
+          // With another file left, taking that one in would clear the schedule by itself.
+          if (unreadable === "folder") yield* fileSystem.remove(at("hold.ts"));
+          failing = false;
+          yield* Queue.offer(changed, { _tag: "Remove", path: at("monthly.ts") });
+          yield* workflows.watch.pipe(
+            Stream.mapEffect(() => saved),
+            Stream.filter((ids) => ids.length === 0),
+            Stream.runHead,
+          );
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("with no engine up, a change still keeps a version a waiting run needs", () =>
@@ -763,4 +922,47 @@ it.effect(
         assert.equal(freed.result, "go on");
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an answer reaches its run after the client that sent it disconnects", () =>
+  Effect.gen(function* () {
+    const { fileSystem, at, directory, made } = yield* setup();
+    yield* fileSystem.writeFileString(
+      at("asks.ts"),
+      `T3.workflow("asks", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+  Effect.map(T3.ask("sure", { title: "Sure?", choices: ["Yes", "No"] }), (said) =>
+    Option.isSome(said) ? said.value.choice : "nobody"),
+);
+`,
+    );
+    yield* Effect.gen(function* () {
+      const { turn, context } = yield* WorkflowRuntime.gate(made, directory);
+      const workflows = Context.get(context, Workflows.Workflows);
+      yield* turn(true);
+      const { runId } = yield* workflows.start("asks", {}, { idempotencyKey: "a" });
+      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+
+      const lookingUp = yield* Deferred.make<void>();
+      const found = yield* Deferred.make<{ readonly label: string }>();
+      const survived = yield* Deferred.make<boolean>();
+      const request = yield* workflows
+        .answer(
+          runId,
+          "sure",
+          { choice: "Yes" },
+          Deferred.succeed(lookingUp, undefined).pipe(
+            Effect.andThen(Deferred.await(found)),
+            Effect.onExit((exit) => Deferred.succeed(survived, Exit.isSuccess(exit))),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(lookingUp);
+      yield* Fiber.interrupt(request);
+      yield* Deferred.succeed(found, { label: "Laptop" });
+      assert.isTrue(yield* Deferred.await(survived));
+
+      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+      assert.equal(done.result, "Yes");
+    }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

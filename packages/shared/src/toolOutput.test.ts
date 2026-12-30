@@ -13,8 +13,8 @@ import {
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
-  it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
-    const metadata = { threadId: "thread-1", messageId: "message-1" };
+  it("extracts IDs and outcomes through the MCP result envelopes used by T3 summaries", () => {
+    const metadata = { threadId: "thread-1", messageId: "message-1", watching: false };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
     for (const value of [
       { ...metadata, response: "Private response body" },
@@ -22,6 +22,8 @@ describe("compactDynamicToolOutput", () => {
       [{ type: "text", text: json }],
       { content: [{ text: { text: json } }], isError: false },
       json,
+      ` \t\n${json}`,
+      JSON.stringify(json),
     ]) {
       expect(compactDynamicToolOutput(value)).toEqual(metadata);
     }
@@ -81,6 +83,7 @@ describe("compactDynamicToolOutput", () => {
     for (const content of [
       "x".repeat(1_000_000),
       oversizedJson,
+      [{ text: "a".repeat(16_370) }, { text: JSON.stringify({ threadId: "hidden" }) }],
       Array.from({ length: 33 }, () => ({ text: JSON.stringify({ threadId: "hidden" }) })),
       { content: { content: { content: { content: { threadId: "too-deep" } } } } },
     ]) {

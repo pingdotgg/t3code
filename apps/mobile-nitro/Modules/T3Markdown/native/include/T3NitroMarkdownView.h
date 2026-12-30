@@ -59,6 +59,9 @@ NS_ASSUME_NONNULL_BEGIN
 /** The content changed height without a setter (a code block's wrap toggled, an image loaded). */
 @property (nonatomic, copy, nullable) void (^onContentSizeInvalidated)(void);
 
+@property (nonatomic, readonly) NSString *citationText;
+@property (nonatomic, copy, nullable) NSString *citeLabel;
+@property (nonatomic, copy, nullable) void (^onCite)(NSString *text, double start, double end);
 /** A link tapped or opened from its menu; without it, web links open in Safari. */
 @property (nonatomic, copy, nullable) void (^onLinkPress)(NSString *url);
 /** An item of a link's own menu (`applyLinkMenusJSON:`) chosen, by its id. */
