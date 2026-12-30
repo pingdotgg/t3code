@@ -20,6 +20,13 @@ export function promptSuggestionSource(
   return { appThread, threadId, runId, message: steer };
 }
 
+// T3 Code steers its own notices into a running turn, but the user's prompt still drives the suggestion.
+export function isServerNotice(
+  message: Pick<ProviderAdapterTurnInput["message"], "createdBy" | "creationSource">,
+): boolean {
+  return message.createdBy === "agent" && message.creationSource === "server";
+}
+
 // Check the current send. Tasks inherit their author's identity and imports lose the original sender.
 export function canSuggestPrompt(turn: {
   readonly appThread: ProviderAdapterTurnInput["appThread"];

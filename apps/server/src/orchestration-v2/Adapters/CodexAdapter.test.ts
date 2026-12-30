@@ -129,10 +129,10 @@ describe("CodexAdapter context usage", () => {
 });
 
 describe("CodexAdapter steer receipts", () => {
-  it("acknowledges a delegated completion without replacing the last prompt for Tab", () => {
+  it("acknowledges a T3 Code notice without replacing the last prompt for Tab", () => {
     const threadId = ThreadId.make("parent");
     const runId = RunId.make("run");
-    const messageId = MessageId.make("completion");
+    const messageId = MessageId.make("notice");
     const followUp = AdapterHarness.turnMessage("Use the smaller change.", {
       messageId: MessageId.make("follow-up"),
     });
@@ -152,18 +152,11 @@ describe("CodexAdapter steer receipts", () => {
               messageId,
               status: "pending",
             },
-            message: {
-              ...AdapterHarness.turnMessage("Task finished.", {
-                messageId,
-                createdBy: "agent",
-                creationSource: "server",
-              }),
-              delegatedCompletion: {
-                parentRunId: runId,
-                generation: 1,
-                taskIds: [NodeId.make("task")],
-              },
-            },
+            message: AdapterHarness.turnMessage("The thread you launched ended.", {
+              messageId,
+              createdBy: "agent",
+              creationSource: "server",
+            }),
           },
         ],
       ]),

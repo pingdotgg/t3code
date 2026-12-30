@@ -1,5 +1,6 @@
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isServerNotice } from "@t3tools/provider-core/server/promptSuggestion";
 
 export type CodexSteerUpdate = Extract<
   ProviderAdapter.ProviderAdapterEvent,
@@ -29,8 +30,7 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
-    if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
+    if (!isServerNotice(steer.message)) context.lastRecordedSteer = steer.message;
     return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.

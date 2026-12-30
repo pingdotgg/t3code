@@ -55,6 +55,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   canSuggestPrompt,
+  isServerNotice,
   makeLatestPromptSampler,
   offerablePromptSuggestion,
   promptSuggestionSource,
@@ -3048,9 +3049,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (event["success"] === true && responseTurn !== null) {
               // Agent activity does not prove the model saw this turn's input: a buffered wake runs
               // without it, and an accepted steer can follow an initial prompt handled locally.
-              // A finished task's notice is not the user's input, so it changes neither.
+              // T3 Code's own notice is not the user's input, so it changes neither.
               if (disposition !== "handled") {
-                if (pendingPrompt?.steer?.delegatedCompletion === undefined) {
+                if (pendingPrompt?.steer === undefined || !isServerNotice(pendingPrompt.steer)) {
                   responseTurn.hasModelPrompt = true;
                   if (pendingPrompt?.steer !== undefined)
                     responseTurn.lastAcceptedSteer = pendingPrompt.steer;
