@@ -294,3 +294,9 @@ id = "wsl-loopback"
 summary = "Use localhost forwarding for Windows desktops with local-only WSL policies"
 paths = ["apps/desktop/src/backend/DesktopBackendConfiguration*.ts"]
 tests = ["apps/desktop/src/backend/DesktopBackendConfiguration.test.ts"]
+
+[[patch]]
+id = "windows-payload"
+summary = "Keep the Windows desktop under its loose file limit by caching server bytecode at runtime"
+paths = ["scripts/prepare-server-compile-cache.cjs", "scripts/lib/server-compile-cache.test.ts"]
+tests = ["scripts/lib/server-compile-cache.test.ts"]
