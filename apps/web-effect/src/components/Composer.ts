@@ -8250,6 +8250,15 @@ const pickQuestionOption = (
 };
 
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
+  // apps/web's submitAfterDictation: a send during the prompt's dictation goes out with its
+  // transcript, keeping the first Send, Steer or Queue choice. One still starting is dropped.
+  if (dictating($.model) && $.model.voiceTarget === "prompt" && $.model.voiceQuestion === null) {
+    if ($.model.voiceSend !== null || $.model.voice === "starting") return $.model;
+    const voiceSend = { alternate, ...(variant === undefined ? {} : { variant }) };
+    return $.model.voice === "recording"
+      ? finishVoice($).evolve({ voiceSend })
+      : $.evolve({ voiceSend });
+  }
   if ($.model.skillTextRead !== null) return skillTextPendingNotice($);
   if ($.model.previewFilesPending) return previewFilesPendingNotice($, "send");
   const question = openQuestion($.model, $.props);
@@ -9416,6 +9425,7 @@ const VOICE_IDLE = {
   voiceTranscript: null,
   voicePress: null,
   voiceStopQueued: false,
+  voiceSend: null,
 } as const;
 
 /**
@@ -9455,6 +9465,15 @@ const insertAnswerTranscript = (
           draft === null ? draft : { ...draft, index: shown.index, cursor: shown.cursor },
       });
 };
+
+/**
+ * After the transcript lands, the send held for it goes out. No speech leaves the dictation
+ * failed, and the held send goes with it.
+ */
+const sendHeldForVoice = (held: ComposerModel["voiceSend"]) => ($: ComposerStep) =>
+  held === null || $.model.voice !== "idle"
+    ? $.model
+    : sendOrWarn($, held.alternate, messagesFor($.reads.i18n.locale), held.variant);
 
 /** Adds a transcript at the caret, after a space when the caret sits against a word. */
 const insertTranscript = ($: ComposerStep, text: string) => {
@@ -9743,6 +9762,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceError: null,
       voiceTranscript: null,
       voiceStopQueued: false,
+      voiceSend: null,
       voiceRawChoice: null,
       voiceRaw: false,
       voicePress: null,
@@ -11666,7 +11686,11 @@ export const ComposerNoDeps = ComposerDef.make({
     SucceededRawVoice: ($, { file }) => {
       if ($.model.voice !== "transcribing" || !$.model.voiceRaw) return $.model;
       const { fields, uploads } = intake($, messagesFor($.reads.i18n.locale), [file]);
-      return $.evolve({ ...fields, ...VOICE_IDLE }).run(...uploads);
+      // The recording's upload holds the waiting send until it lands, as any attachment's does.
+      return $.combine(
+        ($) => $.evolve({ ...fields, ...VOICE_IDLE }).run(...uploads),
+        sendHeldForVoice($.model.voiceSend),
+      );
     },
     StartedVoice: ($) =>
       $.model.voice !== "starting"
@@ -11743,7 +11767,9 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     SucceededStopVoice: ($, { text, cleanUp }) => {
       if ($.model.voice !== "transcribing") return $.run(...settleVoiceJob($.props));
-      if (!cleanUp) return insertTranscript($, text);
+      if (!cleanUp) {
+        return $.combine(($) => insertTranscript($, text), sendHeldForVoice($.model.voiceSend));
+      }
       const comment = $.model.voiceTarget === "comment" ? $.model.citationComment : null;
       const question = comment === null ? voiceQuestionOf($.model, $.props) : null;
       const draft = comment?.draft ?? question?.customAnswer ?? $.model.draft;
@@ -11765,11 +11791,16 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     SucceededCleanUpVoice: ($, { text }) =>
-      $.model.voice === "cleaning" ? insertTranscript($, text) : $.model,
+      $.model.voice === "cleaning"
+        ? $.combine(($) => insertTranscript($, text), sendHeldForVoice($.model.voiceSend))
+        : $.model,
     FailedCleanUpVoice: ($) => {
       if ($.model.voice !== "cleaning") return $.model;
       const m = messagesFor($.reads.i18n.locale);
-      return insertTranscript($, $.model.voiceTranscript ?? "").send(
+      return $.combine(
+        ($) => insertTranscript($, $.model.voiceTranscript ?? ""),
+        sendHeldForVoice($.model.voiceSend),
+      ).send(
         Toast.Owner,
         Toast.add({
           id: "composer-voice-cleanup",
@@ -11782,10 +11813,10 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedSkipCleanup: ($) => {
       if ($.model.voice !== "cleaning") return $.model;
       const key = storageKeyOf($.props);
-      return insertTranscript($, $.model.voiceTranscript ?? "").run(
-        Command.interrupt(CleanUpVoice),
-        ...(key === null ? [] : [DropVoiceJob.make({ key })]),
-      );
+      return $.combine(
+        ($) => insertTranscript($, $.model.voiceTranscript ?? ""),
+        sendHeldForVoice($.model.voiceSend),
+      ).run(Command.interrupt(CleanUpVoice), ...(key === null ? [] : [DropVoiceJob.make({ key })]));
     },
     // apps/web's interruptRecording: the take is dropped and the pill names why.
     InterruptedVoice: ($, { code }) =>
@@ -13504,7 +13535,11 @@ export const ComposerNoDeps = ComposerDef.make({
                   ComposerFooter,
                   props,
                   m,
-                  hasContent,
+                  // apps/web: Send stays live while the prompt's dictation can still fill it.
+                  hasContent ||
+                    (dictating(model) &&
+                      model.voiceTarget === "prompt" &&
+                      model.voiceQuestion === null),
                   lostFiles(model).length,
                   question === null ? -1 : question.draft.index,
                   question !== null && question.isLast,

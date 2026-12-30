@@ -797,6 +797,16 @@ export const ComposerModel = Schema.Struct({
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */
   voiceStopQueued: Schema.Boolean,
+  /**
+   * apps/web's send held while dictation finishes: the first Send, Steer or Queue choice, which
+   * goes out once the transcript lands. Further sends meanwhile are ignored.
+   */
+  voiceSend: Schema.NullOr(
+    Schema.Struct({
+      alternate: Schema.Boolean,
+      variant: Schema.optional(Schema.Literals(["background", "newThread", "next"])),
+    }),
+  ),
   /** apps/web's raw audio choice on this device; null until the first-use hint has shown. */
   voiceRawChoice: Schema.NullOr(Schema.Boolean),
   /** This recording is attached as audio for the model rather than transcribed. */
