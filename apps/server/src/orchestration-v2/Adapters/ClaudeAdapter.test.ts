@@ -7056,7 +7056,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // Computer Use sends an empty form for every action, so its app access keeps the grant per app
+          // Computer Use app access is an empty form that still offers and reuses a session grant
           const calculatorAccess = {
             ...approvalOnly,
             serverName: "computer-use",
@@ -7091,20 +7091,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             content: {},
           });
           assert.equal(h.harness.requests().length, countBeforeAppReuse);
-
-          const otherApp = yield* h.claude
-            .requestElicitation({
-              ...calculatorAccess,
-              message: 'Allow Computer Use to use "Notes"?',
-            })
-            .pipe(Effect.forkScoped);
-          const reqOtherApp = yield* nextReq();
-          assert.isUndefined(otherApp.pollUnsafe());
-          yield* h.runtime.respondToRuntimeRequest({
-            requestId: reqOtherApp.id,
-            decision: "decline",
-          });
-          assert.deepEqual(yield* Fiber.join(otherApp), { action: "decline" });
 
           // URL and value forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;

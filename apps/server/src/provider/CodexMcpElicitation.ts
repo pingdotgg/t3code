@@ -203,7 +203,7 @@ export function persistableCodexMcpTool(
   return metadata.tool_name;
 }
 
-// The Claude SDK drops the server's `_meta.persist`, so a form's session choice has to come from its schema.
+// The Claude SDK drops the server's `_meta.persist`, so the schema is the only session signal it passes on.
 // Fail closed: require either a bare session-scope token or an explicit approving word with no negation.
 const SESSION_SCOPE_WORDS = new Set([
   "current",
@@ -307,7 +307,9 @@ export function mcpElicitationOffersSessionApproval(payload: McpElicitationRespo
   );
 }
 
-const COMPUTER_USE_APP_ACCESS_MESSAGE = /^Allow Computer Use to use ".+"\?$/;
+// Computer Use offers its session choice only in `_meta.persist`, which the Claude SDK drops, so its
+// wording is all that tells app access from a one-off confirmation. A reworded prompt asks every time.
+const COMPUTER_USE_APP_ACCESS_MESSAGE = /^Allow Computer Use to use "[^"\n]+"\?$/;
 
 export function isComputerUseAppAccessRequest(
   payload: McpElicitationResponseInput & { readonly message: string },
