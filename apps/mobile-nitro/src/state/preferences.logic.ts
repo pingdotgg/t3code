@@ -263,6 +263,8 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
+  /** Continue bulleted, numbered, and task lists when Return inserts a new line. */
+  composerListContinuation: Schema.Boolean,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
@@ -347,6 +349,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
+  composerListContinuation: true,
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
@@ -511,6 +514,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ComposerEnterBehavior,
       record.composerEnterBehavior,
       DEFAULT_PREFERENCES.composerEnterBehavior,
+    ),
+    composerListContinuation: boolOr(
+      record.composerListContinuation,
+      DEFAULT_PREFERENCES.composerListContinuation,
     ),
     projectGroupingMode: fieldOr(
       SidebarProjectGroupingMode,

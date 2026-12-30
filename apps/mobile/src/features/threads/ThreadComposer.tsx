@@ -1186,6 +1186,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onInertChipPress={() => inputRef.current?.focus()}
                   ref={inputRef}
                   multiline
+                  listContinuation
                   value={draftMessage}
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isEditorLocked}

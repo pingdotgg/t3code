@@ -36,6 +36,11 @@ import {
   resolveComposerControlledEventCount,
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
+import {
+  isPendingListContinuationActive,
+  resolveNativeListContinuationStep,
+  type PendingListContinuation,
+} from "./composerListContinuation";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
@@ -141,6 +146,10 @@ export function ComposerEditor({
   const [, forceNativeEventRender] = useState(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
+  const pendingContinuationRef = useRef<PendingListContinuation | null>(null);
+  const [pendingContinuation, setPendingContinuation] = useState<PendingListContinuation | null>(
+    null,
+  );
   // Tokens advance from the previous committed value; render-phase state keeps
   // an abandoned render from leaking a trailing token into the next one.
   const [confirmedTokens, setConfirmedTokens] = useState(() => ({
@@ -228,8 +237,19 @@ export function ComposerEditor({
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
+  const listContinuationEnabled =
+    props.listContinuation === true && !props.readOnly && props.editable !== false;
+  const activePendingContinuation = isPendingListContinuationActive(
+    pendingContinuation,
+    listContinuationEnabled,
+    props.value,
+    mostRecentEventCount,
+    null,
+  )
+    ? pendingContinuation
+    : null;
   const controlledEventCount =
-    dictationId !== undefined
+    dictationId !== undefined || activePendingContinuation !== null
       ? mostRecentEventCount
       : resolveComposerControlledEventCount(
           props.value,
@@ -246,11 +266,14 @@ export function ComposerEditor({
   /* oxlint-enable react/refs */
   const isNativeEcho =
     dictationId === undefined &&
+    activePendingContinuation === null &&
     controlledEventCount === mostRecentEventCount &&
     acknowledgesLatestNativeEvent;
+  const controlledSelection =
+    activePendingContinuation !== null ? activePendingContinuation.selection : (selection ?? null);
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
-    selection: isNativeEcho ? null : (selection ?? null),
+    selection: isNativeEcho ? null : controlledSelection,
     tokensJson,
     mostRecentEventCount: controlledEventCount,
     dictationId,
@@ -285,12 +308,14 @@ export function ComposerEditor({
   const applyNativeChange = <T extends NativeEditorEvent["nativeEvent"]>(
     event: T,
     selectionOnly = false,
+    bypassListContinuation = false,
   ) => {
     const acknowledgedEventCount = acknowledgeComposerNativeEvent(
       mostRecentEventCountRef.current,
       event.eventCount,
     );
     if (acknowledgedEventCount === null) return;
+    const prevNativeValue = nativeEventSnapshotsRef.current.at(-1)?.value ?? props.value;
     mostRecentEventCountRef.current = acknowledgedEventCount;
     // The revision describes what native actually showed, before adding any pending transcript.
     nativeEventSnapshotsRef.current.push({
@@ -299,7 +324,25 @@ export function ComposerEditor({
       selection: event.selection,
     });
     const rebased = props.dictationEdit?.rebase(event);
-    const edit = rebased ? { ...event, ...rebased } : event;
+    const continuation = resolveNativeListContinuationStep(
+      pendingContinuationRef.current,
+      prevNativeValue,
+      event.value,
+      event.selection,
+      acknowledgedEventCount,
+      null,
+      selectionOnly,
+      listContinuationEnabled,
+      bypassListContinuation || rebased !== undefined || dictationId !== undefined,
+      PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+    );
+    pendingContinuationRef.current = continuation.nextPending;
+    setPendingContinuation(continuation.nextPending);
+    const edit = rebased
+      ? { ...event, ...rebased }
+      : continuation.rewritten
+        ? { ...event, value: continuation.value, selection: continuation.selection }
+        : event;
     // Selection and paste events can carry a keystroke JS has not received yet.
     if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
     onSelectionChange?.(edit.selection);
@@ -326,7 +369,7 @@ export function ComposerEditor({
         state.pasteEventCount > mostRecentEventCountRef.current
       )
         return false;
-      applyNativeChange(state);
+      applyNativeChange(state, false, true);
       return true;
     },
   }));
@@ -383,11 +426,11 @@ export function ComposerEditor({
         onComposerPasteImages={(event) => onPasteImages?.(event.nativeEvent.uris)}
         onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
         onComposerPasteContext={(event) => {
-          const paste = applyNativeChange(event.nativeEvent);
+          const paste = applyNativeChange(event.nativeEvent, false, true);
           if (paste) props.onPasteContext?.(paste);
         }}
         onComposerPasteText={(event) => {
-          const paste = applyNativeChange(event.nativeEvent);
+          const paste = applyNativeChange(event.nativeEvent, false, true);
           if (paste) onPasteText?.(paste);
         }}
         onComposerFocus={onFocus}

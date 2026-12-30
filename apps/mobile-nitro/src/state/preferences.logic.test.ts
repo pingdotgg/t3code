@@ -13,8 +13,18 @@ describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
+    expect(DEFAULT_PREFERENCES.composerListContinuation).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
+    expect(decodePreferences(JSON.stringify({})).composerListContinuation).toBe(true);
+    expect(
+      decodePreferences(JSON.stringify({ composerListContinuation: "no" }))
+        .composerListContinuation,
+    ).toBe(true);
+    expect(
+      decodePreferences(JSON.stringify({ composerListContinuation: false }))
+        .composerListContinuation,
+    ).toBe(false);
     expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences("[1,2]")).toEqual(DEFAULT_PREFERENCES);
   });
@@ -63,6 +73,7 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
+      composerListContinuation: false,
       projectGroupingMode: "repository_path",
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
       threadSearchHistory: ["flaky deploy", "sidebar"],

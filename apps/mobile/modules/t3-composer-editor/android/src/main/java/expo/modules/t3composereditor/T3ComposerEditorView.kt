@@ -259,7 +259,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     applyingNativeValue = true
     try {
       if (valueChanged) {
-        editor.setText(value)
+        if (!editor.applyListReturn(value)) editor.setText(value)
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -1153,4 +1153,30 @@ private object HintPillSpan : ReplacementSpan() {
       canvas.drawText(text, start, end, x + padding(paint), baseline, label)
     }
   }
+}
+
+private val EMPTY_LIST_ITEM = Regex("""\s*([-*+]|\d{1,9}[.)])\s+(\[[ xX]]\s*)?""")
+
+/**
+ * Applies the marker a list continuation adds or removes after Return as an edit. `setText` restarts
+ * the keyboard connection, which drops keys typed meanwhile, and clears undo.
+ */
+@Suppress("ReturnCount")
+internal fun EditText.applyListReturn(next: String): Boolean {
+  val current = text ?: return false
+  val caret = selectionStart
+  if (caret != selectionEnd || caret < 1 || current[caret - 1] != '\n') return false
+  val typed = current.toString()
+  if (next.length > typed.length && next.startsWith(typed.substring(0, caret))) {
+    val kept = typed.substring(caret).commonSuffixWith(next.substring(caret)).length
+    current.replace(caret, typed.length - kept, next.substring(caret, next.length - kept))
+    return true
+  }
+  if (caret < 2) return false
+  val lineStart = typed.lastIndexOf('\n', caret - 2) + 1
+  // Sending a one-line draft also removes its line, and must still clear undo.
+  if (!EMPTY_LIST_ITEM.matches(typed.substring(lineStart, caret - 1))) return false
+  if (next != typed.removeRange(lineStart, caret)) return false
+  current.delete(lineStart, caret)
+  return true
 }

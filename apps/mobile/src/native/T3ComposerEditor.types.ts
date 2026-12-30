@@ -100,6 +100,8 @@ export interface ComposerEditorProps {
   }) => void;
   /** Hardware-keyboard Return behavior. Soft keyboards always insert a newline. */
   readonly enterBehavior?: ComposerEnterBehavior;
+  /** Continue bulleted, numbered, and task lists when Return inserts a newline. */
+  readonly listContinuation?: boolean;
   readonly submitTitle?: string;
   readonly alternateSubmitTitle?: string;
   /** Command chords (Ctrl on Android) reverse the configured follow-up behavior. */

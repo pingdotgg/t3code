@@ -1,4 +1,5 @@
 import { nextCodeFence } from "@t3tools/shared/composerCodeFence";
+import { isInsideMarkdownCode } from "@t3tools/shared/composerContextReferences";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {
@@ -7,6 +8,17 @@ export interface ComposerListEdit {
   replacement: string;
   /** Expanded caret offset after the edit is applied. */
   cursorAfter: number;
+}
+
+export interface MobileListContinuationResult {
+  readonly text: string;
+  readonly selection: { readonly start: number; readonly end: number };
+}
+
+export interface ComposerDocumentSnapshot {
+  readonly text: string;
+  readonly selectionStart: number;
+  readonly selectionEnd: number;
 }
 
 type ListMarker =
@@ -698,4 +710,81 @@ function outdentListLine(
     };
   }
   return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+}
+
+/**
+ * Mobile soft keyboards deliver post-edit text/selection snapshots rather than pre-edit Enter
+ * keydowns. Detect an exact single-newline insertion at a collapsed caret and apply
+ * `listContinuationForEnter`. Uses primitive args and exits in O(1) with zero allocations on
+ * every non-Return keystroke.
+ */
+export function applyListContinuationOnNewlineInsert(
+  prevText: string,
+  nextText: string,
+  selectionStart: number,
+  selectionEnd: number,
+  maxChars?: number,
+): MobileListContinuationResult | null {
+  if (nextText.length !== prevText.length + 1) return null;
+  if (selectionStart !== selectionEnd) return null;
+  const insertPos = selectionStart - 1;
+  if (insertPos < 0 || insertPos > prevText.length || nextText.charCodeAt(insertPos) !== 10) {
+    return null;
+  }
+  // Reject non-list lines before scanning the full draft for prefix/suffix equality.
+  const line = currentLine(prevText, insertPos);
+  const parsed = parseListMarker(line.text);
+  if (!parsed || parsed.marker.space === "" || insertPos < line.start + parsed.markerEnd) {
+    return null;
+  }
+  for (let i = 0; i < insertPos; i += 1) {
+    if (prevText.charCodeAt(i) !== nextText.charCodeAt(i)) return null;
+  }
+  for (let i = insertPos; i < prevText.length; i += 1) {
+    if (prevText.charCodeAt(i) !== nextText.charCodeAt(i + 1)) return null;
+  }
+  const edit = listContinuationForEnter(prevText, insertPos);
+  if (edit === null) return null;
+  if (isInsideMarkdownCode(prevText, insertPos)) return null;
+  const nextLength = prevText.length - (edit.end - edit.start) + edit.replacement.length;
+  if (maxChars !== undefined && nextLength > maxChars) return null;
+  const text = prevText.slice(0, edit.start) + edit.replacement + prevText.slice(edit.end);
+  return {
+    text,
+    selection: { start: edit.cursorAfter, end: edit.cursorAfter },
+  };
+}
+
+/**
+ * Pure decision helper for Nitro UI's async `onChange` (`callAndForget` -> `runAsync` on the main
+ * thread). Only reads the live native document after a list-continuing Return matches, and bails
+ * if the live native text or selection already moved on (or the editor detached).
+ */
+export function resolveNitroListContinuation(
+  enabled: boolean,
+  editable: boolean,
+  prevText: string,
+  incoming: ComposerDocumentSnapshot,
+  readLiveDocument: () => ComposerDocumentSnapshot | undefined,
+  maxChars?: number,
+): MobileListContinuationResult | null {
+  if (!enabled || !editable) return null;
+  const continued = applyListContinuationOnNewlineInsert(
+    prevText,
+    incoming.text,
+    incoming.selectionStart,
+    incoming.selectionEnd,
+    maxChars,
+  );
+  if (continued === null) return null;
+  const live = readLiveDocument();
+  if (
+    live === undefined ||
+    live.text !== incoming.text ||
+    live.selectionStart !== incoming.selectionStart ||
+    live.selectionEnd !== incoming.selectionEnd
+  ) {
+    return null;
+  }
+  return continued;
 }

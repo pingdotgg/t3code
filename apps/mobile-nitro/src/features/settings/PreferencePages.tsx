@@ -231,6 +231,19 @@ export function ChatScreen() {
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg("Composer"))}>
+        <ToggleRow
+          title={m(msg("Auto-continue lists"))}
+          description={m(
+            msg("Continue bulleted, numbered, and task lists when Return inserts a new line."),
+          )}
+          value={preferences.composerListContinuation}
+          disabled={!preferencesLoaded}
+          onChange={(composerListContinuation) =>
+            void savePreferences({ composerListContinuation })
+          }
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg("Opening threads"))}>
         <ToggleRow
           title={m(msg("Open threads at your last message"))}
