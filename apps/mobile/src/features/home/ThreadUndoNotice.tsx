@@ -1,6 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { type ReactNode, use, useRef, useState } from "react";
-import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,7 +10,7 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
-import { useWorkspaceKeyboardHeight } from "../layout/workspace/useWorkspaceKeyboardHeight";
+import { usePageKeyboardHeight } from "../keyboard/usePageKeyboardHeight";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -48,8 +47,7 @@ export function ThreadUndoNotice(props: {
   const workspace = useWorkspaceTabControls();
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const deviceType = useDeviceType();
-  const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
-  const listKeyboardHeight = useWorkspaceKeyboardHeight();
+  const keyboardHeight = usePageKeyboardHeight();
   const fabTop = use(FabTopContext);
   const horizontalInsets =
     Platform.OS === "ios"
@@ -60,7 +58,7 @@ export function ThreadUndoNotice(props: {
   // The Duo's native tab pill extends above the 48-point toolbar reservation.
   const workspacePadding =
     useDuoBottomBarInset() === undefined
-      ? deviceType === "phone" && listKeyboardHeight === 0
+      ? deviceType === "phone" && keyboardHeight === 0
         ? Math.min(32, insets.bottom)
         : 16
       : 8;
@@ -81,14 +79,14 @@ export function ThreadUndoNotice(props: {
         ? // Sit level with the rail's tab pill, which floats inside the bottom safe area.
           Math.max(
             rootMetrics.bottomBarInset ?? rootMetrics.safeArea.bottom + 8,
-            listKeyboardHeight + 8,
+            keyboardHeight + 8,
           )
         : rootMetrics?.hasHinge && rootMetrics.verticalBarEdge !== "none"
           ? // The column's safe area already includes UIKit's search toolbar in this posture.
             workspaceSearchBottomClearance({
               bottomInset: rootMetrics.safeArea.bottom,
               bottomBarInset: rootMetrics.bottomBarInset,
-              keyboardHeight: listKeyboardHeight,
+              keyboardHeight,
             }) -
             16 +
             8

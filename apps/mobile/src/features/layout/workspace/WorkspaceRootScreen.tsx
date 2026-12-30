@@ -49,7 +49,7 @@ import {
   useSidebarWorkspaceTabs,
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
-import { useWorkspaceKeyboardHeight } from "./useWorkspaceKeyboardHeight";
+import { usePageKeyboardHeight } from "../../keyboard/usePageKeyboardHeight";
 import { openSettings } from "../../settings/settings-navigation";
 import { holdLaunchSplashForHomeRows } from "../../home/home-launch-splash";
 
@@ -113,7 +113,7 @@ function WorkspaceRootContent() {
       (nativeMetrics !== null && nativeMetrics.verticalBarEdge !== "none"));
   const width = columnMetrics?.width ?? windowWidth;
   const insets = useSafeAreaInsets();
-  const keyboardHeight = useWorkspaceKeyboardHeight();
+  const keyboardHeight = usePageKeyboardHeight();
   const workspace = useWorkspaceTabs()!;
   const controls = useWorkspaceTabControls()!;
   const { state } = workspace;
