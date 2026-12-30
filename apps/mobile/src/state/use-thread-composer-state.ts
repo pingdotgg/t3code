@@ -962,7 +962,10 @@ export function useThreadComposerState(input: {
       });
       if (result._tag === "Failure") {
         const mayHaveRun = isAtomCommandOutcomeUnknown(result);
-        if (!mayHaveRun) void mergeComposerDraftContent(threadKey, { text, attachments: [] });
+        // In front of newer text, the command would run that text too.
+        if (!mayHaveRun && getComposerDraftSnapshot(threadKey).text === "") {
+          void mergeComposerDraftContent(threadKey, { text, attachments: [] });
+        }
         setThreadComposerError(
           threadKey,
           mayHaveRun

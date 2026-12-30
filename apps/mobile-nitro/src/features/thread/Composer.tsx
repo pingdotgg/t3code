@@ -1404,7 +1404,8 @@ export const Composer = memo(function Composer(props: {
       );
       if (result._tag === "Failure") {
         const mayHaveRun = isAtomCommandOutcomeUnknown(result);
-        if (!mayHaveRun) restoreDraft(text, records);
+        // In front of newer text, the command would run that text too.
+        if (!mayHaveRun && readComposerDraft(draftKey).text === "") restoreDraft(text, records);
         setError(
           mayHaveRun
             ? m(shellCommandUnconfirmed(shellCommand))
