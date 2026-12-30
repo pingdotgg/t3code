@@ -61,7 +61,6 @@ import {
 import {
   memo,
   Fragment,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -508,23 +507,20 @@ function SnoozeMenuButton(props: {
   // Keep a native tab stop in every row. A reverse Tab or direct focus can
   // land on the button before the row has ever been hovered or focused.
   const transferFocus = useRef(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
   const ready = props.prepare || open;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore DOM focus before paint when the menu replaces the native button
-  useLayoutEffect(() => {
-    if (ready && transferFocus.current) {
-      transferFocus.current = false;
-      const button = buttonRef.current;
-      const doc = button?.ownerDocument;
-      if (button && doc && (!doc.activeElement || doc.activeElement === doc.body)) {
-        button.focus({ preventScroll: true });
-      }
+  // Attach only to the prepared trigger so cold rows need no layout effect.
+  const restoreFocus = (button: HTMLButtonElement | null) => {
+    if (!button || !transferFocus.current) return;
+    transferFocus.current = false;
+    const doc = button.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) {
+      button.focus({ preventScroll: true });
     }
-  }, [ready]);
+  };
   const button = (
     <button
       type="button"
-      ref={buttonRef}
+      ref={ready ? restoreFocus : undefined}
       {...(!ready && {
         "aria-haspopup": "menu" as const,
         "aria-expanded": false,
@@ -539,6 +535,9 @@ function SnoozeMenuButton(props: {
         // the native button through click, without opening on a scroll gesture.
         onPointerDown: (event: ReactPointerEvent) => {
           if (event.pointerType === "touch" || event.button !== 0 || !event.isPrimary) return;
+          // Replacing this button can retarget the compatibility mousedown to the
+          // row, which dismisses the menu we just opened.
+          event.preventDefault();
           event.stopPropagation();
           onOpenChange(true);
         },
