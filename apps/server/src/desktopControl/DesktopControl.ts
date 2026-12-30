@@ -217,12 +217,14 @@ export type PillEvent =
       readonly text: string;
       readonly generation: number;
       readonly timing?: VoiceTiming.PromptTiming;
+      readonly quietMs?: number;
       readonly call?: TandemCallSource.HeardByCall | undefined;
     }
   | {
       readonly kind: "transcript";
       readonly id: string;
       readonly text: string;
+      readonly quietMs?: number;
       readonly call?: TandemCallSource.HeardByCall | undefined;
     }
   | { readonly kind: "call"; readonly said: TandemCallSource.HelperCall }

@@ -18,6 +18,7 @@ import {
   type CallUtterance,
   UnheardAudio,
   pcmBytes,
+  pcmMs,
   TandemCallWords,
 } from "./tandemCallHearing.ts";
 
@@ -117,6 +118,11 @@ export class TandemCallConnection {
       // Its owner has it only once this returns.
       queueMicrotask(() => on.closed(undefined));
     }
+  }
+
+  /** How much audio the call was sent after what its newest words cover. */
+  get behindMs() {
+    return Math.max(0, pcmMs(this.sent) - this.newest.audioMs);
   }
 
   /** What was being said when the call ended. */

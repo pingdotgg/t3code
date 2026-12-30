@@ -112,6 +112,8 @@ export const TandemSurfaceEvent = Schema.Union([
     event: Schema.Literals(["transcript", "utterance"]),
     id: Schema.String,
     text: Schema.String,
+    /** How long ago the microphone heard the last of these words, as recognition runs behind. */
+    quietMs: Schema.Number,
     call: HeardByCall,
   }),
   /** The helper's event of the same name (`HelperCall` in the server's TandemCallSource.ts). */

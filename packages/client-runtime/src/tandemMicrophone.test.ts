@@ -142,6 +142,8 @@ it("a dropped call's words are finished, and the next call hears what came after
       id: "a:1",
       text: "open my",
       call: { callId: "a", rev: 4, settled: 1, audioMs: 200 },
+      // The call had been sent 100 ms more than these words cover.
+      quietMs: 100,
     },
     { event: "call", callId: "a", state: "ended", reason: "dropped" },
   ]);
@@ -194,9 +196,11 @@ it("a held key is heard from its press, and the microphone goes off after the la
   expect(capturing()).toBe(false);
   const relay = join("a");
   expect(relay.got).toEqual(["hello", "mic open", 2, 3, "mic closed"]);
+  // No audio follows a closed microphone, so the wait for the words counts too.
+  vi.advanceTimersByTime(800);
   words(relay, 1, 200, ["Stop"], [], true);
   expect(said.slice(-2)).toMatchObject([
-    { event: "utterance", text: "Stop" },
+    { event: "utterance", text: "Stop", quietMs: 800 },
     { event: "listening", state: "off" },
   ]);
 
