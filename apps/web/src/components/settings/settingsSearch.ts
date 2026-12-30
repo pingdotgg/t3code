@@ -1,6 +1,7 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import { getSystemTitleBarSetter } from "~/systemTitleBar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
@@ -67,6 +68,7 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly nonMacOnly?: boolean;
   readonly windowsOnly?: boolean;
+  readonly systemTitleBarOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly cloudOnly?: boolean;
@@ -402,6 +404,14 @@ const SETTINGS_ROWS = [
     title: msg("Glass opacity"),
     to: "/settings/appearance",
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
+  },
+  {
+    id: "system-title-bar",
+    title: msg("Use system title bar"),
+    to: "/settings/appearance",
+    searchTerms: [msg("window frame decorations native titlebar buttons kde kwin gnome linux")],
+    desktopOnly: true,
+    systemTitleBarOnly: true,
   },
   {
     id: "diff-color-scheme",
@@ -2250,7 +2260,8 @@ export function settingsForThisPlatform(
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.nonMacOnly || !isMacPlatform(platform)) &&
-      (!item.windowsOnly || isWindowsPlatform(platform)),
+      (!item.windowsOnly || isWindowsPlatform(platform)) &&
+      (!item.systemTitleBarOnly || getSystemTitleBarSetter() !== undefined),
   );
 }
 
