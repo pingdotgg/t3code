@@ -591,6 +591,23 @@ describe("DesktopWindow", () => {
         );
         beforeInput(event, { ...input, key: "r", isAutoRepeat: false });
         assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+
+        // Russian and Hebrew type their own character on the W key, AZERTY swaps W and Z,
+        // and Dvorak's "," on the W key is Cmd+, for Settings.
+        for (const [key, code, isClose] of [
+          ["ц", "KeyW", true],
+          ["'", "KeyW", true],
+          ["w", "KeyZ", true],
+          ["z", "KeyW", false],
+          [",", "KeyW", false],
+        ] as const) {
+          prevented = false;
+          beforeInput(event, { ...input, key, code });
+          assert.deepEqual(
+            [prevented, fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]],
+            [isClose, isClose],
+          );
+        }
       }).pipe(Effect.provide(layer));
     }),
   );

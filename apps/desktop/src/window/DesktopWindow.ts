@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -1110,11 +1111,19 @@ export const make = Effect.gen(function* () {
           if (!input.isAutoRepeat) targetWindow.setFullScreen(false);
         }
         // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+        // Non-Latin layouts resolve to the physical W key, as the renderer's matcher does.
         const isCloseShortcut =
           (environment.platform === "darwin" ? input.meta : input.control) &&
           !input.alt &&
           !input.shift &&
-          input.key.toLowerCase() === "w";
+          resolveEventKeys({
+            key: input.key,
+            code: input.code,
+            metaKey: input.meta,
+            ctrlKey: input.control,
+            shiftKey: input.shift,
+            altKey: input.alt,
+          }).has("w");
         targetWindow.webContents.setIgnoreMenuShortcuts(isCloseShortcut);
         // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
         if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
