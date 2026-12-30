@@ -36,9 +36,10 @@ export function limitRecoveryCommand(
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      autoResume ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const carried =
+      recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId;
+    // The setting leaves a workflow step to its run, which paused on this failure.
+    const resumes = (autoResume && thread.workflowStep !== true) || carried;
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
@@ -48,6 +49,8 @@ export function limitRecoveryCommand(
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
+        // A retry of a resume the user chose stays the user's choice.
+        ...(resumes && (!carried || recovery.automatic === true) ? { automatic: true } : {}),
         snooze: snooze && resetMs > nowMs,
       },
     };

@@ -9857,6 +9857,46 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         now: reset,
       })).find((row) => row.id === threadId)!;
       assert.deepEqual(due.limitRecovery, recovery);
+      // The setting arms nothing for a workflow step; a resume chosen on it is still due.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(json_remove(payload_json, '$.limitRecovery'), '$.lineage.workflowStep', json('true'))
+        WHERE thread_id = ${threadId}`;
+      const selected = (autoResume: boolean, at: DateTime.Utc) =>
+        store
+          .getLimitRecoveryCandidates({ now: at, autoResume, snooze: false })
+          .pipe(Effect.map((rows) => rows.find((row) => row.id === threadId)));
+      assert.isUndefined(yield* selected(true, now));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
+      assert.isTrue((yield* selected(false, reset))?.workflowStep);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.lineage.workflowStep')
+        WHERE thread_id = ${threadId}`;
+      // A due resume of a settled parent's subagent starts only when the user chose it there.
+      const dueNow = store
+        .getLimitRecoveryCandidates({ ...recoveryOptions, now: reset })
+        .pipe(Effect.map((rows) => rows.some((row) => row.id === threadId)));
+      const settleParent = (settled: boolean) =>
+        sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.settledOverride', ${settled ? "settled" : null})
+          WHERE thread_id = ${otherThreadId}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', 'subagent',
+          '$.lineage.parentThreadId', ${otherThreadId})
+        WHERE thread_id = ${threadId}`;
+      yield* settleParent(true);
+      assert.isTrue(yield* dueNow);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery.automatic', json('true'))
+        WHERE thread_id = ${threadId}`;
+      assert.isFalse(yield* dueNow);
+      yield* settleParent(false);
+      assert.isTrue(yield* dueNow);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.relationshipToParent', NULL,
+          '$.lineage.parentThreadId', NULL, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
         (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
         VALUES ('limit-shell:pending-request', ${threadId}, ${original.rootNodeId}, 'approval', 'pending', ${DateTime.formatIso(now)}, '{}')`;

@@ -514,6 +514,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
+    /** The launch queue refused the start: the provider's quota resets at this time. */
+    readonly quotaResetAt?: string;
     /** Owner of a native thread that was never released; the next start releases it again. */
     readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
@@ -4250,6 +4252,7 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              captureStartingRun(run);
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -4336,6 +4339,18 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateQuotaExceeded: ({ resetAt }) =>
+              startingRun?.activeAttemptId == null || startingRun.rootNodeId == null
+                ? Effect.fail(new ProviderTurnStartRunStateMissingError({ runId: input.runId }))
+                : service.failStartingRun({
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    attemptId: startingRun.activeAttemptId,
+                    rootNodeId: startingRun.rootNodeId,
+                    quotaResetAt: resetAt,
+                  }),
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -4363,10 +4378,18 @@ export const layer: Layer.Layer<
           ),
         ),
     );
-    return ProviderTurnStartServiceV2.of({
+    const service: ProviderTurnStartServiceV2Shape = ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
+        function* ({
+          threadId,
+          runId,
+          attemptId,
+          rootNodeId,
+          message,
+          quotaResetAt,
+          unreleasedProviderThread,
+        }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
@@ -4413,7 +4436,14 @@ export const layer: Layer.Layer<
             item: {
               type: "error",
               title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+              failure:
+                quotaResetAt === undefined
+                  ? makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE })
+                  : makeProviderFailure({
+                      class: "usage_limit",
+                      message: `Usage limit reached. This task did not start; the limit resets at ${quotaResetAt}.`,
+                      resetAt: quotaResetAt,
+                    }),
             },
           });
         },
@@ -4427,5 +4457,6 @@ export const layer: Layer.Layer<
           ),
       ),
     });
+    return service;
   }),
 );

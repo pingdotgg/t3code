@@ -270,6 +270,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** A workflow's agent step: its run pauses on the failure and decides the retry. */
+  readonly workflowStep?: true;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -7807,7 +7809,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
+                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
@@ -7816,17 +7818,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
                 )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_threads parent
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-                    AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
-                      OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
-                      OR parent.deleted_at IS NOT NULL
-                    )
+              )
+            )
+            -- A subagent of a settled, archived or deleted parent is abandoned work: nothing new
+            -- is armed for it, and a resume the server armed does not start it. One the user
+            -- chose on the subagent still does.
+            AND (
+              (
+                json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                AND (
+                  json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                  OR NOT ${laterReset}
                 )
+                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND json_extract(t.payload_json, '$.limitRecovery.automatic') IS NOT 1
+              )
+              OR NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads parent
+                WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                  AND (
+                    json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                    OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                    OR parent.deleted_at IS NOT NULL
+                  )
               )
             )
             AND NOT EXISTS (
@@ -7876,6 +7891,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? {}
               : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
             latestRunId: RunId.make(row.run_id),
+            ...(thread.lineage.workflowStep === true ? { workflowStep: true as const } : {}),
             ...(row.completed_at === null
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),

@@ -197,6 +197,84 @@ it.effect(
     ),
 );
 
+it.effect.each([
+  { wait: "a week", reported: true },
+  { wait: "4 minutes", reported: false },
+] as const)(
+  "a queued delegate start facing a usage limit of $wait is reported to its parent: $reported",
+  ({ wait, reported }) =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("codex");
+      const slot = { capacity: 1, release: Effect.void };
+      const granted = yield* launches.acquire(
+        instance,
+        threadId,
+        RunAttemptId.make("granted"),
+        slot,
+      );
+      const parked = yield* Deferred.make<void>();
+      const queued = yield* launches
+        .acquire(instance, threadId, RunAttemptId.make("queued"), {
+          ...slot,
+          release: Deferred.succeed(parked, undefined),
+        })
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.asVoid,
+          Effect.exit,
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(parked);
+      const updatedAt = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(
+        DateTime.add(updatedAt, wait === "a week" ? { days: 7 } : { minutes: 4 }),
+      );
+      yield* launches.observe(
+        instance,
+        {
+          id: TurnItemId.make("limit"),
+          providerThreadId,
+          startedAt: updatedAt,
+          status: "failed",
+          updatedAt,
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: null,
+            resetAt,
+          },
+        },
+        { timedRetries: new Map() },
+      );
+      yield* TestClock.adjust(1);
+      // The start granted before the limit goes back to the queue and meets the same answer.
+      assert.isFalse(yield* granted.valid);
+      const retried = yield* granted.retry.pipe(Effect.exit, Effect.forkScoped);
+      yield* TestClock.adjust(1);
+      if (reported) {
+        for (const fiber of [queued, retried]) {
+          const exit = yield* Fiber.join(fiber);
+          assert.deepInclude(Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined, {
+            _tag: "DelegateQuotaExceeded",
+            resetAt,
+          });
+        }
+        return;
+      }
+      assert.isUndefined(queued.pollUnsafe());
+      assert.isUndefined(retried.pollUnsafe());
+      yield* TestClock.adjust("5 minutes");
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(retried)));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

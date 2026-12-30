@@ -200,6 +200,33 @@ describe("limitRecoveryCommand arming", () => {
     assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
   });
 
+  it("marks a resume armed from the setting, and keeps a retried one the user's choice", () => {
+    const arm = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate, setting: boolean) => {
+      const command = limitRecoveryCommand(thread, setting, nowMs);
+      return command?.type === "thread.metadata.update" ? command.limitRecovery : undefined;
+    };
+    const thread = failedThread(HOUR_MS, -HOUR_MS);
+    assert.deepInclude(arm(thread, true), { autoResume: true, automatic: true });
+    // A workflow's run paused on its step's failure and owns the retry.
+    assert.isUndefined(arm({ ...thread, workflowStep: true }, true));
+    // The provider refused the resume the user chose; its retry belongs to the user too.
+    const refused = {
+      ...thread,
+      refusedContinuationOfRunId: RunId.make("run:first"),
+      limitRecovery: {
+        runId: RunId.make("run:first"),
+        resetAt: thread.usageLimitResetAt!,
+        autoResume: true,
+      },
+    };
+    for (const setting of [true, false]) {
+      assert.deepInclude(arm(refused, setting), { autoResume: true });
+      assert.notProperty(arm(refused, setting), "automatic");
+    }
+    const automatic = { ...refused, limitRecovery: { ...refused.limitRecovery, automatic: true } };
+    assert.deepInclude(arm(automatic, false), { autoResume: true, automatic: true });
+  });
+
   it("still arms a failure whose reset only just passed", () => {
     const thread = failedThread(6 * HOUR_MS, HOUR_MS);
     const arm = limitRecoveryCommand(thread, true, nowMs);

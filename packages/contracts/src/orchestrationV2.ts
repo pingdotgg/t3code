@@ -535,6 +535,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
+  /** The server armed this resume from the setting. Absent when the user chose it on the thread. */
+  automatic: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
@@ -543,6 +545,7 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
+  automatic: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(

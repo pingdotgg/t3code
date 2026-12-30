@@ -1,9 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  RunId,
+  RuntimeRequestId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 const remoteChild = {
   environmentId: EnvironmentId.make("box"),
@@ -848,6 +856,94 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+
+  const usageLimit = {
+    message: "Usage limit reached",
+    class: "usage_limit" as const,
+    code: "usage_limit",
+    resetInMs: 60 * 60_000,
+  };
+
+  // The recovery worker's own command: it arms the resume, then sends it after the reset.
+  const recover = (thread: ThreadId, autoResume: boolean) =>
+    Story.when({
+      _tag: "CommandBuilder",
+      label: autoResume ? "arm resume at reset" : "resume at reset",
+      threadId: thread,
+      build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
+        const shell = ProjectionStore.threadShellFromProjection(
+          yield* projectionOf(ctx.orchestrator, threadId),
+        );
+        const command = limitRecoveryCommand(
+          shell,
+          autoResume,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        );
+        assert.isNotNull(command);
+        return command;
+      }),
+    });
+
+  it.effect(
+    "[#41583] a limited parent with a resume armed keeps its children's results until it resumes",
+    () => {
+      const parent = Thread.ref("limited-parent");
+      const first = Thread.ref("limited-parent-first");
+      const second = Thread.ref("limited-parent-second");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(
+          Thread.delegate(parent, "First job", { as: first, completionWake: "always" }),
+          Thread.delegate(parent, "Second job", { as: second, completionWake: "always" }),
+        ),
+        Story.turnStarts(first),
+        Story.turnStarts(second),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        recover(parent, true),
+
+        Story.emit(Provider.assistantMessage(first, "FIRST_DONE")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.emit(Provider.assistantMessage(second, "SECOND_DONE")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.runs(parent, ["failed", "queued"]),
+        Story.projection(parent, ({ thread }) => assert.isTrue(thread.limitRecovery?.autoResume)),
+
+        Story.advance("61 minutes"),
+        recover(parent, false),
+        Story.turnStarts(parent, /Continue where you left off/),
+        Story.emit(Provider.turnCompleted(parent)),
+        // One turn delivers both results.
+        Story.turnStarts(parent, /FIRST_DONE[\s\S]*SECOND_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["failed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect.each(["left alone", "settled"] as const)(
+    "a child's result starts a limited parent that has no resume armed and is %s",
+    (state) => {
+      const parent = Thread.ref("unarmed-limited-parent");
+      const child = Thread.ref("unarmed-limited-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate a job"),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        ...(state === "settled"
+          ? [
+              Story.when(Thread.settle(parent)),
+              Story.call(Provider.unloadThread, { threadId: parent }),
+              Story.succeed(Provider.unloadThread),
+            ]
+          : []),
+        Story.advance("61 minutes"),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /CHILD_DONE/),
+      );
+    },
+  );
 
   it.effect(
     "stopping a delegated child with a queued message does not report the task ended until discarded",

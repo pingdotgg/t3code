@@ -6853,6 +6853,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...command.limitRecovery,
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
+                    // Only a new resume choice changes who made it.
+                    ...((command.limitRecovery.autoResume === undefined
+                      ? previousRecovery?.automatic
+                      : command.limitRecovery.automatic) === true
+                      ? { automatic: true }
+                      : {}),
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
@@ -10346,7 +10352,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // A child's result that started a limited parent now would fail on the limit and replace
+    // the resume armed for it. It waits in the queue, which drains after the resumed run. A
+    // subagent's own server-armed resume can be skipped once its parent is settled, so that
+    // thread takes the result at once.
+    const { limitRecovery } = projection.thread;
+    const resumingRun =
+      command.delegatedCompletion !== undefined &&
+      dispatchMode.type === "queue_after_active" &&
+      activeRun === undefined &&
+      latestRun?.status === "failed" &&
+      limitRecovery?.autoResume === true &&
+      limitRecovery.runId === latestRun.id &&
+      projection.thread.settledOverride !== "settled" &&
+      !(
+        limitRecovery.automatic === true &&
+        projection.thread.lineage.relationshipToParent === "subagent"
+      )
+        ? latestRun
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? resumingRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -20731,6 +20757,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: recovery.runId,
             resetAt: recovery.resetAt,
             autoResume: true,
+            ...(recovery.automatic === true ? { automatic: true } : {}),
             snooze: false,
           },
         }).pipe(Effect.ignore);
