@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { PingEmojiGlyph, usePingEmoji } from "./ping/PingEmojiAdminImages";
+import { pingEmojiMatches } from "@t3tools/client-runtime/state/ping-emoji";
 import { cn } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -56,9 +58,14 @@ export function TeamRelayEmojiPicker({
     flags: gt`Flags`,
   };
   const searching = query.trim() !== "";
-  const shown = searching
+  const catalog = usePingEmoji();
+  const custom = searching || category === "smileys" ? pingEmojiMatches(catalog, query, 72) : [];
+  const builtins = searching
     ? emojiMatches(query.trim(), 72)
     : (emojiByCategory().get(category) ?? []);
+  const shown = custom.length
+    ? [...custom, ...builtins.filter((b) => !custom.some((c) => c.alias === b.alias))]
+    : builtins;
   // The hovered or focused emoji, else the first: tinted in the grid, shown in the footer, and what Enter picks.
   const preview = shown.find((item) => item.alias === previewed) ?? shown[0] ?? null;
 
@@ -142,7 +149,7 @@ export function TeamRelayEmojiPicker({
                 onFocus={() => setPreviewed(item.alias)}
                 onClick={() => onPick(item.emoji)}
               >
-                {item.emoji}
+                <PingEmojiGlyph text={item.emoji} />
               </button>
             ))}
           </div>
@@ -151,7 +158,9 @@ export function TeamRelayEmojiPicker({
       <div className="flex h-9 items-center gap-2 border-t px-1 pt-2" aria-hidden>
         {preview ? (
           <>
-            <span className="text-2xl leading-none">{preview.emoji}</span>
+            <span className="text-2xl leading-none">
+              <PingEmojiGlyph text={preview.emoji} />
+            </span>
             <span className="truncate font-medium text-messaging-muted text-xs">
               :{preview.alias}:
             </span>

@@ -1,6 +1,7 @@
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   teamRelayConversationKey,
   type TeamRelayChatAction,
@@ -29,8 +30,11 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+import { isPingFeatureOn } from "../pingFeatures.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { createPingStateAtoms, followPingInbox } from "./pingState.ts";
+import { createPingFilesAtoms } from "./pingFilesAtoms.ts";
 
 /**
  * Team Relay (Labs) per environment: that server's key, who the relay says it belongs to, the
@@ -39,13 +43,18 @@ import * as Persistence from "../platform/persistence.ts";
  */
 export function createTeamRelayEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  options: {
+    readonly serverConfigValueAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<ServerConfig | null>;
+  },
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const status = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:status",
     tag: WS_METHODS.teamRelayStatus,
   });
-  const chat = createTeamRelayChatAtoms(runtime, commandScheduler);
+  const chat = createTeamRelayChatAtoms(runtime, commandScheduler, options.serverConfigValueAtom);
   const bots = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:bots",
     tag: WS_METHODS.teamRelayBots,
@@ -76,6 +85,13 @@ export function createTeamRelayEnvironmentAtoms<R, E>(
     org,
     holds,
     ...chat,
+    ...createPingStateAtoms(runtime, commandScheduler, options.serverConfigValueAtom),
+    ...createPingFilesAtoms(runtime, commandScheduler),
+    pingWebhooks: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-webhooks",
+      tag: WS_METHODS.teamRelayPingWebhooks,
+      scheduler: commandScheduler,
+    }),
     personalSlack: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:personal-slack",
       tag: WS_METHODS.teamRelayPersonalSlack,
@@ -153,6 +169,11 @@ export interface TeamRelayLiveState {
   readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
   /** Key → their newest custom status from the relay; `status: null` means they cleared it. */
   readonly statuses?: Readonly<Record<string, TeamRelayLiveStatus>>;
+  /** Monotonic counters for targeted Ping files/pins/bookmarks/links live refresh (flag `files`). */
+  readonly pingPinsVersion?: number;
+  readonly pingBookmarksVersion?: number;
+  readonly pingAttachmentsVersion?: number;
+  readonly pingLinksVersion?: number;
 }
 
 export interface TeamRelayLiveStatus {
@@ -191,7 +212,11 @@ export function applyTeamRelayChatEvent(
     case "message": {
       const rest = state.messages.filter((m) => m.id !== event.message.id);
       const { [event.message.author]: _typed, ...typing } = state.typing ?? {};
-      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT), typing };
+      return {
+        ...state,
+        messages: [...rest, event.message].slice(-LIVE_LIMIT),
+        typing,
+      };
     }
     case "presence":
       return {
@@ -225,6 +250,17 @@ export function applyTeamRelayChatEvent(
       return { ...state, deleted: new Set([...state.deleted, ...event.ids]) };
     case "ping":
       return { ...state, pings: { ...state.pings, [event.key]: event.at } };
+    case "pingFilesChanged":
+      if (event.kind === "pins") {
+        return { ...state, pingPinsVersion: (state.pingPinsVersion ?? 0) + 1 };
+      }
+      if (event.kind === "bookmarks") {
+        return { ...state, pingBookmarksVersion: (state.pingBookmarksVersion ?? 0) + 1 };
+      }
+      if (event.kind === "links") {
+        return { ...state, pingLinksVersion: (state.pingLinksVersion ?? 0) + 1 };
+      }
+      return { ...state, pingAttachmentsVersion: (state.pingAttachmentsVersion ?? 0) + 1 };
     case "overviewChanged":
     case "incoming":
       return state;
@@ -239,6 +275,7 @@ export interface TeamRelayIncomingState {
     readonly key: string;
     readonly message: TeamRelayChatMessage;
     readonly inThread: boolean;
+    readonly groupMentioned: boolean;
   }>;
 }
 
@@ -251,7 +288,13 @@ function applyIncoming(
 ): TeamRelayIncomingState {
   if (event._tag !== "incoming") return state;
   const sequence = state.sequence + 1;
-  const entry = { sequence, key: event.key, message: event.message, inThread: event.inThread };
+  const entry = {
+    sequence,
+    key: event.key,
+    message: event.message,
+    inThread: event.inThread,
+    groupMentioned: event.groupMentioned === true,
+  };
   return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 
@@ -328,6 +371,7 @@ export function withLocalReads<E>(
 function createTeamRelayChatAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
   commandScheduler: ReturnType<typeof createAtomCommandScheduler>,
+  serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>,
 ) {
   const overviewChanges = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview-changes",
@@ -342,11 +386,20 @@ function createTeamRelayChatAtoms<R, E>(
   );
   const refreshOnPeopleChange = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
     peopleChanges(environmentId);
+  // Its `lastActivityAt` means something else once the `sidebar` flag changes.
+  const overviewRefreshes = Atom.family((environmentId: EnvironmentId) => {
+    const sidebarOn = Atom.map(serverConfigValueAtom(environmentId), (config) =>
+      isPingFeatureOn(config, "sidebar"),
+    );
+    return Atom.make((get) => ({
+      changes: get(overviewChanges({ environmentId, input: { conversation: null } })),
+      sidebarOn: get(sidebarOn),
+    }));
+  });
   const serverOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview",
     tag: WS_METHODS.teamRelayChatOverview,
-    refreshTrigger: ({ environmentId }) =>
-      overviewChanges({ environmentId, input: { conversation: null } }),
+    refreshTrigger: ({ environmentId }) => overviewRefreshes(environmentId),
   });
   const overlay = Atom.family((source: ReturnType<typeof serverOverview>) =>
     withLocalReads(source),
@@ -379,6 +432,17 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    pingInboxOlder: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team-relay:ping-inbox-older",
+      tag: WS_METHODS.teamRelayPingInboxOlder,
+      scheduler: commandScheduler,
+    }),
+    pingInbox: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:team-relay:ping-inbox",
+      tag: WS_METHODS.teamRelayPingInbox,
+      transform: followPingInbox,
+      idleTtlMs: 0,
+    }),
     people: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:people",
       tag: WS_METHODS.teamRelayPeople,
@@ -434,6 +498,10 @@ function createTeamRelayChatAtoms<R, E>(
           : Effect.void,
       onSuccess: ({ environmentId, input }, registry) =>
         [
+          "setEmoji",
+          "channelRules",
+          "restoreChannel",
+          "archiveChannel",
           "createChannel",
           "join",
           "leave",
@@ -441,6 +509,7 @@ function createTeamRelayChatAtoms<R, E>(
           "startDm",
           "sendConfidential",
           "forward",
+          "markAllRead",
         ].includes(input._tag ?? "")
           ? refreshOverview(environmentId, registry)
           : Effect.void,
@@ -489,7 +558,7 @@ function createTeamRelayChatAtoms<R, E>(
   };
 }
 
-const isTeamRelayError = Schema.is(TeamRelayError);
+export const isTeamRelayError = Schema.is(TeamRelayError);
 
 /** The relay's own words for a failed call, without the error's "Team Relay:" prefix. */
 export function teamRelayFailure(error: unknown): string | null {

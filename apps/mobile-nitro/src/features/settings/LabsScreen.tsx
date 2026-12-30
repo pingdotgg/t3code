@@ -6,6 +6,7 @@ import {
   hiddenSettingsTitle,
   hiddenSettingsVisible,
 } from "@t3tools/client-runtime/hidden-settings";
+import { PING_FEATURE_SWITCHES } from "@t3tools/client-runtime/ping-features";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -160,6 +161,9 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {environments.map((entry) => (
+        <PingFeaturesSection key={`ping-${entry.environmentId}`} environment={entry} />
+      ))}
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
@@ -241,6 +245,36 @@ function LabsNotice() {
         <Icon name="xmark" size={14} color={theme.warningForeground} />
       </Pressable>
     </View>
+  );
+}
+
+/** A switch for each Ping feature on one machine, off until turned on. */
+function PingFeaturesSection({ environment }: { readonly environment: LabsEnvironment }) {
+  const m = useMessages();
+  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
+  const policy = environment.config.managedPolicy;
+  return (
+    <GroupedSection title={m(msg`Ping on ${{ machine: environment.label }}`)}>
+      {PING_FEATURE_SWITCHES.map(({ feature, title, description }) => {
+        const managed = isManagedSettingPath(policy, `pingFeatures.${feature}`);
+        return (
+          <ToggleRow
+            key={feature}
+            title={m(title)}
+            description={
+              managed
+                ? m(msg`Managed by ${{ organization: policy?.organization }}.`)
+                : m(description)
+            }
+            value={environment.config.settings.pingFeatures[feature]}
+            disabled={managed || !writable}
+            onChange={(value) => {
+              updateSettings(environment.environmentId, { pingFeatures: { [feature]: value } });
+            }}
+          />
+        );
+      })}
+    </GroupedSection>
   );
 }
 

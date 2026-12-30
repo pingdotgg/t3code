@@ -182,6 +182,9 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
   readonly bots?: boolean;
+  /** True while Labs → Ping → Files is on here; `/mcp` reads it per request. Unset is off. */
+  readonly pingFiles?: boolean;
+  readonly pingInbox?: boolean;
   /** True while Settings → Tandem → Tandem memory is on here; `/mcp` reads it per request. Unset is off. */
   readonly tandemMemory?: boolean;
   /** True while the Tandem task ledger is on here; `/mcp` reads it per request. Unset is off. */
@@ -200,6 +203,7 @@ export interface McpInvocationScope {
   readonly studio?: boolean;
   /** True while Labs → Design pattern catalog is on here; `/mcp` reads it per request. Unset is off. */
   readonly designCatalog?: boolean;
+  readonly pingAdmin?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -290,6 +294,25 @@ export const ownerThreadsOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
+};
+
+/** `ownerThreadsOnly`, while Ping files is on. Discovery only: PingFiles and PingPins refuse too. */
+export const ownerThreadsWhilePingFilesOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingFiles === true;
+};
+
+export const ownerThreadsWhilePingAdminOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (ownerThreadsOnly() && scope.pingAdmin === true);
+};
+
+export const ownerThreadsWhilePingInboxOn = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return ownerThreadsOnly() && scope?.pingInbox === true;
 };
 
 /** `ownerThreadsOnly`, while Tandem memory is on. Discovery only: TandemMemory refuses too. */

@@ -192,6 +192,19 @@ describe("mentions", () => {
       { text: "@Bobby Bot", mention: true, start: 9 },
     ]);
   });
+
+  it("marks group mentions in any case, and only as whole words", () => {
+    const groups = [
+      { handle: "here", self: true },
+      { handle: "eng", self: false },
+    ];
+    const marked = (text: string) =>
+      splitMentions(text, undefined, overview.people, BOB, groups).filter((part) => part.mention);
+    expect(marked("@Here and @eng, not @hereafter, @eng-ops, me@here.test or @here.test")).toEqual([
+      { text: "@Here", mention: true, start: 0, self: true },
+      { text: "@eng", mention: true, start: 10 },
+    ]);
+  });
 });
 
 describe("unread and read cursors", () => {

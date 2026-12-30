@@ -54,6 +54,7 @@ import {
 import { KeybindingShortcut } from "./keybindings.ts";
 import { CustomModelSetting, ProviderOptionSelections } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { PingFeatures, PingFeaturesPatch } from "./pingFeatures.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BotsProactiveGate, KevEngageThreshold } from "./kev.ts";
@@ -456,6 +457,8 @@ export const MessagingNotifications = Schema.Literals(["off", "dms-and-mentions"
 /** `until` is the status's `expiresAt`; `null` lasts until the status is cleared. */
 export const MessagingDoNotDisturbFromStatus = Schema.Struct({
   until: Schema.NullOr(Schema.String),
+  /** Set for a while with `/dnd`, not by a status: only `until` or the person ends it. */
+  timed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type MessagingDoNotDisturbFromStatus = typeof MessagingDoNotDisturbFromStatus.Type;
 export type MessagingNotifications = typeof MessagingNotifications.Type;
@@ -1992,12 +1995,19 @@ export const ServerSettings = Schema.Struct({
   messagingReadReceipts: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Do Not Disturb: others see it as this person's presence, and Messaging stops notifying. */
   messagingDoNotDisturb: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Shows this person as away until they take it back (Ping's `/away` and `/active`). */
+  messagingAway: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Set when a custom status turned Do Not Disturb on, with that status's expiry; the status
-   * clearing or lapsing turns it back off. `null` when Do Not Disturb is the person's own.
+   * clearing or lapsing turns it back off. Also holds a timed Do Not Disturb's end. `null` when
+   * Do Not Disturb is the person's own, with no end.
    */
   messagingDoNotDisturbFromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Ping's 0.5.0 features (Labs), each off until a person turns it on. */
+  pingFeatures: PingFeatures.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(PingFeatures)({}))),
   ),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
@@ -2819,9 +2829,11 @@ export const ServerSettingsPatch = Schema.Struct({
   sharedEnvironmentUserDrivers: Schema.optionalKey(Schema.Array(ProviderDriverKind)),
   messagingReadReceipts: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturb: Schema.optionalKey(Schema.Boolean),
+  messagingAway: Schema.optionalKey(Schema.Boolean),
   messagingDoNotDisturbFromStatus: Schema.optionalKey(
     Schema.NullOr(MessagingDoNotDisturbFromStatus),
   ),
+  pingFeatures: Schema.optionalKey(PingFeaturesPatch),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),

@@ -15,9 +15,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 
-export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime);
+export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime, {
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+});
 
 /**
  * The environment whose server talks to the relay for this phone: the first connected one with

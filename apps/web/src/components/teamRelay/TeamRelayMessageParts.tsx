@@ -6,6 +6,7 @@ import type {
 import { useGT } from "gt-react";
 import { useId } from "react";
 
+import { PingEmojiGlyph } from "./ping/PingEmojiAdminImages";
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TeamRelayAvatarStack } from "./TeamRelayAvatar";
@@ -68,7 +69,7 @@ export function TeamRelayReactions({
                 onClick={() => onToggle(reaction)}
               >
                 <span aria-hidden className="text-base leading-none">
-                  {reaction.emoji}
+                  <PingEmojiGlyph text={reaction.emoji} />
                 </span>
                 <span aria-hidden>{reaction.count}</span>
               </button>

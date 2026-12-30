@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import {
+  matchesPingName,
   newClientOperationId,
   type MessagingSectionId,
   type PingRow,
@@ -10,12 +11,19 @@ import type {
   TeamRelayChatPerson,
   TeamRelayChatOverview,
 } from "@t3tools/contracts/teamRelayChat";
+import type {
+  PingSidebarFilter,
+  PingSidebarPrefs,
+  PingSidebarSection,
+  PingSidebarSort,
+} from "@t3tools/contracts/pingState";
 import { msg, type M } from "gt-i18n";
 import { sharedThreadRows } from "./teamRelaySharedThreads.ts";
 
 const CustomSection = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  emoji: Schema.optionalKey(Schema.String),
   keys: Schema.Array(Schema.String),
 });
 export type CustomSection = typeof CustomSection.Type;
@@ -78,11 +86,17 @@ export function saveSection(
   id: string,
   name: string,
   key?: string,
+  /** Left out it stays as it is; an empty one takes it away. */
+  emoji?: string,
 ): PingLayout {
   if (!validSectionName(layout, name, id)) return layout;
+  const save = ({ emoji: held, ...section }: CustomSection): CustomSection => {
+    const next = emoji ?? held;
+    return { ...section, name: name.trim(), ...(next ? { emoji: next } : {}) };
+  };
   const custom = layout.custom.some((s) => s.id === id)
-    ? layout.custom.map((s) => (s.id === id ? { ...s, name: name.trim() } : s))
-    : [...layout.custom, { id, name: name.trim(), keys: [] }];
+    ? layout.custom.map((s) => (s.id === id ? save(s) : s))
+    : [...layout.custom, save({ id, name, keys: [] })];
   const next = { ...layout, custom };
   return key ? moveConversation(next, key, id) : next;
 }
@@ -107,17 +121,98 @@ export function reorderSection(layout: PingLayout, id: string, step: 1 | -1): Pi
 
 export type PingGroup = MessagingSectionId | "pinned" | "muted" | "custom" | "archived";
 
-export function groupPingRows<
-  Row extends {
-    key: string;
-    section: MessagingSectionId;
-    muted: boolean;
-    unreadCount: number;
-    mentionCount: number;
-    fresh?: boolean;
-    archived?: boolean;
-  },
->(
+/** What a person set for one section; anything left out follows the whole sidebar. */
+export type PingSectionSettings = Pick<PingSidebarSection, "sort" | "filter" | "hideInactiveDays">;
+
+/** The synced half of the sidebar that a device's own layout has no room for. */
+export interface PingSidebarSettings {
+  readonly prefs: PingSidebarPrefs;
+  /** By layout section id. */
+  readonly sections: ReadonlyMap<string, PingSectionSettings>;
+  /** Conversation key → its place among the ones dragged into an order. */
+  readonly placed: ReadonlyMap<string, number>;
+  /** Conversation key → muted or not, where the person said so. */
+  readonly muted: ReadonlyMap<string, boolean>;
+}
+
+export interface PingSidebarView {
+  readonly settings: PingSidebarSettings;
+  /** Epoch milliseconds. */
+  readonly now: number;
+  /** The overview's `activityKnown`; until it is, nothing hides for being quiet. */
+  readonly activityKnown: boolean;
+  /** Conversations open beside the selected one. */
+  readonly open?: ReadonlySet<string>;
+  readonly drafts?: ReadonlySet<string>;
+  /** Sections showing their inactive conversations too. */
+  readonly revealed?: ReadonlySet<string>;
+}
+
+export interface PingSidebarItem {
+  readonly key: string;
+  readonly section: MessagingSectionId;
+  readonly muted: boolean;
+  readonly unreadCount: number;
+  readonly mentionCount: number;
+  readonly fresh?: boolean;
+  readonly archived?: boolean;
+  readonly title?: string;
+  /** Unix seconds; zero or absent when nothing says. */
+  readonly lastActivityAt?: number;
+}
+
+/** What the Unreads list, the unread-only filter and the unread shortcuts all go by. */
+export const isPingRowUnread = (row: PingSidebarItem) =>
+  !row.muted && (row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true);
+
+const byRecent = (a: PingSidebarItem, b: PingSidebarItem) =>
+  (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
+const rank = (row: PingSidebarItem) => (row.mentionCount > 0 ? 0 : isPingRowUnread(row) ? 1 : 2);
+const SORTS: Record<PingSidebarSort, (a: PingSidebarItem, b: PingSidebarItem) => number> = {
+  recent: byRecent,
+  name: (a, b) => (a.title ?? "").localeCompare(b.title ?? ""),
+  priority: (a, b) => rank(a) - rank(b) || byRecent(a, b),
+};
+
+/** The rows someone put in an order first, then the rest by the sort, or as they came. */
+function sortRows<Row extends PingSidebarItem>(
+  rows: readonly Row[],
+  placed: ReadonlyMap<string, number>,
+  sort: PingSidebarSort | undefined,
+): readonly Row[] {
+  if (!sort && !rows.some((row) => placed.has(row.key))) return rows;
+  const place = (row: Row) => placed.get(row.key) ?? Number.POSITIVE_INFINITY;
+  return [...rows].sort((a, b) => {
+    const [left, right] = [place(a), place(b)];
+    if (left !== right) return left < right ? -1 : 1;
+    return sort ? SORTS[sort](a, b) : 0;
+  });
+}
+
+/** Starred, muted and archived conversations never hide for being quiet. */
+const HIDES_INACTIVE: ReadonlySet<PingGroup> = new Set([
+  "channels",
+  "dms",
+  "confidential",
+  "custom",
+]);
+
+const DAY_SECONDS = 86_400;
+
+/** The section each conversation was put in; one that isn't here stays in its own list. */
+export function sectionAssignments(layout: PingLayout) {
+  const assignments = new Map<string, string>();
+  for (const section of layout.custom)
+    for (const key of section.keys) assignments.set(key, section.id);
+  for (const key of layout.pinnedConversations) assignments.set(key, "pinned");
+  return assignments;
+}
+
+/**
+ * The sidebar's sections in order. Without `view` they show as a device's own layout says; with
+ * it, the synced sorts, filters and hiding apply. Searching looks through everything.
+ */
+export function groupPingRows<Row extends PingSidebarItem>(
   rows: readonly Row[],
   layout: PingLayout,
   options: {
@@ -125,12 +220,10 @@ export function groupPingRows<
     readonly selected?: string | null;
     readonly showEmpty?: boolean;
     readonly confidentialMode?: boolean;
+    readonly view?: PingSidebarView | undefined;
   },
 ) {
-  const assignments = new Map<string, string>();
-  for (const section of layout.custom)
-    for (const key of section.keys) assignments.set(key, section.id);
-  for (const key of layout.pinnedConversations) assignments.set(key, "pinned");
+  const assignments = sectionAssignments(layout);
   const groups = new Map<string, Row[]>();
   for (const row of rows) {
     const id = row.archived
@@ -142,15 +235,22 @@ export function groupPingRows<
     if (group) group.push(row);
     else groups.set(id, [row]);
   }
-  const definitions: { id: string; kind: PingGroup; name?: string }[] = [
+  const definitions: { id: string; kind: PingGroup; name?: string; emoji?: string }[] = [
     { id: "pinned", kind: "pinned" },
-    ...layout.custom.map(({ id, name }) => ({ id, name, kind: "custom" as const })),
+    ...layout.custom.map(({ id, name, emoji }) => ({
+      id,
+      name,
+      kind: "custom" as const,
+      ...(emoji ? { emoji } : {}),
+    })),
     { id: "channels", kind: "channels" },
     { id: "dms", kind: "dms" },
     { id: "confidential", kind: "confidential" },
     { id: "muted", kind: "muted" },
     { id: "archived", kind: "archived" },
   ];
+  const view = options.searching ? undefined : options.view;
+  const onScreen = (row: Row) => row.key === options.selected || view?.open?.has(row.key) === true;
   return definitions.flatMap((section) => {
     const members = groups.get(section.id) ?? [];
     const keepEmpty =
@@ -161,18 +261,103 @@ export function groupPingRows<
           (section.kind === "confidential" && options.confidentialMode)));
     if (!members.length && (options.searching || !keepEmpty)) return [];
     const open = options.searching || !layout.collapsed.includes(section.id);
-    const unread = (row: Row) =>
-      !row.muted && (row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true);
+    const revealed = view?.revealed?.has(section.id) === true;
+    let shown: readonly Row[] = members;
+    let inactive = 0;
+    if (view) {
+      const { prefs, sections, placed } = view.settings;
+      const own = sections.get(section.id);
+      if (section.kind === "muted" && !prefs.showMuted) {
+        shown = members.filter(onScreen);
+        if (!shown.length) return [];
+      }
+      const filter: PingSidebarFilter = own?.filter ?? (prefs.unreadOnly ? "unread" : "all");
+      const days =
+        own?.hideInactiveDays === undefined || own.hideInactiveDays === "default"
+          ? prefs.hideInactiveDays
+          : own.hideInactiveDays;
+      if (filter === "unread") {
+        shown = shown.filter((row) => isPingRowUnread(row) || onScreen(row));
+        // The section's own filter keeps its heading, which is the way back out of it.
+        if (!shown.length && own?.filter === undefined) return [];
+      } else if (days !== "never" && view.activityKnown && HIDES_INACTIVE.has(section.kind)) {
+        const since = view.now / 1000 - days * DAY_SECONDS;
+        const active = members.filter(
+          (row) =>
+            // Without a time there is no telling how long it was quiet.
+            !row.lastActivityAt ||
+            row.lastActivityAt >= since ||
+            isPingRowUnread(row) ||
+            onScreen(row) ||
+            view.drafts?.has(row.key) === true,
+        );
+        inactive = members.length - active.length;
+        if (!revealed) shown = active;
+      }
+      shown = sortRows(shown, placed, own?.sort ?? prefs.sort);
+    }
     return [
       {
         ...section,
         open,
         count: members.length,
-        unread: members.filter(unread).length,
-        rows: open ? members : members.filter((row) => row.key === options.selected || unread(row)),
+        unread: members.filter(isPingRowUnread).length,
+        rows: open ? shown : shown.filter((row) => onScreen(row) || isPingRowUnread(row)),
+        /** Conversations quiet for too long, hidden unless `revealed`. */
+        inactive,
+        revealed,
       },
     ];
   });
+}
+
+/**
+ * What the sidebar lists: the sections, or what a search, Unreads or Mentions leaves of them.
+ * The list draws this and the keys walk it, so a key never opens what isn't listed.
+ */
+export function listPingRows<Row extends PingSidebarItem>(
+  rows: readonly Row[],
+  layout: PingLayout,
+  {
+    query,
+    only,
+    ...options
+  }: Omit<Parameters<typeof groupPingRows>[2], "searching" | "showEmpty"> & {
+    readonly query: string;
+    readonly only: "unread" | "mentions" | null;
+  },
+) {
+  const search = query.trim();
+  // A search looks through everything, whatever was shown before it.
+  const matches = search
+    ? rows.filter((row) => matchesPingName(row.title ?? "", search, row.section))
+    : only
+      ? rows.filter((row) => isPingRowUnread(row) && (only === "unread" || row.mentionCount > 0))
+      : rows;
+  return groupPingRows(matches, layout, {
+    ...options,
+    searching: search !== "" || only !== null,
+    showEmpty: true,
+  });
+}
+
+/** The conversation above or below the one on screen, as the sidebar lists them. */
+export function nextPingRow<Row extends PingSidebarItem>(
+  sections: ReadonlyArray<{ readonly rows: readonly Row[] }>,
+  current: string | null,
+  step: 1 | -1,
+  unreadOnly = false,
+): Row | null {
+  const rows = sections.flatMap((section) => section.rows);
+  const index = rows.findIndex((row) => row.key === current);
+  const start = index === -1 && step === -1 ? rows.length : index;
+  if (!unreadOnly) return rows[start + step] ?? null;
+  // Past the last unread one comes the first again, wherever the open conversation sits.
+  for (let offset = 1; offset <= rows.length; offset += 1) {
+    const row = rows[(start + step * offset + rows.length * 2) % rows.length];
+    if (row && row.key !== current && isPingRowUnread(row)) return row;
+  }
+  return null;
 }
 
 export interface PingDraft {

@@ -1,7 +1,7 @@
+import { PING_HANDLE_END } from "@t3tools/client-runtime/state/ping-mentions";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { draftMentions, otherPeople } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
-  TEAM_RELAY_MAX_UPLOAD_BYTES,
   type TeamRelayChatChannel,
   type TeamRelayChatHistory,
   type TeamRelayChatMessage,
@@ -184,13 +184,15 @@ export function mentionedPubkeys(
   });
 }
 
-/** Splits text around each `@Name` of the mentioned people, for highlighting. */
+/** Splits text around each `@Name` of the mentioned people and `@handle` of groups, to highlight. */
 export function splitMentions(
   content: string,
   mentions: ReadonlyArray<string> | undefined,
   people: ReadonlyArray<TeamRelayChatPerson>,
   /** The reader: a mention of them is marked `self`. */
   me?: string,
+  /** Group mentions, typed in any case. `self` when one reaches the reader. */
+  groups: ReadonlyArray<{ readonly handle: string; readonly self: boolean }> = [],
 ): ReadonlyArray<{
   readonly text: string;
   readonly mention: boolean;
@@ -201,8 +203,16 @@ export function splitMentions(
     .map((pubkey) => people.find((person) => person.pubkey === pubkey)?.displayName)
     .filter((name): name is string => name !== undefined && name.length > 0)
     .toSorted((a, b) => b.length - a.length);
-  if (names.length === 0) return [{ text: content, mention: false, start: 0 }];
-  const pattern = new RegExp(`(@(?:${names.map(escapeRegExp).join("|")}))`, "u");
+  if (names.length === 0 && groups.length === 0)
+    return [{ text: content, mention: false, start: 0 }];
+  const targets = [
+    ...names.map(escapeRegExp),
+    ...groups.map(({ handle }) => `${NOT_IN_ADDRESS}${anyCase(handle)}${PING_HANDLE_END}`),
+  ];
+  const pattern = new RegExp(`(@(?:${targets.join("|")}))`, "u");
+  const reaches = new Set(
+    groups.flatMap(({ handle, self }) => (self ? [`@${handle.toLowerCase()}`] : [])),
+  );
   const myName =
     me === undefined || !mentions?.includes(me)
       ? undefined
@@ -217,7 +227,8 @@ export function splitMentions(
         text: part,
         mention,
         start,
-        ...(mention && myName !== undefined && part === `@${myName}`
+        ...(mention &&
+        ((myName !== undefined && part === `@${myName}`) || reaches.has(part.toLowerCase()))
           ? { self: true as const }
           : {}),
       };
@@ -225,6 +236,17 @@ export function splitMentions(
       return piece;
     });
 }
+
+/** Right after an `@`: it doesn't sit inside an email address such as `me@here.test`. */
+const NOT_IN_ADDRESS = "(?<![\\p{L}\\p{N}_.+-]@)";
+
+/** Matches a handle in any case without the `i` flag, which would loosen people's names too. */
+const anyCase = (handle: string) =>
+  Array.from(handle, (char) =>
+    char.toLowerCase() === char.toUpperCase()
+      ? escapeRegExp(char)
+      : `[${char.toLowerCase()}${char.toUpperCase()}]`,
+  ).join("");
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -269,10 +291,6 @@ export function cursorBefore(
   }
   return null;
 }
-
-/** Files the server refuses, so the browser doesn't read them first. */
-export const fileTooLarge = (size: number) => size > TEAM_RELAY_MAX_UPLOAD_BYTES;
-export const MAX_UPLOAD_MB = TEAM_RELAY_MAX_UPLOAD_BYTES / (1024 * 1024);
 
 /**
  * A client operation id for one send. Reused while the same text is retried, so a send whose

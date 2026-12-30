@@ -6,15 +6,17 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 
 /** Raster types a browser decodes safely; SVG can carry script, so it never renders inline. */
 const PREVIEW_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-/** The server refuses to hand over anything larger, so a bigger image would only fail. */
+/** Legacy WS base64 cap when Ping files flag is off. */
 const PREVIEW_MAX_BYTES = Math.min(20 * 1024 * 1024, TEAM_RELAY_MAX_UPLOAD_BYTES);
+/** Streaming HTTP inline image preview cap when Ping files flag is on. */
+const STREAMED_PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
 /** Decoded previews kept for the session, so scrolling back never fetches again. */
 const CACHE_MAX_BYTES = 96 * 1024 * 1024;
 
-export const isPreviewableImage = (attachment: TeamRelayAttachment) =>
+export const isPreviewableImage = (attachment: TeamRelayAttachment, filesEnabled = false) =>
   PREVIEW_MIMES.has(attachment.mime.toLowerCase()) &&
   attachment.size > 0 &&
-  attachment.size <= PREVIEW_MAX_BYTES;
+  attachment.size <= (filesEnabled ? STREAMED_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES);
 
 export interface TeamRelayImagePreview {
   readonly blob: Blob;
@@ -95,6 +97,40 @@ export function loadTeamRelayImagePreview(
     const bytes = file ? previewBytes(attachment, file) : null;
     if (!bytes) return null;
     const blob = new Blob([bytes], { type: attachment.mime.toLowerCase() });
+    const size = await decodeSize(blob);
+    return size ? { blob, ...size } : null;
+  })().then((preview) => {
+    pending.delete(key);
+    remember(key, preview);
+    return preview;
+  });
+  pending.set(key, load);
+  return load;
+}
+
+/** Downloads, checks and decodes one image once per session via signed HTTP URL (flag `files`). */
+export function loadTeamRelayImagePreviewFromUrl(
+  key: string,
+  attachment: TeamRelayAttachment,
+  resolveUrl: (attachment: TeamRelayAttachment) => Promise<string | null>,
+): Promise<TeamRelayImagePreview | null> {
+  const done = settled.get(key);
+  if (done !== undefined) return Promise.resolve(done);
+  const inFlight = pending.get(key);
+  if (inFlight) return inFlight;
+  const load = (async () => {
+    const declared = attachment.mime.toLowerCase();
+    if (!PREVIEW_MIMES.has(declared)) return null;
+    const url = await resolveUrl(attachment).catch(() => null);
+    if (!url) return null;
+    const response = await fetch(url).catch(() => null);
+    if (!response?.ok) return null;
+    const buffer = await response.arrayBuffer().catch(() => null);
+    if (!buffer || buffer.byteLength === 0 || buffer.byteLength > STREAMED_PREVIEW_MAX_BYTES)
+      return null;
+    const bytes = new Uint8Array(buffer);
+    if (imageMimeTypeFromBytes(bytes) !== declared) return null;
+    const blob = new Blob([bytes], { type: declared });
     const size = await decodeSize(blob);
     return size ? { blob, ...size } : null;
   })().then((preview) => {

@@ -23,12 +23,14 @@ export interface RelayConnection {
   readonly publish: (event: NostrEvent) => Effect.Effect<void, TeamRelayError>;
   /**
    * Live events for these filters until the scope closes. Reusing an id replaces its filters.
-   * `onEvent` runs on the reader, so it must not wait on the relay (fork anything that does).
+   * Both callbacks run on the reader, so they must not wait on the relay (fork anything that does).
+   * `onClosed` runs when the relay refuses or ends this subscription, not when the socket closes.
    */
   readonly subscribe: (
     id: string,
     filters: ReadonlyArray<NostrFilter>,
     onEvent: (event: NostrEvent) => Effect.Effect<void>,
+    onClosed?: (reason: TeamRelayError) => Effect.Effect<void>,
   ) => Effect.Effect<void, never, Scope.Scope>;
   /** Completes when the socket closes. */
   readonly closed: Effect.Effect<void>;
@@ -50,6 +52,11 @@ interface Pending {
   readonly done: Deferred.Deferred<ReadonlyArray<NostrEvent>, TeamRelayError>;
 }
 
+interface Subscription {
+  readonly onEvent: (event: NostrEvent) => Effect.Effect<void>;
+  readonly onClosed: ((reason: TeamRelayError) => Effect.Effect<void>) | undefined;
+}
+
 /**
  * Authenticates `wire` as `secretKey` and returns the session. Fails when the relay refuses the
  * key, which is how an unbound key or a revoked host shows.
@@ -61,7 +68,7 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
 ) {
   const pubkey = publicKeyOf(secretKey);
   const queries = new Map<string, Pending>();
-  const live = new Map<string, (event: NostrEvent) => Effect.Effect<void>>();
+  const live = new Map<string, Subscription>();
   const oks = new Map<string, Deferred.Deferred<void, TeamRelayError>>();
   const challenge = yield* Deferred.make<string>();
   const closed = yield* Deferred.make<void>();
@@ -77,8 +84,8 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       if (event === null) return;
       const query = queries.get(a);
       if (query) query.events.push(event);
-      const onEvent = live.get(a);
-      if (onEvent) yield* onEvent(event);
+      const subscription = live.get(a);
+      if (subscription) yield* subscription.onEvent(event);
     } else if (type === "EOSE" && typeof a === "string") {
       const query = queries.get(a);
       if (!query) return;
@@ -87,10 +94,13 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
       yield* Deferred.succeed(query.done, query.events);
     } else if (type === "CLOSED" && typeof a === "string") {
       const query = queries.get(a);
+      const subscription = live.get(a);
+      const reason = refused(typeof b === "string" ? b : "");
       live.delete(a);
+      if (subscription?.onClosed) yield* subscription.onClosed(reason);
       if (!query) return;
       queries.delete(a);
-      yield* Deferred.fail(query.done, refused(typeof b === "string" ? b : ""));
+      yield* Deferred.fail(query.done, reason);
     } else if (type === "OK" && typeof a === "string") {
       const waiting = oks.get(a);
       if (!waiting) return;
@@ -170,20 +180,22 @@ export const openRelayConnection = Effect.fn("TeamRelay.openConnection")(functio
     );
   });
 
-  const subscribe = (
-    id: string,
-    filters: ReadonlyArray<NostrFilter>,
-    onEvent: (event: NostrEvent) => Effect.Effect<void>,
-  ) =>
-    Effect.acquireRelease(
-      Effect.sync(() => live.set(id, onEvent)).pipe(
-        Effect.andThen(wire.send(["REQ", id, ...filters]).pipe(Effect.ignore)),
-      ),
-      () =>
-        Effect.sync(() => {
-          if (live.get(id) === onEvent) live.delete(id);
-        }).pipe(Effect.andThen(wire.send(["CLOSE", id]).pipe(Effect.ignore))),
-    ).pipe(Effect.asVoid);
+  const subscribe: RelayConnection["subscribe"] = (id, filters, onEvent, onClosed) =>
+    Effect.suspend(() => {
+      const subscription: Subscription = { onEvent, onClosed };
+      return Effect.acquireRelease(
+        Effect.sync(() => live.set(id, subscription)).pipe(
+          Effect.andThen(wire.send(["REQ", id, ...filters]).pipe(Effect.ignore)),
+        ),
+        () =>
+          Effect.suspend(() => {
+            // Another one has the id now, or the relay closed this one itself.
+            if (live.get(id) !== subscription) return Effect.void;
+            live.delete(id);
+            return wire.send(["CLOSE", id]).pipe(Effect.ignore);
+          }),
+      );
+    }).pipe(Effect.asVoid);
 
   return {
     pubkey,

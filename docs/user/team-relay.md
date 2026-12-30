@@ -25,9 +25,52 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Channels**: create one, join a public channel, or leave. You can edit and delete your own messages.
 - **Direct messages**: pick someone under **Message someone**. Standard DMs are readable by your organization, so retention and legal holds cover them. The conversation says so.
 - **Confidential messages** are end-to-end encrypted, so only you and the other person can read them. The option appears only when an Admin has given you confidential mode. Files can't be attached to them.
-- **Files** up to 8 MB can be attached in channels and standard DMs. They're stored on the relay.
+- **Files** up to 8 MB can be attached in channels and standard DMs (or up to 100 MB on direct connections and 50 MB over tunneled/relayed connections with **Settings → Labs → Ping → Files** enabled). They're stored on the relay.
+- **Files, links, pins and bookmarks** (**Settings → Labs → Ping → Files**): channels and standard DMs gain **Messages**, **Files**, **Pins** and **Links** tabs (with **Load older** to search further back in history), a header bookmark bar with optional folders, in-app previews for images, PDFs, video, audio, code and text, single-file sharing to other conversations, and a **Files** browser across every conversation you can read (`/ping/files`). Confidential DMs have no files, pins or bookmarks.
+- **Commands** (a Labs feature, **Slash commands**, on web and desktop): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
+- **Mention everyone** (a Labs feature, **Group mentions**; send them from web and desktop): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
+
+`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
+
+### Arrange the sidebar
+
+Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off by default on each server. Once it's on, your sections, stars and choices follow you to every computer you sign in on. What you had arranged on a computer is added the first time you open Ping there, except where you already changed or removed something on another one.
+
+- **Sections**: choose **Create section** to add one, with an emoji if you like. Drag a conversation into a section or to a new spot in it, or use **Move to**, **Move up** and **Move down** in its right-click menu.
+- **Hide inactive**: open **Sidebar options** and pick how many days a conversation can go without a new message before it's hidden. A section can use its own number, from the menu beside its name. **Show all** under a section brings its hidden conversations back. Conversations that are unread, starred, open or hold a draft always stay.
+- **Unread only** shows only conversations with something new, in the whole sidebar or in one section.
+- **Sort** by most recent, A to Z, or mentions and then unread.
+- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer.
+
+With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
+
+### Optional Ping controls on web and desktop
+
+Turn on the features you need in **Settings → Labs → Ping**. Custom emoji, channel permissions and restoring channels require an updated Team Relay.
+
+- **Channel controls**. Open **Channel details**. Channel admins can limit new posts or mentions of everyone to admins. Members can still reply in threads. Org admins can archive a channel or select **Restore channel** in an archived one.
+- **Custom emoji**. Org admins can add, replace and remove images under **Ping → Org admin → Custom emoji**. Use a PNG, JPEG, GIF or WebP up to 256 KiB. Everyone can search the emoji picker by name, type `:shortcode:` or react with it.
+- **Incoming webhooks**. In **Channel details**, choose **Manage incoming webhooks → Create webhook**. Copy the secret URL while it is visible. Anyone with it can post through your account to that channel. Send a JSON POST such as `{"text":"Build complete"}`. Simple Slack header, section, context and divider blocks are supported, with text as the fallback. Ping converts Slack links, bold and strikethrough and truncates long posts to the bot message limit. Messages start with **Webhook**. Keep this computer and its Team Relay tunnel on. This menu only lists URLs created on this computer. Check it to see when each URL was used or to revoke it. Replacing this computer’s Ping key invalidates all its webhook URLs.
+- **More message actions**. A bot can offer buttons. Choosing one sends a signed reply to the bot in that thread. Each button lists who chose it. You can choose a button again. These buttons cannot approve a tool request.
+- **Slash commands**. Type `/` in a channel or standard DM with a bot to see its commands. Choose one, add arguments and send. If several bots offer the same command, pick the bot by name. Built-in commands take precedence. The bot receives a mention with the command. A new top-level command in a channel starts a bot thread when mention wake-ups are enabled. A reply or DM continues the conversation.
+
+To register commands or offer buttons, have the bot end its Ping post with a separate line like the second line below. Enable the corresponding switches on the bot's host and the reader's server. The latest command list from that bot in the conversation replaces its earlier list. Send `"commands":[]` to clear it. Omit `commands` to leave it unchanged.
+
+```text
+Which report should I prepare?
+ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"report","args":"period","help":"Prepare a report"}]}
+```
+
+### Activity and followed threads
+
+On web and desktop, turn on **Activity** or **Threads** under **Settings → Labs → Ping**. Each replaces its old sidebar shortcut. Open either from Ping or use **Jump to Activity** or **Jump to Threads** in the command palette. Choose **Back to chat** to return.
+
+- **Activity** collects mentions, reactions to your messages, thread replies and channel invitations. Filter by **Mentions**, **Threads**, **Reactions** or **Apps** (bots). **All** also includes due reminders when Later is on. Open an item to read it, use the envelope to change its read status, or choose **Mark all read** across all filters.
+- **Threads** puts unread replies first. Open a thread to reply. You follow threads you start, reply to or are mentioned in. Use **Follow thread** or **Unfollow thread** in a message menu or the bell in the thread. Your choice overrides automatic following. Reply alerts respect the conversation’s notification setting.
+
+Both views cover the last 30 days and exclude confidential messages. Choose **Load older** at the bottom to see more. Each Activity filter searches the full 30 days. Read status and follow choices sync across computers. The first time you open Threads, existing replies count as read. Choose **Mark all read** in Threads to catch up again. Opening a channel only marks replies that also appeared in the channel. Opening a thread or replying catches you up in that thread.
 
 ## Share a thread
 

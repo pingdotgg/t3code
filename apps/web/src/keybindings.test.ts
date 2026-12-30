@@ -342,6 +342,21 @@ describe("thread navigation helpers", () => {
     assert.isNull(resolve("ArrowDown", { terminalFocus: true }));
     assert.strictEqual(resolve("ArrowUp", { messagingFocus: true }), "messaging.previous");
     assert.strictEqual(resolve("ArrowDown", { messagingFocus: true }), "messaging.next");
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "ArrowDown", altKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { messagingFocus: true } },
+      ),
+      "messaging.nextUnread",
+    );
+    assert.isNull(
+      resolveShortcutCommand(
+        event({ key: "Escape", shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: {} },
+      ),
+    );
   });
 });
 

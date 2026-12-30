@@ -39,6 +39,8 @@ import {
   type WebhookTriggerResult,
 } from "./ScheduledTaskService.ts";
 import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import { PingWebhooks } from "../teamRelay/ping/PingWebhooks.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
@@ -87,6 +89,7 @@ const makeWebhookRouteHarness = (
   trigger: (
     request: WebhookTriggerRequest,
   ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>,
+  pingEnabled = true,
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
@@ -147,6 +150,25 @@ const makeWebhookRouteHarness = (
 
     const routes = HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
+      Layer.provide(
+        Layer.succeed(
+          PingWebhooks,
+          PingWebhooks.of({
+            enabled: Effect.succeed(pingEnabled),
+            manage: () => Effect.succeed({ hooks: [] }),
+            deliver: (_, token, body) =>
+              token === "refused" || token === "unreachable" || token === "disabled"
+                ? Effect.fail(new TeamRelayError({ reason: token, detail: "Failed" }))
+                : Effect.succeed(
+                    token !== "secret"
+                      ? "missing"
+                      : body === '{"text":"ok"}'
+                        ? "accepted"
+                        : "invalid",
+                  ),
+          }),
+        ),
+      ),
       Layer.provide(RelayDeliveryProof.layer.pipe(Layer.provide(FetchHttpClient.layer))),
       Layer.provide(layerObservedScheduledTasks),
       Layer.provide(Layer.mergeAll(layerWorkflows, ManagedPolicy.layerTest())),
@@ -173,6 +195,47 @@ const post = (
 ) => new Request(`http://env.local${path}`, { method: "POST", body, headers });
 
 describe("webhook route", () => {
+  it.effect("a disabled Ping hook does not change GET routing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { handler } = yield* makeWebhookRouteHarness(
+          () => Effect.succeed({ _tag: "not_found" }),
+          false,
+        );
+        const probe = yield* Effect.promise(() =>
+          handler(new Request("http://env.local/api/hooks/ping-abc/secret")),
+        );
+        expect(probe.status).toBe(404);
+      }),
+    ),
+  );
+
+  it.effect("Ping hooks only accept POST and never invoke a workflow or scheduled task", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { handler, workflowDeliveries } = yield* makeWebhookRouteHarness(() =>
+          Effect.die("Ping was routed to scheduled tasks"),
+        );
+        const path = "/api/hooks/ping-1234567890abcdef12345678/";
+        const send = (token: string, body: string) =>
+          Effect.promise(() => handler(post(path + token, body)));
+        const accepted = yield* send("secret", '{"text":"ok"}');
+        expect(accepted.status).toBe(200);
+        expect(yield* Effect.promise(() => accepted.text())).toBe("ok");
+        expect((yield* send("wrong", "{}")).status).toBe(404);
+        expect((yield* send("secret", "{}")).status).toBe(400);
+        expect((yield* send("refused", "{}")).status).toBe(403);
+        expect((yield* send("unreachable", "{}")).status).toBe(503);
+        expect((yield* send("disabled", "{}")).status).toBe(404);
+        const probe = yield* Effect.promise(() =>
+          handler(new Request("http://env.local" + path + "secret")),
+        );
+        expect(probe.status).toBe(405);
+        expect(workflowDeliveries).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
     Effect.scoped(
       Effect.gen(function* () {

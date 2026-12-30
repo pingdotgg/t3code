@@ -23,10 +23,16 @@ const sign = (draft: ReturnType<typeof presenceDraft>, at = NOW) =>
 
 describe("presenceStatus", () => {
   it("is dnd whenever Do Not Disturb is on, else online until ten idle minutes", () => {
-    expect(presenceStatus({ dnd: true, lastActiveAt: NOW, now: NOW })).toBe("dnd");
-    expect(presenceStatus({ dnd: false, lastActiveAt: NOW - 599, now: NOW })).toBe("online");
-    expect(presenceStatus({ dnd: false, lastActiveAt: NOW - 600, now: NOW })).toBe("away");
-    expect(presenceStatus({ dnd: false, lastActiveAt: null, now: NOW })).toBe("away");
+    expect(presenceStatus({ dnd: true, away: true, lastActiveAt: NOW, now: NOW })).toBe("dnd");
+    expect(presenceStatus({ dnd: false, away: false, lastActiveAt: NOW - 599, now: NOW })).toBe(
+      "online",
+    );
+    expect(presenceStatus({ dnd: false, away: false, lastActiveAt: NOW - 600, now: NOW })).toBe(
+      "away",
+    );
+    expect(presenceStatus({ dnd: false, away: false, lastActiveAt: null, now: NOW })).toBe("away");
+    // Set away by hand, activity doesn't bring them back.
+    expect(presenceStatus({ dnd: false, away: true, lastActiveAt: NOW, now: NOW })).toBe("away");
   });
 });
 

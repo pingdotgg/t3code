@@ -130,6 +130,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
             key: entry.key,
             message: entry.message,
             inThread: entry.inThread,
+            groupMentioned: entry.groupMentioned,
             global: "dms-and-mentions",
             overrides,
             now,

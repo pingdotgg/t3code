@@ -83,6 +83,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayChatAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayThreadShareAction]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayUpdateMyProfile]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingStateUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingWebhooks]: AuthAccessWriteScope,
+  [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingPinsSet]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingBookmarkAction]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingFileUploadUrl]: AuthSettingsWriteScope,
+  [WS_METHODS.teamRelayPingFileShare]: AuthSettingsWriteScope,
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
@@ -215,6 +223,8 @@ export function clientRpcRequiredScopes(
     const { _tag } = decodeTeamRelayAdmin(input);
     if (_tag === "addKey" || _tag === "bindGoogle") return [AuthAccessWriteScope];
   }
+  if (method === WS_METHODS.teamRelayPingWebhooks)
+    return [AuthAccessWriteScope, AuthSettingsWriteScope];
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }

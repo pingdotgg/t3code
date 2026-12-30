@@ -41,14 +41,21 @@ new systems; keep it in step when a decision below changes.
 **Presence.** The server publishes one status for its key:
 
 - `dnd` while the server setting `messagingDoNotDisturb` is on;
+- otherwise `away` while `messagingAway` is on (`/away`, only with the `slashCommands` flag);
 - otherwise `online` if a client reported activity in the last 10 minutes, else `away`;
 - only while at least one client subscribes to Messaging. When the last one leaves it sends
   `offline` once and stops.
 
-It sends on every change and every 60 s, with `expiration` 150 s ahead. A receiver drops a
+Both settings belong to one server, so to one of the person's computers. It sends on every
+change, including one made in Settings or by `/dnd` running out, and every 60 s, with `expiration` 150 s ahead. A receiver drops a
 status at the earlier of its `expiration` and 150 s after it arrived, so a sender's skewed clock
 can't keep someone online. A person with several devices (several keys, `sameAs`) shows the
 strongest status across them: `dnd` > `online` > `away` > `offline`.
+
+`@here` is a mention only for someone who is `online` by that rule when it arrives. Each server
+remembers in memory which ones reached its person, so one that came while they were away, on Do
+Not Disturb or disconnected, or before a restart, counts as an ordinary unread message.
+`@channel` and `@everyone` always count as mentions.
 
 Clients report activity (pointer, keys, focus) at most once a minute while the window is
 visible. A machine that sleeps stops reporting, so its person turns `away` after 10 minutes; if
@@ -91,6 +98,7 @@ receipts and forwards none, so you can't see others' receipts either.
   clients (existing notification code reads the same setting). A custom status with Do Not
   Disturb turns it on through the server that saved the status, which turns it off again when the
   status clears or lapses. It never turns off a Do Not Disturb the person switched on themselves.
+  `/dnd` keeps its end in the same setting, marked `timed`, so a status neither ends nor extends it.
 - Turning receipts off is reciprocal. There is no per-conversation override.
 
 ## Relay work (not in this repo)

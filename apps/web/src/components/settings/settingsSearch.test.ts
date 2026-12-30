@@ -232,6 +232,7 @@ describe("searchSettings", () => {
       "agent-feedback",
       "desktop-control",
       "fold-background-updates",
+      "keybinding-messaging.markAllRead",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });

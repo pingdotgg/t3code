@@ -564,8 +564,19 @@ export type TeamRelayAdminAction = typeof TeamRelayAdminAction.Type;
 export class TeamRelayError extends Schema.TaggedError<TeamRelayError>()(
   "TeamRelayError",
   {
-    /** disabled: the Labs flag is off. refused: the relay said no (detail says why). */
-    reason: Schema.Literals(["disabled", "not-configured", "refused", "unreachable", "failed"]),
+    /**
+     * disabled: the Labs flag is off. refused: the relay said no (detail says why). conflict: it
+     * changed since the caller last saw it. too-large: it doesn't fit; make room first.
+     */
+    reason: Schema.Literals([
+      "disabled",
+      "not-configured",
+      "refused",
+      "unreachable",
+      "failed",
+      "conflict",
+      "too-large",
+    ]),
     detail: TrimmedNonEmptyString,
     status: Schema.optionalKey(Schema.Number),
   },

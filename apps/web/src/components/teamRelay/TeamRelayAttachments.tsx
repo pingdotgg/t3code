@@ -1,11 +1,23 @@
+import { classifyPingFile, isPingFilePreviewable } from "@t3tools/client-runtime/state/ping-files";
 import type { TeamRelayAttachment } from "@t3tools/contracts/teamRelayChat";
 import { useGT } from "gt-react";
-import { FileIcon, FileImageIcon, FileTextIcon } from "lucide-react";
+import {
+  DownloadIcon,
+  EyeIcon,
+  FileAudioIcon,
+  FileCodeIcon,
+  FileIcon,
+  FileImageIcon,
+  FileTextIcon,
+  FileVideoIcon,
+  ForwardIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImageItem } from "../chat/ExpandedImagePreview";
+import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import {
   fitPreview,
@@ -98,33 +110,114 @@ function useImageUrls(
 function AttachmentCard({
   attachment,
   onDownload,
+  filesEnabled,
+  onPreview,
+  onShare,
 }: {
   readonly attachment: TeamRelayAttachment;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  readonly filesEnabled: boolean;
+  readonly onPreview?: ((attachment: TeamRelayAttachment) => void) | undefined;
+  readonly onShare?: ((attachment: TeamRelayAttachment) => void) | undefined;
 }) {
   const gt = useGT();
-  const Icon = attachment.mime.startsWith("image/")
-    ? FileImageIcon
-    : attachment.mime.startsWith("text/") || attachment.mime === "application/pdf"
-      ? FileTextIcon
-      : FileIcon;
-  return (
-    <button
-      type="button"
-      aria-label={gt`Download ${{ name: attachment.name }}`}
-      className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      onClick={() => onDownload(attachment)}
-    >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
-        <Icon aria-hidden className="size-5" />
-      </span>
-      <span className="grid min-w-0">
-        <span className="truncate font-semibold text-sm">{attachment.name}</span>
-        <span className="text-messaging-muted text-xs">
-          {fileKind(attachment)} · {formatSize(attachment.size)}
+  if (!filesEnabled) {
+    const LegacyIcon = attachment.mime.startsWith("image/")
+      ? FileImageIcon
+      : attachment.mime.startsWith("text/") || attachment.mime === "application/pdf"
+        ? FileTextIcon
+        : FileIcon;
+    return (
+      <button
+        type="button"
+        aria-label={gt`Download ${{ name: attachment.name }}`}
+        className="flex w-72 max-w-full items-center gap-3 rounded-lg border bg-messaging-elevated px-3 py-2 text-start outline-none hover:border-input hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={() => onDownload(attachment)}
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
+          <LegacyIcon aria-hidden className="size-5" />
         </span>
-      </span>
-    </button>
+        <span className="grid min-w-0">
+          <span className="truncate font-semibold text-sm">{attachment.name}</span>
+          <span className="text-messaging-muted text-xs">
+            {fileKind(attachment)} · {formatSize(attachment.size)}
+          </span>
+        </span>
+      </button>
+    );
+  }
+
+  const category = classifyPingFile(attachment);
+  const canPreview = onPreview !== undefined && isPingFilePreviewable(category);
+  const Icon =
+    category === "image"
+      ? FileImageIcon
+      : category === "video"
+        ? FileVideoIcon
+        : category === "audio"
+          ? FileAudioIcon
+          : category === "code"
+            ? FileCodeIcon
+            : category === "text" || category === "pdf"
+              ? FileTextIcon
+              : FileIcon;
+
+  return (
+    <div className="flex w-80 max-w-full items-center gap-2 rounded-lg border bg-messaging-elevated px-3 py-2">
+      <button
+        type="button"
+        aria-label={
+          canPreview
+            ? gt`Preview ${{ name: attachment.name }}`
+            : gt`Download ${{ name: attachment.name }}`
+        }
+        className="flex min-w-0 flex-1 items-center gap-3 text-start outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        onClick={() => (canPreview ? onPreview(attachment) : onDownload(attachment))}
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-info/10 text-info-foreground">
+          <Icon aria-hidden className="size-5" />
+        </span>
+        <span className="grid min-w-0">
+          <span className="truncate font-semibold text-sm">{attachment.name}</span>
+          <span className="text-messaging-muted text-xs">
+            {fileKind(attachment)} · {formatSize(attachment.size)}
+          </span>
+        </span>
+      </button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {canPreview ? (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Preview ${{ name: attachment.name }}`}
+            onClick={() => onPreview(attachment)}
+          >
+            <EyeIcon />
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label={gt`Download ${{ name: attachment.name }}`}
+          onClick={() => onDownload(attachment)}
+        >
+          <DownloadIcon />
+        </Button>
+        {onShare ? (
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt`Share ${{ name: attachment.name }}`}
+            onClick={() => onShare(attachment)}
+          >
+            <ForwardIcon />
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -139,13 +232,21 @@ export function TeamRelayAttachments({
   attachments,
   onDownload,
   previews,
+  filesEnabled = false,
+  onPreview,
+  onShare,
 }: {
   readonly attachments: ReadonlyArray<TeamRelayAttachment>;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
   readonly previews?: TeamRelayImagePreviewSource | undefined;
+  readonly filesEnabled?: boolean | undefined;
+  readonly onPreview?: ((attachment: TeamRelayAttachment) => void) | undefined;
+  readonly onShare?: ((attachment: TeamRelayAttachment) => void) | undefined;
 }) {
   const gt = useGT();
-  const candidates = previews ? attachments.filter(isPreviewableImage) : [];
+  const candidates = previews
+    ? attachments.filter((attachment) => isPreviewableImage(attachment, filesEnabled))
+    : [];
   const { ref, near } = useNearViewport(candidates.length > 0);
   const shown = useImageUrls(candidates, near, previews);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -229,6 +330,9 @@ export function TeamRelayAttachments({
               key={attachment.sha256}
               attachment={attachment}
               onDownload={onDownload}
+              filesEnabled={filesEnabled}
+              onPreview={onPreview}
+              onShare={onShare}
             />
           ))}
         </div>

@@ -11,8 +11,11 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { serverEnvironment } from "../../state/server.ts";
 
-export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime);
+export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime, {
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
+});
 export const botsEnvironment = createBotsEnvironmentAtoms(connectionAtomRuntime);
 
 /** Connected environments, in catalog order, with whether their server has a relay URL. */

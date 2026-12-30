@@ -125,7 +125,13 @@ function setup(options: { readonly doNotDisturb?: boolean } = {}) {
       stack.defer(markMessagingConversationOnScreen(conversationKey, false)),
     receive: (conversationKey: string, incoming: TeamRelayChatMessage) => {
       sequence += 1;
-      events.push({ sequence, key: conversationKey, message: incoming, inThread: false });
+      events.push({
+        sequence,
+        key: conversationKey,
+        message: incoming,
+        inThread: false,
+        groupMentioned: false,
+      });
       registry.set(incomingAtom, AsyncResult.success({ sequence, events: [...events] }));
     },
     [Symbol.asyncDispose]: () => stack.disposeAsync(),

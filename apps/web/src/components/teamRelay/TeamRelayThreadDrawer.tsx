@@ -1,9 +1,11 @@
+import type { PingGroupTarget } from "@t3tools/client-runtime/state/ping-mentions";
+import { pingRepliesOnly } from "@t3tools/client-runtime/state/ping-emoji";
 import { draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -12,6 +14,7 @@ import { Checkbox } from "../ui/checkbox";
 import {
   TeamRelayComposer,
   type RelayDrafts,
+  type TeamRelayComposerCommands,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
 import {
@@ -19,6 +22,7 @@ import {
   type TeamRelayMessageCapabilities,
   type TeamRelayMessageHandlers,
 } from "./TeamRelayMessageRow";
+import { PingThreadsFollow, usePingThreadItems } from "./ping/PingThreadsFollow";
 import { threadOf, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 export function TeamRelayThreadDrawer({
@@ -30,7 +34,7 @@ export function TeamRelayThreadDrawer({
   members,
   rootId,
   highlightedId,
-  items,
+  items: channelItems,
   can,
   handlers,
   canWrite,
@@ -39,6 +43,9 @@ export function TeamRelayThreadDrawer({
   onShowSource,
   onClose,
   onInvite,
+  commands,
+  groups,
+  localReplies,
 }: {
   readonly drafts: RelayDrafts;
   readonly environmentId: EnvironmentId;
@@ -59,9 +66,15 @@ export function TeamRelayThreadDrawer({
   readonly onClose: () => void;
   /** Opens the thread invite form for a reply here. */
   readonly onInvite?: (() => void) | undefined;
+  readonly commands?: TeamRelayComposerCommands | undefined;
+  readonly groups?: ReadonlyArray<PingGroupTarget> | undefined;
+  /** Command answers only this person sees, after the newest reply. */
+  readonly localReplies?: ReactNode;
 }) {
   const gt = useGT();
+  const repliesOnly = pingRepliesOnly(overview.channels.find((c) => c.groupId === groupId));
   const [alsoToChannel, setAlsoToChannel] = useState(false);
+  const items = usePingThreadItems(environmentId, groupId, rootId, channelItems);
   const { root, replies } = threadOf(items, rootId);
   const threadCan = { ...can, reply: false };
 
@@ -98,6 +111,9 @@ export function TeamRelayThreadDrawer({
           </span>
           <span className="truncate text-messaging-muted text-sm">{channelName}</span>
         </h2>
+        {handlers.pingThread ? (
+          <PingThreadsFollow drawer {...{ environmentId, groupId, overview, rootId, items }} />
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost"
@@ -152,6 +168,7 @@ export function TeamRelayThreadDrawer({
               busy={busy}
             />
           ))}
+          {localReplies}
         </div>
       </div>
       {canWrite ? (
@@ -172,21 +189,25 @@ export function TeamRelayThreadDrawer({
               allowMentions
               busy={busy}
               autoFocus
+              commands={commands}
+              groups={groups}
               onSubmit={async (submit) => {
-                const ok = await onPost(submit, alsoToChannel);
+                const ok = await onPost(submit, !repliesOnly && alsoToChannel);
                 if (ok) setAlsoToChannel(false);
                 return ok;
               }}
               onEscape={onClose}
               invite={onInvite ? { onInvite } : undefined}
               footer={
-                <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
-                  <Checkbox
-                    checked={alsoToChannel}
-                    onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
-                  />
-                  <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
-                </label>
+                repliesOnly ? null : (
+                  <label className="flex min-w-0 cursor-pointer items-center gap-1.5 hover:text-foreground">
+                    <Checkbox
+                      checked={alsoToChannel}
+                      onCheckedChange={(checked) => setAlsoToChannel(checked === true)}
+                    />
+                    <span className="truncate">{gt`Also send to ${{ channel: channelName }}`}</span>
+                  </label>
+                )
               }
             />
           </div>

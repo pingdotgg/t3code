@@ -29,8 +29,8 @@ const CONTEXT_LINK = new RegExp(
   "g",
 );
 
-// The digest alone distinguishes producer ids sharing the truncated 48-character slug.
-function fnv1a64(value: string): string {
+/** Tells texts apart: also producer ids that share the truncated 48-character slug below. */
+export function fnv1a64(value: string): string {
   let forward = 0x811c9dc5;
   let reverse = 0x9dc5811c;
   for (let index = 0; index < value.length; index += 1) {

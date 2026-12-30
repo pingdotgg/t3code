@@ -55,6 +55,7 @@ export const KIND = {
   messageEdit: 31010,
   threadGrant: 31012,
   groupMetadata: 39000,
+  groupAdmins: 39001,
   groupMembers: 39002,
   /** NIP-78 app data: a person's own replaceable state, such as read cursors. */
   appData: 30078,
@@ -67,8 +68,12 @@ export const KIND = {
   presence: 20315,
   /** Ephemeral: typing in one channel. */
   typing: 20316,
+  /** Ephemeral: huddle signaling in one channel (join, ring, WebRTC offers). */
+  huddleSignal: 20010,
   /** A person's read position in one channel, replaceable per channel (`d` = group id). */
   readReceipt: 31013,
+  /** An org-wide custom emoji, replaceable per shortcode (`d`). */
+  orgEmoji: 31014,
   /**
    * NIP-38 user status (`d` = "general"): a person's custom status, replaced on every change and
    * cleared by empty content. Emoji and Do Not Disturb ride in fork tags.
@@ -502,15 +507,19 @@ export const threadRefsOf = (event: Pick<NostrEvent, "tags">) => {
 /** The most of a bot's message text the relay is sent. */
 export const BOT_POST_TEXT_LIMIT = 16 * 1024;
 
+export const boundedPostText = (text: string) =>
+  text.length >= BOT_POST_TEXT_LIMIT
+    ? text.slice(0, BOT_POST_TEXT_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "") + "…"
+    : text;
+
 /**
  * A bot's message carries an `["ai", "bot", <on behalf of>?]` tag for clients to badge; the text
  * stays the bot's own. `onBehalfOf` is a display name, never an email.
  */
 export const botPost = (text: string, onBehalfOf: string | undefined) => {
   const name = onBehalfOf?.replaceAll(/\s+/gu, " ").trim().slice(0, 80) ?? "";
-  const room = BOT_POST_TEXT_LIMIT - 1;
   return {
-    content: text.length > room ? `${text.slice(0, room)}…` : text,
+    content: boundedPostText(text),
     tags: [["ai", "bot", ...(name === "" ? [] : [name])]],
   };
 };

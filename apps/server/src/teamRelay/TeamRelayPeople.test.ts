@@ -439,3 +439,31 @@ it.effect("a person switching Do Not Disturb by hand takes it over from the stat
     assert.deepStrictEqual(seen, { on: true, fromStatus: null });
   }),
 );
+
+it.effect("a timed Do Not Disturb ends on time, whatever happens to the status meanwhile", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const until = "2026-12-15T12:30:00.000Z";
+    const timed = { on: true, fromStatus: { until, timed: true as const } };
+    const settings = yield* newSettings();
+    yield* run(
+      echoWorld(),
+      (people) =>
+        Effect.gen(function* () {
+          yield* Effect.yieldNow;
+          yield* settings.updateSettings({
+            messagingDoNotDisturb: true,
+            messagingDoNotDisturbFromStatus: timed.fromStatus,
+          });
+          yield* people.updateMyProfile({ status: busy(null) });
+          yield* people.updateMyProfile({ status: null });
+          assert.deepStrictEqual(yield* dndOf(settings), timed);
+          yield* TestClock.adjust("29 minutes");
+          assert.deepStrictEqual(yield* dndOf(settings), timed);
+          yield* TestClock.adjust("1 minute");
+          assert.deepStrictEqual(yield* dndOf(settings), { on: false, fromStatus: null });
+        }),
+      settings,
+    );
+  }),
+);

@@ -118,11 +118,12 @@ export class TeamRelay extends Context.Service<
     readonly myPermissions: Effect.Effect<RelayPermissions, TeamRelayError>;
     /** The relay's own pubkey from its NIP-11 document; hosts pin it to check grants. */
     readonly relayPubkey: Effect.Effect<string, TeamRelayError>;
-    readonly blossomUpload: (input: {
-      readonly groupId: string;
-      readonly bytes: Uint8Array;
-      readonly mime: string;
-    }) => Effect.Effect<{ readonly sha256: string; readonly size: number }, TeamRelayError>;
+    readonly blossomUpload: (
+      input: ({ readonly groupId: string } | { readonly emoji: string }) & {
+        readonly bytes: Uint8Array;
+        readonly mime: string;
+      },
+    ) => Effect.Effect<{ readonly sha256: string; readonly size: number }, TeamRelayError>;
     readonly blossomDownload: (
       sha256: string,
     ) => Effect.Effect<{ readonly mime: string; readonly bytes: Uint8Array }, TeamRelayError>;
@@ -1383,14 +1384,14 @@ const make = Effect.gen(function* () {
     verb: "upload" | "get",
     sha256Hex: string,
     now: number,
-    groupId?: string,
+    target?: { readonly groupId: string } | { readonly emoji: string },
   ) => {
     const pubkey = bytesToHex(schnorr.getPublicKey(key));
     const tags = [
       ["t", verb],
       ["x", sha256Hex],
       ["expiration", String(now + BLOSSOM_AUTH_SECONDS)],
-      ...(groupId ? [["h", groupId]] : []),
+      ...(target ? ["emoji" in target ? ["emoji", target.emoji] : ["h", target.groupId]] : []),
     ];
     const id = bytesToHex(
       sha256(encoder.encode(JSON.stringify([0, pubkey, now, 24242, tags, ""]))),
@@ -1413,11 +1414,12 @@ const make = Effect.gen(function* () {
       detail: "The relay's file store couldn't be reached.",
     });
 
-  const blossomUpload = Effect.fn("TeamRelay.blossomUpload")(function* (input: {
-    readonly groupId: string;
-    readonly bytes: Uint8Array;
-    readonly mime: string;
-  }) {
+  const blossomUpload = Effect.fn("TeamRelay.blossomUpload")(function* (
+    input: ({ readonly groupId: string } | { readonly emoji: string }) & {
+      readonly bytes: Uint8Array;
+      readonly mime: string;
+    },
+  ) {
     const url = yield* requireUrl;
     const key = yield* secretKey;
     const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
@@ -1427,7 +1429,7 @@ const make = Effect.gen(function* () {
         HttpClientRequest.put(new URL("/upload", adminEndpoint(url)).toString()).pipe(
           HttpClientRequest.setHeader(
             "authorization",
-            blossomAuthorization(key, "upload", hash, now, input.groupId),
+            blossomAuthorization(key, "upload", hash, now, input),
           ),
           HttpClientRequest.bodyUint8Array(input.bytes, input.mime || "application/octet-stream"),
         ),

@@ -21,6 +21,7 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { RuntimeRequestId, type BotId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TeamRelayError, TeamRelayIdentity } from "@t3tools/contracts/teamRelay";
 import { teamRelayConversationKey } from "@t3tools/contracts/teamRelayChat";
+import { botPostCard } from "./ping/PingBotCommands.ts";
 import { type Bot, type BotAsker } from "@t3tools/contracts/bots";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -30,7 +31,6 @@ import type { OpenWriteGrant } from "../bots/BotWriteWindows.ts";
 import type { BotService } from "../bots/BotService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
-  botPost,
   hasValidSignature,
   KIND,
   ProfileContent,
@@ -44,6 +44,7 @@ import {
   type NostrEvent,
 } from "./nostr.ts";
 import { WRITE_WINDOW_TAG, WRITE_WINDOWS_TAG } from "./chatMessages.ts";
+import { isBookmarkEvent } from "./ping/PingFilesBookmarks.ts";
 import { openRelayConnection, type RelayConnection } from "./relayConnection.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import { isPersonalSlackThreadOrAncestor } from "./personalSlackTaint.ts";
@@ -323,7 +324,8 @@ const make = Effect.gen(function* () {
 
   /** A message the bot can read: wakes it when it's addressed to it by someone it may serve. */
   const hear = Effect.fn("TeamRelayBots.hear")(function* (session: BotSession, event: NostrEvent) {
-    if (event.kind !== KIND.chat || event.pubkey === session.pubkey) return;
+    if (event.kind !== KIND.chat || event.pubkey === session.pubkey || isBookmarkEvent(event))
+      return;
     if (!hasValidSignature(event) || isBroadcast(event)) return;
     const bots_ = waker;
     const bot = bots.get(session.botId);
@@ -689,7 +691,13 @@ const make = Effect.gen(function* () {
       readonly onBehalfOf: string | undefined;
     },
   ) {
-    const post = botPost(input.text, input.onBehalfOf);
+    const flags = input.text.includes("\nping:")
+      ? yield* settings.getSettings.pipe(
+          Effect.map((s) => s.pingFeatures),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    const post = botPostCard(input.text, flags, input.onBehalfOf);
     yield* session.connection.publish(
       signEvent(session.secretKey, {
         kind: KIND.chat,

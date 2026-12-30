@@ -29,6 +29,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { PingFeaturesSections } from "./PingFeatureSettings";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -127,6 +128,7 @@ export function SettingsLabsRouteScreen() {
           setting="enableDesktopControl"
           description={gt`Your agents can see the Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the model providers in use. Once it's on, its settings are in Settings → Tandem.`}
         />
+        <PingFeaturesSections />
         {connected ? null : (
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Connect an environment to try its betas.`}

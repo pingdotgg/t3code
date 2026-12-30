@@ -1,3 +1,4 @@
+import { activityRead, readAll } from "@t3tools/contracts/pingInbox";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   type TeamRelayChatChannel,
@@ -6,6 +7,7 @@ import {
   teamRelayConversationKey,
 } from "@t3tools/contracts/teamRelayChat";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,12 +15,21 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
+import * as PingFiles from "../../../teamRelay/ping/PingFiles.ts";
+import * as PingInbox from "../../../teamRelay/ping/PingInbox.ts";
+import * as PingPins from "../../../teamRelay/ping/PingPins.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  MESSAGING_ADMIN_TOOL,
+  MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
+  MESSAGING_FILES_TOOL,
+  MESSAGING_INBOX_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
+  MESSAGING_PINS_TOOL,
   MESSAGING_READ_TOOL,
   MESSAGING_SEND_TOOL,
   MessagingToolkit,
@@ -46,6 +57,9 @@ const messagingFailure = (error: TeamRelayError) => {
             `This server is not signed in to Ping, or its sign-in was refused. Ask the user to sign in under Ping in The Hub. (${error.detail})`,
           )
         : invalid(`Ping refused this: ${error.detail}`);
+    case "conflict":
+    case "too-large":
+      return invalid(`Ping refused this: ${error.detail}`);
     case "unreachable":
     case "failed":
       return new OrchestratorMcpFailure({
@@ -162,7 +176,7 @@ const toReadMessage = (
     id: message.id,
     authorId,
     authorName: people.nameOf(authorId),
-    fromMe: authorId === overview.me,
+    fromMe: authorId === overview.me && !message.sentByWebhook,
     sentAt: isoAt(message.createdAt),
     text: message.content,
     ...(message.sentByAgent === undefined ? {} : { sentByAgent: true as const }),
@@ -171,6 +185,93 @@ const toReadMessage = (
 };
 
 export const layer = McpToolAccess.toLayer(MessagingToolkit, {
+  [MESSAGING_INBOX_TOOL]: McpToolAccess.actsAsCaller(
+    ({ action, conversationId, rootId, itemId, limit = 10 }) => {
+      const view =
+        action === "threads" || action === "follow" || action === "unfollow"
+          ? "threads"
+          : "activity";
+      return Effect.gen(function* () {
+        yield* refuseBotThreads(MESSAGING_INBOX_TOOL);
+        const chat = yield* TeamRelayChat.TeamRelayChat;
+        const state = yield* PingState.PingState;
+        if (action === "follow" || action === "unfollow") {
+          if (!conversationId || !rootId) return yield* invalid("Give conversationId and rootId.");
+          const id = conversationId + ":" + rootId;
+          const entries = yield* state.read("threads");
+          const overview = yield* loadOverview;
+          if (
+            !overview.channels.some(
+              (c) => c.groupId === conversationId && c.member && c.kind !== "t3_thread",
+            )
+          )
+            return yield* invalid("Choose a channel or DM you belong to.");
+          const target = yield* chat.history({
+            conversation: { _tag: "group", groupId: conversationId },
+            threadRootId: rootId,
+          });
+          if (!target.messages.some((m) => m.id === rootId && !m.rootId))
+            return yield* invalid("Choose the first message of a thread you can read.");
+          yield* state.update({
+            doc: "threads",
+            changes: [{ id, value: { ...entries[id]?.value, follow: action === "follow" } }],
+          });
+        } else if (action === "read" || action === "unread") {
+          if (!itemId) return yield* invalid("Give the activity itemId.");
+          yield* state.update({
+            doc: "activity",
+            changes: [{ id: itemId, value: { read: action === "read" } }],
+          });
+        } else if (action === "readAll") {
+          const entries = yield* state.read("activity");
+          const now = yield* Clock.currentTimeMillis;
+          yield* state.update(readAll(entries, now));
+        }
+        const inbox = yield* PingInbox.read(chat, state, { view });
+        const people = directory(yield* loadOverview);
+        const entries = view === "activity" ? yield* state.read("activity") : {};
+        const message = (
+          m: { groupId: string; author: string; text: string; at: number },
+          read: boolean,
+        ) => ({
+          conversationId: m.groupId,
+          authorName: people.nameOf(m.author),
+          at: m.at,
+          text: m.text,
+          read,
+        });
+        return {
+          activity: inbox.activity.slice(0, limit).map((item) => ({
+            ...message(item, activityRead(entries, item)),
+            itemId: item.id,
+            kind: item.kind,
+            ...(item.rootId ? { rootId: item.rootId } : {}),
+            ...(item.reaction ? { reaction: item.reaction } : {}),
+          })),
+          threads: inbox.threads.slice(0, limit).map((t) => ({
+            ...message(t, t.unreadCount === 0),
+            rootId: t.id,
+            replyCount: t.replyCount,
+            unreadCount: t.unreadCount,
+            replies: t.replies.map((reply) => ({ ...message(reply, false), rootId: t.id })),
+          })),
+          hasMore: inbox[view].length > limit,
+        };
+      }).pipe(
+        Effect.catchTags({
+          TeamRelayError: (error) =>
+            Effect.fail(
+              error.reason === "disabled"
+                ? denied(
+                    (view === "threads" ? "Threads" : "Activity") +
+                      " is off. Turn it on in Settings → Labs → Ping.",
+                  )
+                : messagingFailure(error),
+            ),
+        }),
+      );
+    },
+  ),
   [MESSAGING_CONTACTS_TOOL]: McpToolAccess.readsAsCaller((params) =>
     Effect.gen(function* () {
       yield* refuseBotThreads(MESSAGING_CONTACTS_TOOL);
@@ -222,6 +323,22 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         ambiguous,
         ...(note === undefined ? {} : { note }),
       };
+    }),
+  ),
+
+  [MESSAGING_ADMIN_TOOL]: McpToolAccess.actsAsCaller(({ action }) =>
+    Effect.gen(function* () {
+      const scope = yield* refuseBotThreads(MESSAGING_ADMIN_TOOL);
+      if (!scope.thread) return yield* denied("Only the user's own threads can manage Ping.");
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      yield* chat
+        .act(action)
+        .pipe(
+          Effect.mapError((error) =>
+            error.reason === "disabled" ? denied(error.detail) : messagingFailure(error),
+          ),
+        );
+      return { updated: true };
     }),
   ),
 
@@ -373,5 +490,188 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         };
       }),
     ),
+  ),
+
+  [MESSAGING_FILES_TOOL]: McpToolAccess.readsAsCaller((params) =>
+    Effect.gen(function* () {
+      yield* refuseBotThreads(MESSAGING_FILES_TOOL);
+      const service = yield* Effect.serviceOption(PingFiles.PingFiles);
+      if (Option.isNone(service)) {
+        return yield* denied("Ping files is not available on this server.");
+      }
+      const overview = yield* loadOverview;
+      const people = directory(overview);
+      if (params.kind === "links") {
+        if (!params.conversationId) {
+          return yield* invalid("Give `conversationId` when listing links.");
+        }
+        const result = yield* service.value
+          .listLinks({
+            groupId: params.conversationId,
+            ...(params.query !== undefined ? { query: params.query } : {}),
+            ...(params.limit !== undefined ? { limit: params.limit } : {}),
+          })
+          .pipe(Effect.mapError(messagingFailure));
+        return {
+          links: result.links.map((link) => ({
+            url: link.url,
+            host: link.host,
+            ...(link.label ? { label: link.label } : {}),
+            conversationId: link.groupId,
+            messageId: link.messageId,
+            authorName: people.nameOf(link.author),
+            sentAt: isoAt(link.createdAt),
+            excerpt: link.excerpt,
+          })),
+          hasMore: result.hasMore,
+        };
+      }
+      const result = yield* service.value
+        .listFiles({
+          ...(params.conversationId !== undefined ? { groupId: params.conversationId } : {}),
+          ...(params.query !== undefined ? { query: params.query } : {}),
+          ...(params.category !== undefined ? { category: params.category } : {}),
+          ...(params.limit !== undefined ? { limit: params.limit } : {}),
+        })
+        .pipe(Effect.mapError(messagingFailure));
+      return {
+        files: result.files.map((file) => ({
+          sha256: file.sha256,
+          name: file.name,
+          mime: file.mime,
+          size: file.size,
+          category: file.category,
+          conversationId: file.groupId,
+          messageId: file.messageId,
+          authorName: people.nameOf(file.author),
+          sentAt: isoAt(file.createdAt),
+        })),
+        hasMore: result.hasMore,
+      };
+    }),
+  ),
+
+  [MESSAGING_PINS_TOOL]: McpToolAccess.actsAsCaller((params) =>
+    Effect.gen(function* () {
+      yield* refuseBotThreads(MESSAGING_PINS_TOOL);
+      const service = yield* Effect.serviceOption(PingPins.PingPins);
+      if (Option.isNone(service)) {
+        return yield* denied("Ping pins is not available on this server.");
+      }
+      if (params.messageId !== undefined || params.pinned !== undefined) {
+        if (params.messageId === undefined || params.pinned === undefined) {
+          return yield* invalid("Give both `messageId` and `pinned` to change a pin.");
+        }
+        const updated = yield* service.value
+          .set({
+            groupId: params.conversationId,
+            eventId: params.messageId,
+            pinned: params.pinned,
+          })
+          .pipe(Effect.mapError(messagingFailure));
+        return { conversationId: updated.groupId, pins: updated.pins };
+      }
+      const [overview, listed] = yield* Effect.all([
+        loadOverview,
+        service.value
+          .list({ groupId: params.conversationId })
+          .pipe(Effect.mapError(messagingFailure)),
+      ]);
+      const people = directory(overview);
+      return {
+        conversationId: listed.groupId,
+        pins: listed.pins,
+        messages: listed.messages.map((message) => toReadMessage(overview, people, message)),
+      };
+    }),
+  ),
+
+  [MESSAGING_BOOKMARKS_TOOL]: McpToolAccess.actsAsCaller((params) =>
+    Effect.gen(function* () {
+      yield* refuseBotThreads(MESSAGING_BOOKMARKS_TOOL);
+      const service = yield* Effect.serviceOption(PingFiles.PingFiles);
+      if (Option.isNone(service)) {
+        return yield* denied("Ping bookmarks is not available on this server.");
+      }
+      const action = params.action ?? "list";
+      const format = (result: {
+        readonly groupId: string;
+        readonly bookmarks: ReadonlyArray<{
+          readonly id: string;
+          readonly url: string;
+          readonly title: string;
+          readonly emoji?: string;
+          readonly folderId?: string;
+        }>;
+        readonly folders: ReadonlyArray<{
+          readonly id: string;
+          readonly name: string;
+          readonly emoji?: string;
+        }>;
+      }) => ({
+        conversationId: result.groupId,
+        bookmarks: result.bookmarks.map((b) => ({
+          id: b.id,
+          url: b.url,
+          title: b.title,
+          ...(b.emoji ? { emoji: b.emoji } : {}),
+          ...(b.folderId ? { folderId: b.folderId } : {}),
+        })),
+        folders: result.folders.map((f) => ({
+          id: f.id,
+          name: f.name,
+          ...(f.emoji ? { emoji: f.emoji } : {}),
+        })),
+      });
+
+      if (action === "list") {
+        const listed = yield* service.value
+          .listBookmarks({ groupId: params.conversationId })
+          .pipe(Effect.mapError(messagingFailure));
+        return format(listed);
+      }
+      if (action === "add_bookmark") {
+        if (!params.url || !params.title) {
+          return yield* invalid("Give `url` and `title` to add a bookmark.");
+        }
+        const saved = yield* service.value
+          .actBookmark({
+            _tag: "upsertBookmark",
+            groupId: params.conversationId,
+            ...(params.id ? { id: params.id } : {}),
+            url: params.url,
+            title: params.title,
+            ...(params.emoji ? { emoji: params.emoji } : {}),
+            ...(params.folderId ? { folderId: params.folderId } : {}),
+          })
+          .pipe(Effect.mapError(messagingFailure));
+        return format(saved);
+      }
+      if (action === "remove_bookmark") {
+        if (!params.id) return yield* invalid("Give `id` to remove a bookmark.");
+        const saved = yield* service.value
+          .actBookmark({ _tag: "removeBookmark", groupId: params.conversationId, id: params.id })
+          .pipe(Effect.mapError(messagingFailure));
+        return format(saved);
+      }
+      if (action === "add_folder") {
+        if (!params.name) return yield* invalid("Give `name` to add a bookmark folder.");
+        const saved = yield* service.value
+          .actBookmark({
+            _tag: "upsertFolder",
+            groupId: params.conversationId,
+            ...(params.id ? { id: params.id } : {}),
+            name: params.name,
+            ...(params.emoji ? { emoji: params.emoji } : {}),
+          })
+          .pipe(Effect.mapError(messagingFailure));
+        return format(saved);
+      }
+      if (!params.id) return yield* invalid("Give `id` to remove a bookmark folder.");
+      const saved = yield* service.value
+        .actBookmark({ _tag: "removeFolder", groupId: params.conversationId, id: params.id })
+        .pipe(Effect.mapError(messagingFailure));
+      return format(saved);
+    }),
   ),
 });

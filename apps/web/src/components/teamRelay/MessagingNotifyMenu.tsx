@@ -25,26 +25,34 @@ export function MessagingNotifyMenu({
   conversationKey,
   kind,
   inline = false,
+  muted,
+  onMutedChange,
 }: {
   readonly inline?: boolean;
   readonly conversationKey: string;
   readonly kind: TeamRelayChatChannel["kind"] | "confidential";
+  /** Whether the synced sidebar mutes it, which "Mute and hide" then goes by. */
+  readonly muted?: boolean | undefined;
+  readonly onMutedChange?: ((muted: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   const global = useClientSettings((settings) => settings.messagingNotifications);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
-  const level = messagingConversationLevel({ key: conversationKey, kind, global, overrides });
+  const here = messagingConversationLevel({ key: conversationKey, kind, global, overrides });
+  // The default needs no entry, so a later change to the global setting still applies.
+  const fallback = messagingConversationLevel({
+    key: conversationKey,
+    kind,
+    global,
+    overrides: {},
+  });
+  const level =
+    muted === undefined ? here : muted ? "nothing" : here === "nothing" ? fallback : here;
   const choose = (next: MessagingConversationNotify) => {
+    if (muted !== undefined && muted !== (next === "nothing")) onMutedChange?.(!muted);
     const rest = Object.fromEntries(
       Object.entries(overrides).filter(([key]) => key !== conversationKey),
     );
-    // The default needs no entry, so a later change to the global setting still applies.
-    const fallback = messagingConversationLevel({
-      key: conversationKey,
-      kind,
-      global,
-      overrides: {},
-    });
     void updateClientSettings({
       messagingConversationNotify: next === fallback ? rest : { ...rest, [conversationKey]: next },
     });

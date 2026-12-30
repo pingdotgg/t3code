@@ -23,6 +23,7 @@ import { BotsSection } from "./BotsSettings";
 import { BotsProactiveGateRows } from "./BotsProactiveGateSettings";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { Switch } from "../ui/switch";
+import { PingFeaturesSection } from "./PingFeatureSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
@@ -63,6 +64,7 @@ export function LabsSettingsPanel() {
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
       </SettingsSection>
+      <PingFeaturesSection />
       <HiddenSettingsSection />
       {settings.botsEnabled && !commsManagesBots ? <BotsSection /> : null}
     </SettingsPageContainer>

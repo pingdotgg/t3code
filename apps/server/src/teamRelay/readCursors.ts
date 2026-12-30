@@ -110,19 +110,23 @@ export const openReadCursors = Effect.fn("TeamRelayChat.openReadCursors")(functi
   for (const event of remote) yield* receive(event, false);
 
   const set = Effect.fn("TeamRelayChat.setReadCursor")(function* (
-    key: string,
-    cursor: TeamRelayReadCursor | null,
+    changes: ReadonlyMap<string, TeamRelayReadCursor | null>,
   ) {
-    const previous = cursors[key];
-    if (
-      cursor === null
-        ? !previous
-        : previous?.eventId === cursor.eventId && previous.at === cursor.at
-    )
-      return;
     const next = { ...cursors };
-    if (cursor === null) delete next[key];
-    else next[key] = cursor;
+    let moved = false;
+    for (const [key, cursor] of changes) {
+      const previous = cursors[key];
+      if (
+        cursor === null
+          ? !previous
+          : previous?.eventId === cursor.eventId && previous.at === cursor.at
+      )
+        continue;
+      moved = true;
+      if (cursor === null) delete next[key];
+      else next[key] = cursor;
+    }
+    if (!moved) return;
     const json = encode({ v: 1, cursors: next });
     if (Buffer.byteLength(json) > 65535)
       return yield* new TeamRelayError({
@@ -148,11 +152,11 @@ export const openReadCursors = Effect.fn("TeamRelayChat.openReadCursors")(functi
 
   return {
     get: (key: string) => cursors[key],
+    /** All of them in one event; `null` clears one. */
     update: Effect.fn("TeamRelayChat.syncReadCursor")(function* (
-      key: string,
-      cursor: TeamRelayReadCursor | null,
+      changes: ReadonlyMap<string, TeamRelayReadCursor | null>,
     ) {
-      const event = yield* set(key, cursor);
+      const event = yield* set(changes);
       // Never wait for OK under the reader's lock. Older relays require h on all app data.
       if (event && supported)
         yield* connection.publish(event).pipe(

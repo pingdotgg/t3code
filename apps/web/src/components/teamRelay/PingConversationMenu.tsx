@@ -4,6 +4,8 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   CheckIcon,
   Columns2Icon,
   CopyIcon,
@@ -53,6 +55,9 @@ export function PingConversationMenu({
   edit,
   details,
   close,
+  onMutedChange,
+  onMoveUp,
+  onMoveDown,
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: PingMenuTarget;
@@ -61,6 +66,10 @@ export function PingConversationMenu({
   readonly edit: (editor: SectionEditor) => void;
   readonly details: (leave: boolean) => void;
   readonly close: () => void;
+  /** The three below come with the synced sidebar. */
+  readonly onMutedChange?: ((muted: boolean) => void) | undefined;
+  readonly onMoveUp?: (() => void) | undefined;
+  readonly onMoveDown?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -126,6 +135,7 @@ export function PingConversationMenu({
               </MenuItem>
               {layout.custom.map((section) => (
                 <MenuItem key={section.id} onClick={() => move(section.id)}>
+                  {section.emoji ? <span aria-hidden>{section.emoji}</span> : null}
                   <MenuItemLabel>{section.name}</MenuItemLabel>
                   {section === current ? <CheckIcon className="ms-auto" /> : null}
                 </MenuItem>
@@ -148,8 +158,26 @@ export function PingConversationMenu({
             </MenuItem>
           </MenuSubPopup>
         </MenuSub>
+        {onMoveUp ? (
+          <MenuItem onClick={onMoveUp}>
+            <ArrowUpIcon />
+            {gt`Move up`}
+          </MenuItem>
+        ) : null}
+        {onMoveDown ? (
+          <MenuItem onClick={onMoveDown}>
+            <ArrowDownIcon />
+            {gt`Move down`}
+          </MenuItem>
+        ) : null}
         <MenuSeparator />
-        <MessagingNotifyMenu inline conversationKey={key} kind={kind} />
+        <MessagingNotifyMenu
+          inline
+          conversationKey={key}
+          kind={kind}
+          muted={onMutedChange ? row.muted : undefined}
+          onMutedChange={onMutedChange}
+        />
         {items.length || !isElectron ? <MenuSeparator /> : null}
         {items.map((item) => (
           <MenuItem

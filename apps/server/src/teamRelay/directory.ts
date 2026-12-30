@@ -9,6 +9,8 @@ import * as Schema from "effect/Schema";
 import type { TeamRelay } from "./TeamRelay.ts";
 
 export interface DirectoryPerson {
+  /** The relay's person id, as user groups list their members. */
+  readonly id?: string | undefined;
   readonly displayName: string;
   /** Active keys in the order they were bound, as 39002 `keys` tags list them. */
   readonly pubkeys: ReadonlyArray<string>;
@@ -17,6 +19,7 @@ export interface DirectoryPerson {
 const decodeContacts = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
+      id: Schema.optional(Schema.String),
       displayName: Schema.String,
       pubkeys: Schema.Array(Schema.String),
     }),
@@ -40,7 +43,9 @@ export const loadDirectory = (
           if (person.status !== "active") return [];
           if (person.guestExpiresAt !== null && Date.parse(person.guestExpiresAt) <= now) return [];
           const pubkeys = person.keys.filter((k) => k.revokedAt === null).map((k) => k.pubkey);
-          return pubkeys.length === 0 ? [] : [{ displayName: person.displayName, pubkeys }];
+          return pubkeys.length === 0
+            ? []
+            : [{ id: person.id, displayName: person.displayName, pubkeys }];
         });
       }),
     ),

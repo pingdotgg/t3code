@@ -6,6 +6,7 @@
 import type { BotChannelId } from "@t3tools/contracts/bots";
 
 import { asNostrEvent, hasValidSignature, KIND, tagValues, type NostrEvent } from "./nostr.ts";
+import { isBookmarkEvent } from "./ping/PingFilesBookmarks.ts";
 
 export const TEAM_RELAY_BOT_CHANNEL: BotChannelId = "team-relay";
 
@@ -58,6 +59,12 @@ export const verifyWakeProof = (proof: string): NostrEvent | undefined => {
     return undefined;
   }
   const event = asNostrEvent(parsed);
-  if (event === null || event.kind !== KIND.chat || !hasValidSignature(event)) return undefined;
+  if (
+    event === null ||
+    event.kind !== KIND.chat ||
+    isBookmarkEvent(event) ||
+    !hasValidSignature(event)
+  )
+    return undefined;
   return event;
 };

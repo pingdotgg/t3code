@@ -7,8 +7,10 @@ import {
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
 import type { MessageResolver } from "../../i18n/messages";
+import { PING_SHORTCUT_COMMANDS } from "../teamRelay/ping/pingShortcutCommands";
 
 import {
+  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -37,6 +39,25 @@ describe("KeybindingsSettings.logic", () => {
         (row) => row.command,
       ),
     ).toEqual(["chat.new"]);
+  });
+
+  it("lists no Ping shortcut whose switch is off, bound or not", () => {
+    const bindings = compileResolvedKeybindingsConfig([
+      { command: "messaging.markAllRead", key: "shift+escape" },
+      { command: "chat.new", key: "shift+escape" },
+    ]);
+    const shown = (hidden?: typeof PING_SHORTCUT_COMMANDS) => {
+      const rows = buildKeybindingRows(bindings, "Linux x86_64", "enter", undefined, hidden);
+      return {
+        rows: rows.filter(({ command }) => PING_SHORTCUT_COMMANDS.has(command)).length,
+        options: buildKeybindingCommandOptions(bindings, undefined, hidden).filter((command) =>
+          PING_SHORTCUT_COMMANDS.has(command),
+        ).length,
+        conflicts: rows.find(({ command }) => command === "chat.new")?.conflicts.length,
+      };
+    };
+    expect(shown()).toEqual({ rows: 3, options: 3, conflicts: 1 });
+    expect(shown(PING_SHORTCUT_COMMANDS)).toEqual({ rows: 0, options: 0, conflicts: 0 });
   });
 
   it("finds disabled and never-bound shortcuts by their Unassigned label, not their hidden default", () => {

@@ -2,6 +2,7 @@ import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PingFeature } from "@t3tools/contracts/pingFeatures";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   type TeamRelayChatHistory,
@@ -24,7 +25,9 @@ import { SidebarPinnedManage } from "../sidebar/SidebarPinnedManage";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "../ui/sidebar";
 import { TeamRelayChat } from "./TeamRelayChatPage";
 import { TeamRelayShareDialogHost } from "./TeamRelayShareDialog";
+import { isMessagingConversationOnScreen } from "./messagingOnScreen";
 import { resetTeamRelayImagePreviews } from "./teamRelayImagePreview.logic";
+import { useSidebarModeStore } from "../../sidebarModeStore";
 
 const environmentId = EnvironmentId.make("laptop");
 const ME = "a".repeat(64);
@@ -37,6 +40,12 @@ const state = vi.hoisted(() => ({
   sharing: null as TeamRelayThreadSharing | null,
   status: null as unknown,
   cards: null as unknown,
+  pingFiles: null as unknown,
+  pingPins: null as unknown,
+  pingLinks: null as unknown,
+  pingBookmarks: null as unknown,
+  configs: new Map<string, unknown>(),
+  historyError: null as string | null,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -56,31 +65,34 @@ vi.mock("~/state/teamRelay", () => ({
     personProfile: () => "profile",
     myProfile: () => "mine",
     bots: () => "bots",
+    pingFilesList: () => "pingFiles",
+    pingFilesPage: {},
+    pingPinsList: () => "pingPins",
+    pingLinksList: () => "pingLinks",
+    pingLinksPage: {},
+    pingBookmarksList: () => "pingBookmarks",
+    pingBookmarkAction: {},
+    pingPinsSet: {},
+    pingFileShare: {},
     updateMyProfile: {},
+    updatePingState: {},
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
   },
 }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (
-    atom:
-      | "overview"
-      | "history"
-      | "live"
-      | "sharing"
-      | "status"
-      | "cards"
-      | "profile"
-      | "mine"
-      | "bots",
-  ) => ({
-    data: atom in state ? state[atom as keyof typeof state] : null,
+  useEnvironmentQuery: (atom: string | null) => ({
+    data: atom !== null && atom in state ? state[atom as keyof typeof state] : null,
     isPending: false,
-    error: null,
+    error: atom === "history" ? state.historyError : null,
     failure: null,
     refresh: () => {},
   }),
+}));
+vi.mock("~/state/entities", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useServerConfigs: () => state.configs,
 }));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
 vi.mock("./teamRelayAvailability", () => ({
@@ -149,6 +161,12 @@ const setup = (extra: Partial<typeof state> = {}) => {
     },
     live: null,
     sharing: null,
+    pingFiles: { files: [], hasMore: false },
+    pingPins: { groupId: "general", pins: [], messages: [] },
+    pingLinks: { links: [], hasMore: false },
+    pingBookmarks: { groupId: "general", bookmarks: [], folders: [] },
+    configs: new Map(),
+    historyError: null,
     ...extra,
   });
   state.run.mockReset();
@@ -196,6 +214,13 @@ const renderAt = async (conversation: string, width = 1280) => {
     },
   };
 };
+const pingFeaturesOn = (...features: ReadonlyArray<PingFeature>) =>
+  new Map([
+    [
+      environmentId as string,
+      { settings: { pingFeatures: Object.fromEntries(features.map((name) => [name, true])) } },
+    ],
+  ]);
 const post = (content: string, extra: Record<string, unknown> = {}) => ({
   environmentId,
   input: {
@@ -357,7 +382,7 @@ describe("TeamRelayChatPage", () => {
     });
   });
 
-  it("shows the relay's refusal in its own words", async () => {
+  it("shows the relay's refusal in its own words, and keeps the draft", async () => {
     setup();
     state.run.mockImplementation(async () => ({
       _tag: "Failure",
@@ -374,6 +399,7 @@ describe("TeamRelayChatPage", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent("guests can message only their channel's members");
+    await expect.element(page.getByRole("textbox", { name: "Message #general" })).toHaveValue("hi");
   });
 
   it("badges a bot, and lets only the asker answer its Yes/No in the bot's thread", async () => {
@@ -1119,6 +1145,107 @@ describe("Messaging collaboration", () => {
     expect(state.run).toHaveBeenCalledWith(post("hi @Bob", { mentions: [BOB] }));
   });
 
+  it("runs a slash command from the keyboard and answers only here", async () => {
+    setup({ configs: pingFeaturesOn("slashCommands") });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/to");
+    await expect.element(page.getByRole("option", { name: /^\/topic/ })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("/topic ");
+    await userEvent.keyboard("Launch week{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "editMetadata", groupId: "general", about: "Launch week" },
+    });
+    const replies = page.getByRole("log", { name: "Only visible to you" });
+    await expect.element(replies.getByText("Channel updated.")).toBeVisible();
+    await userEvent.click(replies.getByRole("button", { name: "Dismiss" }));
+    await expect.element(replies.getByText("Channel updated.")).not.toBeInTheDocument();
+
+    await userEvent.fill(box, "/nope");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(replies.getByText(/There's no \/nope command/)).toBeVisible();
+    await expect.element(box).toHaveValue("/nope");
+    expect(state.run).not.toHaveBeenCalledWith(post("/nope"));
+
+    await userEvent.fill(box, "/dm general");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(replies.getByText("Nobody here is called “general”.")).toBeVisible();
+  });
+
+  it("lists a bot's commands after Ping's own, and sends one to its bot", async () => {
+    const data = overview();
+    const bot = "c".repeat(64);
+    const news = { name: "topic-news", args: "[subject]", help: "Finds news" };
+    setup({
+      configs: pingFeaturesOn("slashCommands"),
+      overview: {
+        ...data,
+        channels: data.channels.map((channel) => ({
+          ...channel,
+          members: [...channel.members, bot],
+          botCommands: [{ bot, commands: [news] }],
+        })),
+        people: [...data.people, { pubkey: bot, displayName: "News Bot", bot: true }],
+      },
+    });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "/topic");
+    await expect
+      .element(page.getByRole("option").nth(1))
+      .toHaveTextContent("/topic-newsNews Bot[subject] · Finds news");
+    await userEvent.fill(box, "/topic-");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(box).toHaveValue("/topic-news ");
+    await userEvent.keyboard("today{Enter}");
+    await expect.element(box).toHaveValue("");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "botCommand",
+        groupId: "general",
+        bot,
+        mentions: [],
+        content: "/topic-news today",
+      },
+    });
+  });
+
+  it("answers a command while the history can't load", async () => {
+    setup({ configs: pingFeaturesOn("slashCommands"), history: null, historyError: "Offline." });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("Offline.")).toBeVisible();
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "/help");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Commands you can use here:")).toBeVisible();
+  });
+
+  it("sends a leading slash as text while slash commands are off", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    await userEvent.fill(page.getByRole("textbox", { name: "Message #general" }), "/topic");
+    await expect.element(page.getByRole("option")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("/topic"));
+  });
+
+  it("offers @channel with its reach and tags it on send", async () => {
+    setup({ configs: pingFeaturesOn("mentions") });
+    await using _ = await renderAt("g:general");
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await userEvent.fill(box, "ship it @chan");
+    await expect
+      .element(page.getByRole("option", { name: /@channel.*Notifies 1 person/ }))
+      .toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Will notify: @channel (1 person)")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    expect(state.run).toHaveBeenCalledWith(post("ship it @channel", { groupMention: "channel" }));
+  });
+
   it("opens a thread, replies in it and also sends to the channel", async () => {
     setup({
       history: {
@@ -1847,5 +1974,44 @@ describe("Messaging composer", () => {
     await expect.element(thread.getByRole("button", { name: "Formatting" })).toBeVisible();
     await expect.element(thread.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();
     await expect.element(thread.getByRole("checkbox")).toBeVisible();
+  });
+
+  it("holds reading and clears on-screen state while viewing Files, Pins or Links tabs", async () => {
+    const configs = new Map<string, unknown>([
+      [
+        environmentId,
+        {
+          settings: { pingFeatures: { files: true } },
+          environment: { capabilities: {} },
+        },
+      ],
+    ]);
+    setup({ configs });
+    useSidebarModeStore.getState().setMode("messaging");
+    const hasFocusSpy = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => hasFocusSpy.mockRestore());
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("tab", { name: "Files" })).toBeVisible();
+    // Initial render on Messages tab marks read and is on screen.
+    expect(isMessagingConversationOnScreen("g:general")).toBe(true);
+    const initialReads = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(initialReads.length).toBeGreaterThan(0);
+
+    // Switch to Files tab: must no longer count as on screen and must not mark new messages read.
+    await userEvent.click(page.getByRole("tab", { name: "Files" }));
+    await expect.element(page.getByRole("tabpanel", { name: "Files" })).toBeVisible();
+    expect(isMessagingConversationOnScreen("g:general")).toBe(false);
+
+    state.run.mockClear();
+    // Pressing Escape on Files tab must not mark unread messages as read either.
+    await userEvent.keyboard("{Escape}");
+    const readCalls = state.run.mock.calls.filter(
+      (call) =>
+        (call[0] as { input?: { _tag?: string } } | undefined)?.input?._tag === "setReadCursor",
+    );
+    expect(readCalls).toHaveLength(0);
   });
 });

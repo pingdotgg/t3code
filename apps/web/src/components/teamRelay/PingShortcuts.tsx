@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { MessagingConversationRow } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { sharedThreadRows } from "@t3tools/client-runtime/state/team-relay-shared-threads";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -21,14 +22,17 @@ import {
   SendIcon,
   UsersIcon,
 } from "lucide-react";
+import { useServerConfigs } from "~/state/entities";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { pingViewsOn, type PingShortcut } from "./ping/pingViews";
 import { useSavedMessages } from "./usePingSidebar";
 
-export type PingView = "unread" | "mentions" | "threads" | "drafts" | "saved" | "agents" | null;
+export type PingView = PingShortcut | "agents" | null;
 
 export function PingShortcuts({
+  environmentId,
   scope,
   view,
   setView,
@@ -41,6 +45,7 @@ export function PingShortcuts({
   onDialog,
   onSelect,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly scope: string;
   readonly view: PingView;
   readonly setView: (view: PingView) => void;
@@ -55,6 +60,7 @@ export function PingShortcuts({
 }) {
   const gt = useGT();
   const { saved, toggleSaved } = useSavedMessages(scope);
+  const { replaced } = pingViewsOn(useServerConfigs().get(environmentId));
   const shortcuts = [
     { id: "unread", label: gt`Unreads`, icon: InboxIcon, count: unread },
     { id: "threads", label: gt`Threads`, icon: MessageSquareTextIcon, count: 0 },
@@ -65,19 +71,21 @@ export function PingShortcuts({
     return (
       <div className="border-b border-sidebar-border/60 pb-2">
         <SidebarMenu compact>
-          {shortcuts.map(({ id, label, icon: Icon, count }) => (
-            <SidebarMenuItem key={id}>
-              <SidebarMenuButton size="shortcut" variant="tinted" onClick={() => setView(id)}>
-                <Icon />
-                <span className="flex-1">{label}</span>
-                {count ? (
-                  <span className="text-xs font-semibold tabular-nums text-sidebar-foreground">
-                    {count}
-                  </span>
-                ) : null}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
+          {shortcuts.map(({ id, label, icon: Icon, count }) =>
+            replaced.has(id) ? null : (
+              <SidebarMenuItem key={id}>
+                <SidebarMenuButton size="shortcut" variant="tinted" onClick={() => setView(id)}>
+                  <Icon />
+                  <span className="flex-1">{label}</span>
+                  {count ? (
+                    <span className="text-xs font-semibold tabular-nums text-sidebar-foreground">
+                      {count}
+                    </span>
+                  ) : null}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ),
+          )}
           <SidebarMenuItem>
             <Menu>
               <MenuTrigger render={<SidebarMenuButton size="shortcut" variant="tinted" />}>
@@ -102,7 +110,7 @@ export function PingShortcuts({
               {gt`Agent sessions`}
             </SidebarMenuButton>
           </SidebarMenuItem>
-          {mentions ? (
+          {mentions && !replaced.has("mentions") ? (
             <SidebarMenuItem>
               <SidebarMenuButton
                 size="shortcut"

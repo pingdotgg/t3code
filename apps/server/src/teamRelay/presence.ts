@@ -26,12 +26,16 @@ const HEX64 = /^[0-9a-f]{64}$/;
 
 export const presenceStatus = (input: {
   readonly dnd: boolean;
+  /** Set away by hand: activity doesn't bring this person back online. */
+  readonly away: boolean;
   readonly lastActiveAt: number | null;
   readonly now: number;
 }): Exclude<TeamRelayPresenceStatus, "offline"> =>
   input.dnd
     ? "dnd"
-    : input.lastActiveAt !== null && input.now - input.lastActiveAt < PRESENCE_IDLE_SECONDS
+    : !input.away &&
+        input.lastActiveAt !== null &&
+        input.now - input.lastActiveAt < PRESENCE_IDLE_SECONDS
       ? "online"
       : "away";
 

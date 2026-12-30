@@ -1,4 +1,6 @@
+import { PingChannelRules, PingSetEmoji } from "@t3tools/contracts/pingAdmin";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PingFileCategory } from "@t3tools/contracts/pingFiles";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -6,12 +8,18 @@ import * as Toolkit from "effect/ai/Toolkit";
 
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PingState from "../../../teamRelay/ping/PingState.ts";
 import * as TeamRelayChat from "../../../teamRelay/TeamRelayChat.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
+export const MESSAGING_ADMIN_TOOL = "t3_messaging_admin";
+export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
+export const MESSAGING_FILES_TOOL = "t3_messaging_files";
+export const MESSAGING_PINS_TOOL = "t3_messaging_pins";
+export const MESSAGING_BOOKMARKS_TOOL = "t3_messaging_bookmarks";
 
 /** One message an agent may send; people write longer ones themselves. */
 export const MESSAGING_MAX_TEXT_LENGTH = 4_000;
@@ -146,4 +154,206 @@ const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
-export const MessagingToolkit = Toolkit.make(ContactsTool, SendTool, ReadTool);
+const FilesTool = Tool.make(MESSAGING_FILES_TOOL, {
+  description: `List or search files shared in Ping (or links in one conversation when \`kind\` is \`"links"\`). Requires the Ping \`files\` Labs flag. Omit \`conversationId\` to search files across every readable channel and DM.`,
+  parameters: Schema.Struct({
+    kind: Schema.optionalKey(Schema.Literals(["files", "links"])),
+    conversationId: Schema.optionalKey(ConversationId),
+    query: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+    category: Schema.optionalKey(PingFileCategory),
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(100)),
+    ),
+  }),
+  success: Schema.Struct({
+    files: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          sha256: Schema.String,
+          name: Schema.String,
+          mime: Schema.String,
+          size: Schema.Number,
+          category: PingFileCategory,
+          conversationId: ConversationId,
+          messageId: Schema.String,
+          authorName: Schema.String,
+          sentAt: Schema.String,
+        }),
+      ),
+    ),
+    links: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          url: Schema.String,
+          host: Schema.String,
+          label: Schema.optionalKey(Schema.String),
+          conversationId: ConversationId,
+          messageId: Schema.String,
+          authorName: Schema.String,
+          sentAt: Schema.String,
+          excerpt: Schema.String,
+        }),
+      ),
+    ),
+    hasMore: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List Ping files or links")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
+const PinsTool = Tool.make(MESSAGING_PINS_TOOL, {
+  description: `List pinned messages in a Ping channel or DM, or pin/unpin a message when \`messageId\` and \`pinned\` are given. Requires the Ping \`files\` Labs flag and relay kind 39010 support.`,
+  parameters: Schema.Struct({
+    conversationId: ConversationId,
+    messageId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    pinned: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: Schema.Struct({
+    conversationId: ConversationId,
+    pins: Schema.Array(Schema.String),
+    messages: Schema.optionalKey(Schema.Array(ReadMessage)),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List or change Ping channel pins")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
+const BookmarksTool = Tool.make(MESSAGING_BOOKMARKS_TOOL, {
+  description: `List bookmarks and bookmark folders in a Ping channel or DM, or add/remove one. Requires the Ping \`files\` Labs flag.`,
+  parameters: Schema.Struct({
+    conversationId: ConversationId,
+    action: Schema.optionalKey(
+      Schema.Literals(["list", "add_bookmark", "remove_bookmark", "add_folder", "remove_folder"]),
+    ),
+    id: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/))),
+    url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+    title: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
+    name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(80))),
+    emoji: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16))),
+    folderId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/))),
+  }),
+  success: Schema.Struct({
+    conversationId: ConversationId,
+    bookmarks: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        url: Schema.String,
+        title: Schema.String,
+        emoji: Schema.optionalKey(Schema.String),
+        folderId: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    folders: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        emoji: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "List or manage Ping channel bookmarks")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingFilesOn);
+
+const AdminTool = Tool.make(MESSAGING_ADMIN_TOOL, {
+  description:
+    "Change Ping only when the user asks. Use a channel's conversationId from t3_messaging_contacts as groupId. Channel admins set posting and group mention permissions. Org admins archive or restore channels and manage custom emoji. For setEmoji supply a raster image up to 256 KiB, or null to remove the name.",
+  parameters: Schema.Struct({
+    action: Schema.Union([
+      PingChannelRules,
+      PingSetEmoji,
+      Schema.TaggedStruct("restoreChannel", { groupId: ConversationId }),
+      Schema.TaggedStruct("archiveChannel", { groupId: ConversationId }),
+    ]),
+  }),
+  success: Schema.Struct({ updated: Schema.Boolean }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage Ping channels and emoji")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingAdminOn);
+
+const InboxMessage = Schema.Struct({
+  conversationId: ConversationId,
+  authorName: Schema.String,
+  at: Schema.Number,
+  text: Schema.String,
+  read: Schema.Boolean,
+});
+const ThreadMessage = Schema.Struct({ ...InboxMessage.fields, rootId: Schema.String });
+const InboxTool = Tool.make(MESSAGING_INBOX_TOOL, {
+  description:
+    "Ping activity or followed threads from the last 30 days, with names, read status and IDs (default 10). Only on request: follow/unfollow by conversationId and rootId, read/unread by itemId, readAll marks all Activity read across filters. Returns the updated view without reminders or confidential DMs.",
+  parameters: Schema.Struct({
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MESSAGING_MAX_READ })),
+    ),
+    action: Schema.Literals([
+      "activity",
+      "threads",
+      "follow",
+      "unfollow",
+      "read",
+      "unread",
+      "readAll",
+    ]),
+    conversationId: Schema.optionalKey(ConversationId),
+    rootId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+    itemId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
+  }),
+  success: Schema.Struct({
+    activity: Schema.Array(
+      Schema.Struct({
+        ...InboxMessage.fields,
+        itemId: Schema.String,
+        kind: Schema.String,
+        rootId: Schema.optionalKey(Schema.String),
+        reaction: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    threads: Schema.Array(
+      Schema.Struct({
+        ...ThreadMessage.fields,
+        replyCount: Schema.Number,
+        unreadCount: Schema.Number,
+        replies: Schema.Array(ThreadMessage),
+      }),
+    ),
+    hasMore: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [...dependencies, PingState.PingState],
+})
+  .annotate(Tool.Title, "Manage Ping activity and threads")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingInboxOn);
+
+export const MessagingToolkit = Toolkit.make(
+  ContactsTool,
+  SendTool,
+  ReadTool,
+  FilesTool,
+  PinsTool,
+  BookmarksTool,
+  AdminTool,
+  InboxTool,
+);

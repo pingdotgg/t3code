@@ -2,6 +2,7 @@ import { STUDIO_APPS } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -101,6 +102,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   Code2Icon,
+  InboxIcon,
   ListIcon,
   MessagesSquareIcon,
   WorkflowIcon,
@@ -320,6 +322,8 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
+import { usePingSidebarStore } from "./teamRelay/ping/pingSidebarStore";
+import { pingViewsOn } from "./teamRelay/ping/pingViews";
 import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
@@ -2277,6 +2281,24 @@ function OpenCommandPaletteDialog(props: {
       activateSidebarMode("messaging", { openSidebar: true });
     },
   });
+  if (teamRelayEnvId && isPingFeatureOn(serverConfigs.get(teamRelayEnvId), "sidebar")) {
+    // A page that took over the Unreads list opens in its place.
+    const unreads = pingViewsOn(serverConfigs.get(teamRelayEnvId)).views.find(
+      (view) => view.replaces === "unread",
+    );
+    actionItems.push({
+      kind: "action",
+      value: "action:ping-unreads",
+      searchTerms: ["ping", "jump to unreads", "unread", "messages", "all unreads"],
+      title: gt`Ping: Jump to Unreads`,
+      icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        activateSidebarMode("messaging", { openSidebar: true });
+        if (unreads) await navigate({ to: unreads.to });
+        else usePingSidebarStore.getState().requestUnreads(true);
+      },
+    });
+  }
   actionItems.push({
     kind: "action",
     value: "action:open-bots",
@@ -2300,6 +2322,20 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         syncSidebarModeForSection("bots");
         await navigate({ to: "/bots/new" });
+      },
+    });
+  }
+  for (const view of pingViewsOn(teamRelayEnvId ? serverConfigs.get(teamRelayEnvId) : null).views) {
+    if (view.id !== "activity" && view.id !== "threads") continue;
+    actionItems.push({
+      kind: "action",
+      value: "action:ping-" + view.id,
+      searchTerms: ["ping", "messaging", view.id],
+      title: view.id === "activity" ? gt`Jump to Activity` : gt`Jump to Threads`,
+      icon: <view.icon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        syncSidebarModeForSection("messaging");
+        await navigate({ to: view.to });
       },
     });
   }

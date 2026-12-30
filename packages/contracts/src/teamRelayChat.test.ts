@@ -86,6 +86,7 @@ describe("Team Relay chat protocol", () => {
         cursor: null,
       },
     ],
+    ["mark all read", { _tag: "markAllRead" }],
     [
       "search",
       {

@@ -312,6 +312,7 @@ export function startMessagingNotifications(
         key: event.key,
         message: event.message,
         inThread: event.inThread,
+        groupMentioned: event.groupMentioned,
         global: settings.messagingNotifications,
         overrides: settings.messagingConversationNotify,
         now: deps.now(),

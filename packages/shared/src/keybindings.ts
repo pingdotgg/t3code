@@ -158,6 +158,22 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "messaging.next",
     when: "messagingFocus && !composerFocus && !terminalFocus",
   },
+  // These three do nothing until Ping shortcuts are on in Labs.
+  {
+    key: "alt+shift+arrowup",
+    command: "messaging.previousUnread",
+    when: "messagingFocus && !terminalFocus",
+  },
+  {
+    key: "alt+shift+arrowdown",
+    command: "messaging.nextUnread",
+    when: "messagingFocus && !terminalFocus",
+  },
+  {
+    key: "shift+escape",
+    command: "messaging.markAllRead",
+    when: "messagingFocus && !terminalFocus",
+  },
   // In the composer, Option+Up edits the last queued message when there is one.
   {
     key: "alt+arrowup",

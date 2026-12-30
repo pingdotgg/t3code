@@ -1,6 +1,7 @@
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -20,6 +21,7 @@ import {
   applyPendingScopedWrites,
   createScopedSettingsWriter,
   listProjectOverrides,
+  lockableSettingPaths,
   pendingScopedWritesAtom,
   persistScopedSettingsPatch,
   planScopedSettingsClear,
@@ -939,5 +941,17 @@ describe("model selection patches at project scope", () => {
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
+  });
+});
+
+describe("managed locks", () => {
+  it("locks only the row whose field an administrator set", () => {
+    const isLocked = (locked: string, field: string) =>
+      lockableSettingPaths(["pingFeatures"], field).some((path) =>
+        isManagedSettingPath({ lockedSettings: [locked] }, path),
+      );
+    expect(isLocked("pingFeatures.drafts", "drafts")).toBe(true);
+    expect(isLocked("pingFeatures.drafts", "later")).toBe(false);
+    expect(isLocked("pingFeatures", "later")).toBe(true);
   });
 });

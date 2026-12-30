@@ -50,6 +50,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { isElectron } from "../../env";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
@@ -105,6 +106,7 @@ import {
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
+import { PING_SHORTCUT_COMMANDS } from "../teamRelay/ping/pingShortcutCommands";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { keybindingSearchAnchorId, useSearchableSetting } from "./settingsSearch";
@@ -1522,12 +1524,14 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
+  const serverConfig = useSettingsScope().environment?.serverConfig;
+  const serverKeybindings = serverConfig?.keybindings;
+  const hidden = isPingFeatureOn(serverConfig, "shortcuts") ? undefined : PING_SHORTCUT_COMMANDS;
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
-    commandOptions: buildKeybindingCommandOptions(merged, m),
-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
+    commandOptions: buildKeybindingCommandOptions(merged, m, hidden),
+    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m, hidden),
   };
 }
 

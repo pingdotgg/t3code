@@ -326,12 +326,17 @@ export function groupKeybindingRows(
   });
 }
 
+const NO_COMMANDS: ReadonlySet<KeybindingCommand> = new Set();
+
 export function buildKeybindingRows(
-  keybindings: ResolvedKeybindingsConfig,
+  allKeybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
   resolve: MessageResolver = mSource,
+  /** Commands that do nothing here now, so they neither show nor conflict. */
+  hidden: ReadonlySet<KeybindingCommand> = NO_COMMANDS,
 ): ReadonlyArray<KeybindingRow> {
+  const keybindings = allKeybindings.filter((binding) => !hidden.has(binding.command));
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
@@ -378,7 +383,7 @@ export function buildKeybindingRows(
   // List commands with no shortcut so search finds them and they can be assigned in place.
   const boundCommands = new Set(keybindings.map((binding) => binding.command));
   for (const command of STATIC_KEYBINDING_COMMANDS) {
-    if (boundCommands.has(command)) continue;
+    if (boundCommands.has(command) || hidden.has(command)) continue;
     const id = keybindingRowId(command, "", "");
     rowsById.set(id, {
       id,
@@ -555,11 +560,13 @@ export function buildWhenVariableOptions(): ReadonlyArray<WhenVariableOption> {
 export function buildKeybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
   resolve: MessageResolver = mSource,
+  hidden: ReadonlySet<KeybindingCommand> = NO_COMMANDS,
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
+  for (const command of hidden) commands.delete(command);
   const labels = new Map<KeybindingCommand, string>();
   const label = (command: KeybindingCommand) => {
     const cached = labels.get(command);
@@ -682,6 +689,9 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "messaging.search": msg("Ping: Search"),
   "messaging.previous": msg("Ping: Previous"),
   "messaging.next": msg("Ping: Next"),
+  "messaging.previousUnread": msg("Ping: Previous unread"),
+  "messaging.nextUnread": msg("Ping: Next unread"),
+  "messaging.markAllRead": msg("Ping: Mark all as read"),
 };
 
 export function commandLabel(

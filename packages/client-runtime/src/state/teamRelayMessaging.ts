@@ -500,7 +500,7 @@ export function completeMention(draft: string, name: string): string {
 }
 
 /**
- * Moving the read cursor after opening a conversation: to the newest message from someone else,
+ * Moving the read cursor after opening a conversation: to the newest incoming message,
  * only forward, and never over a "mark unread from here" the person set until they read on.
  */
 export function readCursorAction(input: {
@@ -513,7 +513,11 @@ export function readCursorAction(input: {
   if (input.channel?.manualUnreadAfterEventId !== undefined) return null;
   let newest: TeamRelayChatMessage | undefined;
   for (const item of input.items) {
-    if (item.kind !== "message" || item.message.author === input.me) continue;
+    if (
+      item.kind !== "message" ||
+      (item.message.author === input.me && !item.message.sentByWebhook)
+    )
+      continue;
     if (newest === undefined || item.message.createdAt >= newest.createdAt) newest = item.message;
   }
   if (newest === undefined || !PUBKEY.test(newest.id)) return null;
@@ -649,6 +653,8 @@ export function messagingNotifyReason(input: {
   readonly key: string;
   readonly message: TeamRelayChatMessage;
   readonly inThread: boolean;
+  /** The server's word that a mention of everyone reaches this person. */
+  readonly groupMentioned?: boolean;
   readonly global: MessagingNotifications;
   readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
   /** Seconds since the epoch. */
@@ -678,7 +684,8 @@ export function messagingNotifyReason(input: {
   });
   if (level === "nothing") return null;
   if (level === "all" && (kind === "dm" || kind === "confidential")) return "dm";
-  if (message.mentions?.includes(overview.me) === true) return "mention";
+  if (message.mentions?.includes(overview.me) === true || input.groupMentioned === true)
+    return "mention";
   if (message.rootId !== undefined && input.inThread) return "thread_reply";
   return level === "all" ? "channel" : null;
 }
@@ -718,6 +725,8 @@ export function pingSidebarRows(
   overrides: Readonly<Record<string, MessagingConversationNotify>>,
   selected: string | null,
   pings: Readonly<Record<string, number>> = {},
+  /** The synced sidebar's mutes, which go before this device's own. */
+  muted?: ReadonlyMap<string, boolean>,
 ) {
   return messagingSections(overview).flatMap((section) => {
     const rows = section.rows
@@ -725,10 +734,14 @@ export function pingSidebarRows(
       .map((row) => ({
         ...row,
         section: section.id,
-        muted: overrides[row.key] === "nothing",
+        muted: muted?.get(row.key) ?? overrides[row.key] === "nothing",
         unreadCount: row.key === selected ? 0 : row.unreadCount,
         mentionCount: row.key === selected ? 0 : row.mentionCount,
         fresh: row.key !== selected && (pings[row.key] ?? 0) > row.lastActivityAt,
+        // The overview may be older than the message that just came in.
+        ...(muted
+          ? { lastActivityAt: Math.max(row.lastActivityAt, pings[row.key] ?? 0) }
+          : undefined),
       }));
     if (section.id === "channels") rows.sort((a, b) => a.title.localeCompare(b.title));
     return rows;

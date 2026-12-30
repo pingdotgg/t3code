@@ -11,6 +11,7 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as PingWebhooks from "../teamRelay/ping/PingWebhooks.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
@@ -41,6 +42,7 @@ export const layer = HttpApiBuilder.group(
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
     const relayDeliveryProof = yield* RelayDeliveryProof.RelayDeliveryProof;
     const workflows = yield* Workflows.Workflows;
+    const pingWebhooks = yield* PingWebhooks.PingWebhooks;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     /**
      * The endpoint is raw so the signature is checked over the exact body
@@ -83,6 +85,29 @@ export const layer = HttpApiBuilder.group(
         return yield* tooLarge("body_too_large");
       }
 
+      if (
+        params.hookId.startsWith(PingWebhooks.PREFIX) &&
+        (request.method === "POST" || (yield* pingWebhooks.enabled))
+      ) {
+        if (request.method !== "POST")
+          return json(405, { error: "method_not_allowed" }, "method_not_allowed", {
+            allow: "POST",
+          });
+        const result = yield* pingWebhooks
+          .deliver(params.hookId, params.token, new TextDecoder().decode(body.value))
+          .pipe(Effect.result);
+        if (Result.isFailure(result)) {
+          if (result.failure.reason === "disabled")
+            return json(404, { error: "hook_not_found" }, "not_found");
+          if (result.failure.reason === "refused")
+            return json(403, { error: "posting_refused" }, "refused");
+          return json(503, { error: "relay_unavailable" }, "unavailable");
+        }
+        if (result.success === "missing")
+          return json(404, { error: "hook_not_found" }, "not_found");
+        if (result.success === "invalid") return json(400, { error: "invalid_payload" }, "invalid");
+        return HttpServerResponse.text("ok", { headers: { [WEBHOOK_OUTCOME_HEADER]: "accepted" } });
+      }
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(request.headers)) {
         // Webhook senders do not use cookies, so the request a task reads carries none.

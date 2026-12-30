@@ -372,6 +372,17 @@ export function planScopedSettingsPatch(
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
 export type SettingField = string | readonly string[];
 
+/** The dot paths a policy can lock for a row; one that edits some fields answers only for those. */
+export const lockableSettingPaths = (
+  keys: readonly string[],
+  field: SettingField | undefined,
+): readonly string[] =>
+  field === undefined
+    ? keys
+    : keys.flatMap((key) =>
+        (typeof field === "string" ? [field] : field).map((name) => `${key}.${name}`),
+      );
+
 /** A row's part of an object setting value; any other value comes back as is. */
 export function pickSettingField(value: unknown, field: SettingField | undefined): unknown {
   if (field === undefined || typeof value !== "object" || value === null) return value;

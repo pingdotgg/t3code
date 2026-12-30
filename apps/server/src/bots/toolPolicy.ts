@@ -46,9 +46,14 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
     "t3_bot_kill_switch",
     // Messaging acts as the owner's own person: a bot has its own relay identity and must not
     // read the owner's conversations or speak as them.
+    "t3_messaging_admin",
     "t3_messaging_contacts",
     "t3_messaging_send",
     "t3_messaging_read",
+    "t3_messaging_inbox",
+    "t3_messaging_files",
+    "t3_messaging_pins",
+    "t3_messaging_bookmarks",
     // Desktop control acts as the person at the Mac the server runs on.
   ].map((tool) => mcpToolName(T3_MCP_SERVER_NAME, tool)),
 ]);

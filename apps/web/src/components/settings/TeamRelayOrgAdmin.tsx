@@ -11,6 +11,7 @@ import type {
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { PingEmojiAdmin } from "../teamRelay/ping/PingEmojiAdmin";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -56,6 +57,7 @@ export function TeamRelayOrgAdminSections({ environmentId, org, people, myRole }
   return (
     <>
       <OrgSettingsSection settings={org.settings} myRole={myRole} environmentId={environmentId} />
+      <PingEmojiAdmin environmentId={environmentId} />
       <ConfidentialSection org={org} people={people} environmentId={environmentId} />
       <FullAccessSharesSection org={org} people={people} />
       {myRole === "super_admin" ? (

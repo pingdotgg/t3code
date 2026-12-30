@@ -1,3 +1,4 @@
+import { pingBotCommands } from "./pingEmoji.ts";
 import type { TeamRelayPersonCard } from "@t3tools/contracts/teamRelayPeople";
 import type {
   TeamRelayChatChannel,
@@ -255,6 +256,18 @@ describe("read state", () => {
     ],
     null,
   );
+
+  it("marks a webhook signed by my own server as read", () => {
+    const webhook = message(key("3"), 3, { author: ME, sentByWebhook: true });
+    expect(
+      readCursorAction({
+        conversation,
+        items: [{ kind: "message", id: webhook.id, message: webhook }],
+        me: ME,
+        channel: channel({ groupId: "general" }),
+      }),
+    ).toMatchObject({ cursor: { eventId: webhook.id, at: 3 } });
+  });
 
   it("moves the cursor forward to the newest message from someone else", () => {
     expect(
@@ -537,4 +550,13 @@ describe("startsMessageRun", () => {
       true,
     );
   });
+});
+
+it("offers each bot for a shared name but never replaces a built-in command", () => {
+  const commands = ["report", "help"].map((name) => ({ name, args: "", help: "Run" }));
+  const choices = pingBotCommands(["one", "two"].map((bot) => ({ bot, commands })));
+  expect(choices.map((c) => [c.name, c.bot])).toEqual([
+    ["report", "one"],
+    ["report", "two"],
+  ]);
 });

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { pingScope, pingActivity, groupPingRows } from "@t3tools/client-runtime/state/ping-sidebar";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import { pingSidebarRows } from "@t3tools/client-runtime/state/team-relay-messaging";
@@ -41,10 +42,14 @@ import {
   type MessagingDialog,
 } from "./messagingDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
-import { usePingLayout } from "./usePingSidebar";
+import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
+import { usePingSidebarWalk } from "./ping/usePingSidebarWalk";
+import { usePingUnreadKeys } from "./ping/usePingUnreadKeys";
+import { usePingSidebar } from "./usePingSidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { useClientSettings } from "~/hooks/useSettings";
 import { resolveShortcutCommand } from "~/keybindings";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { teamRelayEnvironment } from "~/state/teamRelay";
@@ -99,7 +104,9 @@ export function TeamRelayChat({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const scope = pingScope(environmentId, overview.data?.me ?? "");
   const { drafts } = useAtomValue(pingActivity(scope));
-  const [layout] = usePingLayout(scope);
+  const { on: sidebarOn, layout, synced } = usePingSidebar(environmentId, scope);
+  const shortcutsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "shortcuts");
+  const walkSidebar = usePingSidebarWalk({ environmentId, scope, layout, synced });
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
   const [jump, setJump] = useState<(TeamRelayJump & { conversationKey: string }) | null>(null);
   const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
@@ -152,9 +159,14 @@ export function TeamRelayChat({
     });
     return () => controller.abort();
   }, [search.c, search.m, search.thread]);
-  const switchConversation = useEffectEvent((step: number) => {
+  const switchConversation = useEffectEvent((step: 1 | -1, unreadOnly = false) => {
     const data = overview.data;
     if (!data || dialog) return;
+    if (sidebarOn || shortcutsOn) {
+      const next = walkSidebar(data, activeConversationKey ?? null, step, unreadOnly);
+      if (next) select(next);
+      return;
+    }
     const choices = groupPingRows(
       pingSidebarRows(data, overrides, activeConversationKey ?? null),
       layout,
@@ -188,6 +200,13 @@ export function TeamRelayChat({
     view.addEventListener("keydown", onKeyDown, true);
     return () => view.removeEventListener("keydown", onKeyDown, true);
   }, [keybindings, paneFocused]);
+  usePingUnreadKeys({
+    enabled: shortcutsOn && paneFocused,
+    keybindings,
+    root,
+    onStep: (step) => switchConversation(step, true),
+    onMarkAllRead: usePingMarkAllRead(environmentId),
+  });
 
   if (overview.data === null) {
     return (

@@ -12,7 +12,9 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { botButtons } from "./ping/PingBotCommands.ts";
 import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nostr.ts";
+import { groupMentionOf, userGroupsOf } from "./ping/pingMentions.ts";
 import type { RelayConnection } from "./relayConnection.ts";
 import {
   inviteMetaFor,
@@ -23,6 +25,7 @@ import {
   type InviteReaction,
   type InviteRecord,
 } from "./threadInvites.ts";
+import { isBookmarkEvent, isBookmarkReaction } from "./ping/PingFilesBookmarks.ts";
 
 const WINDOW = 500;
 const HEX = /^[0-9a-f]{64}$/;
@@ -105,6 +108,7 @@ const writeWindowOf = (
 
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
+  const buttons = botButtons(event);
   const sentByAgent = sentByAgentOf(event);
   const approval = event.tags.find((tag) => tag[0] === "approval");
   const refs = threadRefsOf(event);
@@ -115,6 +119,8 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
     .filter(isWindowChoice);
   const writeWindow = writeWindowOf(event, mentions);
   const forwarded = forwardOf(event);
+  const groupMention = groupMentionOf(event);
+  const userGroups = userGroupsOf(event);
   return {
     ...(refs.rootId && HEX.test(refs.rootId)
       ? {
@@ -124,12 +130,16 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
         }
       : {}),
     ...(mentions.length ? { mentions } : {}),
+    ...(groupMention === undefined ? {} : { groupMention }),
+    ...(userGroups.length ? { userGroups } : {}),
     id: event.id,
     author: event.pubkey,
     createdAt: event.created_at,
     content: event.content,
     edited: false,
     attachments: attachmentsOf(event),
+    ...(tagValue(event, "webhook") ? { sentByWebhook: true as const } : {}),
+    ...(buttons ? { buttons } : {}),
     ...(botThread !== undefined && GROUP_ID.test(botThread) ? { botThread } : {}),
     ...(sentByAgent === undefined ? {} : { sentByAgent }),
     ...(approval?.[1] !== undefined && approval[2] !== undefined && GROUP_ID.test(approval[1])
@@ -158,6 +168,7 @@ interface Entry {
   message: TeamRelayChatMessage;
   readonly reactions: Map<string, { emoji: string; author: string }>;
   readonly replies: Map<string, string>;
+  readonly clicks: Map<string, { button: string; author: string }>;
   /** A thread invite, and the requests, answers and closings posted on it. */
   readonly invite?: InviteRecord;
   readonly inviteEvents: Map<string, InviteEvent>;
@@ -170,6 +181,7 @@ const entryOf = (event: NostrEvent): Entry => {
     message: messageOf(event),
     reactions: new Map(),
     replies: new Map(),
+    clicks: new Map(),
     ...(invite ? { invite } : {}),
     inviteEvents: new Map(),
   };
@@ -255,6 +267,16 @@ const render = (entry: Entry, me: string, secretKey: Uint8Array): TeamRelayChatM
   }
   return {
     ...entry.message,
+    ...(entry.clicks.size && entry.message.buttons
+      ? {
+          buttons: entry.message.buttons.map((button) => {
+            const chosenBy = new Set<string>();
+            for (const click of entry.clicks.values())
+              if (click.button === button.id) chosenBy.add(click.author);
+            return chosenBy.size ? { ...button, chosenBy: [...chosenBy] } : button;
+          }),
+        }
+      : {}),
     ...(entry.message.rootId ? {} : { replyCount: entry.replies.size }),
     ...(reactions.size ? { reactions: [...reactions.values()] } : {}),
     ...(entry.invite
@@ -263,7 +285,28 @@ const render = (entry: Entry, me: string, secretKey: Uint8Array): TeamRelayChatM
   };
 };
 
+// A card can itself be a reply, so the chosen button and the thread count may update different rows.
+const applyClick = (entries: Map<string, Entry>, event: NostrEvent) => {
+  if (event.kind !== KIND.chat) return;
+  const tag = event.tags.find((t) => t[0] === "ping_click");
+  const id = tag?.[1];
+  const button = tag?.[2];
+  if (!id || !button || !tagValues(event, "e").includes(id)) return;
+  const entry = entries.get(id);
+  if (
+    !entry ||
+    entry.groupId !== tagValue(event, "h") ||
+    entry.clicks.size >= WINDOW ||
+    !entry.message.buttons?.some((b) => b.id === button) ||
+    !tagValues(event, "p").includes(entry.message.author)
+  )
+    return;
+  entry.clicks.set(event.id, { button, author: event.pubkey });
+  return entry;
+};
+
 const applyRelated = (entries: Map<string, Entry>, event: NostrEvent) => {
+  if (isBookmarkEvent(event) || isBookmarkReaction(event)) return;
   const invite = event.kind === KIND.reaction ? parseInviteReaction(event) : null;
   if (invite) {
     const entry = entries.get(reactionTarget(event) ?? "");
@@ -317,7 +360,9 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
     cache: boolean,
     editsOnly = false,
   ) {
-    const entries = new Map(events.map((e) => [e.id, entryOf(e)]));
+    const entries = new Map(
+      events.filter((e) => !isBookmarkEvent(e)).map((e) => [e.id, entryOf(e)]),
+    );
     if (!entries.size) return [];
     const ids = [...entries.keys()];
     const groups = [...new Set([...entries.values()].map((e) => e.groupId))];
@@ -330,7 +375,10 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
             { kinds: [KIND.chat], "#h": groups, "#e": ids, limit: WINDOW },
           ]),
     ]);
-    for (const event of [...related].reverse()) applyRelated(entries, event);
+    for (const event of [...related].reverse()) {
+      applyRelated(entries, event);
+      applyClick(entries, event);
+    }
     return [...entries.values()].map((entry) => {
       if (cache) remember(entry);
       return render(entry, connection.pubkey, secretKey);
@@ -338,6 +386,7 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
   });
 
   const update = (event: NostrEvent): TeamRelayChatMessage[] => {
+    if (isBookmarkEvent(event) || isBookmarkReaction(event)) return [];
     const changed = new Set<Entry>();
     if (event.kind === KIND.chat) {
       const entry = entryOf(event);
@@ -353,6 +402,10 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
           continue;
         }
         for (const deleted of ids) {
+          if (entry.clicks.get(deleted)?.author === event.pubkey) {
+            entry.clicks.delete(deleted);
+            changed.add(entry);
+          }
           if (entry.replies.get(deleted) === event.pubkey) {
             entry.replies.delete(deleted);
             changed.add(entry);
@@ -364,6 +417,8 @@ export const makeChatMessages = (connection: RelayConnection, secretKey: Uint8Ar
         }
       }
     } else {
+      const card = applyClick(recent, event);
+      if (card) changed.add(card);
       const target = applyRelated(recent, event);
       if (target) changed.add(target);
     }

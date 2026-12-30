@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
@@ -32,6 +33,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
         ]),
         keybindingsConfigPath: null,
         availableEditors: [],
+        settings: DEFAULT_SERVER_SETTINGS,
       },
     };
     return {

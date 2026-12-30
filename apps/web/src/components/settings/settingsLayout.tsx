@@ -33,6 +33,7 @@ import { SettingsScopeSentence } from "./SettingsScopeSentence";
 import {
   isProjectScopedSettingKey,
   listProjectOverrides,
+  lockableSettingPaths,
   overrideChangesField,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
@@ -382,6 +383,7 @@ export function SettingsRow({
     serverScoped,
     devicePreference,
     settingKeys,
+    settingField,
     managedPaths,
     managed,
   });
@@ -574,12 +576,14 @@ export function useSettingsControlLock({
   serverScoped = false,
   devicePreference = false,
   settingKeys = EMPTY_SETTING_KEYS,
+  settingField,
   managedPaths = EMPTY_MANAGED_PATHS,
   managed,
 }: {
   serverScoped?: boolean | undefined;
   devicePreference?: boolean | undefined;
   settingKeys?: readonly (keyof ServerSettings)[] | undefined;
+  settingField?: SettingField | undefined;
   managedPaths?: readonly string[] | undefined;
   managed?: string | undefined;
 }) {
@@ -599,7 +603,7 @@ export function useSettingsControlLock({
     : primaryCanWrite;
   const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
-  const lockablePaths = [...settingKeys, ...managedPaths];
+  const lockablePaths = [...lockableSettingPaths(settingKeys, settingField), ...managedPaths];
   const managedBy =
     lockablePaths.length === 0
       ? undefined
