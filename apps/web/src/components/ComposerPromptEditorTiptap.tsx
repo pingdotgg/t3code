@@ -1483,12 +1483,19 @@ function ComposerPromptEditorTiptapInner(
   const draftKey = props.answeringQuestion
     ? questionAnswerKey(props.draftKey ?? "")
     : (props.draftKey ?? "");
+  const [offeredPlaceholder, setOfferedPlaceholder] = useState<string | null>(null);
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
+    setOfferedPlaceholder(null);
   }
+  if (isEmpty && placeholderSuffix && offeredPlaceholder !== placeholder) {
+    setOfferedPlaceholder(placeholder);
+  }
+  // Typing over a wrapped offer keeps its space, so the composer does not shrink under the caret.
+  const keepsOfferSpace = !isEmpty && !!placeholderSuffix && offeredPlaceholder === placeholder;
   const hiddenThread = use(HiddenThreadContext);
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
@@ -2807,12 +2814,13 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {(isEmpty || keepsOfferSpace) && contextRecords.size === 0 && placeholder ? (
               <div
                 dir="auto"
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
+                  keepsOfferSpace && "invisible",
                 )}
               >
                 {placeholder}
