@@ -240,7 +240,9 @@ function PairingForm({
         ? Haptics.NotificationFeedbackType.Success
         : Haptics.NotificationFeedbackType.Error,
     );
-    if (outcome.ok && openLinkRef.current === routePairingUrl) {
+    // A link without a pairing URL leaves the form as it was, so it does not take it over.
+    const tookOver = openLinkRef.current !== "" && openLinkRef.current !== routePairingUrl;
+    if (outcome.ok && !tookOver) {
       // Replacing with Home would nest it inside any sheet below; return to the opener.
       if (!navigation.canGoBack()) {
         navigation.dispatch(StackActions.replace("Home"));

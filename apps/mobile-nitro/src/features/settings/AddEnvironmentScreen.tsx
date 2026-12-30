@@ -163,7 +163,9 @@ export function AddEnvironmentScreen() {
         setError(firstError(result.cause));
         return;
       }
-      if (openLinkRef.current !== linkedPairingUrl || !navigation.isFocused()) return;
+      // A link without a pairing URL leaves the form as it was, so it does not take it over.
+      const tookOver = openLinkRef.current !== "" && openLinkRef.current !== linkedPairingUrl;
+      if (tookOver || !navigation.isFocused()) return;
       navigation.goBack();
     });
   };
