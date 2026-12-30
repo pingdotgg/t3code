@@ -2,13 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
-  WsRpcGroup,
-  type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as Cause from "effect/Cause";
@@ -132,6 +131,7 @@ const main = Effect.gen(function* () {
           clerkPublishableKey: "",
           clerkJwtAudience: "",
           apnsDeliveryJobSigningSecret: Redacted.make(""),
+          managedEndpointConnectorTokenKey: Redacted.make(""),
           cloudMintPrivateKey: Redacted.make(""),
           cloudMintPublicKey: "",
           managedEndpointBaseDomain: undefined,

@@ -1,5 +1,5 @@
 import { useLegendListRef } from "~/hooks/useLegendListRef";
-import type { VcsRef } from "@t3tools/contracts";
+import type { VcsRef } from "@t3tools/contracts/git";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -109,6 +109,7 @@ export function BranchPicker({
       {children}
       <ComboboxPopup {...popupProps}>
         <ComboboxSearchInput
+          dir="ltr"
           pending={isLoadingRefs || isFetchingNextPage}
           placeholder={gt`Search refs...`}
           value={query}
@@ -119,6 +120,7 @@ export function BranchPicker({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
               return;
+            if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
             const highlightedValue = highlightedValueRef.current;
             if (highlightedValue === null || !filteredItems.includes(highlightedValue)) return;
             (

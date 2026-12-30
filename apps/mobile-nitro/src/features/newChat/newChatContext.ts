@@ -7,15 +7,21 @@ import {
   type WorktreeRepositoryChoice,
   worktreeRepositoryChoices,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceModeAtom,
+  type NewChatDraft,
+  projectSettingsOf,
+} from "../../state/newChat.ts";
+import { newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -25,6 +31,10 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:new-chat:none"),
+);
+
+const NO_PROJECT_WORKSPACE_MODE = Atom.make("local" as const).pipe(
+  Atom.withLabel("nitro:new-chat:no-project-workspace-mode"),
 );
 
 /** Every enabled environment, as apps/mobile's new task offers; an offline one queues the thread. */
@@ -42,19 +52,6 @@ export const newChatTargetsAtom = Atom.make((get) =>
       : [],
   ),
 ).pipe(Atom.withLabel("nitro:new-chat-targets"));
-
-/** The project a draft opens on: the one with the latest thread, else the first listed. */
-function useDefaultProject(
-  environmentId: EnvironmentId | null,
-  projects: ReadonlyArray<EnvironmentProject>,
-) {
-  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  if (environmentId === null) return null;
-  const latest = threads
-    .filter((thread) => thread.environmentId === environmentId && thread.archivedAt === null)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return projects.find((project) => project.id === latest?.projectId) ?? projects[0] ?? null;
-}
 
 /**
  * The project's tracked Git folders a new worktree can take, like apps/mobile's
@@ -121,12 +118,13 @@ export function useNewChatContext(draft: NewChatDraft) {
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
-  const latestProject = useDefaultProject(environmentId, projects);
-  const fallbackProject = useLastProject
-    ? latestProject
-    : projects.length === 1
-      ? (projects[0] ?? null)
-      : null;
+  const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const fallbackProject = newChatFallbackProject({
+    environmentId,
+    projects,
+    threads,
+    useLastProject,
+  });
   const hasSavedProject = useAtomValue(
     composerDraftsAtom,
     (drafts) =>
@@ -176,9 +174,12 @@ export function useNewChatContext(draft: NewChatDraft) {
   const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
   const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
-  const workspaceMode = canWorktree
-    ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
-    : "local";
+  const defaultWorkspaceMode = useAtomValue(
+    project === null
+      ? NO_PROJECT_WORKSPACE_MODE
+      : defaultWorkspaceModeAtom(project.environmentId)(project.id),
+  );
+  const workspaceMode = canWorktree ? (draft.workspaceMode ?? defaultWorkspaceMode) : "local";
   // A new worktree starts from the default branch, as apps/mobile's fillNewTaskWorkspaceBranch.
   const baseBranch = draft.baseBranch ?? defaultBranch ?? currentBranch;
   const startFromOrigin =

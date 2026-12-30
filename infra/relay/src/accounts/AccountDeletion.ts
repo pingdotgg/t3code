@@ -28,6 +28,7 @@ import {
   relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
+  relayHostRequestAddresses,
   relayHostRequests,
   relayLiveActivities,
   relayManagedEndpointAllocations,
@@ -170,8 +171,6 @@ const make = Effect.gen(function* () {
           userId,
           environmentId,
           managedEndpointNamespace: config.managedEndpointNamespace,
-          // The account is gone, so its hosts' connectors are dropped rather than waited out.
-          forceDisconnect: true,
         }).pipe(Effect.provideContext(unlinkContext)),
       { discard: true },
     ).pipe(Effect.mapError(fail("deprovision")));
@@ -237,6 +236,9 @@ const make = Effect.gen(function* () {
               .where(sameIdentity(relayEnvironmentCredentials));
             yield* db.delete(relayAgentActivityRows).where(sameIdentity(relayAgentActivityRows));
           }
+          yield* db
+            .delete(relayHostRequestAddresses)
+            .where(eq(relayHostRequestAddresses.userId, userId));
           yield* db.delete(relayLiveActivities).where(eq(relayLiveActivities.userId, userId));
           yield* db.delete(relayMobileDevices).where(eq(relayMobileDevices.userId, userId));
           yield* db.delete(relayDeliveryAttempts).where(eq(relayDeliveryAttempts.userId, userId));

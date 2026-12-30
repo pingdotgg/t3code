@@ -1,4 +1,5 @@
-import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -377,9 +378,11 @@ describe("selecting and finding machines", () => {
     expect(fleetSearch(graph, "this browser")).toEqual([]);
   });
 
-  it("matches names when the query leaves out accents", () => {
+  it("matches names typed without accents or with the other kind of apostrophe", () => {
     expect(fleetNameMatches("Büro-Mac", "buro")).toBe(true);
     expect(fleetNameMatches("Büro-Mac", "kitchen")).toBe(false);
+    expect(fleetNameMatches("Ada\u2019s MacBook Pro", "ada's")).toBe(true);
+    expect(fleetNameMatches("Ada's MacBook Pro", "ada\u2019s")).toBe(true);
   });
 });
 
