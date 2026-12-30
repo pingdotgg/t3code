@@ -1349,6 +1349,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
   // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
   const nulFileFolders = new Set<string>();
+  // Their last restore failed, so they still hold what a merge started since brought in.
+  const unrestoredSubmodules = new Set<string>();
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -3859,6 +3861,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      // The copy would carry a time from before the merge, and endNewerMerge would end it.
+      const merging = yield* fileSystem
+        .exists(path.join(path.dirname(userIndexPath), "MERGE_HEAD"))
+        .pipe(Effect.orElseSucceed(() => true));
+      if (merging) return false;
       const unchanged = yield* captureIndexes.unchanged({
         location: captureIndexes.locate({
           gitCommonDir,
@@ -4154,9 +4161,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     fallbackToHead: false,
                   })
                   .pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
-                    ),
+                    Effect.tap(() => Effect.sync(() => unrestoredSubmodules.delete(cwd))),
+                    Effect.catch((cause) => {
+                      unrestoredSubmodules.add(cwd);
+                      return Effect.logWarning("submodule checkpoint restore failed", {
+                        cwd,
+                        cause,
+                      });
+                    }),
                   ),
               { discard: true },
             ),
@@ -4685,7 +4697,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
           Effect.forEach(
-            submodules,
+            submodules.filter((cwd) => !unrestoredSubmodules.has(cwd)),
             (cwd) =>
               checkpoints.endNewerMerge({ cwd, checkpointRef: input.checkpointRef }).pipe(
                 Effect.catch((cause) =>
