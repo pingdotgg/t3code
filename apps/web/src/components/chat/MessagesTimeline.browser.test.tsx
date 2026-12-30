@@ -1876,6 +1876,47 @@ describe("MessagesTimeline citations", () => {
     expect(reply(1)!.contains(selection.focusNode)).toBe(true);
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
+
+  it("pins a long selection's endpoints without mounting every row", async () => {
+    setup();
+    const entries = Array.from({ length: 400 }, (_, index) =>
+      message(
+        `Message ${index}`,
+        { role: index % 2 === 0 ? "user" : "assistant" },
+        `long-${index}`,
+      ),
+    );
+    await using screen = await renderTimeline(entries);
+    const countRows = () =>
+      screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]").length;
+    await vi.waitFor(() => expect(countRows()).toBeGreaterThan(0));
+    const mountedBefore = countRows();
+    const mountedRows = [
+      ...screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
+    ];
+    const range = document.createRange();
+    range.setStartBefore(mountedRows[0]!);
+    range.setEndAfter(mountedRows.at(-1)!);
+    const selection = getSelection()!;
+    selection.removeAllRanges();
+    await act(() => {
+      selection.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+
+    expect(selection.isCollapsed).toBe(false);
+    expect(countRows()).toBeLessThanOrEqual(mountedBefore + 2);
+    expect(
+      screen.container.querySelector(
+        `[data-timeline-row-id="${mountedRows[0]!.dataset.timelineRowId}"]`,
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.container.querySelector(
+        `[data-timeline-row-id="${mountedRows.at(-1)!.dataset.timelineRowId}"]`,
+      ),
+    ).not.toBeNull();
+  });
 });
 
 describe("MessagesTimeline automation prompts", () => {

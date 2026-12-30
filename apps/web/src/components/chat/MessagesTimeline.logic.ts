@@ -787,7 +787,10 @@ export interface StableMessagesTimelineRowsState {
   result: MessagesTimelineRow[];
 }
 
-// Rows between the selected ones are covered too, even if not mounted right now.
+// Rows between the selected ones are covered too, even if not mounted right now. Selecting across
+// a very long thread would otherwise mount every row in one commit, so pin only the endpoints past
+// this many rows; selections within the cap keep their full text.
+const MAX_PINNED_SELECTION_ROWS = 200;
 export function timelineRowSpanIndices(
   rows: ReadonlyArray<{ readonly id: string }>,
   rowIds: ReadonlyArray<string>,
@@ -797,6 +800,7 @@ export function timelineRowSpanIndices(
   const first = rows.findIndex((row) => selected.has(row.id));
   const last = rows.findLastIndex((row) => selected.has(row.id));
   if (first < 0) return [];
+  if (last - first + 1 > MAX_PINNED_SELECTION_ROWS) return [first, last];
   return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
