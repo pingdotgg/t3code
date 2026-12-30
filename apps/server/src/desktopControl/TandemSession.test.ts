@@ -12,7 +12,15 @@ import * as TestClock from "effect/testing/TestClock";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
-import { makeSession, PILL_THREAD, said, started, THREAD } from "./TandemSession.testkit.ts";
+import {
+  makeSession,
+  onThread,
+  PILL_THREAD,
+  said,
+  started,
+  THREAD,
+  withPill,
+} from "./TandemSession.testkit.ts";
 
 it.effect.each([
   { choice: "addition" as const, restart: false },
@@ -95,52 +103,6 @@ it.effect("gives the pill's thread no request a second time when the helper send
   }).pipe(Effect.scoped),
 );
 
-const withPill = Effect.gen(function* () {
-  const made = yield* makeSession();
-  const free = yield* Ref.make(false);
-  const pill = yield* TandemSessionPill.make({
-    show: () => Effect.void,
-    reply: () => Effect.void,
-    listen: Effect.succeed,
-    mood: () => Effect.void,
-    screen: Effect.succeed("Front app: Notes"),
-    watch: Effect.void,
-    reached: () => Effect.void,
-    toThread: () => Effect.void,
-    thread: { isFree: Ref.get(free), id: Effect.succeed(PILL_THREAD) },
-  }).pipe(Effect.provideService(TandemSession.TandemSession, made.session));
-  let rev = 0;
-  const utterance = (id: string, text: string, final = true) => ({
-    kind: "utterance" as const,
-    id,
-    rev: ++rev,
-    final,
-    continuation: false,
-    text,
-    generation: 1,
-  });
-  /** Whether the session took the words; what it leaves goes to the thread. */
-  const says = (id: string, text: string, final = true) => pill!.take(utterance(id, text, final));
-  const types = (text: string) => pill!.take({ kind: "prompt", text, generation: 2 });
-  const fails = Queue.offer(made.events, { kind: "failed", reason: "no model" }).pipe(
-    Effect.andThen(
-      made.session.boards.pipe(
-        Stream.filter(({ path }) => path === "thread"),
-        Stream.runHead,
-      ),
-    ),
-  );
-  return { ...made, pill: pill!, free, utterance, says, types, fails };
-});
-
-/** The pill once its session failed, so that its words go to the thread. */
-const onThread = Effect.gen(function* () {
-  const made = yield* withPill;
-  yield* made.fails;
-  yield* Ref.set(made.recovered, true);
-  return made;
-});
-
 it.effect("leaves a request the thread has part of, or all of, with the thread", () =>
   Effect.gen(function* () {
     const { session, free, says, types, reads } = yield* onThread;
@@ -203,16 +165,20 @@ it.effect("knows what a yes answers that the thread asked for before the pill le
     assert.isTrue(yield* says("u2", "yes"));
     const asked = yield* packet;
     assert.strictEqual(asked?.settled, "yes");
-    assert.deepStrictEqual(asked?.thread, {
-      request: "mail the notes to Kim",
-      answer,
-    });
+    assert.deepStrictEqual(
+      asked?.thread?.map(({ by, text }) => [by, text]),
+      [
+        ["user", "mail the notes to Kim"],
+        ["tandem", "On it."],
+        ["tandem", answer],
+      ],
+    );
     const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
     yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
     assert.include((yield* Queue.take(launches)).approved, "send (Kim): the notes");
     // Decided on, so it is not brought up again.
     yield* says("u3", "and what's the weather");
-    assert.isUndefined((yield* packet)?.thread);
+    assert.deepStrictEqual((yield* packet)?.thread, []);
   }).pipe(Effect.scoped),
 );
 

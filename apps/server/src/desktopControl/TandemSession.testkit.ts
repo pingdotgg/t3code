@@ -23,6 +23,7 @@ import * as TandemQueue from "./TandemQueue.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
+import * as TandemSessionPill from "./TandemSessionPill.ts";
 
 export const THREAD = ThreadId.make("thread:bubble");
 
@@ -49,6 +50,8 @@ export const makeSession = (
     const events = yield* Queue.unbounded<SourceEvent>();
     /** The source had no model when it failed, and has one now. */
     const recovered = yield* Ref.make(false);
+    /** The model's chat is a new one, which knows nothing of the last. */
+    const fresh = yield* Ref.make(false);
     const reads = yield* Queue.unbounded<string>();
     /** All of what the model was last asked. */
     const packet = yield* Ref.make<AskPacket | undefined>(undefined);
@@ -86,7 +89,8 @@ export const makeSession = (
                   warm: Effect.void,
                   recovered: Ref.get(recovered),
                   changed: () =>
-                    situation.pipe(
+                    Ref.getAndSet(fresh, false).pipe(
+                      Effect.flatMap(situation),
                       Effect.tap((now) => Ref.set(packet, now.packet)),
                       Effect.flatMap(({ packet }) =>
                         Queue.offer(reads, `${packet.settled}|${packet.tentative}`),
@@ -134,6 +138,7 @@ export const makeSession = (
       decide: yield* Deferred.await(decider),
       events,
       recovered,
+      fresh,
       sent,
       launches,
       interrupted,
@@ -158,4 +163,51 @@ export const started = Effect.fnUntraced(function* (
   );
   assert.isTrue(Option.isSome(board));
   return (yield* session.board).bubbles[0]!.id;
+});
+
+/** A session behind a pill, whose thread is the test's too. */
+export const withPill = Effect.gen(function* () {
+  const made = yield* makeSession();
+  const free = yield* Ref.make(false);
+  const pill = yield* TandemSessionPill.make({
+    show: () => Effect.void,
+    reply: () => Effect.void,
+    listen: Effect.succeed,
+    mood: () => Effect.void,
+    screen: Effect.succeed("Front app: Notes"),
+    watch: Effect.void,
+    reached: () => Effect.void,
+    toThread: () => Effect.void,
+    thread: { isFree: Ref.get(free), id: Effect.succeed(PILL_THREAD) },
+  }).pipe(Effect.provideService(TandemSession.TandemSession, made.session));
+  let rev = 0;
+  const utterance = (id: string, text: string, final = true) => ({
+    kind: "utterance" as const,
+    id,
+    rev: ++rev,
+    final,
+    continuation: false,
+    text,
+    generation: 1,
+  });
+  /** Whether the session took the words; what it leaves goes to the thread. */
+  const says = (id: string, text: string, final = true) => pill!.take(utterance(id, text, final));
+  const types = (text: string) => pill!.take({ kind: "prompt", text, generation: 2 });
+  const fails = Queue.offer(made.events, { kind: "failed", reason: "no model" }).pipe(
+    Effect.andThen(
+      made.session.boards.pipe(
+        Stream.filter(({ path }) => path === "thread"),
+        Stream.runHead,
+      ),
+    ),
+  );
+  return { ...made, pill: pill!, free, utterance, says, types, fails };
+});
+
+/** The pill once its session failed, so that its words go to the thread. */
+export const onThread = Effect.gen(function* () {
+  const made = yield* withPill;
+  yield* made.fails;
+  yield* Ref.set(made.recovered, true);
+  return made;
 });

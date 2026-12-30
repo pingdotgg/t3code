@@ -16,7 +16,7 @@ const REPLACES_LAST =
   "[This replaces my last message from the pill, which was sent before I finished. Act on this one.]";
 
 const alreadyDone = (lines: string) =>
-  `[Bubbles, which are other Tandem agents, already acted on a part of this request:\n${lines}\nWhat is done or at work there is theirs: don't do it again, and do only what is left.]`;
+  `[Bubbles, which are other Tandem agents, already acted on a part of this request:\n${lines}\nWhat is done or at work there is theirs: don't do it again, and do only what is left. What I closed or stopped there is called off.]`;
 
 const utteranceMarker = (utterance: UtteranceRevision) =>
   utterance.final

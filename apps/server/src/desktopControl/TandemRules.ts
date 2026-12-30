@@ -6,7 +6,7 @@ import type {
 
 import { APPROVED, stepText } from "./TandemApprovalRecords.ts";
 import type { SessionEffect } from "./TandemBoard.ts";
-import type { Handled } from "./TandemThreadPath.ts";
+import type { ThreadLine } from "./TandemThreadPath.ts";
 
 /**
  * The orchestrator's rules. The fallback model gets them as its system prompt and the
@@ -74,6 +74,11 @@ const line = (bubble: TandemBubble) =>
         ]),
   ].join("\n");
 
+interface Unanswered {
+  readonly text: string;
+  readonly secondsAgo: number;
+}
+
 export interface AskPacket {
   readonly board: TandemBoard;
   readonly settled: string;
@@ -81,18 +86,54 @@ export interface AskPacket {
   /** Words the cluster call decides on, or did before it ended. */
   readonly elsewhere?: string;
   readonly screen: string | undefined;
-  /** What was last said in Tandem's own thread, which had the pill until now. */
-  readonly thread?: Handled | undefined;
+  /** Words at the start of `settled` whose answer nobody could read. */
+  readonly unanswered?: Unanswered | undefined;
+  /** What was said in Tandem's own thread, which had the pill for a while, and since. */
+  readonly thread?: ReadonlyArray<ThreadLine> | undefined;
   readonly changed: ReadonlyArray<string>;
 }
 
-/** Another agent took this request, so its answer is all the orchestrator knows of it. */
-export const handledText = ({ request, answer }: Handled) =>
-  [
-    "[Before the words you hear now, Tandem's own thread worked for the person. This was handled there, so don't start it again. What they say now can be about it. A yes to a question it asked is their own word for that step, so start the step with `clear` and that yes as its `words`. A new bubble knows nothing of this, so put what it needs in its goal]",
-    `They said: ${request}`,
-    ...(answer === undefined ? [] : [`Tandem answered: ${answer}`]),
-  ].join("\n");
+const ago = (seconds: number) => {
+  const [count, unit] =
+    seconds < 60
+      ? [seconds, "second"]
+      : seconds < 3600
+        ? [Math.floor(seconds / 60), "minute"]
+        : [Math.floor(seconds / 3600), "hour"];
+  return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+};
+
+const WHO = {
+  user: "They said",
+  tandem: "Tandem answered",
+  since: "They said to you since, and it was dealt with",
+};
+
+/** What the orchestrator has to know from before the words it hears now. */
+const beforeText = ({ thread, unanswered }: Pick<AskPacket, "thread" | "unanswered">) => [
+  ...(thread === undefined || thread.length === 0
+    ? []
+    : [
+        [
+          "[Before the words you hear now, Tandem's own thread worked for the person. What they asked there was handled there, so don't start it again. This is what was said, in order; an answer can be to any request before it. What they say now can be about it. A yes to a question it asked that is still open is their own word for that step, so start the step with `clear` and that yes as its `words`. Judge from how long ago it asked, and from what they said since, whether they mean that question. A new bubble knows nothing of this, so put what it needs in its goal]",
+          ...thread.map(({ by, text, secondsAgo }) => `${WHO[by]} (${ago(secondsAgo)}): ${text}`),
+        ].join("\n"),
+      ]),
+  ...(unanswered === undefined
+    ? []
+    : [
+        `["${unanswered.text}" was said ${ago(unanswered.secondsAgo)}. Your answer to it could not be read, so nothing was done about it]`,
+      ]),
+];
+
+/** What a call reads as it begins. */
+export const recentText = (
+  packet: Pick<AskPacket, "thread" | "unanswered" | "settled" | "tentative">,
+) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
+
+/** A request the thread gets long after it was said, because no model's answer could be read. */
+export const lateRequest = (text: string, secondsAgo: number) =>
+  `[Said ${ago(secondsAgo)}, and Tandem did nothing about it] ${text}`;
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {
@@ -109,7 +150,7 @@ export const askText = (packet: AskPacket) => {
     ...(packet.changed.length === 0
       ? []
       : [`[Changed since your last answer]\n${packet.changed.join("\n")}`]),
-    ...(packet.thread === undefined ? [] : [handledText(packet.thread)]),
+    ...beforeText(packet),
     ...(packet.elsewhere === undefined
       ? []
       : [
@@ -168,7 +209,7 @@ export const CALLED_BACK =
 
 /** The chat still holds what it was asked before. */
 export const STOPPED =
-  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again.";
+  "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again. Whatever they were asked before that is closed too, so a yes now answers none of it.";
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

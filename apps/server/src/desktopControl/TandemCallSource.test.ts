@@ -77,7 +77,7 @@ const makeSession = Effect.gen(function* () {
                 warm: Effect.void,
                 recovered: Effect.succeed(false),
                 changed: () =>
-                  situation.pipe(
+                  situation(false).pipe(
                     Effect.flatMap(({ packet }) =>
                       Queue.offer(
                         reads,
@@ -247,8 +247,8 @@ it.effect("gives the call the microphone as the pill's thread gets free, and wha
     yield* session.turnEnded!;
     const hello = yield* line("hello");
     if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
-    assert.include(hello.hello.recent, "They said: mail Kim the notes");
-    assert.include(hello.hello.recent, "Tandem answered: Send them to Kim?");
+    assert.include(hello.hello.recent, "They said (0 seconds ago): mail Kim the notes");
+    assert.include(hello.hello.recent, "Tandem answered (0 seconds ago): Send them to Kim?");
   }).pipe(Effect.scoped),
 );
 

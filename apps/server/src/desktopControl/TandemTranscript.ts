@@ -3,7 +3,7 @@ import type { TandemHeard } from "@t3tools/contracts/tandemSession";
 import { spentAt, type Use } from "./TandemApprovalRecords.ts";
 
 /** How much of the talk an ask carries. */
-const WINDOW_MS = 30_000;
+export const WINDOW_MS = 30_000;
 /** A word is settled once this many updates in a row left it alone. */
 const SETTLED_AFTER = 2;
 
@@ -250,7 +250,7 @@ export const recentWords = (
   }: {
     readonly after: number;
     readonly keep?: number | undefined;
-    readonly also?: Kept | undefined;
+    readonly also?: (Kept & { readonly at: number }) | undefined;
   },
   elsewhere: (index: number, source: string) => boolean = () => false,
 ) => {
@@ -274,5 +274,8 @@ export const recentWords = (
     settled: `${older} ${text(recent.slice(0, cut))}`.trim(),
     tentative: text(recent.slice(cut)),
     ...(others.length === 0 ? {} : { elsewhere: text(others) }),
+    ...(also === undefined || older === ""
+      ? {}
+      : { unanswered: { text: older, secondsAgo: Math.round((now - also.at) / 1000) } }),
   };
 };

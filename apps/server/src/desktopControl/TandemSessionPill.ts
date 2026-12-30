@@ -149,11 +149,12 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   return {
     session,
     listen,
-    /** An event the session left, with what bubbles already did from its words. */
+    /** An event the session left: what was said since Stop, and what bubbles did from its words. */
     passOn: Effect.fn("TandemSessionPill.passOn")(function* (event: PillEvent) {
       if (event.kind !== "utterance" || !(yield* session.on)) return event;
       const already = yield* session.already?.(event.id) ?? Effect.undefined;
-      return already === undefined ? event : { ...event, already };
+      const text = yield* session.sinceStop?.(event.id, event.text) ?? Effect.succeed(event.text);
+      return { ...event, text, ...(already === undefined ? {} : { already }) };
     }),
     /** Whether the session took the event; what it leaves goes on as today. */
     take: Effect.fn("TandemSessionPill.take")(function* (event: PillEvent) {

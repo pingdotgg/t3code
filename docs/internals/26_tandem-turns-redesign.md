@@ -186,11 +186,16 @@ path once a signed-in provider offers such a model or the pill is opened again, 
 request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
 the work the thread has. An utterance the thread was given any part of stays the thread's.
 
-Neither side knows what the other did, so each move tells it. To the session goes what was last said
-in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
-question asked there is the user's own word for that step. To the thread goes every finished request
-nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
-an utterance whole.
+Neither side knows what the other did, so each move tells it. To the session goes what was said in
+the thread, in order and with its age: a "yes" to a question asked there is the user's own word for
+that step. Nothing in it says which request an answer is for, so the model reads all of them. Only
+Stop ends such a question, never time, so every new chat and call gets the talk again, with what the
+user said since, or it would take an answered question for an open one. To the thread goes every
+finished request nobody decided on, with what bubbles took on from the same words and what the user
+closed or stopped, as the thread gets an utterance whole. The helpers don't end an utterance at
+Stop, so the server cuts off what was said before it. A request whose answer nobody could read is
+kept until one can be read or the thread takes it. When it is older than the half minute a model
+hears, both are told its age.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /

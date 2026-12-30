@@ -5,10 +5,12 @@
 import { type Basis, leastOf } from "./TandemReading.ts";
 import { keepFrom, type Kept, type Transcript } from "./TandemTranscript.ts";
 
-interface Said {
+export interface Said {
   readonly id: string;
   readonly text: string;
   readonly final: boolean;
+  /** When it was said, once nobody could read the answer to it. */
+  readonly at?: number;
 }
 
 /** The newest version of an utterance with words that are worth a decision. */
@@ -57,6 +59,10 @@ export const undecided = ({ mac, lost }: Unread, transcript: Transcript): Readon
   const before = lost?.said.filter(({ id }) => now.every((one) => one.id !== id)) ?? [];
   return [...before, ...now];
 };
+
+/** The utterances whose words the next question holds, or a later one. */
+export const sourcesIn = ({ words }: Transcript, { lost }: Unread): ReadonlySet<string> =>
+  new Set([...words.map(({ source }) => source), ...(lost?.said.map(({ id }) => id) ?? [])]);
 
 /** The first word the next question has to hold, however long ago it was said. */
 export const firstOf = ({ mac, call }: Unread): number | undefined => {
@@ -114,7 +120,10 @@ export const unreadable = ({ mac, ...others }: Unread, transcript: Transcript): 
           ...keepFrom(transcript, mac.from, (id) => !mac.typed || id.startsWith("typed:")),
           at: transcript.words.findLast(({ source }) => source === mac.id)?.at ?? 0,
           asked: false,
-          said: undecided({ mac, lost: others.lost }, transcript),
+          said: undecided({ mac, lost: others.lost }, transcript).map((one) => ({
+            ...one,
+            at: one.at ?? transcript.words.findLast(({ source }) => source === one.id)?.at ?? 0,
+          })),
         },
       };
 

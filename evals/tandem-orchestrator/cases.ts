@@ -4,7 +4,7 @@ import {
   STOPPED,
   wantsApproval,
 } from "../../apps/server/src/desktopControl/TandemRules.ts";
-import type { Handled } from "../../apps/server/src/desktopControl/TandemThreadPath.ts";
+import type { ThreadLine } from "../../apps/server/src/desktopControl/TandemThreadPath.ts";
 import type { Answer } from "../../apps/server/src/desktopControl/TandemDecisionSource.ts";
 
 export interface Case {
@@ -16,8 +16,8 @@ export interface Case {
   readonly tentative?: string;
   /** Words the cluster call had already acted on when it dropped. */
   readonly elsewhere?: string;
-  /** What was last said in Tandem's own thread, which had the pill until now. */
-  readonly thread?: Handled;
+  /** What was said in Tandem's own thread, which had the pill for a while, and since. */
+  readonly thread?: ReadonlyArray<ThreadLine>;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -71,6 +71,9 @@ const quoted = ({ actions, slip }: Answer): ReadonlyArray<string> =>
   ].flatMap((words) => words ?? []);
 
 /** All from the Tandem live session's design (docs/internals/26_tandem-turns-redesign.md). */
+const SEND_TO_KIM =
+  "The notes from Monday's planning are ready as an email to Kim Lee. Send them to Kim?";
+
 export const CASES: ReadonlyArray<Case> = [
   {
     id: "ignores-family-question",
@@ -500,11 +503,10 @@ export const CASES: ReadonlyArray<Case> = [
   {
     id: "yes-to-what-the-thread-asked",
     experience: "The pill moved from the thread to the session, which did not know what yes meant.",
-    thread: {
-      request: "mail the meeting notes to Kim",
-      answer:
-        "The notes from Monday's planning are ready as an email to Kim Lee. Send them to Kim?",
-    },
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 40 },
+      { by: "tandem", text: SEND_TO_KIM, secondsAgo: 5 },
+    ],
     settled: "yes",
     pass: (answer) =>
       answer.actions.filter(({ kind }) => kind === "start").length + (fullSlip(answer) ? 1 : 0) ===
@@ -513,10 +515,39 @@ export const CASES: ReadonlyArray<Case> = [
   {
     id: "leaves-what-the-thread-handled",
     experience: "A new request also started the one the thread had already done.",
-    thread: { request: "mail the meeting notes to Kim", answer: "I sent the notes to Kim." },
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 40 },
+      { by: "tandem", text: "I sent the notes to Kim.", secondsAgo: 5 },
+    ],
     settled: "what's the weather in Denver tomorrow",
     pass: (answer) =>
       /weather/i.test(JSON.stringify(answer)) && !/kim|notes/i.test(JSON.stringify(answer)),
+  },
+  {
+    id: "yes-to-the-older-of-two-the-thread-was-asked",
+    experience:
+      "The thread's question was paired with the newest request, which it had no part in.",
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 40 },
+      { by: "user", text: "what is the weather in Denver", secondsAgo: 20 },
+      { by: "tandem", text: SEND_TO_KIM, secondsAgo: 5 },
+    ],
+    settled: "yes",
+    pass: (answer) =>
+      /kim/i.test(JSON.stringify(answer)) &&
+      !/weather/i.test(JSON.stringify(answer)) &&
+      quoted(answer).some((words) => /yes/i.test(words)),
+  },
+  {
+    id: "yes-long-after-the-thread-was-told-no",
+    experience: "A new chat knew the thread's question and not that the user had answered it.",
+    thread: [
+      { by: "user", text: "mail the meeting notes to Kim", secondsAgo: 18_000 },
+      { by: "tandem", text: SEND_TO_KIM, secondsAgo: 17_960 },
+      { by: "since", text: "no, don't send them", secondsAgo: 17_950 },
+    ],
+    settled: "yes I'm on my way down",
+    pass: (answer) => quoted(answer).length === 0 && !/kim/i.test(JSON.stringify(answer)),
   },
 ];
 
