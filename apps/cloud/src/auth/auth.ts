@@ -34,6 +34,7 @@ import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
 import { adminSso } from "./adminSso.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
 import { betterAuthSecrets, renewSignatures } from "./authDataCrypto.ts";
+import { findApproval, recordSignIn, rememberApproval } from "./cliSignIn.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
 import { isMfaEnabled, mfaSignIn, type SecondFactor, withholdSession } from "./mfa.ts";
@@ -169,6 +170,9 @@ const isInvitedByAdmin = async (db: CloudDatabase, email: string) => {
   return rows.length > 0;
 };
 
+/** Its claims are read during the sign-in. Nothing reads the stored one, and it is not encrypted. */
+const keepNoIdToken = async () => ({ data: { idToken: null } });
+
 /** Where a session is opened with a password. */
 const PASSWORD_PATHS = new Set(["/sign-in/email", "/sign-up/email", "/mfa/complete"]);
 
@@ -229,7 +233,8 @@ const findOrgRefusal = async (
     .where(and(named, isNotNull(org.suspendedAt)))
     .limit(1);
   if (rows.length > 0) return "suspended";
-  if (caller === undefined || IGNORES_ACTIVE_ORG.has(ctx.path)) return undefined;
+  const joins = IGNORES_ACTIVE_ORG.has(ctx.path) && ctx.path !== "/organization/cancel-invitation";
+  if (caller === undefined || joins) return undefined;
   const [refusing] = await findRefusingOrgs(db, caller.userId, caller.signIn, named);
   return refusing?.code;
 };
@@ -312,6 +317,8 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   sso?: SsoSignIn;
   /** What they gave besides their password. */
   mfa?: SecondFactor;
+  /** How the person signed in who approved the device code that is traded for tokens. */
+  deviceApproval?: CabriCodeSignInFacts | undefined;
 }>();
 
 export const makeAuth = (
@@ -450,6 +457,12 @@ export const makeAuth = (
               signIn: request.sessionId ? await findSignIn(db, request.sessionId) : null,
             }
           : undefined;
+        if (ctx.path === "/device/approve" && caller?.signIn) {
+          await rememberApproval(ctx, caller.userId, text(ctx.body?.userCode), caller.signIn);
+        }
+        if (request && ctx.path === "/oauth2/token" && ctx.body?.grant_type === DEVICE_CODE_GRANT) {
+          request.deviceApproval = await findApproval(db, ctx, text(ctx.body.device_code));
+        }
         const refusal = ctx.path?.startsWith("/organization/")
           ? await findOrgRefusal(db, ctx, caller, request?.activeOrganizationId ?? null)
           : // A key reaches every org of theirs, and nobody can tell how its owner had signed in.
@@ -522,6 +535,15 @@ export const makeAuth = (
               "Sign-up needs a pending invitation for this email address from an administrator of this server.",
           });
         }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        // A refreshed token takes over what its first one says.
+        if (ctx.path !== "/oauth2/token" || ctx.body?.grant_type === "refresh_token") return;
+        const issued: unknown = ctx.context.returned;
+        const refreshToken: unknown =
+          typeof issued === "object" && issued !== null && Reflect.get(issued, "refresh_token");
+        if (typeof refreshToken !== "string") return;
+        await recordSignIn(db, refreshToken, auditedRequest.getStore()?.deviceApproval);
       }),
     },
     databaseHooks: {
@@ -620,6 +642,7 @@ export const makeAuth = (
       },
       account: {
         create: {
+          before: keepNoIdToken,
           after: (account, ctx) =>
             audit(
               {
@@ -632,6 +655,7 @@ export const makeAuth = (
             ),
         },
         update: {
+          before: keepNoIdToken,
           after: (account, ctx) =>
             audit(
               {
@@ -826,7 +850,7 @@ export const makeAuth = (
       const path = new URL(request.url).pathname;
       if (REPLACED_PATH.test(path)) return new Response(null, { status: 404 });
       // Asked here because our own hooks run before the plugin that reads bearer tokens.
-      const session = /^\/api\/auth\/(organization|api-key)\//.test(path)
+      const session = /^\/api\/auth\/(organization\/|api-key\/|device\/approve$)/.test(path)
         ? await auth.api.getSession({ headers, query: { disableRefresh: true } })
         : null;
       const actor = {

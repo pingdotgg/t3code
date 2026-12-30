@@ -268,10 +268,6 @@ const connectErrors = {
 const readCredential = (credential: Redacted.Redacted<string>) =>
   Redacted.value(credential).trimStart();
 
-/** These endpoints can answer nothing but "sign in" when the database does not. */
-const noIdentity = (error: CloudDb.CloudDbError) =>
-  Effect.logError(error).pipe(Effect.as(Option.none<IdentityProvider.Identity>()));
-
 export const neverCache = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(
     HttpServerResponse.setHeaders(response, { "cache-control": "no-store", pragma: "no-cache" }),
@@ -303,7 +299,8 @@ const layerClientAuth = Layer.effect(
     return {
       clientBearer: Effect.fn("RelayApi.clientBearer")(function* (httpEffect, { credential }) {
         const token = readCredential(credential);
-        const caller = yield* identity.verifyClientToken(token).pipe(Effect.catch(noIdentity));
+        // Not a 401, on which clients sign out.
+        const caller = yield* identity.verifyClientToken(token).pipe(CloudDb.dieOnDatabaseError);
         if (Option.isNone(caller)) return yield* authInvalid("invalid_bearer");
         const { userId, session, signIn } = caller.value;
         return yield* httpEffect.pipe(
@@ -338,7 +335,7 @@ const layerDpopClientAuth = Layer.effect(
         if (claims === null) return yield* authInvalid("invalid_bearer");
         const session = yield* identity
           .findSession({ sessionId: claims.sid, userId: claims.sub })
-          .pipe(Effect.catch(noIdentity));
+          .pipe(CloudDb.dieOnDatabaseError);
         if (Option.isNone(session)) return yield* authInvalid("invalid_bearer");
         return yield* httpEffect.pipe(
           Effect.provideService(RelayClientPrincipal, {
@@ -621,17 +618,22 @@ const layerClient = HttpApiBuilder.group(
         )
         .handle(
           "approveHostRequest",
-          Effect.fn("RelayApi.approveHostRequest")(function* ({ params, payload }) {
-            const { userId } = yield* RelayClientPrincipal;
-            return yield* hostRequests
-              .approve({
-                userId,
-                requestId: params.requestId,
-                hostKeyThumbprint: payload.hostKeyThumbprint,
-                headers: yield* requestHeaders,
-              })
-              .pipe(Effect.catchTags(hostRequestErrors));
-          }, mapCommonErrors("not_authorized")),
+          Effect.fn("RelayApi.approveHostRequest")(
+            function* ({ params, payload }) {
+              const { userId } = yield* RelayClientPrincipal;
+              return yield* hostRequests
+                .approve({
+                  userId,
+                  signIn: yield* SignIn,
+                  requestId: params.requestId,
+                  hostKeyThumbprint: payload.hostKeyThumbprint,
+                  headers: yield* requestHeaders,
+                })
+                .pipe(Effect.catchTags(hostRequestErrors));
+            },
+            answerOrgPolicy,
+            mapCommonErrors("not_authorized"),
+          ),
         )
         .handle(
           "rejectHostRequest",

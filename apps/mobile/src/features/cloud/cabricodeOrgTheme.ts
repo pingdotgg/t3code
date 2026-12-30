@@ -24,6 +24,7 @@ export const installOrgThemeAdoption = () =>
   orgDefaults.install({
     registry: appAtomRegistry,
     remoteAtom,
+    activeOrgAtom: cabricodeAccount.activeOrgAtom,
     saveStored: storeOrgDefaults,
     adopt: (patchFor) =>
       void runAtomCommand(appAtomRegistry, saveMobilePreferences, {

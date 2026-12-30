@@ -319,12 +319,13 @@ describe("BETTER_AUTH_SECRET", () => {
     expect(launched.json).toMatchObject({ status: "provisioning", errorMessage: null });
     const asked = await provisioner.next(({ json }) => json.instanceId === launched.json.id);
     expect(isSignedWith(template.secret, asked)).toBe(true);
-    const body = JSON.stringify({ status: "running" });
+    const report = { instanceId: launched.json.id, status: "running" };
+    const body = JSON.stringify(report);
     const timestamp = epochSeconds();
     const called = await cloud.client({
       "x-cabricode-timestamp": String(timestamp),
       "x-cabricode-signature-256": signWebhook(template.secret, timestamp, body),
-    })("POST", `/v1/sandboxes/${launched.json.id}/callback`, { status: "running" });
+    })("POST", `/v1/sandboxes/${launched.json.id}/callback`, report);
     expect(called.status, called.text).toBe(204);
     // The signing secret of the inbound ChatOps webhook.
     const alert = { title: `Disk full ${NodeCrypto.randomUUID()}` };

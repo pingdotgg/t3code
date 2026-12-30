@@ -802,6 +802,14 @@ describe("the admin API", () => {
     // Or only the owner's rules could send it work.
     const ownership = `/v1/admin/orgs/${ours.orgId}/environments/${ours.environmentId}/ownership`;
     await done(owner.api("PATCH", ownership, { ownershipMode: "org" }));
+    // It is an owner's still, which is not every admin's to use.
+    await done(
+      owner.api("POST", `/v1/admin/orgs/${ours.orgId}/environments/${ours.environmentId}/grants`, {
+        subjectType: "user",
+        subjectId: admin.id,
+        accessLevel: "operate",
+      }),
+    );
     for (const who of [owner, admin, root]) {
       const scope = await newScope(who, ours.orgId);
       const target = {

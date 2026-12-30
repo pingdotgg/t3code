@@ -10,6 +10,7 @@ import {
   RelayHostRequestInvalidReason,
   RelayHostRequestStatus,
 } from "@t3tools/contracts/relay";
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import { hostKeyThumbprint, hostRequestAddressDigest } from "@t3tools/shared/hostRequest";
 import {
   decodeRelayJwt,
@@ -45,13 +46,16 @@ import * as Schema from "effect/Schema";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import { findRefusingOrgs, keptSignInOf, OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import { clientNetwork } from "../clientNetwork.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
+import { organization } from "../persistence/auth-schema.ts";
 import { hostRequests } from "../persistence/schema.ts";
 import { enforceRateLimit, networkSubject } from "../rateLimits.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
+import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 
 /** Pending requests and unclaimed approvals expire after this; proofs stay at five minutes. */
 const REQUEST_LIFETIME = { days: 7 } as const;
@@ -149,10 +153,11 @@ export class HostRequests extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<RelayHostRequest>, HostRequestError>;
     readonly approve: (input: {
       readonly userId: string;
+      readonly signIn: CabriCodeSignInFacts;
       readonly requestId: string;
       readonly hostKeyThumbprint: string;
       readonly headers: AuditHeaders;
-    }) => Effect.Effect<RelayHostRequest, HostRequestError>;
+    }) => Effect.Effect<RelayHostRequest, HostRequestError | OrgPolicyRefused>;
     readonly reject: (input: {
       readonly userId: string;
       readonly requestId: string;
@@ -299,6 +304,7 @@ export const layer = Layer.effect(
     const proofs = yield* DpopProofs.DpopProofs;
     const relayTokens = yield* RelayTokens.RelayTokens;
     const linker = yield* EnvironmentLinker.EnvironmentLinker;
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
     const config = yield* CloudConfig.CloudConfig;
     const signature = yield* Signature.Signature;
     const random = yield* SecureRandom.SecureRandom;
@@ -322,7 +328,12 @@ export const layer = Layer.effect(
       readonly to: RelayHostRequestStatus;
       readonly now: Date;
       readonly match?: SQL | undefined;
-      readonly set?: Partial<Pick<HostRequestRow, "approverUserId" | "decidedAt" | "expiresAt">>;
+      readonly set?: Partial<
+        Pick<
+          HostRequestRow,
+          "approverUserId" | "approverSignedInAt" | "approverAuthMethod" | "decidedAt" | "expiresAt"
+        >
+      >;
       /** The person who decided, for the audit log. */
       readonly decidedBy?: { readonly userId: string; readonly headers: AuditHeaders };
     }) {
@@ -486,6 +497,8 @@ export const layer = Layer.effect(
           reported: sanitizeReported(payload.reported),
           status: "pending",
           approverUserId: null,
+          approverSignedInAt: null,
+          approverAuthMethod: null,
           createdAt: now,
           lastSeenAt: now,
           expiresAt: DateTime.toDateUtc(DateTime.add(createdAt, REQUEST_LIFETIME)),
@@ -582,7 +595,10 @@ export const layer = Layer.effect(
           userId: approverUserId,
           // The machine finishes this without the approver's session.
           activeOrganizationId: null,
-          signIn: { at: null, method: null },
+          signIn: keptSignInOf({
+            createdAt: row.approverSignedInAt,
+            authMethod: row.approverAuthMethod,
+          }),
           headers: input.headers,
           request: { proof: input.proof, ...challengeRequest(row) },
         });
@@ -615,6 +631,15 @@ export const layer = Layer.effect(
         if (row.hostKeyThumbprint !== input.hostKeyThumbprint) {
           return yield* new HostRequestInvalid({ reason: "key_mismatch" });
         }
+        const { userId, signIn } = input;
+        // Where the machine will link. That asks again, as its owner may have moved by then.
+        const orgId =
+          (yield* links.getForUser({ userId, environmentId: row.environmentId }))?.orgId ??
+          (yield* links.findLinkingOrg({ userId, activeOrganizationId: null }));
+        const [refusing] = yield* db.run("find-refusing-orgs", (tx) =>
+          findRefusingOrgs(tx, userId, signIn, eq(organization.id, orgId)),
+        );
+        if (refusing) return yield* new OrgPolicyRefused({ code: refusing.code });
         const now = yield* DateTime.now;
         const decidedAt = DateTime.toDateUtc(now);
         const approved = yield* transition({
@@ -624,7 +649,9 @@ export const layer = Layer.effect(
           now: decidedAt,
           decidedBy: input,
           set: {
-            approverUserId: input.userId,
+            approverUserId: userId,
+            approverSignedInAt: signIn.at,
+            approverAuthMethod: signIn.method,
             decidedAt,
             // A full lifetime of its own, so a host that is offline for a while still links.
             expiresAt: DateTime.toDateUtc(DateTime.add(now, REQUEST_LIFETIME)),

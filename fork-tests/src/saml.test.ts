@@ -221,14 +221,15 @@ describe("a SAML sign-in", () => {
     providerId = `saml-${++providers}`;
     await done(configure());
     // Answers one provider's request at another, which has the same keys.
+    const elsewhere = await start({}, first);
     await refused(
       post(
         signedResponse(keys, {
-          ...readLoginUrl((await start({}, first)).reply.headers.location!),
+          ...readLoginUrl(elsewhere.reply.headers.location!),
           idpEntityId: IDP,
           ...person("grace"),
         }),
-        started.cookie,
+        elsewhere.cookie,
       ),
       "INVALID_SAML_RESPONSE",
     );
@@ -244,7 +245,17 @@ describe("a SAML sign-in", () => {
     const form = "application/x-www-form-urlencoded";
     expect((await send(form, `SAMLResponse=${"A".repeat(257 * 1024)}`)).status).toBe(413);
     expect((await send("application/json", "{}")).status).toBe(415);
-    await refused(send(form, "SAMLResponse=AAAA"), "INVALID_SAML_RESPONSE");
+    await refused(send(form, "SAMLResponse=AAAA"), "SAML_REQUEST_EXPIRED");
+  });
+
+  it("reads no response for a browser that has no sign-in under way", async () => {
+    // The refusal names what comes first: this is no response at all.
+    const { cookie } = await start();
+    await refused(post("<a", cookie), "INVALID_SAML_RESPONSE");
+    const made = `cabricode.saml._cabri_${"0".repeat(40)}=1`;
+    for (const none of ["", made, "cabricode.saml.=1"]) {
+      await refused(post("<a", none), "SAML_REQUEST_EXPIRED");
+    }
   });
 
   it("returns to no address but the configured ones", async () => {

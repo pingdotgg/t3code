@@ -39,6 +39,7 @@ import { domainClaim } from "../auth/sso.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
+import { auditCancelled, cancelDispatchesOf } from "../issues/dispatches.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { Uuid } from "../persistence/paging.ts";
@@ -331,7 +332,13 @@ const deprovision = async (
       userId,
       memberships.map((row) => row.orgId),
     );
+    departure = await EnvironmentSessions.queueDeparture(tx, {
+      userId,
+      reason: "scim.user_deprovisioned",
+    });
+    const cancelled = await cancelDispatchesOf(tx, userId);
     await auditHandOver(tx, userId, handedOver, changedBy(caller));
+    await auditCancelled(tx, cancelled, changedBy(caller));
     // The instance's directory decided for every org's.
     await tx.delete(scimDeactivations).where(eq(scimDeactivations.userId, userId));
   } else {
@@ -349,7 +356,7 @@ const deprovision = async (
     metadata: { email: target.email, banned: bans, ...ended },
   });
   // Covers more than leaving the org did.
-  return bans || departure === undefined
+  return departure === undefined || (bans && orgId !== null)
     ? EnvironmentSessions.queueDeparture(tx, { userId, reason: "scim.user_deprovisioned" })
     : departure;
 };

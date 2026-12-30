@@ -1,4 +1,8 @@
-import type { CabriCodeOrgWorkspaceDefaults } from "@t3tools/contracts/cabricodeCloud";
+import {
+  type CabriCodeActiveOrgState,
+  CabriCodeOrgId,
+  type CabriCodeOrgWorkspaceDefaults,
+} from "@t3tools/contracts/cabricodeCloud";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_MOBILE_THEME_ID, getMobileThemeColors } from "@t3tools/shared/mobileTheme";
 import { createVividThemeColors } from "@t3tools/shared/themeColors";
@@ -174,10 +178,22 @@ it("keeps the last answer when a read fails, and drops it when no organization a
   const remoteAtom = Atom.make<
     AsyncResult.AsyncResult<CabriCodeOrgWorkspaceDefaults | null, string>
   >(AsyncResult.initial(true));
+  const activeOrgAtom = Atom.make<AsyncResult.AsyncResult<CabriCodeActiveOrgState, string>>(
+    AsyncResult.initial(true),
+  );
+  const activate = (orgId: string | null) =>
+    registry.set(
+      activeOrgAtom,
+      AsyncResult.success({
+        activeOrganizationId: orgId === null ? null : CabriCodeOrgId.make(orgId),
+        organizations: [],
+      }),
+    );
   let stored: string | null = null;
   const follower = followOrgDefaults({
     registry,
     remoteAtom,
+    activeOrgAtom,
     read: () => stored,
     save: (next) => {
       stored = next;
@@ -187,7 +203,19 @@ it("keeps the last answer when a read fails, and drops it when no organization a
   expect(decodeOrgWorkspaceDefaults(stored)?.organizationName).toBe("Acme");
   registry.set(remoteAtom, AsyncResult.fail("offline"));
   expect(decodeOrgWorkspaceDefaults(stored)?.organizationName).toBe("Acme");
+  activate("acme");
+  expect(decodeOrgWorkspaceDefaults(stored)?.organizationName).toBe("Acme");
   registry.set(remoteAtom, AsyncResult.success(null));
   expect(stored).toBeNull();
+
+  // The next org may refuse this sign-in, and then nothing of the last one stays either.
+  for (const next of ["globex", null]) {
+    activate("acme");
+    registry.set(remoteAtom, AsyncResult.success(defaults()));
+    registry.set(remoteAtom, AsyncResult.fail("MFA_REQUIRED"));
+    expect(stored).not.toBeNull();
+    activate(next);
+    expect(stored).toBeNull();
+  }
   follower.stop();
 });

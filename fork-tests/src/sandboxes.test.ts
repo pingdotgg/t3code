@@ -98,14 +98,22 @@ const actionsAbout = async (id: string) =>
   ]);
 const callback = (
   id: string,
-  body: object,
-  { secret = template.secret, at = epochSeconds(), sent = body }: any = {},
-) =>
-  instance.cloud.client({
+  report: object,
+  { secret = template.secret, at = epochSeconds(), sent }: any = {},
+) => {
+  const body = { instanceId: id, ...report };
+  return instance.cloud.client({
     "content-type": "application/json",
     "x-cabricode-timestamp": String(at),
     "x-cabricode-signature-256": signWebhook(secret, at, JSON.stringify(body)),
-  })("POST", `/v1/sandboxes/${id}/callback`, JSON.stringify(sent));
+  })("POST", `/v1/sandboxes/${id}/callback`, JSON.stringify(sent ?? body));
+};
+const storedStatus = async (id: string) =>
+  (
+    await instance.rows(
+      `select status, error_message from cabricode_sandbox_instances where id = '${id}'`,
+    )
+  )[0];
 
 describe("a template", () => {
   it("is managed by the org's administrators, and its secret is shown once", async () => {
@@ -401,14 +409,28 @@ describe("a sandbox", () => {
   });
 
   it("fails with the provisioner's reason, and is taken down when it may exist after all", async () => {
-    provisioner.state.answer = { status: 500, body: `no capacity ${"x".repeat(900)}` };
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";
+    provisioner.state.answer = {
+      status: 500,
+      body: `no capacity\nfor ${secret} ${"on that host ".repeat(80)}`,
+    };
     const refused = await launched(member);
-    expect(refused).toMatchObject({ status: "failed", stoppedAt: expect.any(String) });
-    expect(refused.errorMessage).toMatch(/^HTTP 500: no capacity x+$/);
-    expect(refused.errorMessage).toHaveLength(500);
+    // What the provisioner says about it is the administrators' to read, without its secrets.
+    expect(refused).toMatchObject({
+      status: "failed",
+      stoppedAt: expect.any(String),
+      errorMessage: "HTTP 500",
+    });
+    expect((await listed(member)).find(({ id }) => id === refused.id).errorMessage).toBe(
+      "HTTP 500",
+    );
+    const { errorMessage } = await find(refused.id);
+    expect(errorMessage).toMatch(/^HTTP 500: no capacity\nfor .*\[redacted\] on that host/s);
+    expect(errorMessage).not.toContain(secret);
+    expect(errorMessage.length).toBeLessThanOrEqual(500);
     expect(await actionsAbout(refused.id)).toEqual([
       ["sandbox.launched", member.id, null],
-      ["sandbox.failed", member.id, refused.errorMessage],
+      ["sandbox.failed", member.id, errorMessage],
     ]);
     // It said no, so there is nothing to stop.
     expect(provisioner.received).toHaveLength(1);
@@ -432,6 +454,54 @@ describe("a sandbox", () => {
       ["create", odd.id],
       ["stop", odd.id],
     ]);
+  });
+
+  it("keeps its place and is asked to stop again while nobody knows whether it runs", async () => {
+    const { id: templateId } = await addTemplate(owner, owner.orgId, provisioner.url, {
+      maxConcurrentPerUser: 1,
+    });
+    const person = await instance.cloud.signUp("Ambrose");
+    await instance.cloud.join(owner, person, "member");
+    const start = () => launch(person, { templateId });
+    for (const answer of [
+      { status: 200, body: "created!" },
+      { status: 504, body: "gateway" },
+    ]) {
+      provisioner.received.length = 0;
+      provisioner.state.answer = ({ json }) =>
+        json.action === "create" ? answer : { status: 503, body: "busy" };
+      const sandbox = (await done(start())).json;
+      expect(sandbox).toMatchObject({ status: "stopping", stoppedAt: null });
+      expect((await start()).status).toBe(409);
+      const stops = () => provisioner.received.filter(({ json }) => json.action === "stop").length;
+      expect(stops()).toBe(1);
+      const later = () => change(sandbox.id, "updated_at = now() - interval '61 seconds'");
+      await later();
+      await reap();
+      expect([stops(), (await storedStatus(sandbox.id))?.status]).toEqual([2, "stopping"]);
+      provisioner.state.answer = { status: 204 };
+      await later();
+      await reap();
+      expect([stops(), (await storedStatus(sandbox.id))?.status]).toEqual([3, "stopped"]);
+    }
+  });
+
+  it("is not forgotten when it was made after its stop, and does not go", async () => {
+    let answerCreate = () => {};
+    const held = new Promise<void>((resolve) => (answerCreate = resolve));
+    provisioner.state.answer = async ({ json }) => {
+      if (json.action === "create") await held;
+      return json.reason === "launch_abandoned" ? { status: 503 } : accept();
+    };
+    const launching = launch(member);
+    const { json } = await provisioner.next((request) => request.json.action === "create");
+    await done(act(member, json.instanceId, "stop"));
+    answerCreate();
+    expect((await done(launching)).json).toMatchObject({ status: "stopping", stoppedAt: null });
+    provisioner.state.answer = { status: 204 };
+    await change(json.instanceId, "updated_at = now() - interval '61 seconds'");
+    await reap();
+    expect((await storedStatus(json.instanceId))?.status).toBe("stopped");
   });
 
   it("is stopped again when it was stopped before the provisioner had made it", async () => {
@@ -479,9 +549,9 @@ describe("a provisioner's callback", () => {
     ]);
 
     const broken = await launched(member);
-    const failed = { status: "failed", errorMessage: `disk full\0${"x".repeat(900)}` };
+    const failed = { status: "failed", errorMessage: `disk full\0${" again".repeat(150)}` };
     expect((await callback(broken.id, failed)).status).toBe(204);
-    expect((await find(broken.id)).errorMessage).toMatch(/^disk fullx{491}$/);
+    expect((await find(broken.id)).errorMessage).toMatch(/^disk full( again){81} agai$/);
   });
 
   it("counts for nothing without a fresh signature of the template's secret", async () => {
@@ -493,7 +563,7 @@ describe("a provisioner's callback", () => {
     const refusals = [
       callback(id, body, { secret: "sbxsec_guess" }),
       callback(id, body, { secret: stranger.secret }),
-      callback(id, { status: "running" }, { sent: body }),
+      callback(id, { status: "running" }, { sent: { ...body, instanceId: id } }),
       callback(id, body, { at: now - 301 }),
       callback(id, body, { at: now + 330 }),
       callback("nothing", body),
@@ -507,16 +577,17 @@ describe("a provisioner's callback", () => {
     expect((await callback(id, { status: "exploded" })).status).toBe(400);
     // Signed for another sandbox of the same template.
     expect((await callback(id, { ...body, instanceId: other.id })).status).toBe(400);
+    expect((await callback(id, { ...body, instanceId: undefined })).status).toBe(400);
     expect((await find(id)).status).toBe("running");
     expect((await callback(id, body, { at: now - 290 })).status).toBe(204);
 
+    await done(act(member, other.id, "stop"));
     const rotated = await addTemplate(owner, owner.orgId, provisioner.url);
     const mine = await launched(member, { templateId: rotated.id });
     const at = `${templatesOf(owner.orgId)}/${rotated.id}/rotate-secret`;
     const secret = (await done(owner.api("POST", at))).json.signingSecret;
     expect((await callback(mine.id, body, { secret: rotated.secret })).status).toBe(401);
     expect((await callback(mine.id, body, { secret })).status).toBe(204);
-    await done(act(member, other.id, "stop"));
   });
 });
 
@@ -589,8 +660,9 @@ describe("the reaper", () => {
     for (const { id } of [flaky, dead]) {
       expect((await done(act(member, id, "stop"))).json).toMatchObject({
         status: "stopping",
-        errorMessage: "HTTP 503: later",
+        errorMessage: "HTTP 503",
       });
+      expect((await find(id)).errorMessage).toBe("HTTP 503: later");
     }
     // Asking again does not send another request, nor does the reaper before its time.
     provisioner.received.length = 0;
@@ -609,6 +681,79 @@ describe("the reaper", () => {
       status: "failed",
       errorMessage: expect.stringContaining("never confirmed"),
     });
+  });
+
+  it("stops at once what belongs to someone who was removed or banned", async () => {
+    const [removed, banned, kept] = await Promise.all(
+      ["Remy", "Bane", "Kit"].map(async (name) => {
+        const who = await instance.cloud.signUp(name);
+        await instance.cloud.join(owner, who, "member");
+        return { who, id: (await launched(who)).id as string };
+      }),
+    );
+    const { members } = (await done(owner.api("GET", `/v1/admin/orgs/${owner.orgId}/members`)))
+      .json;
+    const row = members.find(({ userId }: { userId: string }) => userId === removed!.who.id);
+    await done(owner.api("DELETE", `/v1/admin/orgs/${owner.orgId}/members/${row.id}`));
+    await done(instance.root.api("POST", `/v1/admin/users/${banned!.who.id}/ban`, {}));
+    provisioner.received.length = 0;
+    await reap();
+    expect(
+      Object.fromEntries(provisioner.received.map(({ json }) => [json.instanceId, json.reason])),
+    ).toEqual({ [removed!.id]: "requester_removed", [banned!.id]: "requester_banned" });
+    expect((await storedStatus(removed!.id))?.status).toBe("stopped");
+    expect((await actionsAbout(banned!.id)).at(-1)).toEqual([
+      "sandbox.reaped",
+      null,
+      "requester_banned",
+    ]);
+    await done(act(kept!.who, kept!.id, "stop"));
+  });
+
+  it("does not let an org whose provisioner is slow hold up the others", async () => {
+    const orgs = await Promise.all(
+      ["Slow", "Quick"].map(async (name) => {
+        const boss = await instance.cloud.signUp(name);
+        const { id: templateId } = await addTemplate(
+          boss,
+          boss.orgId,
+          `${provisioner.url}?${name}`,
+          { maxConcurrentPerUser: 20, maxConcurrentPerOrg: 500 },
+        );
+        const ids: Array<string> = [];
+        for (let at = 0; at < (name === "Slow" ? 15 : 3); at++) {
+          const input = { templateId, label: name };
+          ids.push((await done(boss.api("POST", sandboxesOf(boss.orgId), input))).json.id);
+        }
+        return ids;
+      }),
+    );
+    const [slow, quick] = orgs as [Array<string>, Array<string>];
+    // The slow org's have waited for longer.
+    for (const [index, id] of [...slow, ...quick].entries()) {
+      await change(
+        id,
+        `idle_expires_at = now(), updated_at = now() - interval '${100 - index} minutes'`,
+      );
+    }
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let [waiting, most] = [0, 0];
+    provisioner.received.length = 0;
+    provisioner.state.answer = async ({ json }) => {
+      if (!slow.includes(json.instanceId)) return { status: 204 };
+      most = Math.max(most, ++waiting);
+      await held;
+      waiting -= 1;
+      return { status: 204 };
+    };
+    const round = reap();
+    await Promise.all(quick.map((id) => provisioner.next(({ json }) => json.instanceId === id)));
+    expect(provisioner.received.length).toBeLessThanOrEqual(quick.length + 2);
+    release();
+    await round;
+    expect(most).toBe(2);
+    expect(provisioner.received).toHaveLength(18);
   });
 
   it("stops the sandboxes of a suspended org, where nothing else starts", async () => {

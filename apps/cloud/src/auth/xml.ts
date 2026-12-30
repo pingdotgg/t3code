@@ -13,6 +13,14 @@ const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
 const MAX_DEPTH = 64;
 /** Real responses hold a few hundred. */
 const MAX_ELEMENTS = 10_000;
+/**
+ * Declarations are what a small document can blow up with: every element has those of its parents,
+ * and canonicalization repeats them. Some providers declare two for each group they name.
+ */
+const MAX_ATTRIBUTES = 64;
+const MAX_NAMESPACES_IN_SCOPE = 64;
+const MAX_NAMESPACE_DECLARATIONS = 2_048;
+const MAX_NAMESPACE_LENGTH = 1_024;
 
 export class XmlError extends Schema.TaggedError<XmlError>()("XmlError", {
   detail: Schema.String,
@@ -81,6 +89,8 @@ const decodeReferences = (text: string) =>
     return character;
   });
 
+const ROOT_NAMESPACES: ReadonlyMap<string, string> = new Map([["xml", XML_NAMESPACE]]);
+
 export const parseXml = (source: string): XmlElement => {
   const xml = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (FORBIDDEN_CHARACTER.test(xml) || !xml.isWellFormed()) {
@@ -94,6 +104,7 @@ export const parseXml = (source: string): XmlElement => {
     return match;
   };
   let elements = 0;
+  let declarations = 0;
 
   // A loop, so that how deep the document nests is ours to limit and not the call stack's.
   type Open = XmlElement & { readonly children: Array<XmlElement | string> };
@@ -130,10 +141,14 @@ export const parseXml = (source: string): XmlElement => {
     if (++elements > MAX_ELEMENTS || open.length >= MAX_DEPTH) {
       return refuse("The document is too large.");
     }
-    const namespaces = new Map(parent?.namespaces ?? [["xml", XML_NAMESPACE]]);
+    const inherited = parent?.namespaces ?? ROOT_NAMESPACES;
+    let own: Map<string, string> | undefined;
     const declared = new Set<string>();
     const given: Array<{ prefix: string; local: string; value: string }> = [];
     for (let match = take(ATTRIBUTE); match; match = take(ATTRIBUTE)) {
+      if (given.length + declared.size >= MAX_ATTRIBUTES) {
+        return refuse("An element of the document has too many attributes.");
+      }
       const [, prefix = "", local, double, single] = match;
       const value = decodeReferences((double ?? single ?? "").replace(/[\t\n]/g, " "));
       if (prefix !== "xmlns" && !(prefix === "" && local === "xmlns")) {
@@ -151,8 +166,17 @@ export const parseXml = (source: string): XmlElement => {
         return refuse("The document declares a namespace that is not allowed.");
       }
       declared.add(name);
-      namespaces.set(name, value);
+      own ??= new Map(inherited);
+      own.set(name, value);
+      if (
+        ++declarations > MAX_NAMESPACE_DECLARATIONS ||
+        own.size > MAX_NAMESPACES_IN_SCOPE ||
+        value.length > MAX_NAMESPACE_LENGTH
+      ) {
+        return refuse("The document declares too many namespaces, or one that is too long.");
+      }
     }
+    const namespaces = own ?? inherited;
     const end = take(TAG_END);
     if (!end) return refuse("The document is not well formed.");
     const uriOf = (prefix: string) => {
@@ -232,7 +256,7 @@ const qualified = ({ prefix, local }: Pick<XmlName, "prefix" | "local">) =>
 export const canonicalize = (
   element: XmlElement,
   options: {
-    /** `InclusiveNamespaces`; `#default` is the empty prefix. */
+    /** `InclusiveNamespaces`; `#default` is the empty prefix. Looked up on every element. */
     readonly inclusivePrefixes?: ReadonlyArray<string>;
     /** Left out, for the enveloped signature. */
     readonly without?: XmlElement;
@@ -248,12 +272,13 @@ export const canonicalize = (
       ...inclusive.filter((prefix) => prefix === "" || node.namespaces.has(prefix)),
     ]);
     wanted.delete("xml");
-    const inScope = new Map(rendered);
+    let added: Map<string, string> | undefined;
     let namespaces = "";
     for (const prefix of [...wanted].sort(compare)) {
       const uri = node.namespaces.get(prefix) ?? "";
       if ((rendered.get(prefix) ?? "") === uri) continue;
-      inScope.set(prefix, uri);
+      added ??= new Map(rendered);
+      added.set(prefix, uri);
       namespaces += ` ${prefix === "" ? "xmlns" : `xmlns:${prefix}`}="${escapeAttribute(uri)}"`;
     }
     const attributes = [...node.attributes]
@@ -266,7 +291,7 @@ export const canonicalize = (
           ? escapeText(child)
           : child === options.without
             ? ""
-            : render(child, inScope),
+            : render(child, added ?? rendered),
       )
       .join("");
     const name = qualified(node);

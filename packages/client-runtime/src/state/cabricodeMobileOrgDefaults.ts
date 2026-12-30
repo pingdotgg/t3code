@@ -1,5 +1,8 @@
 /** An organization's workspace defaults in the mobile apps, which keep them with their preferences. */
-import type { CabriCodeOrgWorkspaceDefaults } from "@t3tools/contracts/cabricodeCloud";
+import type {
+  CabriCodeActiveOrgState,
+  CabriCodeOrgWorkspaceDefaults,
+} from "@t3tools/contracts/cabricodeCloud";
 import type { MobileThemeIds } from "@t3tools/shared/mobileTheme";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -48,6 +51,7 @@ export function createMobileOrgDefaults(options: {
     readonly remoteAtom: Atom.Atom<
       AsyncResult.AsyncResult<CabriCodeOrgWorkspaceDefaults | null, unknown>
     >;
+    readonly activeOrgAtom: Atom.Atom<AsyncResult.AsyncResult<CabriCodeActiveOrgState, unknown>>;
     readonly saveStored: (stored: string | null) => void;
     /** Saves what `patchFor` gives for the preferences as they are at that moment. */
     readonly adopt: (
@@ -71,6 +75,7 @@ export function createMobileOrgDefaults(options: {
     const follower = followOrgDefaults({
       registry,
       remoteAtom: input.remoteAtom,
+      activeOrgAtom: input.activeOrgAtom,
       keep: withoutWebParts,
       read: () => registry.get(options.storedAtom),
       save: input.saveStored,

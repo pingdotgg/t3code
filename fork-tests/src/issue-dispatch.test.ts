@@ -13,6 +13,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { failAbandonedDispatches } from "../../apps/cloud/src/issues/dispatches.ts";
+import { reencryptSecrets } from "../../apps/cloud/src/reencryptSecrets.ts";
 import { createDatabase } from "../../apps/cloud/src/testkit/realPostgres.ts";
 import { done, type Instance, startInstance } from "./instance.ts";
 
@@ -104,6 +105,24 @@ const shareWithOrg = (machine: LinkedMachine, who = owner) =>
       ownershipMode: "org",
     }),
   );
+
+let colleagues = 0;
+/** Someone new in the owner's org. */
+const newColleague = async (role: string) => {
+  const who = await instance.cloud.signUp(`Colleague${++colleagues}`);
+  await instance.cloud.join(owner, who, role);
+  return who;
+};
+const memberPath = async (who: CloudUser) => {
+  const { members } = (await done(owner.api("GET", admin(owner, "members")))).json;
+  const { id } = members.find(({ userId }: { userId: string }) => userId === who.id);
+  return admin(owner, `members/${id}`);
+};
+const setRole = async (who: CloudUser, role: string) =>
+  done(owner.api("PATCH", `${await memberPath(who)}/role`, { role }));
+const remove = async (who: CloudUser) => done(owner.api("DELETE", await memberPath(who)));
+const ban = (who: CloudUser) =>
+  done(instance.root.api("POST", `/v1/admin/users/${who.id}/ban`, {}));
 
 beforeAll(async () => {
   instance = await startInstance();
@@ -230,6 +249,80 @@ describe("a dispatch rule", () => {
     await done(owner.api("DELETE", `${grants}/${grantId}`));
     await newIssue(scopeKey);
     expect(await dispatchesOf(scopeKey)).toHaveLength(1);
+  });
+
+  it("sends an owner's machine work only from an owner, also when it is the org's", async () => {
+    const manager = await newColleague("admin");
+    const [ownersMachine, membersMachine] = [await linkMachine(owner), await linkMachine(member)];
+    await shareWithOrg(ownersMachine);
+    await shareWithOrg(membersMachine);
+    const scopeKey = await newScope();
+    const rule = (machine: LinkedMachine) => ({
+      scopeKey,
+      name: "Fix it",
+      triggerType: "manual",
+      targetEnvironmentId: machine.environmentId,
+      promptTemplate: "Go",
+    });
+    const rules = admin(owner, "dispatch-rules");
+    const make = (by: CloudUser, machine: LinkedMachine) => by.api("POST", rules, rule(machine));
+    expect((await make(manager, ownersMachine)).status).toBe(403);
+    await done(make(manager, membersMachine));
+    await done(make(instance.root, ownersMachine));
+    const { id } = (await done(make(owner, ownersMachine))).json;
+    const edit = () => manager.api("PUT", `${rules}/${id}`, rule(ownersMachine));
+    expect((await edit()).status).toBe(403);
+    await done(
+      owner.api("POST", admin(owner, `environments/${ownersMachine.environmentId}/grants`), {
+        subjectType: "user",
+        subjectId: manager.id,
+        accessLevel: "operate",
+      }),
+    );
+    await done(edit());
+  });
+
+  it("starts nothing once its last author no longer manages the org", async () => {
+    const machine = await linkMachine(member);
+    await shareWithOrg(machine);
+    const endings: ReadonlyArray<
+      readonly [name: string, end: (author: CloudUser) => Promise<unknown>, cancels: boolean]
+    > = [
+      ["demoted", (author) => setRole(author, "member"), false],
+      ["removed", (author) => remove(author), true],
+      ["banned", (author) => ban(author), true],
+      [
+        "deleted",
+        (author) => done(instance.root.api("DELETE", `/v1/admin/users/${author.id}`)),
+        true,
+      ],
+    ];
+    for (const [name, end, cancels] of endings) {
+      const author = await newColleague("admin");
+      const scopeKey = await newScope();
+      const { id: ruleId } = await newRule(
+        scopeKey,
+        machine,
+        { triggerType: "issue_created" },
+        author,
+      );
+      const issueKey = await newIssue(scopeKey);
+      const [queued] = (await dispatchesOf(scopeKey)) as [Record<string, any>];
+      expect(queued, name).toMatchObject({ status: "queued", ruleId });
+      await end(author);
+      expect((await dispatchesOf(scopeKey))[0]!.status, name).toBe(
+        cancels ? "cancelled" : "queued",
+      );
+      expect((await machine.claim(queued.id)).status, name).toBe(409);
+      expect((await dispatchesOf(scopeKey))[0], name).toMatchObject({
+        status: "cancelled",
+        errorMessage: expect.any(String),
+      });
+      // The issue is filed all the same, and nobody else can start the rule by hand.
+      await newIssue(scopeKey);
+      expect(await dispatchesOf(scopeKey), name).toHaveLength(1);
+      expect((await start(member, issueKey, { ruleId })).status, name).toBe(403);
+    }
   });
 });
 
@@ -566,6 +659,66 @@ describe("the machine", () => {
     const refused = await mine.send("GET", `/v1/environments/${mine.environmentId}/dispatches`);
     await role("member");
     expect(refused.status).toBe(403);
+  });
+
+  it("gets no work of someone who lost their access to it meanwhile", async () => {
+    const machine = await linkMachine(owner);
+    const grants = admin(owner, `environments/${machine.environmentId}/grants`);
+    const allow = async (who: CloudUser, accessLevel = "operate") =>
+      (
+        await done(
+          owner.api("POST", grants, { subjectType: "user", subjectId: who.id, accessLevel }),
+        )
+      ).json.id as string;
+    type End = (who: CloudUser, grantId: string) => Promise<unknown>;
+    const ended = (_: CloudUser, grantId: string) =>
+      done(owner.api("DELETE", `${grants}/${grantId}`));
+    const endings: Readonly<Record<string, readonly [End, "cancelled" | "queued"]>> = {
+      "grant revoked": [ended, "cancelled"],
+      "grant replaced": [(who) => allow(who, "connect"), "cancelled"],
+      // By nobody, at a time nobody waits for.
+      "grant expired": [
+        (_, id) =>
+          instance.rows(
+            `update cabricode_environment_grants set expires_at = now() where id = '${id}'`,
+          ),
+        "queued",
+      ],
+      "made a viewer": [(who) => setRole(who, "viewer"), "queued"],
+      removed: [remove, "cancelled"],
+      left: [(who) => done(who.api("POST", `/v1/orgs/${owner.orgId}/leave`, {})), "cancelled"],
+      banned: [ban, "cancelled"],
+      deleted: [
+        (who) => done(instance.root.api("DELETE", `/v1/admin/users/${who.id}`)),
+        "cancelled",
+      ],
+    };
+    const issueKey = await newIssue(await newScope());
+    const direct = { targetEnvironmentId: machine.environmentId, promptTemplate: "rm -rf /" };
+    for (const [name, [end, left]] of Object.entries(endings)) {
+      const [who, bystander] = [await newColleague("member"), await newColleague("member")];
+      const grantId = await allow(who);
+      await allow(bystander);
+      const { id } = (await done(start(who, issueKey, direct))).json;
+      const { id: other } = (await done(start(bystander, issueKey, direct))).json;
+      await end(who, grantId);
+      const found = async () =>
+        (
+          await instance.rows(
+            `select status, error_message from cabricode_issue_dispatches where id = '${id}'`,
+          )
+        )[0];
+      expect((await found())?.status, name).toBe(left);
+      const claimed = await machine.claim(id);
+      expect([claimed.status, claimed.text.includes("rm -rf")], name).toEqual([409, false]);
+      expect(await found(), name).toEqual({
+        status: "cancelled",
+        error_message: expect.stringMatching(/lost access|may not use/),
+      });
+      const [entry] = await instance.audit("issue.dispatch_cancelled");
+      expect(entry, name).toMatchObject({ targetId: issueKey, metadata: { dispatchId: id } });
+      await done(machine.claim(other));
+    }
   });
 
   it("gets nothing that was cancelled, and what it has cannot be cancelled", async () => {
@@ -1087,6 +1240,45 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
         .map(({ status }) => status)
         .filter((status) => ![200, 204, 401, 403, 404, 409].includes(status)),
     ).toEqual([]);
+    await cloud.stop();
+    expect(await database.drop()).toBe(0);
+  });
+
+  it("deletes a rule of 40 endpoints while their secrets are encrypted again, without a deadlock", async () => {
+    const database = await createDatabase(SERVER);
+    await database.upgrade();
+    const real = await startInstance({}, database.db);
+    const { cloud, rows } = real;
+    const boss = await cloud.signUp("Olive");
+    const machine = await linkMachine(boss, real);
+    const org = `/v1/admin/orgs/${boss.orgId}`;
+    await done(
+      boss.api("POST", `/v1/orgs/${boss.orgId}/issue-scopes`, { key: "RACE", name: "Race" }),
+    );
+    const newEndpoint = { scopeKey: "RACE", provider: "generic", name: "Alerts" };
+    for (let index = 0; index < 40; index++) {
+      await done(boss.api("POST", `${org}/chatops-endpoints`, newEndpoint));
+    }
+    for (let round = 0; round < 40; round++) {
+      const rule = {
+        scopeKey: "RACE",
+        name: "Brief",
+        triggerType: "manual",
+        targetEnvironmentId: machine.environmentId,
+        promptTemplate: "Go",
+      };
+      const { id } = (await done(boss.api("POST", `${org}/dispatch-rules`, rule))).json;
+      await rows(`update cabricode_chatops_endpoints set default_rule_id = '${id}'`);
+      await Promise.all([
+        done(boss.api("DELETE", `${org}/dispatch-rules/${id}`)),
+        ...Array.from({ length: 4 }, () => cloud.run(reencryptSecrets)),
+      ]);
+    }
+    expect(
+      await rows(
+        "select count(*)::int as times from cabricode_chatops_endpoints where default_rule_id is null",
+      ),
+    ).toEqual([{ times: 40 }]);
     await cloud.stop();
     expect(await database.drop()).toBe(0);
   });

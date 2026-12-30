@@ -256,6 +256,7 @@ A sandbox is a short-lived machine that a member starts when they need one, and 
 Members then find **Cloud sandboxes** in the web and desktop app under **Settings → Access**. They pick a template, start a sandbox, and see how it is doing. Viewers can't start one.
 
 - A sandbox stops when nobody has chosen **Extend** for as long as the idle timeout, and at the latest at the end of its longest life. Work that wasn't pushed is lost. CabriCode can't see whether someone is working in it, so set a generous idle timeout.
+- When someone is removed from the organization or banned, their sandboxes stop within a minute or so.
 - Both limits count a person's or the organization's sandboxes from every template.
 - With **Allowed repositories**, members can only start from repositories at or under those addresses.
 - **Active instances** lists every sandbox of the organization. **Force stop** ends one that isn't yours.
@@ -294,11 +295,11 @@ CabriCode sends `POST` requests with JSON to the template's address. Answer with
 { "externalId": "vm-42", "status": "running", "environmentId": "optional" }
 ```
 
-Any other status counts as a refusal, and the member sees the start of your answer as the reason.
+Any other status counts as a refusal. The member sees only that status, and your organization's owners and admins also see the start of your answer as the reason. If no answer arrives, or CabriCode can't read it, it asks you to `stop` the machine in case it exists.
 
 **`stop`** asks you to remove it: `{ "action": "stop", "instanceId", "externalId", "orgId", "templateSlug", "reason" }`. Answer any `2xx` once it is gone or sure to go, and `404` if you don't know it. `externalId` is `null` when CabriCode never got your answer to `create`, so find the machine by `instanceId` too. Without a confirmation, CabriCode asks again every minute for a day.
 
-**To report back**, send `POST` to `callbackUrl` with `status` set to `running`, `stopped`, or `failed`, and optionally `instanceId`, `externalId`, `environmentId`, and `errorMessage`. The answer is `204`. On `409` the sandbox has already ended, so remove the machine.
+**To report back**, send `POST` to `callbackUrl` with the `instanceId` from `create` and `status` set to `running`, `stopped`, or `failed`. `externalId`, `environmentId`, and `errorMessage`, which the member sees, are optional. The answer is `204`, or `400` without the right `instanceId`. On `409` the sandbox has already ended, so remove the machine.
 
 Requests are signed in both directions, and you should check each one before you trust it. `X-CabriCode-Timestamp` is the time in seconds. `X-CabriCode-Signature-256` is `sha256=` and the hex HMAC-SHA256 of that timestamp, a dot, and the unchanged body. The key is the whole secret, `sbxsec_` included.
 
@@ -317,6 +318,7 @@ function isFromCabriCode(secret, headers, body) {
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
+// `update` is, for example, `{ instanceId, status: "running" }`.
 async function report(secret, callbackUrl, update) {
   const body = JSON.stringify(update);
   const timestamp = Math.floor(Date.now() / 1000);

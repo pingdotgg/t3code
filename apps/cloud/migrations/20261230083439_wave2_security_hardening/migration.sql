@@ -1,0 +1,2 @@
+ALTER TABLE "cabricode_host_requests" ADD COLUMN "approver_signed_in_at" timestamp(3) with time zone;--> statement-breakpoint
+ALTER TABLE "cabricode_host_requests" ADD COLUMN "approver_auth_method" text;

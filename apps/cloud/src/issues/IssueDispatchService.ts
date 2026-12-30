@@ -36,10 +36,13 @@ import {
   issueThreadLinks,
 } from "../persistence/schema.ts";
 import {
+  auditCancelled,
   auditDispatches,
+  cancelLocked,
+  dispatchProblem,
   findTarget,
-  mayOperate,
   mayRuleReach,
+  mayStart,
   queueDispatch,
   toDispatch,
 } from "./dispatches.ts";
@@ -74,7 +77,10 @@ export class IssueDispatchService extends Context.Service<
       ReadonlyArray<CabriCodeIssueDispatch>,
       Exclude<IssueAccess.AccessError, CabriCodeNotFoundError>
     >;
-    /** Of any number of requests at once, one gets the work and the others a conflict. */
+    /**
+     * Of any number of requests at once, one gets the work and the others a conflict. So do all of
+     * them, and the work is cancelled, once nobody who stands behind it may use the machine.
+     */
     readonly claim: (
       principal: Principal,
       target: DispatchTarget,
@@ -220,6 +226,7 @@ export const layer = Layer.effect(
                   ? await findRule(tx, current.id, input.ruleId)
                   : {
                       id: null,
+                      createdByUserId: null,
                       targetEnvironmentId: input.targetEnvironmentId,
                       promptTemplate: input.promptTemplate ?? CABRICODE_DISPATCH_DEFAULT_PROMPT,
                       defaultProvider: input.defaultProvider ?? null,
@@ -231,8 +238,14 @@ export const layer = Layer.effect(
                   detail: "This machine is not linked to the organization.",
                 });
               }
-              const allowed = rule.id === null ? mayOperate : mayRuleReach;
-              if (!(await allowed(tx, principal.userId, target))) {
+              const viaRule = rule.id !== null;
+              if (viaRule && !(await mayRuleReach(tx, rule.createdByUserId, target))) {
+                throw new CabriCodeForbiddenError({
+                  detail:
+                    "Whoever set up this rule may not use its machine any more. Ask an administrator to save it again.",
+                });
+              }
+              if (!(await mayStart(tx, principal.userId, target, viaRule))) {
                 throw new CabriCodeForbiddenError({
                   detail: "You need operate access to this machine to start an agent on it.",
                 });
@@ -282,12 +295,29 @@ export const layer = Layer.effect(
         { environmentId, dispatchId },
       ) {
         const machine = yield* requireMachine(principal, environmentId);
-        return yield* machineTransaction("claim-dispatch", async (tx) => {
+        const claimed = yield* machineTransaction("claim-dispatch", async (tx) => {
           const { issue, scopeKey } = await findDispatch(tx, machine, dispatchId);
+          const isWaiting = and(
+            eq(issueDispatches.id, dispatchId),
+            eq(issueDispatches.status, "queued"),
+          );
+          const [waiting] = await tx.select().from(issueDispatches).where(isWaiting).for("update");
+          const reason = waiting && (await dispatchProblem(tx, waiting));
+          if (reason !== undefined) {
+            await cancelLocked(tx, dispatchId, reason);
+            const { issueKey } = toDispatch(waiting!, { scopeKey, number: issue.number });
+            await auditCancelled(
+              tx,
+              [{ id: dispatchId, orgId: issue.orgId, environmentId, issueKey, reason }],
+              { actorUserId: null },
+            );
+            // Returned, as an error would undo it.
+            return { reason, scopeKey, issueKey };
+          }
           const [row] = await tx
             .update(issueDispatches)
             .set({ status: "running", dispatchedAt: sql`now()`, updatedAt: sql`now()` })
-            .where(and(eq(issueDispatches.id, dispatchId), eq(issueDispatches.status, "queued")))
+            .where(isWaiting)
             .returning();
           if (!row) {
             throw new CabriCodeConflictError({ detail: "This work is no longer waiting." });
@@ -301,6 +331,10 @@ export const layer = Layer.effect(
             defaultModel: row.defaultModel,
           };
         });
+        if (!("reason" in claimed)) return claimed;
+        const { reason, scopeKey, issueKey } = claimed;
+        yield* stream.publish(machine.orgId, [{ type: "issue", scopeKey, issueKey }]);
+        return yield* new CabriCodeConflictError({ detail: reason });
       }),
 
       complete: Effect.fn("IssueDispatchService.complete")(function* (

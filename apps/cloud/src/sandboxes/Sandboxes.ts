@@ -17,12 +17,14 @@ import {
   type CabriCodeSandboxTemplateSummary,
   type CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
-import { and, desc, eq, getColumns, isNotNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
+import { and, desc, eq, getColumns, isNotNull, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   type AdminCaller,
@@ -62,6 +64,9 @@ const MAX_ERROR_LENGTH = 500;
 /** In one round, and how many of them at once. What is left waits for the next round. */
 const MAX_REAPED = 200;
 const REAPED_AT_ONCE = 10;
+/** So that an org whose provisioner answers late, or never, holds up nobody else's. */
+const MAX_REAPED_PER_ORG = 30;
+const REAPED_AT_ONCE_PER_ORG = 2;
 /** Longer than any request to a provisioner takes. After it, a stop that got no answer is retried. */
 const STOP_LEASE = sql`interval '60 seconds'`;
 /** For how long a stop is retried before the sandbox counts as failed. */
@@ -125,7 +130,10 @@ export class Sandboxes extends Context.Service<
       caller: AdminCaller,
       instanceId: string,
     ) => Effect.Effect<CabriCodeSandbox, WriteError>;
-    /** Stops what expired or belongs to a suspended org, and retries stops without an answer. */
+    /**
+     * Stops what expired, or belongs to a suspended org or to someone who was banned or left, and
+     * retries stops without an answer.
+     */
     readonly reapExpired: Effect.Effect<void, CloudDb.CloudDbError>;
   }
 >()("@cabricode/cloud/sandboxes/Sandboxes") {}
@@ -148,7 +156,14 @@ const selectSandboxes = (tx: CloudDb.CloudDatabase, match: SQL | undefined) =>
     .leftJoin(sandboxTemplates, eq(sandboxTemplates.id, sandboxInstances.templateId))
     .where(match);
 
-const toSandbox = (row: Awaited<ReturnType<typeof selectSandboxes>>[number]): CabriCodeSandbox => ({
+/** What a provisioner answered with an error may hold anything, and is for administrators alone. */
+const withoutAnswer = (error: string) =>
+  error.replace(/\b(HTTP \d{3}(?:, a redirect, which is not followed)?): .*/s, "$1");
+
+const toSandbox = (
+  row: Awaited<ReturnType<typeof selectSandboxes>>[number],
+  forAdmin: boolean,
+): CabriCodeSandbox => ({
   id: row.id,
   orgId: row.orgId as CabriCodeOrgId,
   templateId: row.templateId,
@@ -165,15 +180,16 @@ const toSandbox = (row: Awaited<ReturnType<typeof selectSandboxes>>[number]): Ca
   idleExpiresAt: row.idleExpiresAt.toISOString(),
   maxExpiresAt: row.maxExpiresAt.toISOString(),
   lastActivityAt: row.lastActivityAt.toISOString(),
-  errorMessage: row.errorMessage,
+  errorMessage:
+    forAdmin || row.errorMessage === null ? row.errorMessage : withoutAnswer(row.errorMessage),
   stoppedAt: row.stoppedAt?.toISOString() ?? null,
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });
 
-/** PostgreSQL stores no NUL in a text, and an emoji cut in half is none. */
+/** Cut last, so that no secret is cut into something the patterns miss. */
 const cleanError = (text: string) =>
-  text.replaceAll("\0", "").slice(0, MAX_ERROR_LENGTH).toWellFormed().trim() ||
+  sanitizeSharedText(text).slice(0, MAX_ERROR_LENGTH).toWellFormed().trim() ||
   "The provisioner gave no reason.";
 
 const isStoppable = ({ status }: Pick<Row, "status">) =>
@@ -322,11 +338,11 @@ export const layer = Layer.effect(
       loopback: placeOf(new URL(publicOrigin)) === "loopback",
     });
 
-    const load = Effect.fnUntraced(function* (id: string) {
+    const load = Effect.fnUntraced(function* (id: string, forAdmin = false) {
       const [row] = yield* db.run("find-sandbox", (tx) =>
         selectSandboxes(tx, eq(sandboxInstances.id, id)),
       );
-      return row ? toSandbox(row) : yield* notFound("Sandbox");
+      return row ? toSandbox(row, forAdmin) : yield* notFound("Sandbox");
     });
 
     const requireMember = ({ userId, signIn }: MemberCaller, orgId: string) =>
@@ -391,7 +407,16 @@ export const layer = Layer.effect(
         if (!current) return undefined;
         if ("error" in outcome) {
           // It may have been stopped, or have reported that it runs, before the request ended.
-          return current.status === "provisioning" ? fail(tx, current, by, outcome.error) : current;
+          if (current.status !== "provisioning") return current;
+          if (!outcome.mayRun) return fail(tx, current, by, outcome.error);
+          const errorMessage = cleanError(outcome.error);
+          await audit(tx, "failed", current, by, { error: errorMessage });
+          // It still takes up a place until the provisioner confirms that there is nothing.
+          return setSandbox(tx, row.id, {
+            status: "stopping",
+            lastActivityAt: sql`now()`,
+            errorMessage,
+          });
         }
         const { externalId, environmentId, status } = outcome.created;
         return setSandbox(tx, row.id, {
@@ -404,10 +429,26 @@ export const layer = Layer.effect(
             }),
         });
       });
-      if (settled && !isStoppable(settled) && ("created" in outcome || outcome.mayRun)) {
-        // It exists, or may, and is not wanted any more. The first stop came too early for it.
-        yield* askToStop({ row: settled, reason: "launch_abandoned" });
-      }
+      if (!settled || isStoppable(settled) || ("error" in outcome && !outcome.mayRun)) return;
+      // It exists, or may, and is not wanted any more. An earlier stop came too early for it.
+      const unconfirmed = yield* askToStop({ row: settled, reason: "launch_abandoned" });
+      yield* db.transaction("settle-abandoned-sandbox", async (tx) => {
+        const current = await lockSandbox(tx, row.id);
+        if (!current) return;
+        if (unconfirmed === null) {
+          if (current.status === "stopping" && "error" in outcome) {
+            await setSandbox(tx, row.id, { status: "failed", stoppedAt: sql`now()` });
+          }
+        } else if (hasEnded(current)) {
+          // `reapExpired` asks again.
+          await setSandbox(tx, row.id, {
+            status: "stopping",
+            lastActivityAt: sql`now()`,
+            stoppedAt: null,
+            errorMessage: cleanError(unconfirmed),
+          });
+        }
+      });
     }, Effect.uninterruptible);
 
     /** The caller's own sandbox, or any of the org's for whoever manages it. */
@@ -422,15 +463,26 @@ export const layer = Layer.effect(
     const stopNow = Effect.fnUntraced(function* (
       outcome: Stopping | undefined,
       instanceId: string,
+      forAdmin = false,
     ) {
       // Somebody else's stop is under way already.
       if (outcome) yield* finishStop(outcome);
-      return yield* load(instanceId);
+      return yield* load(instanceId, forAdmin);
     }, Effect.uninterruptible);
 
-    /** Why the clock ends an active sandbox of the joined org. */
+    /** The org of a sandbox, whoever launched it, and what they are in that org. */
+    const joinHolders = [
+      eq(organization.id, sandboxInstances.orgId),
+      eq(user.id, sandboxInstances.requestedByUserId),
+      and(eq(member.organizationId, sandboxInstances.orgId), eq(member.userId, user.id)),
+    ] as const;
+    /** A ban without an end makes `isActiveUser` null rather than false. */
+    const isShutOut = sql`${isActiveUser} is not true`;
+    /** Why an active sandbox ends without anyone asking. */
     const reapReason = sql<string | null>`case
       when ${organization.suspendedAt} is not null then 'org_suspended'
+      when ${isShutOut} then 'requester_banned'
+      when ${isNull(member.id)} then 'requester_removed'
       when ${sandboxInstances.maxExpiresAt} <= now() then 'max_lifetime'
       when ${sandboxInstances.idleExpiresAt} <= now() then 'idle'
     end`;
@@ -447,6 +499,8 @@ export const layer = Layer.effect(
             lte(sandboxInstances.idleExpiresAt, sql`now()`),
             lte(sandboxInstances.maxExpiresAt, sql`now()`),
             isNotNull(organization.suspendedAt),
+            isShutOut,
+            isNull(member.id),
           ),
         ),
       ),
@@ -463,7 +517,9 @@ export const layer = Layer.effect(
               outOfPatience: sql<boolean>`${sandboxInstances.lastActivityAt} <= now() - ${STOP_PATIENCE}`,
             })
             .from(sandboxInstances)
-            .innerJoin(organization, eq(organization.id, sandboxInstances.orgId))
+            .innerJoin(organization, joinHolders[0])
+            .innerJoin(user, joinHolders[1])
+            .leftJoin(member, joinHolders[2])
             .where(and(eq(sandboxInstances.id, id), isDue))
             .for("update", { of: sandboxInstances, skipLocked: true });
           if (!due) return undefined;
@@ -507,7 +563,7 @@ export const layer = Layer.effect(
             .orderBy(sql`${isActiveSandbox} desc`, desc(sandboxInstances.createdAt))
             .limit(MAX_LISTED),
         );
-        return rows.map(toSandbox);
+        return rows.map((row) => toSandbox(row, isAdminRole(org.role)));
       }),
 
       launch: Effect.fn("Sandboxes.launch")(function* (caller, orgId, input) {
@@ -642,7 +698,8 @@ export const layer = Layer.effect(
           return yield* invalid("The callback's body is not the JSON it has to be.");
         }
         const report = decoded.value;
-        if (report.instanceId !== undefined && report.instanceId !== instanceId) {
+        // Every sandbox of a template shares one secret.
+        if (report.instanceId !== instanceId) {
           return yield* invalid("The callback is about another sandbox.");
         }
         yield* transaction("receive-sandbox-callback", async (tx) => {
@@ -704,7 +761,7 @@ export const layer = Layer.effect(
             .orderBy(desc(createdAt), desc(id))
             .limit(limit + 1),
         );
-        const items = rows.slice(0, limit).map(toSandbox);
+        const items = rows.slice(0, limit).map((row) => toSandbox(row, true));
         const last = items.at(-1);
         return {
           items,
@@ -733,24 +790,43 @@ export const layer = Layer.effect(
             : undefined;
         });
         return yield* begin.pipe(
-          Effect.flatMap((stopping) => stopNow(stopping, instanceId)),
+          Effect.flatMap((stopping) => stopNow(stopping, instanceId, true)),
           Effect.uninterruptible,
         );
       }),
 
       reapExpired: Effect.gen(function* () {
-        const due = yield* db.run("find-expired-sandboxes", (tx) =>
-          tx
-            .select({ id: sandboxInstances.id })
+        const due = yield* db.run("find-expired-sandboxes", (tx) => {
+          const ranked = tx
+            .select({
+              id: sandboxInstances.id,
+              orgId: sandboxInstances.orgId,
+              updatedAt: sandboxInstances.updatedAt,
+              place:
+                sql<number>`row_number() over (partition by ${sandboxInstances.orgId} order by ${sandboxInstances.updatedAt})`.as(
+                  "place",
+                ),
+            })
             .from(sandboxInstances)
-            .innerJoin(organization, eq(organization.id, sandboxInstances.orgId))
+            .innerJoin(organization, joinHolders[0])
+            .innerJoin(user, joinHolders[1])
+            .leftJoin(member, joinHolders[2])
             .where(isDue)
-            .orderBy(sandboxInstances.updatedAt)
-            .limit(MAX_REAPED),
+            .as("ranked");
+          return tx
+            .select({ id: ranked.id, orgId: ranked.orgId })
+            .from(ranked)
+            .where(lte(ranked.place, MAX_REAPED_PER_ORG))
+            .orderBy(ranked.place, ranked.updatedAt)
+            .limit(MAX_REAPED);
+        });
+        const free = Semaphore.makeUnsafe(REAPED_AT_ONCE);
+        const freeIn = new Map(
+          due.map(({ orgId }) => [orgId, Semaphore.makeUnsafe(REAPED_AT_ONCE_PER_ORG)] as const),
         );
         yield* Effect.forEach(
           due,
-          ({ id }) =>
+          ({ id, orgId }) =>
             reap(id).pipe(
               // One that fails must not keep the others running.
               Effect.catchCause((cause) =>
@@ -758,8 +834,11 @@ export const layer = Layer.effect(
                   Effect.annotateLogs({ sandboxId: id }),
                 ),
               ),
+              free.withPermit,
+              // The org's own first, or its queue would hold the places of everyone.
+              freeIn.get(orgId)!.withPermit,
             ),
-          { concurrency: REAPED_AT_ONCE, discard: true },
+          { concurrency: "unbounded", discard: true },
         );
       }).pipe(Effect.withSpan("Sandboxes.reapExpired")),
     });

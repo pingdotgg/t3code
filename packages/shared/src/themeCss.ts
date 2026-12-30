@@ -9,12 +9,13 @@ const URL_NOT_LOCAL = /url\((?![ \t\n\f\r]*["']?(?:data:|#))/i;
 const ESCAPE = String.raw`\\(?:(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{1,5}(?![0-9a-fA-F]))(?:\r\n|[\n\r\f])?|\r\n|[^0-9a-fA-F])`;
 const STRING = String.raw`"(?:${ESCAPE}|[^"\\\n\r\f])*"|'(?:${ESCAPE}|[^'\\\n\r\f])*'`;
 const URL_OR_STRING = String.raw`url\((?![ \t\n\f\r]*["'])([^)]*)|url\([ \t\n\f\r]*(${STRING})|${STRING}|${ESCAPE}`;
-const CSS_TOKENS = new RegExp(String.raw`\/\*[\s\S]*?\*\/|${URL_OR_STRING}`, "gi");
+const CSS_TOKENS = new RegExp(String.raw`\/\*[\s\S]*?\*\/|${URL_OR_STRING}|["']`, "gi");
 
 /**
  * The code with its strings and comments removed, keeping `url(` where a quoted url() can load a
  * file. A declaration value keeps a comment that holds an escape. In a stylesheet an unquoted url()
- * is judged by its address too.
+ * is judged by its address too. A quote that is never closed counts as a file: a browser ends the
+ * string at the line's end, so what follows is not what it looks like here.
  */
 function withoutStrings(code: string, stylesheet: boolean): string {
   return code.replace(CSS_TOKENS, (token, address?: string, urlString?: string) => {
@@ -22,6 +23,7 @@ function withoutStrings(code: string, stylesheet: boolean): string {
     if (url !== undefined) {
       return /^[ \t\n\f\r]*["']?(?:data:|#)/i.test(url) ? "" : "url(";
     }
+    if (token === '"' || token === "'") return "url(unclosed";
     if (token.startsWith("/*")) {
       if (stylesheet) return "";
       return token.includes("\\") ? token : " ";

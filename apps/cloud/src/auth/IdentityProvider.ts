@@ -1,5 +1,5 @@
 import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
-import { and, eq, gt, isNull, type SQL } from "drizzle-orm";
+import { and, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -7,13 +7,21 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { importJWK, jwtVerify } from "jose";
 
+import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
-import { oauthAccessToken, oauthRefreshToken, session, user } from "../persistence/auth-schema.ts";
-import { CLI_OAUTH_CLIENT_ID } from "./auth.ts";
+import {
+  jwks,
+  oauthAccessToken,
+  oauthRefreshToken,
+  session,
+  user,
+} from "../persistence/auth-schema.ts";
+import { CLI_OAUTH_CLIENT_ID, SESSION_JWT_AUDIENCE } from "./auth.ts";
 import * as AuthService from "./AuthService.ts";
 import { isActiveUser } from "./organizations.ts";
-import { signInOf } from "./orgAccessPolicy.ts";
+import { keptSignInOf, signInOf } from "./orgAccessPolicy.ts";
 
 export interface Identity {
   readonly userId: string;
@@ -53,12 +61,21 @@ export class IdentityProvider extends Context.Service<
 
 const SessionClaims = Schema.Struct({ sub: Schema.NonEmptyString, sid: Schema.NonEmptyString });
 const decodeSessionClaims = Schema.decodeUnknownOption(SessionClaims);
+const decodeKeyId = Schema.decodeUnknownOption(
+  Schema.StringFromBase64Url.pipe(
+    Schema.decodeTo(Schema.fromJsonString(Schema.Struct({ kid: Schema.NonEmptyString }))),
+  ),
+);
+const decodePublicKey = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 export const layer = Layer.effect(
   IdentityProvider,
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
     const auth = yield* AuthService.AuthService;
+    const { publicOrigin } = yield* CloudConfig.CloudConfig;
     const digest = yield* Digest.Digest;
 
     const querySession = (match: SQL) =>
@@ -93,13 +110,26 @@ export const layer = Layer.effect(
     const verifySessionJwt = Effect.fn("IdentityProvider.verifySessionJwt")(function* (
       token: string,
     ) {
-      const payload = yield* Effect.tryPromise({
-        try: () => auth.api.verifyJWT({ body: { token } }),
-        catch: (cause) => new CloudDb.CloudDbError({ operation: "verify-session-jwt", cause }),
-      }).pipe(
-        Effect.map((verified) => verified.payload),
-        Effect.orElseSucceed(() => null),
+      // Not with `auth.api.verifyJWT`, which calls a token invalid when it could not read the keys.
+      const header = decodeKeyId(token.split(".")[0]);
+      if (Option.isNone(header)) return Option.none<Identity>();
+      const [key] = yield* db.run("find-signing-key", (tx) =>
+        tx.select({ publicKey: jwks.publicKey }).from(jwks).where(eq(jwks.id, header.value.kid)),
       );
+      if (!key) return Option.none<Identity>();
+      const payload = yield* Effect.promise(async () => {
+        try {
+          const publicKey = await importJWK(decodePublicKey(key.publicKey), "EdDSA");
+          const verified = await jwtVerify(token, publicKey, {
+            issuer: publicOrigin,
+            audience: SESSION_JWT_AUDIENCE,
+            algorithms: ["EdDSA"],
+          });
+          return verified.payload;
+        } catch {
+          return null;
+        }
+      });
       const claims = decodeSessionClaims(payload);
       if (Option.isNone(claims)) return Option.none<Identity>();
       // Signing out ends the JWTs of that session at once, not when they expire.
@@ -138,9 +168,14 @@ export const layer = Layer.effect(
         tx
           .select({
             userId: user.id,
-            // That of the session it was approved in, which it may outlive.
-            createdAt: oauthRefreshToken.authTime,
-            authMethod: session.authMethod,
+            // Of the session it was approved in, which it may outlive. See `cliSignIn.ts`.
+            createdAt:
+              sql<Date | null>`coalesce(${oauthRefreshToken.authTime}, ${session.createdAt})`.mapWith(
+                session.createdAt,
+              ),
+            authMethod: sql<
+              string | null
+            >`coalesce(${oauthRefreshToken.referenceId}, ${session.authMethod})`,
           })
           .from(oauthAccessToken)
           .innerJoin(user, eq(user.id, oauthAccessToken.userId))
@@ -161,7 +196,7 @@ export const layer = Layer.effect(
         Option.map(({ userId, ...signIn }): Identity => ({
           userId,
           session: null,
-          signIn: signInOf(signIn),
+          signIn: keptSignInOf(signIn),
         })),
       );
     });

@@ -13,13 +13,18 @@ import {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
 import {
   buildSharedThreadContent,
+  createSharedThreadAtoms,
   createSharedThreadSnapshot,
   SharedThreadTooLargeError,
 } from "./cabricodeSharedThreads.ts";
@@ -219,3 +224,58 @@ describe("createSharedThreadSnapshot", () => {
     }),
   );
 });
+
+it.effect("lists nothing for an organization that shares nothing, and reads on from there", () =>
+  Effect.gen(function* () {
+    const orgId = CabriCodeOrgId.make("org-1");
+    const snapshot = {
+      id: "snap-1",
+      orgId,
+      environmentId: "env-1",
+      threadId: "thread-1",
+      title: "Fix",
+      projectTitle: "app",
+      createdByUserId: "user-1",
+      createdByName: "Mia",
+      visibility: "org",
+      expiresAt: null,
+      revokedAt: null,
+      viewCount: 0,
+      createdAt: "2026-12-01T10:00:00.000Z",
+    };
+    let answers: Array<{ items: Array<unknown>; nextCursor: string | null }> = [];
+    const client = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const answer = answers.shift();
+        const status = answer ? 200 : 500;
+        return HttpClientResponse.fromWeb(request, Response.json(answer ?? {}, { status }));
+      }),
+    );
+    const { snapshotsAtom } = createSharedThreadAtoms(
+      Atom.runtime(Layer.succeed(HttpClient.HttpClient, client)),
+      { label: "test", relayUrl: () => "https://cloud.example.com" },
+    );
+    const registry = AtomRegistry.make();
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    registry.set(managedRelaySessionAtom, {
+      accountId: "user-1",
+      readClerkToken: () => Effect.succeed("jwt-1"),
+    });
+    const atom = snapshotsAtom(orgId);
+    const read = AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+    answers = [{ items: [], nextCursor: null }];
+    registry.mount(atom);
+    expect(yield* read).toEqual({ done: true, items: [] });
+
+    answers = [
+      { items: [snapshot], nextCursor: "next" },
+      { items: [{ ...snapshot, id: "snap-2" }], nextCursor: null },
+    ];
+    registry.refresh(atom);
+    expect((yield* read).items).toHaveLength(1);
+    registry.set(atom, undefined);
+    expect((yield* read).items.map(({ id }) => id)).toEqual(["snap-1", "snap-2"]);
+    registry.refresh(atom);
+    expect(yield* Effect.exit(read)).toMatchObject({ _tag: "Failure" });
+  }),
+);

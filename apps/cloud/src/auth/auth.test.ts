@@ -285,6 +285,24 @@ describe("credentials", () => {
     }
   });
 
+  it("does not call a session invalid because the database could not say", async () => {
+    const user = await cloud.signUp("Steady");
+    const statuses = async (token: string) => {
+      const ask = cloud.client({ authorization: `Bearer ${token}` });
+      const replies = ["/v1/orgs", "/v1/environments"].map((path) => ask("GET", path));
+      return (await Promise.all(replies)).map(({ status }) => status);
+    };
+    await cloud.db.execute(`alter table jwks rename to jwks_away`);
+    try {
+      expect(await statuses(user.jwt)).toEqual([500, 500]);
+    } finally {
+      await cloud.db.execute(`alter table jwks_away rename to jwks`);
+    }
+    expect(await statuses(user.jwt)).toEqual([200, 200]);
+    expect(await statuses(`${user.jwt.slice(0, -8)}AAAAAAAA`)).toEqual([401, 401]);
+    expect(await statuses("no.jwt.either")).toEqual([401, 401]);
+  });
+
   it("signs the CLI in with a form-encoded device code", async () => {
     const user = await cloud.signUp("Device");
     const cli = cloud.client({ "content-type": "application/x-www-form-urlencoded" });
