@@ -123,3 +123,59 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
   await act(() => setFullscreen(false));
   expect(region()).toBe("drag");
 });
+
+describe("pull requests escape shortcut", () => {
+  it("ignores modified Escape chords and Escape inside an open dialog, while bare Escape leaves /pull-requests", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <button type="button">PR action</button>
+      </AppSidebarLayout>,
+      { router: "/pull-requests" },
+    );
+    const router = screen.router!;
+    const navigateSpy = vi.spyOn(router, "navigate");
+    const button = screen.getByRole("button", { name: "PR action" });
+    await userEvent.click(button);
+
+    for (const modifier of ["shiftKey", "altKey", "ctrlKey", "metaKey"] as const) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        [modifier]: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      button.element().dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(navigateSpy).not.toHaveBeenCalled();
+      expect(router.state.location.pathname).toBe("/pull-requests");
+    }
+
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/pull-requests");
+
+    await screen.rerender(
+      <AppSidebarLayout>
+        <button type="button">PR action</button>
+        <div role="dialog" aria-modal="true">
+          <button type="button">Dialog action</button>
+        </div>
+      </AppSidebarLayout>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Dialog action" }));
+    await userEvent.keyboard("{Escape}");
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/pull-requests");
+
+    await screen.rerender(
+      <AppSidebarLayout>
+        <button type="button">PR action</button>
+      </AppSidebarLayout>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "PR action" }));
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(navigateSpy).toHaveBeenCalledWith({ to: "/" });
+  });
+});
