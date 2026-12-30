@@ -20,4 +20,6 @@ Paste the server’s root URL, without a path, pairing code or query string. Com
 
 ## Switch back or recover
 
-**View → Restore Bundled Frontend** clears your saved choice. The desktop app owns this menu, so you can use it even if the custom page is blank or stuck.
+If a saved folder is missing or resolves to a different path at startup, the app silently opens the bundled frontend. Check **View** for the saved path and **Saved frontend unavailable**. Verify the folder, then reselect it under **View → Use Custom Frontend…** and choose **Trust and Use**.
+
+**View → Restore Bundled Frontend** clears your saved choice even if the custom page is blank or stuck.
