@@ -16,7 +16,6 @@ import { issueTrackerSaveFailure } from "@t3tools/client-runtime/issue-tracker-h
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
-  sourceControlClients,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
   sourceControlProviderName,
@@ -24,6 +23,7 @@ import {
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   hasSourceControlHostSettings,
+  sourceControlDefinitionOn,
   sourceControlItemStatus,
 } from "@t3tools/client-runtime/source-control-hosts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -178,7 +178,9 @@ function SourceControlProviderSettings(props: {
   const { environmentId, kind } = props;
   const m = useMessages();
   const { environment, canWrite } = useDetailEnvironment(environmentId);
-  const definition = sourceControlClients.find(kind);
+  const definition = environment
+    ? sourceControlDefinitionOn(kind, environment.serverConfig.environment)
+    : undefined;
   const discovery = useQuery(sourceControlEnvironment.discovery({ environmentId, input: {} }));
   const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const item = discovery.data?.sourceControlProviders.find((entry) => entry.kind === kind);

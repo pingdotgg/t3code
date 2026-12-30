@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
@@ -17,6 +18,9 @@ import type {
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import { azureDevOpsOrganizationKey } from "../shared/organization.ts";
+import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
+import * as AzureDevOpsRest from "./AzureDevOpsRest.ts";
 import { blobContent, readBlobZip } from "./azureDevOpsBlobZip.ts";
 import {
   decodeItemContentJson,
@@ -28,11 +32,13 @@ import {
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
+  decodeConnectionAccountJson,
   decodeViewerJson,
   type AzureDevOpsChangeEntry,
   type AzureDevOpsItemContent,
   type AzureDevOpsIteration,
   type AzureDevOpsMergeStrategy,
+  type AzureDevOpsPolicyCheckPage,
   type AzureDevOpsPullRequest,
   type AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
@@ -107,12 +113,14 @@ export class AzureDevOpsReviewerNameError extends Schema.TaggedError<AzureDevOps
 
 export type AzureDevOpsPullRequestCliError =
   | AzureDevOpsCli.AzureDevOpsCliError
+  | AzureDevOpsRest.AzureDevOpsRestRateLimitError
   | AzureDevOpsPullRequestReadError
   | AzureDevOpsPullRequestIncompleteError
   | AzureDevOpsReviewerNameError
   | AzureDevOpsViewerUnavailableError;
 
 const REST_API_VERSION = "7.1";
+const PR_DETAIL_MAX_OUTPUT_BYTES = 1_000_000;
 const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** A 2,000-file page exceeds the default 1 MiB output budget. */
 const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -155,7 +163,8 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
   {
     readonly getViewer: (input: {
       readonly cwd: string;
-    }) => Effect.Effect<string, AzureDevOpsPullRequestCliError>;
+      readonly remoteUrl?: string;
+    }) => Effect.Effect<string | null, AzureDevOpsPullRequestCliError>;
 
     readonly listPullRequests: (input: {
       readonly cwd: string;
@@ -188,6 +197,7 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
     readonly readPolicies: (input: {
       readonly cwd: string;
       readonly number: number;
+      readonly location: AzureDevOpsRepositoryLocation | null;
       /** Azure holds builds back on a draft, which reads the same as a build about to start. */
       readonly isDraft: boolean;
     }) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>;
@@ -331,24 +341,47 @@ function isReviewerName(value: string): boolean {
 }
 
 /** @public */
-export const make = Effect.gen(function* () {
+const CONNECTION_DATA_MAX_OUTPUT_BYTES = 256 * 1024;
+
+const make = Effect.gen(function* () {
   const azure = yield* AzureDevOpsCli.AzureDevOpsCli;
+  const credentials = yield* AzureDevOpsCredentials.AzureDevOpsCredentials;
+  const rest = yield* AzureDevOpsRest.AzureDevOpsRest;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const detectArgs = ["--detect", "true"] as const;
+  const jsonArgs = (args: ReadonlyArray<string>) => [
+    ...args,
+    "--only-show-errors",
+    "--output",
+    "json",
+  ];
 
   const executeJson = (input: {
     readonly cwd: string;
+    readonly remoteUrl?: string | null;
     readonly args: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly stdin?: string | undefined;
   }) =>
     azure.execute({
       cwd: input.cwd,
-      args: [...input.args, "--only-show-errors", "--output", "json"],
+      ...(input.remoteUrl === undefined ? {} : { remoteUrl: input.remoteUrl }),
+      args: jsonArgs(input.args),
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
     });
+
+  // The enclosing read operation already has a span.
+  const readRest = Effect.fnUntraced(function* <A>(
+    input: Parameters<AzureDevOpsRest.AzureDevOpsRest["Service"]["getJson"]>[0],
+    decode: (raw: string) => Result.Result<A, unknown>,
+  ): Effect.fn.Return<Option.Option<A>, AzureDevOpsRest.AzureDevOpsRestRateLimitError> {
+    const body = yield* rest.getJson(input);
+    if (Option.isNone(body)) return Option.none();
+    const decoded = decode(body.value.trim());
+    return Result.isSuccess(decoded) ? Option.some(decoded.success) : Option.none();
+  });
 
   /**
    * `textOption`s for one command. az has one stdin, so each further value starting with `@`
@@ -398,29 +431,32 @@ export const make = Effect.gen(function* () {
     readonly resource: string;
     readonly routeParameters: ReadonlyArray<string>;
     readonly queryParameters?: ReadonlyArray<string>;
-    readonly maxOutputBytes?: number;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
-  }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
-    executeJson({
-      cwd: input.cwd,
-      ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
-      args: [
-        "devops",
-        "invoke",
-        ...detectArgs,
-        "--area",
-        "git",
-        "--resource",
-        input.resource,
-        "--api-version",
-        REST_API_VERSION,
-        "--route-parameters",
-        ...input.routeParameters,
-        ...(input.queryParameters === undefined
-          ? []
-          : ["--query-parameters", ...input.queryParameters]),
-      ],
-    }).pipe(
+    readonly restUrl: string | undefined;
+    readonly maxOutputBytes: number;
+  }): Effect.Effect<A, AzureDevOpsPullRequestCliError> => {
+    const viaCli = Effect.suspend(() =>
+      executeJson({
+        cwd: input.cwd,
+        maxOutputBytes: input.maxOutputBytes,
+        args: [
+          "devops",
+          "invoke",
+          ...detectArgs,
+          "--area",
+          "git",
+          "--resource",
+          input.resource,
+          "--api-version",
+          REST_API_VERSION,
+          "--route-parameters",
+          ...input.routeParameters,
+          ...(input.queryParameters === undefined
+            ? []
+            : ["--query-parameters", ...input.queryParameters]),
+        ],
+      }),
+    ).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
         return Result.isSuccess(decoded)
@@ -435,6 +471,25 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+    if (input.restUrl === undefined) return viaCli;
+    // A REST answer that does not decode is read again through az, which keeps its own errors.
+    return readRest(
+      { cwd: input.cwd, url: input.restUrl, maxOutputBytes: input.maxOutputBytes },
+      input.decode,
+    ).pipe(Effect.flatMap(Option.match({ onNone: () => viaCli, onSome: Effect.succeed })));
+  };
+
+  /** A resource under the repository's REST URL; query values are encoded here. */
+  const restUrl = (
+    location: AzureDevOpsRepositoryLocation,
+    path: string,
+    query: ReadonlyArray<readonly [string, string]> = [],
+  ) =>
+    location.apiUrl === undefined
+      ? undefined
+      : `${location.apiUrl}/${path}${query.length === 0 ? "" : "?"}${query
+          .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+          .join("&")}`;
 
   /** Azure's items route requires a leading slash. */
   const toItemPath = (path: string) => (path.startsWith("/") ? path : `/${path}`);
@@ -451,6 +506,34 @@ export const make = Effect.gen(function* () {
     ...repositoryRoute(input.location),
     `pullRequestId=${input.number}`,
   ];
+
+  const unreadablePolicies = (cwd: string, cause: unknown) =>
+    new AzureDevOpsPullRequestReadError({
+      command: "az",
+      cwd,
+      operation: "readPolicies",
+      cause,
+    });
+
+  // Both transports share the readPolicies span and count raw rows before filtering.
+  const readPolicyPages = Effect.fnUntraced(function* <E>(
+    cwd: string,
+    readPage: (skip: number) => Effect.Effect<AzureDevOpsPolicyCheckPage, E>,
+  ) {
+    const checks: PullRequestCheck[] = [];
+    const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
+    for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
+      const page = yield* readPage(skip);
+      checks.push(...page.checks);
+      for (const strategy of page.forbiddenMergeStrategies) {
+        forbiddenMergeStrategies.add(strategy);
+      }
+      if (page.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
+        return { checks: sortChecks(checks), forbiddenMergeStrategies };
+      }
+    }
+    return yield* unreadablePolicies(cwd, "Policy evaluations exceeded the read limit");
+  });
 
   /** Decoding can shorten a non-final page; advance by raw rows. */
   const listPullRequestPage = (input: {
@@ -552,17 +635,44 @@ export const make = Effect.gen(function* () {
   const readPolicies: AzureDevOpsPullRequestCli["Service"]["readPolicies"] = Effect.fn(
     "AzureDevOpsPullRequestCli.readPolicies",
   )(function* (input) {
-    const unreadable = (cause: unknown) =>
-      new AzureDevOpsPullRequestReadError({
-        command: "az",
-        cwd: input.cwd,
-        operation: "readPolicies",
-        cause,
-      });
-    const checks: PullRequestCheck[] = [];
-    const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
-    for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
-      const result = yield* executeJson({
+    const unreadable = (cause: unknown) => unreadablePolicies(input.cwd, cause);
+    const organization = azureDevOpsOrganizationKey(input.location?.apiUrl ?? "");
+    const projectId = input.location?.projectId;
+    if (organization !== null && projectId !== undefined) {
+      const url = new URL(`https://${organization}/${projectId}/_apis/policy/evaluations`);
+      url.searchParams.set(
+        "artifactId",
+        `vstfs:///CodeReview/CodeReviewId/${projectId}/${input.number}`,
+      );
+      url.searchParams.set("$top", String(POLICY_EVALUATIONS_PER_PAGE));
+      // A failed page restarts through the CLI so two transports cannot supply one list.
+      const viaRest = yield* readPolicyPages(input.cwd, (skip) => {
+        url.searchParams.set("$skip", String(skip));
+        return readRest(
+          {
+            cwd: input.cwd,
+            url: url.href,
+            apiVersion: "7.1-preview.1",
+            maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
+          },
+          (raw) => decodePolicyChecksJson(raw, { isDraft: input.isDraft, rest: true }),
+        ).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(unreadable("REST policy evaluations page unavailable")),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+      }).pipe(
+        Effect.asSome,
+        Effect.catchTags({ AzureDevOpsPullRequestReadError: () => Effect.succeedNone }),
+      );
+      if (Option.isSome(viaRest)) return viaRest.value;
+    }
+
+    return yield* readPolicyPages(input.cwd, (skip) =>
+      executeJson({
         cwd: input.cwd,
         args: [
           "repos",
@@ -577,19 +687,16 @@ export const make = Effect.gen(function* () {
           "--skip",
           String(skip),
         ],
-      });
-      if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
-      const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
-      if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-      checks.push(...page.success.checks);
-      for (const strategy of page.success.forbiddenMergeStrategies) {
-        forbiddenMergeStrategies.add(strategy);
-      }
-      if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
-        return { checks: sortChecks(checks), forbiddenMergeStrategies };
-      }
-    }
-    return yield* unreadable("Policy evaluations exceeded the read limit");
+      }).pipe(
+        Effect.flatMap((result) => {
+          if (result.stdoutTruncated) return Effect.fail(unreadable("Policy output was truncated"));
+          const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
+          return Result.isSuccess(page)
+            ? Effect.succeed(page.success)
+            : Effect.fail(unreadable(page.failure));
+        }),
+      ),
+    );
   });
 
   /**
@@ -616,7 +723,12 @@ export const make = Effect.gen(function* () {
             args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
           }),
           // Unread policies leave the plain rebase, which Azure refuses where it is forbidden.
-          readPolicies({ cwd: input.cwd, number: input.number, isDraft: false }).pipe(
+          readPolicies({
+            cwd: input.cwd,
+            number: input.number,
+            location: null,
+            isDraft: false,
+          }).pipe(
             Effect.map((policies) => policies.forbiddenMergeStrategies),
             Effect.orElseSucceed(() => new Set<AzureDevOpsMergeStrategy>()),
           ),
@@ -683,57 +795,123 @@ export const make = Effect.gen(function* () {
   );
 
   return AzureDevOpsPullRequestCli.of({
-    getViewer: Effect.fn("AzureDevOpsPullRequestCli.getViewer")(function (input) {
-      return executeJson({ cwd: input.cwd, args: ["account", "show", "--query", "user"] }).pipe(
-        Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
-          const decoded = decodeViewerJson(`{"user":${result.stdout.trim() || "null"}}`);
-          if (!Result.isSuccess(decoded)) {
-            return Effect.fail(
-              new AzureDevOpsPullRequestReadError({
-                command: "az",
-                cwd: input.cwd,
-                operation: "getViewer",
-                cause: decoded.failure,
-              }),
-            );
-          }
-          return decoded.success === null
-            ? Effect.fail(new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }))
-            : Effect.succeed(decoded.success);
-        }),
-        // `az account show` cannot identify PAT logins; the extension resolves `--creator me`.
-        Effect.catchIf(
-          (error) => error._tag !== "AzureDevOpsCliUnavailableError",
-          () =>
-            executeJson({
-              cwd: input.cwd,
-              args: [
-                "repos",
-                "pr",
-                "list",
-                ...detectArgs,
-                "--creator",
-                "me",
-                "--status",
-                "all",
-                "--top",
-                "1",
-              ],
-            }).pipe(
-              Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
-                const decoded = decodePullRequestListJson(result.stdout.trim() || "[]");
-                const login = Result.isSuccess(decoded)
-                  ? decoded.success.items[0]?.author?.login
-                  : undefined;
-                return login === undefined
-                  ? Effect.fail(
-                      new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
-                    )
-                  : Effect.succeed(login);
-              }),
-            ),
+    getViewer: Effect.fn("AzureDevOpsPullRequestCli.getViewer")(function* (input) {
+      const remoteUrl = input.remoteUrl ?? (yield* azure.resolveCheckoutRemote({ cwd: input.cwd }));
+      const defaults = remoteUrl === null ? yield* azure.readDefaults({ cwd: input.cwd }) : null;
+      const organization = azureDevOpsOrganizationKey(defaults?.organization ?? remoteUrl ?? "");
+      // The extension resolves `--creator me` for whichever credential it uses, a PAT included.
+      const viaCreator = Effect.suspend(() =>
+        executeJson({
+          cwd: input.cwd,
+          remoteUrl,
+          args: [
+            "repos",
+            "pr",
+            "list",
+            ...(defaults === null
+              ? detectArgs
+              : [
+                  "--detect",
+                  "false",
+                  "--organization",
+                  defaults.organization,
+                  ...(defaults.project === undefined ? [] : [`--project=${defaults.project}`]),
+                ]),
+            "--creator",
+            "me",
+            "--status",
+            "all",
+            "--top",
+            "1",
+          ],
+        }).pipe(
+          Effect.flatMap((result) => {
+            const decoded = decodePullRequestListJson(result.stdout.trim() || "[]");
+            return Result.isFailure(decoded)
+              ? Effect.fail(
+                  new AzureDevOpsPullRequestReadError({
+                    command: "az",
+                    cwd: input.cwd,
+                    operation: "getViewer",
+                    cause: decoded.failure,
+                  }),
+                )
+              : Effect.succeed(decoded.success.items[0]?.author?.login ?? null);
+          }),
         ),
       );
+      const viaAccount = Effect.suspend(() =>
+        executeJson({
+          cwd: input.cwd,
+          args: ["account", "show", "--query", "user"],
+        }).pipe(
+          Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
+            const decoded = decodeViewerJson(`{"user":${result.stdout.trim() || "null"}}`);
+            if (!Result.isSuccess(decoded)) {
+              return Effect.fail(
+                new AzureDevOpsPullRequestReadError({
+                  command: "az",
+                  cwd: input.cwd,
+                  operation: "getViewer",
+                  cause: decoded.failure,
+                }),
+              );
+            }
+            return decoded.success === null
+              ? Effect.fail(
+                  new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
+                )
+              : Effect.succeed(decoded.success);
+          }),
+          // `az account show` cannot identify PAT logins.
+          Effect.catchIf(
+            (error) => error._tag !== "AzureDevOpsCliUnavailableError",
+            () =>
+              viaCreator.pipe(
+                Effect.filterOrFail(
+                  (viewer) => viewer !== null,
+                  () => new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
+                ),
+              ),
+          ),
+        ),
+      );
+      // The saved token's own account, which needs no pull request history; `--creator me` is the
+      // fallback when Azure does not answer directly.
+      const viaSavedToken = (organization: string) =>
+        rest
+          .getJson({
+            cwd: input.cwd,
+            url: `https://${organization}/_apis/connectionData`,
+            maxOutputBytes: CONNECTION_DATA_MAX_OUTPUT_BYTES,
+            apiVersion: "7.1-preview",
+          })
+          .pipe(
+            Effect.map(
+              Option.flatMap((body) => {
+                const decoded = decodeConnectionAccountJson(body);
+                return Result.isSuccess(decoded)
+                  ? Option.fromNullishOr(decoded.success)
+                  : Option.none();
+              }),
+            ),
+            Effect.flatMap(Option.match({ onNone: () => viaCreator, onSome: Effect.succeed })),
+          );
+      if (organization === null) return yield* viaAccount;
+      const saved = yield* credentials.savedToken(organization).pipe(
+        Effect.mapError(
+          (cause) =>
+            new AzureDevOpsCli.AzureDevOpsSavedTokenUnreadableError({
+              operation: "execute",
+              command: "az",
+              cwd: input.cwd,
+              argumentCount: 0,
+              cause,
+            }),
+        ),
+      );
+      // `az account show` names the az login account, not the one a saved token belongs to.
+      return yield* Option.isSome(saved) ? viaSavedToken(organization) : viaAccount;
     }),
 
     listPullRequests: Effect.fn("AzureDevOpsPullRequestCli.listPullRequests")(function (input) {
@@ -751,11 +929,33 @@ export const make = Effect.gen(function* () {
       });
     }),
 
-    getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function (input) {
-      return executeJson({
+    getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function* (input) {
+      const command = yield* azure.prepareCommand({
         cwd: input.cwd,
-        args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
-      }).pipe(
+        args: jsonArgs(["repos", "pr", "show", ...detectArgs, "--id", String(input.number)]),
+      });
+      const organization = azureDevOpsOrganizationKey(command.organization ?? "");
+      if (organization !== null) {
+        const pulled = yield* readRest(
+          {
+            cwd: input.cwd,
+            url: `https://${organization}/_apis/git/pullrequests/${input.number}`,
+            maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
+          },
+          decodePullRequestJson,
+        );
+        if (Option.isSome(pulled) && pulled.value?.number === input.number) {
+          const pullRequest = pulled.value;
+          const apiUrl = pullRequest.location?.apiUrl;
+          if (
+            azureDevOpsOrganizationKey(pullRequest.url) === organization &&
+            (apiUrl === undefined || azureDevOpsOrganizationKey(apiUrl) === organization)
+          ) {
+            return pullRequest;
+          }
+        }
+      }
+      return yield* command.run.pipe(
         Effect.flatMap(
           (result): Effect.Effect<AzureDevOpsPullRequest, AzureDevOpsPullRequestCliError> => {
             const decoded = decodePullRequestJson(result.stdout.trim());
@@ -791,6 +991,7 @@ export const make = Effect.gen(function* () {
         operation: "listThreads",
         resource: "pullRequestThreads",
         routeParameters: pullRequestRoute(input),
+        restUrl: restUrl(input.location, `pullRequests/${input.number}/threads`),
         maxOutputBytes: REVIEW_HISTORY_MAX_OUTPUT_BYTES,
         decode: decodeThreadsJson,
       });
@@ -802,6 +1003,8 @@ export const make = Effect.gen(function* () {
         operation: "listLabels",
         resource: "pullRequestLabels",
         routeParameters: pullRequestRoute(input),
+        restUrl: restUrl(input.location, `pullRequests/${input.number}/labels`),
+        maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
         decode: decodeLabelsJson,
       });
     }),
@@ -812,6 +1015,7 @@ export const make = Effect.gen(function* () {
         operation: "listIterations",
         resource: "pullRequestIterations",
         routeParameters: pullRequestRoute(input),
+        restUrl: restUrl(input.location, `pullRequests/${input.number}/iterations`),
         maxOutputBytes: REVIEW_HISTORY_MAX_OUTPUT_BYTES,
         decode: decodeIterationsJson,
       });
@@ -826,6 +1030,14 @@ export const make = Effect.gen(function* () {
             resource: "pullRequestIterationChanges",
             routeParameters: [...pullRequestRoute(input), `iterationId=${input.iterationId}`],
             queryParameters: [`$top=${CHANGE_ENTRIES_PER_PAGE}`, `$skip=${skip}`],
+            restUrl: restUrl(
+              input.location,
+              `pullRequests/${input.number}/iterations/${input.iterationId}/changes`,
+              [
+                ["$top", String(CHANGE_ENTRIES_PER_PAGE)],
+                ["$skip", String(skip)],
+              ],
+            ),
             maxOutputBytes: CHANGE_ENTRIES_MAX_OUTPUT_BYTES,
             decode: decodeIterationChangesJson,
           });
@@ -935,6 +1147,14 @@ export const make = Effect.gen(function* () {
           // `az devops invoke` requires JSON; otherwise Azure returns raw file bytes.
           "$format=json",
         ],
+        restUrl: restUrl(input.location, "items", [
+          ["path", toItemPath(input.path)],
+          ["versionDescriptor.versionType", "commit"],
+          ["versionDescriptor.version", input.commit],
+          ["includeContent", "true"],
+          ["includeContentMetadata", "true"],
+          ["$format", "json"],
+        ]),
         maxOutputBytes: ITEM_CONTENT_MAX_OUTPUT_BYTES,
         decode: decodeItemContentJson,
       });

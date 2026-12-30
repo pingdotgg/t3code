@@ -8,6 +8,7 @@ import { msg } from "gt-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
+  isPullRequestViewerAuthorFilter,
   resolvePullRequestAuthorFilter,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -24,6 +25,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 
+import { pullRequestEntryViewer } from "@t3tools/client-runtime/pull-request-list";
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import {
   compareUpdateTimestamps,
@@ -61,9 +63,6 @@ export interface PullRequestLabelFacet extends PullRequestLabel {
 export type PullRequestViewers = PullRequestListResult["viewers"];
 
 type ScopedEntry = PullRequestListEntry & { readonly environmentId?: string };
-
-const pullRequestViewerKey = (entry: ScopedEntry): string =>
-  `${entry.environmentId ?? ""} ${entry.host}`;
 
 const GROUP_LABELS: Record<PullRequestGroupKey, string> = {
   reviewRequested: msg("Review requested"),
@@ -281,13 +280,6 @@ export function pullRequestLabelChoices(
   return [...loaded, ...added];
 }
 
-export function pullRequestEntryViewer(
-  entry: ScopedEntry,
-  viewers: PullRequestViewers,
-): string | null {
-  return normalize(entry.viewer ?? viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
-}
-
 function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): boolean {
   const viewer = pullRequestEntryViewer(entry, viewers);
   return viewer !== null && normalize(entry.author?.login) === viewer;
@@ -342,8 +334,9 @@ export function matchesPullRequestFilters(
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
     (filters.author === undefined ||
-      entry.author?.login.toLowerCase() ===
-        resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())
+      ((viewer !== null || !isPullRequestViewerAuthorFilter(filters.author)) &&
+        entry.author?.login.toLowerCase() ===
+          resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase()))
   );
 }
 

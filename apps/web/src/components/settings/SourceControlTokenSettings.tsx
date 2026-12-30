@@ -4,13 +4,15 @@ import {
   isSecretReference,
   type SettingsSecretValue,
 } from "@t3tools/contracts/settingsSecretValue";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import {
   readHostCredentialSettings,
+  sourceControlTokenFormText,
+  sourceControlTokenKey,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -36,11 +38,12 @@ export function SourceControlTokenSettings({
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
-  // Translates the GitHub definition's English `tokenAccess`.
-  const tokenAccess =
-    definition.kind === "github"
-      ? gt`read and write access to pull requests and contents`
-      : credentials.tokenAccess;
+  const m = useMessages();
+  const { tokenAccess, savedTokenUse, keyLabel } = sourceControlTokenFormText(
+    definition,
+    credentials,
+    m,
+  );
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
   );
@@ -55,7 +58,8 @@ export function SourceControlTokenSettings({
     readonly draft: string | SecretReference;
   } | null>(null);
   const [saving, setSaving] = useState(false);
-  const normalizedHost = host.trim().toLowerCase();
+  const normalizedHost = sourceControlTokenKey(credentials, host);
+  const unrecognized = host.trim() !== "" && normalizedHost === "";
   const savedToken = tokens[normalizedHost];
   const isSaved = hasToken(savedToken);
   const savedHosts = Object.entries(tokens)
@@ -95,18 +99,32 @@ export function SourceControlTokenSettings({
       {/* Locked while saving: a successful save clears the draft, which would drop edits made mid-request. */}
       <fieldset disabled={saving} className="contents">
         <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          <T>
-            A token saved here is used before{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{credentials.tokenEnvVar}</Var>
-            </code>{" "}
-            and the{" "}
-            <code className="rounded bg-muted px-1 py-px text-2xs">
-              <Var>{credentials.cliName}</Var>
-            </code>{" "}
-            login, so <Var>{definition.label}</Var> works without the{" "}
-            <Var>{credentials.cliLabel}</Var>. Give it <Var>{tokenAccess}</Var>.
-          </T>{" "}
+          {savedTokenUse === undefined ? (
+            <T>
+              A token saved here is used before{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.tokenEnvVar}</Var>
+              </code>{" "}
+              and the{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.cliName}</Var>
+              </code>{" "}
+              login, so <Var>{definition.label}</Var> works without the{" "}
+              <Var>{credentials.cliLabel}</Var>. Give it <Var>{tokenAccess}</Var>.
+            </T>
+          ) : (
+            <T>
+              A token saved here is used before{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.tokenEnvVar}</Var>
+              </code>{" "}
+              and the{" "}
+              <code className="rounded bg-muted px-1 py-px text-2xs">
+                <Var>{credentials.cliName}</Var>
+              </code>{" "}
+              login. <Var>{savedTokenUse}</Var> Give it <Var>{tokenAccess}</Var>.
+            </T>
+          )}{" "}
           {normalizedHost || defaultHost ? (
             <InlineButton
               render={
@@ -125,14 +143,14 @@ export function SourceControlTokenSettings({
         <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
           <div className="grid gap-1.5">
             <Label htmlFor={`${definition.kind}-token-host-${environmentId}`}>
-              <T>Host</T>
+              {keyLabel ?? <T>Host</T>}
             </Label>
             <Input
               dir="ltr"
               id={`${definition.kind}-token-host-${environmentId}`}
               autoComplete="off"
               size="sm"
-              placeholder={defaultHost}
+              placeholder={credentials.tokenKey?.placeholder ?? defaultHost}
               value={host}
               onChange={(event) => setHost(event.target.value)}
             />
@@ -156,9 +174,11 @@ export function SourceControlTokenSettings({
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            {savedHosts.length === 0
-              ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
-              : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
+            {unrecognized
+              ? gt`Not recognized. Try ${{ example: credentials.tokenKey?.placeholder ?? defaultHost }}.`
+              : savedHosts.length === 0
+                ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+                : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
           <div className="flex shrink-0 gap-2">
             {isSaved ? (

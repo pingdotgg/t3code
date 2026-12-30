@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
@@ -23,6 +24,7 @@ import {
   readHostCredentialSettings,
   sourceControlProviderName,
   sourceControlClients,
+  type SourceControlDefinition,
   sourceControlProviderSummary,
 } from "./sourceControlClients.ts";
 import { isCredentialSet, sourceControlCredentials } from "./sourceControlCredentials.ts";
@@ -260,6 +262,25 @@ export const sourceControlOfferTargets = (
       blocked: { on: reason, off: reason },
     };
   });
+
+/**
+ * A forge as Settings can set it up on one environment. A server that would keep an organization's
+ * token in plain text gets no credentials to set.
+ */
+export function sourceControlDefinitionOn(
+  kind: SourceControlProviderKind,
+  { capabilities }: Pick<ExecutionEnvironmentDescriptor, "capabilities">,
+): SourceControlDefinition | undefined {
+  const definition = sourceControlClients.find(kind);
+  if (
+    definition?.credentials?.tokenKey === undefined ||
+    capabilities.sourceControlOrganizationTokens === true
+  ) {
+    return definition;
+  }
+  const { credentials: _credentials, settings: _settings, ...rest } = definition;
+  return rest;
+}
 
 /** Whether this app has credentials or logins to set for a forge. */
 export const hasSourceControlHostSettings = (kind: SourceControlProviderKind): boolean => {

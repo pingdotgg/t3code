@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   hasSourceControlHostSettings,
+  sourceControlDefinitionOn,
   sourceControlItemStatus,
 } from "@t3tools/client-runtime/source-control-hosts";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -97,7 +98,9 @@ function SourceControlProviderSettings(props: {
   const messages = useMessages();
   const { environmentId, kind } = props;
   const { environment, canWrite } = useDetailEnvironment(environmentId);
-  const definition = sourceControlClients.find(kind);
+  const definition = environment
+    ? sourceControlDefinitionOn(kind, environment.serverConfig.environment)
+    : sourceControlClients.find(kind);
   const discovery = useEnvironmentQuery(
     sourceControlEnvironment.discovery({ environmentId, input: {} }),
   );
@@ -117,7 +120,7 @@ function SourceControlProviderSettings(props: {
     readonly environment: SettingsTarget;
   } | null>(null);
   const sheet =
-    form === null || !definition ? null : (
+    form === null || !(credentials ?? definition?.settings) || !definition ? null : (
       <SourceControlCredentialSheet
         key={`credential:${form.credentialId ?? "add"}`}
         environment={environment ?? form.environment}

@@ -1,4 +1,5 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { pullRequestEntryViewer } from "@t3tools/client-runtime/pull-request-list";
 import {
   pullRequestProjectRefKey,
   type EnvironmentPullRequestEntry,
@@ -30,7 +31,6 @@ import {
   matchesPullRequestFilters,
   readPullRequestDiffStat,
   pullRequestEntryKey,
-  pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
   resolveProjectScope,

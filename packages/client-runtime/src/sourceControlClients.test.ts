@@ -1,7 +1,12 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
+import {
+  appSignInTargetForRemote,
+  sourceControlClients,
+  sourceControlTokenKey,
+} from "./sourceControlClients.ts";
+import { tokenTarget } from "./sourceControlCredentials.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -243,5 +248,42 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+});
+
+describe("sourceControlTokenKey", () => {
+  it("saves an Azure DevOps token under its organization even where URL.parse is missing", () => {
+    const { credentials } = sourceControlClients.find("azure-devops")!;
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      expect(sourceControlTokenKey(credentials!, "https://dev.azure.com/Acme/")).toBe(
+        "dev.azure.com/acme",
+      );
+      expect(sourceControlTokenKey(credentials!, "dev.azure.com")).toBe("");
+    } finally {
+      URL.parse = parse;
+    }
+  });
+
+  it("never falls back to another place for a typed value that names none", () => {
+    const azure = sourceControlClients.find("azure-devops")!;
+    expect(tokenTarget(azure, null, "https://acme.visualstudio.com/")).toEqual({
+      target: "dev.azure.com/acme",
+    });
+    expect(tokenTarget(azure, "dev.azure.com/acme", "")).toEqual({ target: "dev.azure.com/acme" });
+    for (const [saved, typed] of [
+      [null, "dev.azure.com"],
+      [null, ""],
+      ["acme.visualstudio.com", ""],
+    ] as const) {
+      expect(tokenTarget(azure, saved, typed)).toEqual({
+        target: "",
+        problem: "Not recognized. Try dev.azure.com/organization.",
+      });
+    }
+    const github = sourceControlClients.find("github")!;
+    expect(tokenTarget(github, null, " ")).toEqual({ target: "github.com" });
+    expect(tokenTarget(github, null, "GHE.Example.com")).toEqual({ target: "ghe.example.com" });
   });
 });

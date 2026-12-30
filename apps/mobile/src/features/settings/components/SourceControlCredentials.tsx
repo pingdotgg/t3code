@@ -6,12 +6,16 @@ import {
   settleCredential,
   type SourceControlCredential,
   sourceControlCredentials,
+  tokenTarget,
 } from "@t3tools/client-runtime/source-control-credentials";
 import {
   type SecretSettingDraft,
   settingSecretSources,
 } from "@t3tools/client-runtime/secret-request";
-import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
+import {
+  type SourceControlDefinition,
+  sourceControlTokenFormText,
+} from "@t3tools/client-runtime/source-control-clients";
 
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT, useMessages } from "gt-react-native";
@@ -49,15 +53,15 @@ export function SourceControlCredentialsSection(props: {
   const { definition } = props;
   const { settings } = props.environment.serverConfig;
   const { credentials } = definition;
+  const footer = credentials && [
+    gt`Used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login.`,
+    sourceControlTokenFormText(definition, credentials, m).savedTokenUse,
+  ];
   return (
     <ListSection
       title={props.title}
       separated
-      {...(credentials
-        ? {
-            footer: gt`Used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login.`,
-          }
-        : {})}
+      {...(footer ? { footer: footer.filter(Boolean).join(" ") } : {})}
     >
       {sourceControlCredentials(settings, definition, m).map((credential) => (
         <MatrixListRow
@@ -98,7 +102,7 @@ export function SourceControlCredentialSheet(props: {
   const { credentials } = definition;
   const adding = credentialId === null;
   const [host, setHost] = useState("");
-  const target = host.trim().toLowerCase() || (definition.publicHost ?? "");
+  const { target, problem: targetProblem } = tokenTarget(definition, credentialId, host, m);
   const credential: SourceControlCredential =
     sourceControlCredentials(settings, definition, m).find(({ id }) => id === credentialId) ??
     hostTokenCredential(settings, definition, credentialId ?? target, m);
@@ -132,8 +136,8 @@ export function SourceControlCredentialSheet(props: {
   };
   const save = () => {
     Keyboard.dismiss();
-    if (adding && target === "") {
-      setProblem(gt`Enter a host.`);
+    if (targetProblem !== undefined) {
+      setProblem(targetProblem);
       return;
     }
     const settled = settleCredential(credential, draft, sources, adding, m);
@@ -142,11 +146,7 @@ export function SourceControlCredentialSheet(props: {
     else void send(settled.patch);
   };
   const changed = host !== "" || draft.text !== opened.text || draft.sourceId !== opened.sourceId;
-  // GitHub's access text is translated; other forges write their own.
-  const access =
-    definition.kind === "github"
-      ? gt`read and write access to pull requests and contents`
-      : credentials?.tokenAccess;
+  const text = credentials && sourceControlTokenFormText(definition, credentials, m);
   return (
     <Sheet
       title={adding ? gt`Add token` : credential.label}
@@ -173,19 +173,26 @@ export function SourceControlCredentialSheet(props: {
         {adding ? (
           <ListSection>
             <ListInputRow
-              label={gt({ context: "source control host name field" })`Host`}
+              label={text?.keyLabel ?? gt({ context: "source control host name field" })`Host`}
               value={host}
-              placeholder={definition.publicHost ?? "git.example.com"}
+              placeholder={
+                credentials?.tokenKey?.placeholder ?? definition.publicHost ?? "git.example.com"
+              }
               keyboard="url"
               disabled={busy}
-              onChangeText={setHost}
+              onChangeText={(next) => {
+                setHost(next);
+                setProblem(undefined);
+              }}
             />
           </ListSection>
         ) : null}
         <SecretValueSections
           setting={{
             ...credential,
-            description: access === undefined ? credential.description : gt`Give it ${{ access }}.`,
+            description: text
+              ? gt`Give it ${{ access: text.tokenAccess }}.`
+              : credential.description,
           }}
           draft={draft}
           sources={sources}
@@ -203,10 +210,7 @@ export function SourceControlCredentialSheet(props: {
                 icon="arrow.up.right"
                 label={gt`Create a token`}
                 onPress={() =>
-                  void tryOpenExternalUrl(
-                    credentials.newTokenUrl(credentialId ?? target),
-                    "provider-auth",
-                  )
+                  void tryOpenExternalUrl(credentials.newTokenUrl(target), "provider-auth")
                 }
               />
             ) : null}

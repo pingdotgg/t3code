@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       guestShareList: true,
       gitLabIssueSummaries: true,
       reviewFileGroups: true,
+      sourceControlOrganizationTokens: true,
       issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,

@@ -78,6 +78,63 @@ describe("decodePullRequestJson", () => {
     const detail = expectSuccess(decodePullRequestJson(asJson(pullRequest())));
 
     expect(detail?.location).toEqual({ project: "platform", repository: "web" });
+
+    const withApiUrl = (url: string) =>
+      expectSuccess(
+        decodePullRequestJson(
+          asJson(pullRequest({ repository: { name: "web", project: { name: "platform" }, url } })),
+        ),
+      )?.location;
+    expect(withApiUrl("https://dev.azure.com/acme/p1/_apis/git/repositories/r1")).toEqual({
+      project: "platform",
+      repository: "web",
+      apiUrl: "https://dev.azure.com/acme/p1/_apis/git/repositories/r1",
+    });
+    expect(withApiUrl("https://acme.visualstudio.com/p1/_apis/git/repositories/r1")).toEqual({
+      project: "platform",
+      repository: "web",
+      apiUrl: "https://acme.visualstudio.com/p1/_apis/git/repositories/r1",
+    });
+    // Only Azure DevOps Services is sent an Entra token; anything else is read through az.
+    for (const url of [
+      "http://tfs.local/_apis/git/repositories/r1",
+      "https://tfs.example.com/tfs/c/p1/_apis/git/repositories/r1",
+      "https://attacker.example/p1/_apis/git/repositories/r1",
+      "https://dev.azure.com.attacker.example/acme/_apis/git/repositories/r1",
+      "https://dev.azure.com@attacker.example/acme/_apis/git/repositories/r1",
+      "https://user@dev.azure.com/acme/p1/_apis/git/repositories/r1",
+      "https://dev.azure.com:8443/acme/p1/_apis/git/repositories/r1",
+      "https://dev.azure.com/acme/p1/_apis/git/repositories/r1?x=1",
+      "https://dev.azure.com/acme/p1/_apis/git/repositories/r1#x",
+    ]) {
+      expect(withApiUrl(url)).toEqual({ project: "platform", repository: "web" });
+    }
+  });
+
+  // An open pull request's `updatedAt` is its creation date, so a REST spelling that sorts after
+  // az's would keep the older reading and hide a later draft or ready change.
+  it("gives one moment the same text whether REST or az reported it", () => {
+    const datesOf = (input: Record<string, unknown>) => {
+      const detail = expectSuccess(decodePullRequestJson(asJson(pullRequest(input))));
+      return [detail?.createdAt, detail?.updatedAt, detail?.closedAt];
+    };
+
+    const created = "2026-11-12T00:38:36.133Z";
+    for (const creationDate of [
+      "2026-11-12T00:38:36.1332071Z",
+      "2026-11-12T00:38:36.133207+00:00",
+    ]) {
+      expect(datesOf({ creationDate, closedDate: null })).toEqual([created, created, null]);
+    }
+
+    const closed = "2026-11-13T04:05:06.789Z";
+    for (const closedDate of ["2026-11-13T04:05:06.7891234Z", "2026-11-13T04:05:06.789123+00:00"]) {
+      expect(datesOf({ status: "completed", creationDate: created, closedDate })).toEqual([
+        created,
+        closed,
+        closed,
+      ]);
+    }
   });
 });
 

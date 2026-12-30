@@ -9,6 +9,11 @@ import type {
   ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import type {
+  SettingsSecretSlot,
+  SettingsSecretUnresolvedError,
+  SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
+import type {
   VcsError,
   VcsListRemotesResult,
   VcsProcessExitFailureKind,
@@ -72,6 +77,8 @@ export class SourceControlHost extends Context.Service<
     readonly settings: {
       /** Read fresh on each call to pick up credential changes. */
       readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
+      /** Like `get` without reading any secret: saved secrets stay placeholders. */
+      readonly getStored: Effect.Effect<ServerSettings, ServerSettingsError>;
       /**
        * Like `get`, with each secret provider reference in one host kind's credentials replaced
        * by the secret it names. An unreadable reference stays in place; read the field with
@@ -79,6 +86,11 @@ export class SourceControlHost extends Context.Service<
        * Only a reader of that kind should call it: resolving can wait on a secret provider.
        */
       readonly getWithSecrets: (kind: string) => Effect.Effect<ServerSettings, ServerSettingsError>;
+      /** Resolve just one configured credential from a stored settings snapshot. */
+      readonly resolveSecret: (
+        slot: SettingsSecretSlot & { readonly kind: string },
+        value: SettingsSecretValue,
+      ) => Effect.Effect<string, SettingsSecretUnresolvedError>;
       /** For credentials the host obtains itself, such as a sign-in it refreshes. */
       readonly update: (
         patch: ServerSettingsPatch,
