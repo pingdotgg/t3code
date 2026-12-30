@@ -75,7 +75,7 @@ export default function ProviderAuthTerminal({
         className="relative h-64 overflow-hidden rounded-md border border-border"
       />
       {error ? (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="mt-2 text-xs text-destructive">
           {error}
         </p>
       ) : null}
