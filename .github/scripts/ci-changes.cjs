@@ -42,6 +42,10 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
     ["@t3tools/mobile-nitro"],
   ],
+  [
+    /^apps\/mobile\/modules\/t3-native-controls\/android\/src\/main\/java\/com\/t3tools\/media\//,
+    ["@t3tools/mobile-nitro"],
+  ],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 
@@ -85,6 +89,10 @@ const DESKTOP_LAUNCH = [
   /^packages\/contracts\/src\/settings\.ts$/,
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
+
+// The vendored terminal library, and what builds it or checks it.
+const GHOSTTY =
+  /^native\/libghostty-vt\/|^packages\/terminal-ghostty\/src\/vendor\/|^apps\/mobile\/modules\/t3-terminal\/(Vendor|scripts|android\/src\/main\/jniLibs)\/|^apps\/web\/scripts\/(build-libghostty-wasm\.sh|ghostty-write-pty\.zig)$|^\.github\/scripts\/ghostty-binaries\.sh$/;
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
@@ -249,6 +257,7 @@ function decide(files, packages, full) {
       test_server: has("t3"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
+      ghostty: files === null || files.some((file) => GHOSTTY.test(file)),
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
     },
   };

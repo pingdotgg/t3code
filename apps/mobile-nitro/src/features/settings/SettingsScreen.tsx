@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  hiddenSettingsVisible,
+  isHiddenSettingsPhrase,
+} from "@t3tools/client-runtime/hidden-settings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -25,14 +29,15 @@ import {
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
 import { rem } from "../../ui/typography.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { dismissKeyboard } from "../../ui/uikit.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
@@ -83,6 +88,11 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environments":
     case "Environment":
     case "AddEnvironment":
+    case "LinkEnvironment":
+    case "LinkedEnvironments":
+    case "EnvironmentRoute":
+    case "EnvironmentDiagnosis":
+    case "PullRequestRouting":
       return "environments";
     case "Access":
     case "AccessPermissions":
@@ -132,6 +142,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AddProviderSecret":
     case "AddProviderSignIn":
       return "providers";
+    case "TextSetting":
+      return "threads";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
     case "ScheduledTasks":
@@ -147,6 +159,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Projects":
     case "Project":
       return "projects";
+    case "Diffs":
+      return "diffs";
     case "Labs":
       return "labs";
     case "About":
@@ -191,6 +205,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hiddenSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -256,6 +271,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`devices`,
             msg({ context: "settings search keyword" })`revoke`,
             msg({ context: "settings search keyword" })`permissions`,
+            msg("Shared threads"),
+            msg({ context: "settings search keyword" })`guest link`,
+            msg({ context: "settings search keyword" })`stop sharing`,
           ],
           open: openPage("Access"),
         },
@@ -287,6 +305,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
             msg({ context: "settings search keyword" })`working section`,
+            msg({ context: "settings search keyword" })`boring sidebar`,
+            msg({ context: "settings search keyword" })`group by project`,
+            msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`use last project`,
             msg({ context: "settings search keyword" })`new threads`,
           ],
@@ -476,6 +497,11 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
+            msg({ context: "settings search keyword" })`default model`,
+            msg({ context: "settings search keyword" })`fallback model`,
+            msg({ context: "settings search keyword" })`thread titles`,
+            msg({ context: "settings search keyword" })`new projects`,
+            msg("Base folder"),
           ],
           open: serverPage("threads"),
         },
@@ -546,7 +572,16 @@ function settingsSections(input: {
           terms: [
             msg("Source control providers"),
             "git",
+            "jj jujutsu",
+            msg("Version control"),
+            msg("Accounts"),
             msg({ context: "settings search keyword" })`pull requests`,
+            msg("Commits & pull requests"),
+            msg("Conventional Commits"),
+            msg("PR templates"),
+            msg("Writing model"),
+            msg("Review guides"),
+            msg({ context: "settings search keyword" })`merge method`,
             msg({ context: "settings search keyword" })`agent credits`,
             msg({ context: "settings search keyword" })`default branch`,
             msg({ context: "settings search keyword" })`automatically pull`,
@@ -562,12 +597,30 @@ function settingsSections(input: {
             msg("Worktree branch naming"),
             msg("Branch naming instructions"),
             msg({ context: "settings search keyword" })`worktree`,
+            msg({ context: "settings search keyword" })`worktree cleanup`,
+            msg({ context: "settings search keyword" })`delete worktrees`,
+            msg("Worktree location"),
             msg({ context: "settings search keyword" })`branch naming`,
             msg({ context: "settings search keyword" })`branch prefix`,
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
+            msg({ context: "settings search keyword" })`fast worktree checkout`,
           ],
           open: serverPage("worktrees"),
+        },
+        {
+          id: "diffs",
+          icon: "file.diff",
+          title: m(msg("Diffs")),
+          terms: [
+            msg({ context: "settings search keyword" })`diffs`,
+            msg({ context: "settings search keyword" })`whitespace`,
+            msg({ context: "settings search keyword" })`collapse files`,
+            msg({ context: "settings search keyword" })`colorblind`,
+            msg({ context: "settings search keyword" })`review`,
+            msg("Diff colors"),
+          ],
+          open: openPage("Diffs"),
         },
       ],
     },
@@ -596,13 +649,9 @@ function settingsSections(input: {
           title: m(msg("Labs")),
           terms: [
             msg({ context: "settings search keyword" })`beta`,
-            msg({ context: "settings search keyword" })`boring sidebar`,
-            msg({ context: "settings search keyword" })`group by project`,
-            msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
-            msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`background compaction`,
-            msg("Fold background updates"),
+            ...(input.hiddenSettings ? [msg("Fold background updates")] : []),
             msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),
@@ -659,6 +708,15 @@ export function SettingsScreen() {
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
+  const search = (text: string) => {
+    if (!isHiddenSettingsPhrase(text)) return setQuery(text);
+    setQuery("");
+    searchField.setText("");
+    dismissKeyboard();
+    void savePreferences({ hiddenSettingsUnlocked: true });
+    openPage("Labs")(navigation, splitRole);
+  };
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
@@ -670,6 +728,7 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const hiddenSettings = hiddenSettingsVisible(preferences);
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -679,6 +738,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hiddenSettings,
         m,
       }),
     [
@@ -688,6 +748,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hiddenSettings,
       m,
     ],
   );
@@ -701,7 +762,11 @@ export function SettingsScreen() {
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
         railCompose
-        search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
+        search={{
+          placeholder: m(msg("Search settings")),
+          onChange: search,
+          field: searchField,
+        }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage
