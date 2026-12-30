@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type {
   ChangeRequest,
@@ -11,6 +12,7 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts/sourceControl";
+import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 
 export interface SourceControlLinkSubject {
   readonly title: string;
@@ -89,14 +91,14 @@ export function transportSafeSourceControlErrorValue(value: string): string {
 export function parseSourceControlOwnerRef(
   headSelector: string,
 ): SourceControlRefSelector | undefined {
-  const match = /^([^:/\s]+):(.+)$/u.exec(headSelector.trim());
-  const owner = match?.[1]?.trim();
-  const refName = match?.[2]?.trim();
+  const match = /^([^:/\s]+):([^\r\n]+)$/u.exec(trimAsciiWhitespace(headSelector));
+  const owner = match?.[1];
+  const refName = trimAsciiWhitespace(match?.[2] ?? "");
   return owner && refName ? { owner, refName } : undefined;
 }
 
 function normalizeSourceBranch(headSelector: string): string {
-  return parseSourceControlOwnerRef(headSelector)?.refName ?? headSelector.trim();
+  return parseSourceControlOwnerRef(headSelector)?.refName ?? trimAsciiWhitespace(headSelector);
 }
 
 export function sourceBranch(input: {
@@ -114,7 +116,7 @@ export function sourceControlRefFromInput(input: {
 }
 
 export function repositoryPathFromRemoteUrl(url: string | null): string | null {
-  const remote = url?.trim() ?? "";
+  const remote = decodeGitRemotePathSeparators(url?.trim() ?? "");
   const trimmed = /^(?:ssh|git):\/\//iu.test(remote)
     ? remote.split("?", 1)[0]!
     : /^https?:\/\//iu.test(remote)
