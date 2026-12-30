@@ -1395,17 +1395,22 @@ export const make = Effect.gen(function* () {
   const isPullRequestRepository = Effect.fn("GitManager.isPullRequestRepository")(
     function* (cwd: string, pullRequestUrl: string, url: string, repository: string) {
       const key = pullRequestRepositoryKey(pullRequestUrl);
-      const hostname = parseGitRemoteHost(url)?.hostname;
-      if (key === null || hostname === undefined) return false;
+      // A public host can serve one repository from several of its own hostnames.
+      const serverOf = (value: string) => {
+        const hostname = parseGitRemoteHost(value)?.hostname;
+        return hostname === undefined
+          ? undefined
+          : (sourceControlDefinitions.findByPublicDomain(hostname)?.publicHost ?? hostname);
+      };
+      const server = serverOf(url);
+      if (key === null || server === undefined) return false;
       const cloneUrls = yield* (yield* changeRequestProvider(
         cwd,
         pullRequestUrl,
       )).getRepositoryCloneUrls({ cwd, repository, ...pullRequestHostOptions(pullRequestUrl) });
       return (
         matchesPullRequestRepository(cloneUrls.url, key) &&
-        [cloneUrls.url, cloneUrls.sshUrl].some(
-          (cloneUrl) => parseGitRemoteHost(cloneUrl)?.hostname === hostname,
-        )
+        [cloneUrls.url, cloneUrls.sshUrl].some((cloneUrl) => serverOf(cloneUrl) === server)
       );
     },
     Effect.orElseSucceed(() => false),

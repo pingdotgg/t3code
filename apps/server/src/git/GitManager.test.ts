@@ -479,7 +479,11 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     service: {
       kind,
       resolveRemoteWebHost: ({ context }) =>
-        Effect.succeed(context.remoteUrl.startsWith("git@github-work:") ? "github.com" : null),
+        Effect.succeed(
+          context.remoteUrl.startsWith("git@github-work:")
+            ? "github.com"
+            : (URL.parse(context.remoteUrl)?.hostname ?? null),
+        ),
       createsDraftChangeRequests: scenario.createsDraftChangeRequests ?? true,
       ...(scenario.privateRemote === undefined
         ? {}
@@ -5714,6 +5718,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "ahead-renamed", expectedHead: "local", isOnPullRequestHead: false },
+    { localBranch: "ahead-ssh-443", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten", expectedHead: "pull request", isOnPullRequestHead: true },
     { localBranch: "rewritten-fetched", expectedHead: "pull request", isOnPullRequestHead: true },
@@ -5742,11 +5747,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["config", "protocol.allow", "never"]);
           yield* runGit(repoDir, ["config", "protocol.file.allow", "always"]);
           yield* runGit(repoDir, ["config", "url.git@github-work:.insteadOf", "gh:"]);
-          const trackedUrl =
-            localBranch === "ahead"
-              ? "gh:pingdotgg/codething-mvp.git"
-              : "https://github.com/pingdotgg/old-name.git";
-          yield* runGit(repoDir, ["remote", "add", "work", trackedUrl]);
+          const trackedUrls: Record<string, string> = {
+            ahead: "gh:pingdotgg/codething-mvp.git",
+            "ahead-renamed": "https://github.com/pingdotgg/old-name.git",
+            "ahead-ssh-443": "ssh://git@ssh.github.com:443/pingdotgg/codething-mvp.git",
+          };
+          yield* runGit(repoDir, ["remote", "add", "work", trackedUrls[localBranch]!]);
           yield* runGit(repoDir, ["config", "branch.feature/pr-existing.remote", "work"]);
           NodeFS.writeFileSync(NodePath.join(repoDir, "mine.txt"), "mine\n");
           yield* runGit(repoDir, ["add", "mine.txt"]);
@@ -5798,6 +5804,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           reached: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
+        const advertisedUrls = {
+          url: "https://github.com/pingdotgg/codething-mvp",
+          sshUrl: "git@github.com:pingdotgg/codething-mvp.git",
+        };
         const { manager } = yield* makeManager({
           ...(localBranch === "checkout-race" ? { gitSpawnGate: gate } : {}),
           providerScenario: {
@@ -5819,11 +5829,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               headRepositoryOwnerLogin: "pingdotgg",
             },
             repositoryCloneUrls: {
-              "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
-              "pingdotgg/old-name": {
-                url: "https://github.com/pingdotgg/codething-mvp",
-                sshUrl: "git@github.com:pingdotgg/codething-mvp.git",
-              },
+              "pingdotgg/codething-mvp":
+                localBranch === "ahead-ssh-443"
+                  ? advertisedUrls
+                  : { url: remoteDir, sshUrl: remoteDir },
+              "pingdotgg/old-name": advertisedUrls,
             },
           },
         });

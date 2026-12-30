@@ -172,7 +172,10 @@ const GITHUB_DOT_COM_SSH_ALIAS = /^github\.com-[a-z0-9_-]+$/u;
 
 function apiHostForSshAlias(host: string): string | null | undefined {
   if (!host.includes(".")) return host.includes("github") ? "github.com" : null;
-  return GITHUB_DOT_COM_SSH_ALIAS.test(host) ? "github.com" : undefined;
+  // GitHub serves SSH on port 443 from `ssh.github.com`.
+  return host === "ssh.github.com" || GITHUB_DOT_COM_SSH_ALIAS.test(host)
+    ? "github.com"
+    : undefined;
 }
 
 /** Recognized GitHub SSH aliases use github.com for API requests. */
