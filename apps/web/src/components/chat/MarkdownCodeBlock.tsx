@@ -12,6 +12,7 @@ import {
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
+import { isRepeatClick } from "../../lib/repeatClick";
 import type { ProjectScriptRunRequest } from "../../projectScripts";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
@@ -269,7 +270,7 @@ export function MarkdownCodeBlock({
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  onClick={(event) => onRunShellCommand(command, { repeat: event.detail > 1 })}
+                  onClick={(event) => onRunShellCommand(command, { repeat: isRepeatClick(event) })}
                   aria-label={gt`Run in terminal`}
                 />
               }

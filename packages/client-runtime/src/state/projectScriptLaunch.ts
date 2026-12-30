@@ -21,5 +21,11 @@ export function claimProjectScriptLaunch(launch: {
   ]);
   if (launching.has(key)) return null;
   launching.add(key);
-  return () => void launching.delete(key);
+  let held = true;
+  // A second call must not release the claim a later launch has taken since.
+  return () => {
+    if (!held) return;
+    held = false;
+    launching.delete(key);
+  };
 }

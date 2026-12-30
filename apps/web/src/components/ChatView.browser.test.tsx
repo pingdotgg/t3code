@@ -1380,17 +1380,29 @@ it("a double click on a project action's Run button starts it once", async () =>
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     }),
   );
-  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
 
   // The row's drag handle covers the button's leading edge.
-  await userEvent.dblClick(page.getByRole("button", { name: "Run Test" }), {
-    position: { x: 54, y: 16 },
-  });
+  const run = page.getByRole("button", { name: "Run Test" });
+  const position = { x: 54, y: 16 };
+  const runs = (command: string) => written.filter((data) => data.includes(command));
+  const runCodeBlock = async (times: number) => {
+    await userEvent.click(page.getByRole("button", { name: "Run in terminal" }));
+    await vi.waitFor(() => expect(runs("echo after")).toHaveLength(times));
+  };
+  // The first run also starts the page's click tracking, which the double clicks below rely on.
+  await runCodeBlock(1);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+
+  // The open menu takes the first click of this double click, so the second is the button's first.
+  await page.getByRole("button", { name: "Script actions" }).click();
+  await userEvent.dblClick(run, { position, force: true });
+  await vi.waitFor(() => expect(runs("npm test")).toHaveLength(1));
+
+  await userEvent.dblClick(run, { position });
   // A thread's terminal opens run in order, so this one follows every open the double click made.
-  await userEvent.click(page.getByRole("button", { name: "Run in terminal" }));
-  await vi.waitFor(() => expect(written.join("")).toContain("echo after"));
-  expect(opens).toHaveLength(2);
-  expect(written.filter((data) => data.includes("npm test"))).toHaveLength(1);
+  await runCodeBlock(2);
+  expect(opens).toHaveLength(4);
+  expect(runs("npm test")).toHaveLength(2);
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

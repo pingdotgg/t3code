@@ -12,7 +12,7 @@ const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
 /** How a control asked to run a script or a chat code block. */
 export interface ProjectScriptRunRequest {
-  /** A later click of a double click: the first click already asked for this run. */
+  /** A later click of a double click on the same control, whose first click asked for this run. */
   readonly repeat?: boolean;
 }
 

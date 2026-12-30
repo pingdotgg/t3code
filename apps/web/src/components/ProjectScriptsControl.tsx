@@ -50,6 +50,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { cn } from "~/lib/utils";
+import { isRepeatClick } from "~/lib/repeatClick";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -294,7 +295,7 @@ export default function ProjectScriptsControl({
                 // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
                 data-toolbar-control=""
                 aria-disabled={!onRunScript || undefined}
-                onClick={(event) => onRunScript?.(primaryScript, { repeat: event.detail > 1 })}
+                onClick={(event) => onRunScript?.(primaryScript, { repeat: isRepeatClick(event) })}
               />
             }
             label={

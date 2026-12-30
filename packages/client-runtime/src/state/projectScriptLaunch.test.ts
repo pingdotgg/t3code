@@ -22,5 +22,10 @@ it("claims a script launch once per thread until it is released", () => {
   release?.();
   const retried = launch("thread-1");
   expect(retried).not.toBeNull();
+
+  // A stale release leaves the retry's claim alone.
+  release?.();
+  expect(launch("thread-1")).toBeNull();
   for (const done of [retried, ...releaseOthers]) done?.();
+  expect(launch("thread-1")).not.toBeNull();
 });
