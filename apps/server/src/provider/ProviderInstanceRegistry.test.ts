@@ -606,6 +606,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const sameToken = ProviderInstanceId.make("token_a_again");
       const otherToken = ProviderInstanceId.make("token_b");
       const savedLogin = ProviderInstanceId.make("saved_login");
+      const settingsToken = ProviderInstanceId.make("settings_token");
       const entry = (token = "", homePath = fixtures.claudeHomePath): ProviderInstanceConfig => ({
         driver: ProviderDriverKind.make("claudeAgent"),
         enabled: true,
@@ -624,6 +625,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [sameToken]: entry("fake-token-a", otherHomePath),
           [otherToken]: entry("fake-token-b"),
           [savedLogin]: entry(),
+          [settingsToken]: {
+            ...entry("fake-token-a"),
+            config: makeClaudeConfig({
+              enabled: true,
+              binaryPath: fixtures.claudeBinaryPath,
+              homePath: fixtures.claudeHomePath,
+              launchArgs: `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"fake-token-c"}}'`,
+            }),
+          },
         },
       });
       for (const instance of yield* registry.listInstances) yield* instance.snapshot.refresh;
@@ -657,7 +667,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         for (const id of [limited, sameToken]) {
           expect(yield* Effect.flip(acquire(id))).toMatchObject({ _tag: "DelegateQuotaExceeded" });
         }
-        for (const id of [otherToken, savedLogin]) {
+        for (const id of [otherToken, savedLogin, settingsToken]) {
           const { valid } = yield* acquire(id);
           expect(yield* valid).toBe(true);
         }

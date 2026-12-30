@@ -76,7 +76,11 @@ import {
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
-import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
+import {
+  hasMachineWideLaunchArgSettings,
+  readClaudeLaunchArgSettings,
+  readClaudeSettingsEnv,
+} from "./ClaudeSkills.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -240,9 +244,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     // Claude Code lets a token in its settings replace the process one.
+    const launchArgSettings =
+      effectiveConfig.enabled && (yield* hasMachineWideLaunchArgSettings(effectiveConfig))
+        ? yield* readClaudeLaunchArgSettings({
+            settings: effectiveConfig,
+            cwd: null,
+            fileSystem,
+            path,
+          }).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
     const settingsToken = effectiveConfig.enabled
-      ? (yield* readClaudeSettingsEnv(effectiveConfig, undefined, processEnv))
-          .CLAUDE_CODE_OAUTH_TOKEN
+      ? (yield* readClaudeSettingsEnv(
+          effectiveConfig,
+          undefined,
+          processEnv,
+          launchArgSettings?.env,
+        )).CLAUDE_CODE_OAUTH_TOKEN
       : undefined;
     const oauthToken = (
       typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN

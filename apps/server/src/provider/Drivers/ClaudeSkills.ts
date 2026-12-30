@@ -948,24 +948,33 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** The `env` values T3 Code reads from Claude's user and managed settings; later files win. */
+const decodeLaunchArgSettingsEnv = Schema.decodeUnknownOption(SettingsEnv);
+
+/**
+ * The `env` values T3 Code reads from Claude's user and managed settings; later files win.
+ * `launchArgEnv` is the `env` of `--settings`, which ranks between them.
+ */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  launchArgEnv?: unknown,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const managedPaths = claudeManagedSettingsPaths(path, platform, environment);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  for (const settingsPath of [
+    path.join(configDirPath, "settings.json"),
+    "--settings",
+    ...managedPaths,
+  ]) {
+    if (settingsPath === "--settings") {
+      Object.assign(settingsEnv, Option.getOrUndefined(decodeLaunchArgSettingsEnv(launchArgEnv)));
+      continue;
+    }
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -1043,6 +1052,19 @@ export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSetti
 
 const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/** Whether `--settings` is the same in every project: inline JSON, or an absolute or `~/` path. */
+export const hasMachineWideLaunchArgSettings = Effect.fn("hasMachineWideLaunchArgSettings")(
+  function* (config: Pick<ClaudeSettings, "launchArgs">) {
+    const path = yield* Path.Path;
+    const value =
+      parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ?? "";
+    return (
+      value.startsWith("{") ||
+      (value.length > 0 && path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory)))
+    );
+  },
 );
 
 /**
