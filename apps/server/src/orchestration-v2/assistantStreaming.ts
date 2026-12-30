@@ -359,7 +359,6 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-    const previousHeldText = previous?.held ? streamedMessage(previous.held)?.text : undefined;
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,
       key,
@@ -367,13 +366,9 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        // Continuously growing text without a boundary (long prose, partial code lines,
-        // reasoning) may never pause. Keep the first pending deadline while replacing the
-        // snapshot it will deliver; a rewrite or truncation starts a fresh deadline.
-        dueAt:
-          previousHeldText !== undefined && extendsPrefix(message.text, previousHeldText)
-            ? previous!.dueAt
-            : now + idleFlushMs,
+        // Continuous text may never pause or reach a boundary. Keep the first pending
+        // deadline while replacing the snapshot it will deliver.
+        dueAt: previous?.held ? previous.dueAt : now + idleFlushMs,
         scan,
       },
     });

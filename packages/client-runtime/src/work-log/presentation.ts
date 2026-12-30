@@ -1,5 +1,5 @@
 import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/assets";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
@@ -1377,4 +1377,35 @@ export function liveThoughtLine(detail: string, sliceSource?: (text: string) => 
   }
   const text = plainText(unlinkedText(markdown)).trim();
   return firstSentence(text) ?? text;
+}
+
+export interface StreamingTextSource {
+  readonly type: "assistant_message" | "reasoning";
+  readonly itemId: TurnItemId;
+}
+
+export interface LiveAnswerCandidate {
+  readonly text: string;
+  readonly streamingSource?: StreamingTextSource | undefined;
+}
+
+export interface LiveAnswerPreview {
+  readonly line: string | null;
+  readonly streamingSource?: StreamingTextSource;
+}
+
+/**
+ * The newest readable line of the replies and thoughts since the last prompt, given newest first,
+ * and the streaming item whose live text replaces it.
+ */
+export function resolveLiveAnswerPreview(
+  candidates: Iterable<LiveAnswerCandidate>,
+): LiveAnswerPreview | null {
+  let source: StreamingTextSource | undefined;
+  for (const candidate of candidates) {
+    source ??= candidate.streamingSource;
+    const line = liveThoughtLine(candidate.text);
+    if (line !== "") return { line, ...(source === undefined ? {} : { streamingSource: source }) };
+  }
+  return source === undefined ? null : { line: null, streamingSource: source };
 }

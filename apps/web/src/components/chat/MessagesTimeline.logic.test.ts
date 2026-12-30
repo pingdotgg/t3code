@@ -34,7 +34,6 @@ import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
-  liveAnswerPreviewSource,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
@@ -1672,47 +1671,7 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
-    expect(liveAnswerPreview([user, step, passed])).toBe("step");
-    const streamingReasoning: TimelineEntry = {
-      id: "reason-live",
-      kind: "work",
-      createdAt: at(15),
-      entry: {
-        id: "reason-live",
-        createdAt: at(15),
-        runId: RunId.make("run-1"),
-        label: "Thinking",
-        detail: "Inspecting layout",
-        tone: "thinking",
-        itemType: "reasoning",
-        toolLifecycleStatus: "inProgress",
-        projectedItem: {
-          position: 0,
-          sourceThreadId: ThreadId.make("thread-1"),
-          sourceItemId: TurnItemId.make("reason-live"),
-          visibility: "local",
-          item: {
-            id: TurnItemId.make("reason-live"),
-            threadId: ThreadId.make("thread-1"),
-            runId: RunId.make("run-1"),
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            type: "reasoning",
-            status: "running",
-            title: null,
-            streaming: true,
-            text: "Inspecting layout",
-            startedAt: DateTime.makeUnsafe(at(15)),
-            completedAt: null,
-            updatedAt: DateTime.makeUnsafe(at(15)),
-          },
-        },
-      },
-    };
+    expect(liveAnswerPreview([user, step, passed])).toEqual({ line: "step" });
     const streamingAssistant: TimelineEntry = {
       id: "assistant-msg-id",
       kind: "message",
@@ -1753,15 +1712,11 @@ describe("v2 run and attempt history", () => {
         },
       },
     };
-    expect(liveAnswerPreviewSource([user, streamingReasoning])).toEqual({
-      kind: "reasoning",
-      itemId: "reason-live",
+    // The live text is looked up by turn item id, which differs from the message id.
+    expect(liveAnswerPreview([user, step, streamingAssistant])).toEqual({
+      line: "Drafting reply",
+      streamingSource: { type: "assistant_message", itemId: "assistant-turn-item-id" },
     });
-    expect(liveAnswerPreviewSource([user, streamingReasoning, streamingAssistant])).toEqual({
-      kind: "assistant",
-      itemId: "assistant-turn-item-id",
-    });
-    expect(liveAnswerPreviewSource([user, streamingReasoning, step])).toBeNull();
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([

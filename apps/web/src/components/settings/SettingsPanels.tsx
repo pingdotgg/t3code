@@ -154,7 +154,7 @@ const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
 
 const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string> = {
   turn: msg("Text appears once the agent finishes its turn."),
-  paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
+  paragraph: msg("Text appears while the agent writes, a paragraph or line of code at a time."),
 };
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {

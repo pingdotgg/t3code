@@ -1740,7 +1740,7 @@
   "7fc9b5db11995463": "Depois do turno",
   "5289ecdc32c9f73d": "Mostra a resposta quando o agente termina.",
   "edb858c509e59378": "Parágrafos concluídos",
-  "4049cded13bd35e9": "Mostra cada parágrafo ou bloco de código assim que é concluído.",
+  "b05e4f804f82e789": "Mostra o texto enquanto o agente escreve, um parágrafo ou uma linha de código por vez.",
   "daf7725a67ee91fe": "Usa o t3.json do repositório ou inicializa recursivamente.",
   "4f2415e4e64f745b": "Recursivo",
   "ce56f2b3158d3b23": "Inicializa também os submódulos aninhados.",

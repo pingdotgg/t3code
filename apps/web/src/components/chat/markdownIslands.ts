@@ -17,7 +17,7 @@ export interface MarkdownIslandOptions {
    * Elements whose React component renders its children unchanged, so static subtrees inside
    * them can still serialize as HTML instead of mounting React fibers for every descendant.
    */
-  readonly isContainerIsland?: (node: Element) => boolean;
+  readonly isContainerIsland: (node: Element) => boolean;
   /** What a static element's component would have added, or the node itself when nothing. */
   readonly staticElement: (node: Element) => Element;
   /** Separates static HTML that `staticElement` renders differently, such as a heading offset. */
@@ -219,37 +219,24 @@ const elementCache = new WeakMap<
     readonly key: number;
     readonly components: Partial<Components>;
     readonly variant: string;
-    readonly hasContainerIsland: boolean;
     readonly inputs: ReadonlyArray<unknown>;
     readonly node: ReactNode;
   }
 >();
 const islandCache = new WeakMap<
   Element,
-  {
-    readonly inputs: ReadonlyArray<unknown>;
-    readonly hasContainerIsland: boolean;
-    readonly kind: IslandKind;
-  }
+  { readonly inputs: ReadonlyArray<unknown>; readonly kind: IslandKind }
 >();
 
 function islandKind(node: Element, options: MarkdownIslandOptions): IslandKind {
-  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = islandCache.get(node);
-  if (
-    cached &&
-    cached.hasContainerIsland === hasContainerIsland &&
-    sameInputs(cached.inputs, options.islandInputs)
-  ) {
-    return cached.kind;
-  }
-  const kind: IslandKind =
-    options.isContainerIsland?.(node) === true
-      ? "container"
-      : options.isIsland(node)
-        ? "island"
-        : "none";
-  islandCache.set(node, { inputs: options.islandInputs, hasContainerIsland, kind });
+  if (cached && sameInputs(cached.inputs, options.islandInputs)) return cached.kind;
+  const kind: IslandKind = options.isContainerIsland(node)
+    ? "container"
+    : options.isIsland(node)
+      ? "island"
+      : "none";
+  islandCache.set(node, { inputs: options.islandInputs, kind });
   return kind;
 }
 
@@ -261,13 +248,11 @@ function renderContent(
 ): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
-  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = elementCache.get(node);
   if (
     cached?.key === key &&
     cached.components === options.components &&
     cached.variant === options.variant &&
-    cached.hasContainerIsland === hasContainerIsland &&
     sameInputs(cached.inputs, options.islandInputs)
   ) {
     return cached.node;
@@ -277,7 +262,6 @@ function renderContent(
     key,
     components: options.components,
     variant: options.variant,
-    hasContainerIsland,
     inputs: options.islandInputs,
     node: rendered,
   });
@@ -328,12 +312,10 @@ function renderElement(
  * without one become static HTML, which the browser builds without React reconciling each node.
  */
 export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions): ReactNode {
-  const hasContainerIsland = options.isContainerIsland !== undefined;
   const cached = renderedTrees.get(tree);
   if (
     cached?.components === options.components &&
     cached.variant === options.variant &&
-    cached.hasContainerIsland === hasContainerIsland &&
     sameInputs(cached.islandInputs, options.islandInputs)
   ) {
     return cached.node;
@@ -382,7 +364,6 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
     signature,
     components: options.components,
     variant: options.variant,
-    hasContainerIsland,
     islandInputs: options.islandInputs,
     node,
   });
@@ -399,7 +380,6 @@ const renderedTrees = new WeakMap<
     signature: string;
     components: Partial<Components>;
     variant: string;
-    hasContainerIsland: boolean;
     islandInputs: ReadonlyArray<unknown>;
     node: ReactNode;
   }

@@ -9408,7 +9408,7 @@
   "5493cb026f922103": "Wait for the full response",
   "23af08cd040b3075": "Show finished paragraphs",
   "5d029724f9064b65": "Text appears once the agent finishes its turn.",
-  "bb3c7c70d30c7891": "Each paragraph or code block appears as soon as it is complete.",
+  "74bde6e27cd8775e": "Text appears while the agent writes, a paragraph or line of code at a time.",
   "83690272e2be1308": "Last user message",
   "a5c1aee697204304": "Created at",
   "a0d235e2e38f9a13": "Manual",

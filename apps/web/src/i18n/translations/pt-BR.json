@@ -9900,7 +9900,7 @@
   "5493cb026f922103": "Aguardar a resposta completa",
   "23af08cd040b3075": "Mostrar parágrafos concluídos",
   "5d029724f9064b65": "O texto aparece quando o agente termina o turno.",
-  "bb3c7c70d30c7891": "Cada parágrafo ou bloco de código aparece assim que é concluído.",
+  "74bde6e27cd8775e": "O texto aparece enquanto o agente escreve, um parágrafo ou uma linha de código por vez.",
   "83690272e2be1308": "Última mensagem do usuário",
   "a5c1aee697204304": "Data de criação",
   "a0d235e2e38f9a13": "Manual",

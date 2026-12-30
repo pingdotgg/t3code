@@ -1740,7 +1740,7 @@
   "7fc9b5db11995463": "Efter omgången",
   "5289ecdc32c9f73d": "Visa svaret när agenten är klar.",
   "edb858c509e59378": "Färdiga stycken",
-  "4049cded13bd35e9": "Visa varje stycke eller kodblock när det är klart.",
+  "b05e4f804f82e789": "Visa text medan agenten skriver, ett stycke eller en kodrad i taget.",
   "daf7725a67ee91fe": "Använd repots t3.json, eller initiera rekursivt.",
   "4f2415e4e64f745b": "Rekursivt",
   "ce56f2b3158d3b23": "Initiera även nästlade submoduler.",

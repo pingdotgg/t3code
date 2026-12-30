@@ -51,7 +51,9 @@ import {
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
-  liveThoughtLine,
+  type LiveAnswerCandidate,
+  type LiveAnswerPreview,
+  resolveLiveAnswerPreview,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -1883,53 +1885,36 @@ function deriveInFlightSteerAnswerIds(entries: ReadonlyArray<TimelineEntry>): Re
   return ids;
 }
 
-export interface LiveAnswerPreviewSource {
-  readonly kind: "assistant" | "reasoning";
-  readonly itemId: string;
-}
-
-export function liveAnswerPreviewSource(
+function* liveAnswerCandidates(
   entries: ReadonlyArray<TimelineEntry>,
-): LiveAnswerPreviewSource | null {
+): Generator<LiveAnswerCandidate> {
   const boundary = lastResponseBoundaryIndex(entries);
   for (let index = entries.length - 1; index > boundary; index -= 1) {
     const entry = entries[index]!;
     if (entry.kind === "message" && entry.message.role === "assistant") {
-      if (entry.message.streaming) {
-        const item = entry.projectedItem?.item;
-        if (item?.type === "assistant_message") {
-          return { kind: "assistant", itemId: item.id };
-        }
-      }
-      if (entry.message.text && liveThoughtLine(entry.message.text) !== "") return null;
-      continue;
-    }
-    if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
+      const item = entry.projectedItem?.item;
+      yield {
+        text: entry.message.text,
+        streamingSource:
+          entry.message.streaming && item?.type === "assistant_message"
+            ? { type: "assistant_message", itemId: item.id }
+            : undefined,
+      };
+    } else if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
       const item = entry.entry.projectedItem?.item;
-      if (item?.type === "reasoning" && item.streaming) {
-        return { kind: "reasoning", itemId: item.id };
-      }
-      if (entry.entry.detail && liveThoughtLine(entry.entry.detail) !== "") return null;
+      yield {
+        text: entry.entry.detail ?? "",
+        streamingSource:
+          item?.type === "reasoning" && item.streaming
+            ? { type: "reasoning", itemId: item.id }
+            : undefined,
+      };
     }
   }
-  return null;
 }
 
-export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): string | null {
-  const boundary = lastResponseBoundaryIndex(entries);
-  for (let index = entries.length - 1; index > boundary; index -= 1) {
-    const entry = entries[index]!;
-    const text =
-      entry.kind === "message" && entry.message.role === "assistant"
-        ? entry.message.text
-        : entry.kind === "work" && entry.entry.itemType === "reasoning"
-          ? (entry.entry.detail ?? "")
-          : "";
-    if (!text) continue;
-    const line = liveThoughtLine(text);
-    if (line !== "") return line;
-  }
-  return null;
+export function liveAnswerPreview(entries: ReadonlyArray<TimelineEntry>): LiveAnswerPreview | null {
+  return resolveLiveAnswerPreview(liveAnswerCandidates(entries));
 }
 
 /** Reads entries before tool visibility filters them, so hidden newer parent work still counts. */

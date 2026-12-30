@@ -1740,7 +1740,7 @@
   "7fc9b5db11995463": "After the turn",
   "5289ecdc32c9f73d": "Show the answer when the agent finishes.",
   "edb858c509e59378": "Finished paragraphs",
-  "4049cded13bd35e9": "Show each paragraph or code block as it completes.",
+  "b05e4f804f82e789": "Show text while the agent writes, a paragraph or line of code at a time.",
   "daf7725a67ee91fe": "Use the repository's t3.json, or initialize recursively.",
   "4f2415e4e64f745b": "Recursive",
   "ce56f2b3158d3b23": "Initialize nested submodules too.",

@@ -1740,7 +1740,7 @@
   "7fc9b5db11995463": "Po turze",
   "5289ecdc32c9f73d": "Pokaż odpowiedź, gdy agent skończy.",
   "edb858c509e59378": "Dokończone akapity",
-  "4049cded13bd35e9": "Pokazuj każdy akapit lub blok kodu, gdy zostaje dokończony.",
+  "b05e4f804f82e789": "Pokazuj tekst, gdy agent pisze, po jednym akapicie lub wierszu kodu.",
   "daf7725a67ee91fe": "Użyj t3.json repozytorium albo zainicjuj rekurencyjnie.",
   "4f2415e4e64f745b": "Rekurencyjnie",
   "ce56f2b3158d3b23": "Zainicjuj też zagnieżdżone podmoduły.",

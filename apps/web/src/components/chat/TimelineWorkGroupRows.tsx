@@ -514,29 +514,26 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     isCompacting,
     isPreparingWorktree,
     liveAnswerPreview,
-    liveAnswerPreviewSource,
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
-  const liveReasoningPreview = useReasoningText(
+  const streamingSource = liveAnswerPreview?.streamingSource;
+  const liveReasoning = useReasoningText(
     ctx.threadRef,
-    liveAnswerPreviewSource?.kind === "reasoning" ? liveAnswerPreviewSource.itemId : undefined,
+    streamingSource?.type === "reasoning" ? streamingSource.itemId : undefined,
   );
-  const liveAssistantPreview = useAssistantMessageText(
+  const liveReply = useAssistantMessageText(
     ctx.threadRef,
-    liveAnswerPreviewSource?.kind === "assistant" ? liveAnswerPreviewSource.itemId : undefined,
+    streamingSource?.type === "assistant_message" ? streamingSource.itemId : undefined,
   );
-  const streamedPreviewText = liveReasoningPreview ?? liveAssistantPreview;
-  const streamedAnswerPreview =
-    streamedPreviewText !== null ? liveThoughtLine(streamedPreviewText) || null : null;
+  const streamedLine = liveThoughtLine(liveReasoning ?? liveReply ?? "");
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
   const label =
     (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
     row.label ??
-    streamedAnswerPreview ??
-    liveAnswerPreview ??
+    (streamedLine || liveAnswerPreview?.line) ??
     gt`Thinking`;
   const activity = (
     <LiveActivityRow

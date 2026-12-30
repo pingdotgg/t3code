@@ -1740,7 +1740,7 @@
   "7fc9b5db11995463": "Après le tour",
   "5289ecdc32c9f73d": "Affiche la réponse quand l’agent a terminé.",
   "edb858c509e59378": "Paragraphes terminés",
-  "4049cded13bd35e9": "Affiche chaque paragraphe ou bloc de code dès qu’il est complet.",
+  "b05e4f804f82e789": "Affiche le texte pendant que l’agent écrit, un paragraphe ou une ligne de code à la fois.",
   "daf7725a67ee91fe": "Utilise le t3.json du dépôt, ou initialise de façon récursive.",
   "4f2415e4e64f745b": "Récursif",
   "ce56f2b3158d3b23": "Initialise aussi les sous-modules imbriqués.",

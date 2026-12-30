@@ -190,7 +190,7 @@ const STREAMING_CHOICES: ReadonlyArray<{
   {
     mode: "paragraph",
     label: msg("Finished paragraphs"),
-    description: msg("Show each paragraph or code block as it completes."),
+    description: msg("Show text while the agent writes, a paragraph or line of code at a time."),
   },
 ];
 

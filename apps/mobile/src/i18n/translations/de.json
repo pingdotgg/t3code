@@ -1768,7 +1768,7 @@
   "7fc9b5db11995463": "Nach der Runde",
   "5289ecdc32c9f73d": "Die Antwort anzeigen, wenn der Agent fertig ist.",
   "edb858c509e59378": "Fertige Absätze",
-  "4049cded13bd35e9": "Jeden Absatz oder Codeblock anzeigen, sobald er vollständig ist.",
+  "b05e4f804f82e789": "Text anzeigen, während der Agent schreibt, jeweils ein Absatz oder eine Codezeile.",
   "daf7725a67ee91fe": "Die t3.json des Repositorys verwenden oder rekursiv initialisieren.",
   "4f2415e4e64f745b": "Rekursiv",
   "ce56f2b3158d3b23": "Auch verschachtelte Submodule initialisieren.",

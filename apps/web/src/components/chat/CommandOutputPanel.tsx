@@ -99,10 +99,6 @@ function patchTerminalOutputNodes(
     container.lastChild!.remove();
   }
   if (common >= next.length) return;
-  if (next.length - common === 1) {
-    container.appendChild(createTerminalSpanNode(doc, next[common]!));
-    return;
-  }
   const fragment = doc.createDocumentFragment();
   for (let i = common; i < next.length; i += 1) {
     fragment.appendChild(createTerminalSpanNode(doc, next[i]!));
@@ -156,12 +152,7 @@ export function CommandOutputPanel(props: {
   useLayoutEffect(() => {
     const container = contentRef.current;
     if (!container) return;
-    const spans: ReadonlyArray<TerminalSpan> =
-      text.length === 0
-        ? []
-        : text.includes("\u001b")
-          ? terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme])
-          : [{ text, style: null }];
+    const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
     const previous = renderedRef.current.container === container ? renderedRef.current.spans : [];
     patchTerminalOutputNodes(container, previous, spans);
     renderedRef.current = { container, spans };
