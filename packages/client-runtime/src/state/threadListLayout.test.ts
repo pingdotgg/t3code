@@ -1,5 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,6 +24,7 @@ import {
   threadTitleActions,
   threadTitleRowActions,
   routesAfterThreadRemoval,
+  threadRemovalLookup,
   type ThreadListItem,
 } from "./threadList.ts";
 
@@ -117,48 +120,81 @@ it("leaves the removed thread and its pages without losing independent forks", (
     rootThreadId: threadId,
     relationshipToParent: "fork" as const,
   };
+  const source = ThreadId.make("source");
+  const root = { ...fork, parentThreadId: source };
   const keep = (action: "archive" | "delete", lineage: NonNullable<typeof active>["lineage"]) =>
-    routesAfterThreadRemoval(stack, parent.params, action, () => ({ lineage }));
+    routesAfterThreadRemoval(stack, parent.params, action, (id) => ({
+      lineage: id === threadId ? root : lineage,
+    }));
   const agent = { ...fork, relationshipToParent: "subagent" as const };
   expect(keep("delete", fork)).toEqual([other, child, pr]);
   expect(keep("delete", agent)).toEqual([other, pr]);
-  expect(keep("archive", agent)).toEqual([other, child, pr, inherited]);
+  expect(keep("archive", agent)).toEqual([other, child, pr]);
+  expect(keep("archive", fork)).toEqual([other, child, pr, inherited]);
   const sideChat = { ...fork, sideChat: true };
   expect(keep("archive", sideChat)).toEqual([other, pr]);
-  const task = {
-    threadId,
-    origin: "app_owned",
-    childThreadId: ThreadId.make("side"),
-    status: "running",
-  } as const;
-  const busySideChat = () => ({
-    lineage: sideChat,
-    subagents: [{ ...task, threadId: child.params.threadId }],
-  });
-  expect(routesAfterThreadRemoval([child, parent], parent.params, "archive", busySideChat)).toEqual(
-    [child],
-  );
-  expect(routesAfterThreadRemoval([child, parent], parent.params, "delete", busySideChat)).toEqual(
-    [],
-  );
-  const nested = { ...agent, parentThreadId: ThreadId.make("side") };
-  const withArchivedParent = (owner: ThreadId) =>
-    routesAfterThreadRemoval([child, parent], parent.params, "delete", (id) => {
-      if (id === child.params.threadId) return { lineage: nested };
-      if (id === threadId)
-        return {
-          lineage: { ...fork, parentThreadId: null, relationshipToParent: null },
-          subagents: [{ ...task, threadId: owner }],
-        };
-      return null;
-    });
-  expect(withArchivedParent(threadId)).toEqual([]);
-  expect(withArchivedParent(ThreadId.make("sibling"))).toEqual([child]);
+  const unrelated = { ...fork, parentThreadId: ThreadId.make("unrelated") };
   expect(
-    routesAfterThreadRemoval(stack, parent.params, "delete", (id) => ({
-      lineage: id === child.params.threadId ? nested : sideChat,
+    routesAfterThreadRemoval([...forkApps, parent], parent.params, "delete", () => ({
+      lineage: unrelated,
     })),
-  ).toEqual([other, pr]);
+  ).toEqual(forkApps);
+
+  const registry = AtomRegistry.make();
+  const side = child.params.threadId;
+  const missing = ThreadId.make("archived");
+  const nested = { name: "Thread", params: { environmentId, threadId: ThreadId.make("nested") } };
+  const shell = Atom.family((id: ThreadId) =>
+    Atom.make(
+      id === side
+        ? { id, lineage: sideChat, runningSubagentCount: 1 }
+        : id === threadId
+          ? { id, lineage: root }
+          : id === nested.params.threadId
+            ? { id, lineage: { ...agent, parentThreadId: missing } }
+            : null,
+    ),
+  );
+  const sideChats = Atom.make([{ id: side }]);
+  const empty = Atom.make([]);
+  const owner = Atom.make(side);
+  const detail = Atom.family((_id: ThreadId) =>
+    Atom.make((get) => ({
+      projection: {
+        thread: { lineage: sideChat },
+        subagents: [
+          {
+            threadId: get(owner),
+            origin: "app_owned",
+            childThreadId: missing,
+            status: "running",
+          } as const,
+        ],
+      },
+    })),
+  );
+  const lookup = threadRemovalLookup(
+    registry,
+    environmentId,
+    {
+      threadShellAtom: ({ threadId }) => shell(threadId),
+      sideChatsAtom: (ref) => (ref.threadId === threadId ? sideChats : empty),
+    },
+    { threadAtom: ({ threadId }) => detail(threadId) },
+  );
+  const archive = () =>
+    routesAfterThreadRemoval([child, inherited, parent], parent.params, "archive", lookup);
+  expect(archive()).toEqual([child, inherited]);
+  const release = registry.mount(detail(side));
+  expect(archive()).toEqual([child, inherited]);
+  const remove = () =>
+    routesAfterThreadRemoval([nested, child, parent], parent.params, "delete", lookup);
+  expect(remove()).toEqual([]);
+  registry.set(owner, ThreadId.make("sibling"));
+  expect(remove()).toEqual([nested]);
+  expect(registry.getNodes().has(detail(missing))).toBe(false);
+  release();
+  registry.dispose();
 });
 
 it("keeps flat project-folder rows in send order when threads share a hidden group", () => {

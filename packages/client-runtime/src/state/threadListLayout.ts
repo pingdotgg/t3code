@@ -31,11 +31,7 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import {
-  resolveThreadProviderStack,
-  type EnvironmentThread,
-  type EnvironmentThreadShell,
-} from "./models.ts";
+import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
@@ -192,27 +188,44 @@ export function threadTitleRowActions(
 }
 export type ThreadTitleRowAction = ReturnType<typeof threadTitleRowActions>[number];
 
-type RemovalTarget = {
-  readonly lineage: EnvironmentThreadShell["lineage"];
-  readonly subagents?: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
-  >;
+type ThreadTasks = ReadonlyArray<
+  Pick<OrchestrationV2Subagent, "threadId" | "origin" | "childThreadId" | "status">
+>;
+type SideChats = ReadonlyArray<{ readonly id: ThreadId }>;
+type RemovalTarget = Pick<EnvironmentThreadShell, "lineage"> & {
+  readonly runningSubagentCount?: number | undefined;
+  readonly subagents?: ThreadTasks | undefined;
+  readonly sideChats?: () => SideChats;
 };
 
 export function threadRemovalLookup(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
-  shells: { threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null> },
-  details: { threadAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThread | null> },
+  shells: {
+    threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<RemovalTarget | null>;
+    sideChatsAtom: (ref: ScopedThreadRef) => Atom.Atom<SideChats>;
+  },
+  details: {
+    threadAtom: (ref: ScopedThreadRef) => Atom.Atom<{
+      projection: { thread: Pick<RemovalTarget, "lineage">; subagents: ThreadTasks };
+    } | null>;
+  },
 ) {
-  return (threadId: ThreadId): RemovalTarget | null => {
+  return (threadId: ThreadId, mode: "shell" | "cached" = "cached"): RemovalTarget | null => {
     const ref = { environmentId, threadId };
     const shell = registry.get(shells.threadShellAtom(ref));
+    if (mode === "shell") return shell;
     // Archived children can lack a shell. Only read mounted details to avoid opening a stream.
     const detail = details.threadAtom(ref);
     const cached = registry.getNodes().has(detail) ? registry.get(detail)?.projection : null;
-    if (!cached) return shell;
-    return { lineage: shell?.lineage ?? cached.thread.lineage, subagents: cached.subagents };
+    const target = shell ?? cached?.thread;
+    if (!target) return null;
+    return {
+      lineage: target.lineage,
+      runningSubagentCount: shell?.runningSubagentCount,
+      subagents: cached?.subagents,
+      sideChats: () => registry.get(shells.sideChatsAtom(ref)),
+    };
   };
 }
 
@@ -223,7 +236,7 @@ export function routesAfterThreadRemoval<
   routes: readonly Route[],
   thread: ScopedThreadRef,
   action: "archive" | "delete",
-  lookup: (id: ThreadId) => RemovalTarget | null,
+  lookup: ReturnType<typeof threadRemovalLookup>,
 ) {
   const top = routes.at(-1);
   const target = top?.params as ScopedThreadRef | undefined;
@@ -233,6 +246,19 @@ export function routesAfterThreadRemoval<
     target.threadId !== thread.threadId
   )
     return null;
+  // Archived ancestors missing from the list may still be named in a mounted owner's tasks.
+  const cachedDescendants = () => {
+    const ids = new Set([thread.threadId]);
+    for (const owner of ids) {
+      const target = lookup(owner);
+      for (const chat of target?.sideChats?.() ?? []) ids.add(chat.id);
+      for (const task of target?.subagents ?? []) {
+        if (task.threadId === owner && task.childThreadId !== null) ids.add(task.childThreadId);
+      }
+    }
+    return ids;
+  };
+  let descendants: Set<ThreadId> | undefined;
   const removed = (id: ThreadId) => {
     const seen = new Set<ThreadId>();
     let current = id;
@@ -241,20 +267,17 @@ export function routesAfterThreadRemoval<
       seen.add(current);
       const child = lookup(current);
       if (!child) {
-        // An archived intermediate child may be known only by its parent's task record.
-        return (
-          action === "delete" &&
-          lookup(thread.threadId)?.subagents?.some(
-            (task) => task.threadId === thread.threadId && task.childThreadId === current,
-          ) === true
-        );
+        if (action !== "delete") return false;
+        descendants ??= cachedDescendants();
+        return descendants.has(current);
       }
       const { lineage } = child;
       if (!lineage.parentThreadId) return false;
       if (action === "archive") {
         if (!lineage.sideChat || lineage.parentThreadId !== thread.threadId) return false;
         // The server skips side chats with active delegated tasks when archiving their parent.
-        return !child.subagents?.some(
+        if (!child.subagents) return !child.runningSubagentCount;
+        return !child.subagents.some(
           (task) =>
             task.origin === "app_owned" &&
             task.childThreadId !== null &&
@@ -265,6 +288,17 @@ export function routesAfterThreadRemoval<
       current = lineage.parentThreadId;
     }
     return true;
+  };
+  const appConversation = (source: ThreadId, requested: ThreadId | undefined) => {
+    if (!requested) return source;
+    let id: ThreadId | null = requested;
+    for (let depth = 0; depth < 64 && id; depth++) {
+      if (id === source) return requested;
+      const shell: RemovalTarget | null = lookup(id, "shell");
+      if (shell?.lineage.relationshipToParent !== "fork") break;
+      id = shell.lineage.parentThreadId;
+    }
+    return source;
   };
   type PageParams = Partial<ScopedThreadRef> & {
     conversationThreadId?: ThreadId;
@@ -278,8 +312,8 @@ export function routesAfterThreadRemoval<
       const { threadId, conversationThreadId } = params;
       if (name === "McpApp" || name === "ThreadMcpApp") {
         // A fork can show an app whose stored tool call belongs to its ancestor.
-        if (conversationThreadId && removed(conversationThreadId)) continue;
-        if ((!conversationThreadId || action === "delete") && removed(threadId)) continue;
+        if (removed(appConversation(threadId, conversationThreadId))) continue;
+        if (action === "delete" && removed(threadId)) continue;
       } else if (
         name.startsWith("Thread") ||
         name.startsWith("Git") ||
