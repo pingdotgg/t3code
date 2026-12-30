@@ -2,7 +2,6 @@ import { backgroundCompactionDescription } from "@t3tools/client-runtime/contrac
 import { msg } from "gt-i18n";
 import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
-  MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
   type ServerSettings,
 } from "@t3tools/contracts/settings";
 
@@ -32,6 +31,9 @@ import {
   Switch,
 } from "../../ui/index.ts";
 import { TriangleAlert, X } from "lucide";
+
+/** The schema's cap on kept skipped workflow runs. */
+const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
 
@@ -170,16 +172,6 @@ function LabsSettingsContent(
             m(msg("Thread groups")),
             model.savingServer,
           ),
-        }),
-        Settings.Row(h, {
-          id: "thread-group-tint",
-          title: settingTitle("thread-group-tint", m),
-          description: m(msg("Tint a thread group and its threads with the group's icon color.")),
-          control: Switch(h, {
-            checked: client.sidebarThreadGroupTint,
-            label: m(msg("Group color background")),
-            onToggle: setClient({ sidebarThreadGroupTint: !client.sidebarThreadGroupTint }),
-          }),
         }),
         Settings.Row(h, {
           id: "broadcast-mode",

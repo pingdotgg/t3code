@@ -239,11 +239,13 @@
     "./scheduledTaskSchedule": "./src/scheduledTaskSchedule.ts"
   },
   "dependencies": {
+    "@lezer/markdown": "1.8.3",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",
+    "entities": "8.1.0",
     "ffi-rs": "1.3.7",
     "gt-i18n": "12.0.0",
     "hast-util-sanitize": "^5.0.2",

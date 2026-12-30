@@ -76,6 +76,7 @@ import {
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import {
   extractFenceTitle,
+  fenceOpeningLine,
   restoreFenceMetaWindowsPaths,
 } from "@t3tools/shared/markdownFenceTitle";
 import { parseUrl } from "@t3tools/shared/url";
@@ -1026,15 +1027,10 @@ function restoreFenceMeta(root: ParentNode, markdown: string) {
     "pre[data-speech-start] > code[data-meta]",
   )) {
     const meta = code.getAttribute("data-meta") ?? "";
-    if (!meta.includes("\\")) continue;
     const start = Number(code.parentElement?.getAttribute("data-speech-start"));
-    const lineEnd = markdown.indexOf("\n", start);
     code.setAttribute(
       "data-meta",
-      restoreFenceMetaWindowsPaths(
-        meta,
-        markdown.slice(start, lineEnd === -1 ? undefined : lineEnd),
-      ),
+      restoreFenceMetaWindowsPaths(meta, fenceOpeningLine(markdown, start)),
     );
   }
 }

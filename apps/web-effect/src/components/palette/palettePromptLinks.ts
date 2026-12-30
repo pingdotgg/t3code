@@ -1,7 +1,6 @@
 import { trimMessageText } from "@t3tools/shared/model";
-import { promptLinkSourceControl } from "@t3tools/client-runtime/prompt-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { type RepositoryIdentity, repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -36,14 +35,6 @@ export class GetStoredDraft extends Query.Service<GetStoredDraft>()("palette/Get
   );
 }
 
-function repositoryOf(
-  identity: RepositoryIdentity | null | undefined,
-): PromptLinkRepository | null {
-  if (identity == null) return null;
-  const key = sourceControlClients.canonicalRepositoryKey(repositoryGroupingKeyOf(identity));
-  return promptLinkSourceControl.repository(`https://${key}`);
-}
-
 function promptLinkFor(
   prompt: string,
   context?: {
@@ -76,7 +67,7 @@ export function promptLinksOf(input: {
   const prompt = replaceComposerContextReferences(input.draft, (reference) => reference.label);
   const plain = promptLinkFor(prompt);
   if (plain === null) return null;
-  const repository = repositoryOf(input.repositoryIdentity);
+  const repository = promptLinkRepositoryOf(input.repositoryIdentity);
   return {
     plain,
     withContext:

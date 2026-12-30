@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities";
 import { INLINE_CODE_POSITION_PATTERN, inlineCodeFilePathCandidate } from "./markdownLinks.ts";
 
 const FENCE_TITLE_ATTR_REGEX =
@@ -51,20 +52,65 @@ export function extractFenceTitle(meta: string | null | undefined): string | nul
   );
 }
 
+const FENCE_LANGUAGE_PREFIX_REGEX = /^(?:`{3,}|~{3,})[ \t]*\S+/;
+const FENCE_ESCAPE_REGEX = /\\([!-/:-@[-`{-~])|&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]*);/g;
+const FENCE_WORD_PREFIX_REGEX = /^(?:[^\s="'\\]+=)?(["']?)/;
+const WINDOWS_ROOT_REGEX = /^(?:[A-Za-z]:|\.{1,2})\\/;
+const SURVIVING_BACKSLASH_REGEX = /\\(?![!-/:-@[-`{-~])/;
+const FILE_EXTENSION_END_REGEX = /\.[A-Za-z0-9]+$/;
+
+function decodeFenceText(raw: string, keepBackslashes: boolean): string {
+  return raw.replace(FENCE_ESCAPE_REGEX, (match, escaped: string | undefined) =>
+    escaped === undefined ? decodeHTMLStrict(match) : keepBackslashes ? match : escaped,
+  );
+}
+
+/** The fence's opening line in `text`, from `start` to the first line break. */
+export function fenceOpeningLine(text: string, start: number): string {
+  const lineEnd = /[\r\n]|$/g;
+  lineEnd.lastIndex = start;
+  return text.slice(start, lineEnd.exec(text)?.index);
+}
+
 /**
- * A fence's parsed `meta` with its Windows paths as written on its opening line `info`. Markdown
- * reads `\.` and `\_` as escapes, so `C:\repo\.env` arrives as `C:\repo.env`. A backslash that
- * survived marks a Windows path; a lone escape such as `a\_b.ts` and a doubled `C:\\a` stay decoded.
+ * `meta` with its Windows paths as written on the opening line `info`: Markdown decodes `\.`, so
+ * `C:\repo\.env` arrives as `C:\repo.env`. A drive or dot root, or a surviving backslash, starts a
+ * path; quoted it runs to the closing quote, else over spaces to a file extension.
  */
 export function restoreFenceMetaWindowsPaths(meta: string, info: string): string {
-  if (!meta.includes("\\")) return meta;
-  const written = new Map(
-    info
-      .split(/\s+/)
-      .filter((token) => token.includes("\\") && !token.includes("\\\\"))
-      .map((token) => [token.replace(/\\([!-/:-@[-`{-~])/g, "$1"), token]),
-  );
-  return meta.replace(/\S+/g, (token) =>
-    token.includes("\\") ? (written.get(token) ?? token) : token,
-  );
+  if (!info.includes("\\")) return meta;
+  const language = FENCE_LANGUAGE_PREFIX_REGEX.exec(info)?.[0];
+  if (!language) return meta;
+  let quote = "";
+  let quotedPath = false;
+  let inPath = false;
+  let restored = "";
+  let end = 0;
+  for (const [word] of info.slice(language.length).matchAll(/\S+/g)) {
+    const text = decodeHTMLStrict(word);
+    const [prefix = "", mark = ""] = FENCE_WORD_PREFIX_REGEX.exec(text) ?? [];
+    const value = text.slice(prefix.length);
+    const opens = quote === "" && prefix !== "";
+    if (opens) inPath = false;
+    const single = value.includes("\\") && !value.includes("\\\\");
+    const rooted = single && WINDOWS_ROOT_REGEX.test(value);
+    const survives = single && SURVIVING_BACKSLASH_REGEX.test(value);
+    const continues = single && inPath && !value.includes("/");
+    inPath ||= rooted || (survives && WINDOWS_PATH_START_REGEX.test(value));
+    if (opens) {
+      quote = mark;
+      quotedPath = mark !== "" && inPath;
+    }
+    const closes = quote === "" ? opens : (opens ? value : text).includes(quote);
+    if (closes) quote = "";
+    if (closes || (!quotedPath && FILE_EXTENSION_END_REGEX.test(value))) inPath = false;
+    if (closes) quotedPath = false;
+    if (!rooted && !survives && !continues) continue;
+    const parsed = decodeFenceText(word, false);
+    const start = meta.indexOf(parsed, end);
+    if (start === -1) continue;
+    restored += meta.slice(end, start) + decodeFenceText(word, true);
+    end = start + parsed.length;
+  }
+  return restored + meta.slice(end);
 }

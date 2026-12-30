@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
-import { restoreFenceMetaWindowsPaths } from "@t3tools/shared/markdownFenceTitle";
+import { fenceOpeningLine, restoreFenceMetaWindowsPaths } from "@t3tools/shared/markdownFenceTitle";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -37,11 +37,7 @@ export function extractPreCodeMeta(node: unknown, text: string): string | undefi
   if (typeof meta !== "string" || meta.trim().length === 0) return undefined;
   const start = pre?.position?.start.offset;
   if (start === undefined) return meta.trim();
-  const lineEnd = text.indexOf("\n", start);
-  return restoreFenceMetaWindowsPaths(
-    meta.trim(),
-    text.slice(start, lineEnd === -1 ? undefined : lineEnd),
-  );
+  return restoreFenceMetaWindowsPaths(meta.trim(), fenceOpeningLine(text, start));
 }
 
 function lineBreakCount(text: string) {
