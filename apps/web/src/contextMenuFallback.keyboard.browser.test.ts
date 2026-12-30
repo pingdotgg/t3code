@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import { fakeTimers } from "../test/render";
 import {
   dismissContextMenu,
   isContextMenuOpen,
@@ -78,4 +79,30 @@ it("activates the focused action with Space or Enter", async () => {
     .dispatchEvent(new MouseEvent("mouseenter"));
   press("Enter");
   await expect(third).resolves.toBe("rename");
+});
+
+it("keeps the RTL menu anchored and enters its submenu with Left", async () => {
+  using fixture = setup();
+  using _timers = fakeTimers();
+  const previous = document.documentElement.dir;
+  document.documentElement.dir = "rtl";
+  try {
+    const position = { x: Math.floor(window.innerWidth / 2), y: 12 };
+    const result = showContextMenuFallback(items, position);
+    vi.advanceTimersToNextFrame();
+    press("End");
+    const parent = document.activeElement!;
+    const menu = parent.closest('[role="menu"]')!;
+    expect(menu.getBoundingClientRect().left).toBe(position.x);
+    press("ArrowLeft");
+    expect(label()).toBe("Path");
+    press("ArrowRight");
+    expect(document.activeElement).toBe(parent);
+    press("ArrowLeft");
+    press("Enter");
+    expect(await result).toBe("path");
+    expect(document.activeElement).toBe(fixture.origin);
+  } finally {
+    document.documentElement.dir = previous;
+  }
 });
