@@ -8,7 +8,7 @@ type ShouldStartLoad = (request: { url: string; isTopFrame?: boolean }) => boole
 interface LoadHandlers {
   readonly onLoadStart: (event?: { nativeEvent?: { url?: string } }) => void;
   readonly onLoadProgress: (event: { nativeEvent: { progress: number; url: string } }) => void;
-  readonly onLoadEnd: () => void;
+  readonly onLoadEnd: (event?: { nativeEvent?: { url?: string } }) => void;
   readonly onHttpError: (event: { nativeEvent: { url: string } }) => void;
 }
 
@@ -16,6 +16,7 @@ const webView = vi.hoisted(() => ({
   shouldStartLoad: null as ShouldStartLoad | null,
   load: null as LoadHandlers | null,
   mounts: 0,
+  stopLoading: vi.fn(),
 }));
 const emptyState = vi.hoisted(() => ({
   props: null as {
@@ -53,12 +54,21 @@ vi.mock("react-native", () => {
 });
 vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native-webview", () => ({
-  WebView: (props: LoadHandlers & { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
+  WebView: (
+    props: LoadHandlers & {
+      readonly onShouldStartLoadWithRequest: ShouldStartLoad;
+      readonly ref?: { current: { stopLoading: () => void } | null };
+    },
+  ) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;
     webView.load = props;
     useEffect(() => {
       webView.mounts += 1;
-    }, []);
+      if (props.ref) props.ref.current = { stopLoading: webView.stopLoading };
+      return () => {
+        if (props.ref) props.ref.current = null;
+      };
+    }, [props.ref]);
     return <div data-testid="webview" />;
   },
 }));
@@ -117,8 +127,14 @@ it("hands top-frame links to other sites to the system browser", async () => {
 
   openURL.mockClear();
   const sameServer = "http://192.168.1.20:3773/api/assets/abc/other.html?token=t";
-  expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
-  expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
+  let sameServerAllowed = false;
+  let fragmentAllowed = false;
+  act(() => {
+    sameServerAllowed = shouldStartLoad({ url: sameServer, isTopFrame: true });
+    fragmentAllowed = shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true });
+  });
+  expect(sameServerAllowed).toBe(true);
+  expect(fragmentAllowed).toBe(true);
   expect(openURL).not.toHaveBeenCalled();
 });
 
@@ -232,4 +248,74 @@ it("hides the loading overlay when Android commits the document and keeps sub-pa
   });
   expect(host.textContent).toContain("Preview failed");
   expect(onLoadError).not.toHaveBeenCalled();
+});
+
+it("shows loading and arms a fresh Android watchdog for same-origin links after initial commit", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  platform.OS = "android";
+  webView.stopLoading.mockClear();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const url = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
+  const linkedUrl = "http://192.168.1.20:3773/api/assets/abc/other.html?token=t";
+  const onLoadError = vi.fn();
+  act(() => root.render(<WorkspaceFileWebPreview uri={url} onLoadError={onLoadError} />));
+
+  // Initial document commits and settles.
+  act(() => webView.load!.onLoadStart({ nativeEvent: { url } }));
+  expect(host.querySelector('[data-testid="spinner"]')).toBeNull();
+
+  // Same-document fragment jumps do not re-arm the watchdog or show the loading overlay.
+  act(() => {
+    expect(webView.shouldStartLoad!({ url: `${url}#bottom`, isTopFrame: true })).toBe(true);
+  });
+  expect(host.querySelector('[data-testid="spinner"]')).toBeNull();
+  act(() => vi.advanceTimersByTime(ANDROID_WEBVIEW_LOAD_TIMEOUT_MS * 2));
+  expect(host.textContent).not.toContain("Preview failed");
+
+  // Following a same-origin top-frame link shows the overlay and times out if the host goes silent,
+  // even if a stale onLoadEnd arrives from the previous page.
+  act(() => {
+    expect(webView.shouldStartLoad!({ url: linkedUrl, isTopFrame: true })).toBe(true);
+    webView.load!.onLoadEnd({ nativeEvent: { url } });
+  });
+  expect(host.querySelector('[data-testid="spinner"]')).not.toBeNull();
+  act(() => vi.advanceTimersByTime(ANDROID_WEBVIEW_LOAD_TIMEOUT_MS));
+  expect(webView.stopLoading).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[data-testid="spinner"]')).toBeNull();
+  expect(host.textContent).toContain("Preview failed");
+  expect(onLoadError).not.toHaveBeenCalled();
+
+  // Following the link again clears the banner, arms a fresh watchdog, and settles on commit.
+  act(() => {
+    expect(webView.shouldStartLoad!({ url: linkedUrl, isTopFrame: true })).toBe(true);
+  });
+  expect(host.textContent).not.toContain("Preview failed");
+  expect(host.querySelector('[data-testid="spinner"]')).not.toBeNull();
+  act(() => webView.load!.onLoadStart({ nativeEvent: { url: linkedUrl } }));
+  expect(host.querySelector('[data-testid="spinner"]')).toBeNull();
+
+  // Fragment jumps on the newly committed document also stay settled.
+  act(() => {
+    expect(webView.shouldStartLoad!({ url: `${linkedUrl}#section`, isTopFrame: true })).toBe(true);
+  });
+  expect(host.querySelector('[data-testid="spinner"]')).toBeNull();
+  act(() => vi.advanceTimersByTime(ANDROID_WEBVIEW_LOAD_TIMEOUT_MS * 2));
+  expect(host.textContent).not.toContain("Preview failed");
+
+  // Navigating back to the main document while the host goes silent fails into Try again.
+  act(() => {
+    expect(webView.shouldStartLoad!({ url, isTopFrame: true })).toBe(true);
+  });
+  expect(host.querySelector('[data-testid="spinner"]')).not.toBeNull();
+  act(() => vi.advanceTimersByTime(ANDROID_WEBVIEW_LOAD_TIMEOUT_MS));
+  expect(webView.stopLoading).toHaveBeenCalledTimes(2);
+  expect(onLoadError).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[data-testid="empty-state"]')).not.toBeNull();
 });

@@ -9,7 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -24,6 +24,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
@@ -64,6 +65,10 @@ function LocalHtmlPreview(props: LoadHandlers & { readonly uri: string }) {
   return <DocumentWebPreview {...props} html={AsyncResult.getOrElse(html, () => null)} />;
 }
 
+function isHttpUrl(url: string): boolean {
+  return /^https?:/i.test(url);
+}
+
 function isOtherSiteWebLink(url: string, documentUri: string): boolean {
   try {
     const target = new URL(url);
@@ -85,17 +90,26 @@ function DocumentWebPreview(
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
   const [loadSettled, setLoadSettled] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const webViewRef = useRef<WebView<object>>(null);
   const retried = useRef(false);
   const erroredGeneration = useRef(-1);
   const failedSubUrl = useRef<string | null>(null);
+  const committedUrl = useRef<string | null>(null);
+  const activeLoadUrl = useRef(props.uri);
   const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
   const documentUrl = normalizeUrl(props.uri);
+  const stopWatchdog = () => {
+    loadWatchdog.current?.stop();
+    loadWatchdog.current = null;
+  };
   const handleLoadError = (url: string, description?: string) => {
-    const isMainDocument = !url || normalizeUrl(url) === documentUrl;
+    const effectiveUrl = url || activeLoadUrl.current;
+    const isMainDocument =
+      !effectiveUrl || normalizeUrl(effectiveUrl) === documentUrl || committedUrl.current === null;
     if (isMainDocument) {
       if (erroredGeneration.current === generation) return;
       erroredGeneration.current = generation;
-      loadWatchdog.current?.stop();
+      stopWatchdog();
       if (props.onRetry && !retried.current) {
         retried.current = true;
         props.onLoadError?.();
@@ -113,10 +127,10 @@ function DocumentWebPreview(
       return;
     }
     // A page linked from the file can fail too, and must not reload the file.
-    const normalized = normalizeUrl(url);
+    const normalized = normalizeUrl(effectiveUrl);
     if (failedSubUrl.current === normalized) return;
     failedSubUrl.current = normalized;
-    loadWatchdog.current?.stop();
+    stopWatchdog();
     setLoadSettled(true);
     setLoadProgress(0);
     setLoadError(description || gt`The file could not be rendered.`);
@@ -128,30 +142,46 @@ function DocumentWebPreview(
       return;
     }
     failedSubUrl.current = null;
+    committedUrl.current = null;
+    activeLoadUrl.current = props.uri;
     setMainLoadFailed(false);
     setLoadError(null);
     setLoadSettled(false);
     setLoadProgress(0);
     setGeneration((value) => value + 1);
   };
-  const onLoadTimeout = useEffectEvent(() => handleLoadError(props.uri));
+  const onLoadTimeout = useStableCallback(() => {
+    webViewRef.current?.stopLoading?.();
+    handleLoadError(activeLoadUrl.current);
+  });
+  const armWatchdog = (url: string) => {
+    stopWatchdog();
+    const watchdog = createAndroidWebViewLoadWatchdog(Platform.OS, url, onLoadTimeout);
+    loadWatchdog.current = watchdog;
+    return watchdog;
+  };
   const loadKey =
-    loadSettled || mainLoadFailed || props.html != null || isPdfPreviewUri(props.uri)
+    mainLoadFailed || props.html != null || isPdfPreviewUri(props.uri)
       ? null
       : `${props.uri}:${generation}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
   useEffect(() => {
-    const watchdog = createAndroidWebViewLoadWatchdog(
-      Platform.OS,
-      loadKey === null ? null : props.uri,
-      onLoadTimeout,
-    );
+    if (loadKey === null) {
+      loadWatchdog.current?.stop();
+      loadWatchdog.current = null;
+      return;
+    }
+    failedSubUrl.current = null;
+    committedUrl.current = null;
+    activeLoadUrl.current = props.uri;
+    const watchdog = createAndroidWebViewLoadWatchdog(Platform.OS, props.uri, onLoadTimeout);
     loadWatchdog.current = watchdog;
     return () => {
       watchdog?.stop();
-      if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
+      loadWatchdog.current?.stop();
+      loadWatchdog.current = null;
     };
-  }, [loadKey, props.uri]);
+  }, [loadKey, props.uri, onLoadTimeout]);
   const cutLoad = useCutWebViewLoad(handleLoadError);
 
   useHardwareBack(linkedPdf !== null, () => {
@@ -205,6 +235,7 @@ function DocumentWebPreview(
       >
         <WebView
           key={generation}
+          ref={webViewRef}
           source={
             props.html == null ? { uri: props.uri } : { html: props.html, baseUrl: props.uri }
           }
@@ -224,6 +255,28 @@ function DocumentWebPreview(
             if (request.isTopFrame !== false && isOtherSiteWebLink(request.url, props.uri)) {
               void tryOpenWebLink(request.url, "file-preview");
               return false;
+            }
+            if (
+              request.isTopFrame !== false &&
+              erroredGeneration.current !== generation &&
+              props.html == null &&
+              isHttpUrl(request.url)
+            ) {
+              const normalized = normalizeUrl(request.url);
+              const isSameDocumentFragment =
+                request.url.includes("#") && normalized === (committedUrl.current ?? documentUrl);
+              const isSamePendingLoad =
+                (!loadSettled || loadWatchdog.current !== null) &&
+                normalized === normalizeUrl(activeLoadUrl.current);
+              if (!isSameDocumentFragment && !isSamePendingLoad) {
+                failedSubUrl.current = null;
+                activeLoadUrl.current = request.url;
+                setLoadError(null);
+                setLoadProgress(0.05);
+                if (armWatchdog(request.url) !== null) {
+                  setLoadSettled(false);
+                }
+              }
             }
             return true;
           }}
@@ -248,7 +301,13 @@ function DocumentWebPreview(
             }
             cutLoad.handleLoadStart();
             // On Android, react-native-webview emits onLoadStart from doUpdateVisitedHistory after commit.
-            if (loadWatchdog.current?.noteCommit(eventUrl)) setLoadSettled(true);
+            if (loadWatchdog.current?.noteCommit(eventUrl)) {
+              loadWatchdog.current = null;
+              committedUrl.current = normalizeUrl(eventUrl || activeLoadUrl.current);
+              setLoadSettled(true);
+            } else if (eventUrl && loadSettled) {
+              committedUrl.current = normalizeUrl(eventUrl);
+            }
             failedSubUrl.current = null;
             setLoadProgress(0.05);
             setLoadError(null);
@@ -257,9 +316,21 @@ function DocumentWebPreview(
             if (erroredGeneration.current === generation) return;
             if (!event.nativeEvent.loading && failedSubUrl.current === null) props.onLoad?.();
           }}
-          onLoadEnd={() => {
+          onLoadEnd={(event) => {
             if (erroredGeneration.current === generation) return;
-            loadWatchdog.current?.stop();
+            const eventUrl = event?.nativeEvent?.url;
+            // Ignore a stale onLoadEnd from the previous page while a newer top-frame navigation is pending.
+            if (
+              eventUrl &&
+              loadWatchdog.current !== null &&
+              normalizeUrl(eventUrl) !== normalizeUrl(activeLoadUrl.current)
+            ) {
+              return;
+            }
+            stopWatchdog();
+            if (failedSubUrl.current === null) {
+              committedUrl.current = normalizeUrl(eventUrl || activeLoadUrl.current);
+            }
             setLoadSettled(true);
             cutLoad.handleLoadEnd();
             setLoadProgress(0);
