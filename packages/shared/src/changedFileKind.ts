@@ -147,8 +147,8 @@ const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integra
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|mdown|mkd|rst|adoc)$/i;
-// Match contracts directly under spec or specs. Nested test apps can keep OpenAPI fixtures.
-const OPENAPI_SPEC_PATH = /(^|\/)specs?\/(?:[^/]+[._-])?openapi\.(?:ya?ml|json)$/i;
+// `spec/openapi.yaml` is an API contract, but `spec/dummy/spec/openapi.yaml` belongs to a test app.
+const OPENAPI_NAME = /(?:^|[._-])openapi\.(?:ya?ml|json)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
 const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
@@ -228,8 +228,10 @@ export function classifyChangedFile(path: string): ChangedFileKind {
       (CLASS_SPEC_NAME.test(name) ||
         (inDir(SPEC_DIRS) &&
           !SPEC_DOC_NAME.test(name) &&
-          (!OPENAPI_SPEC_PATH.test(path) ||
-            dirs.slice(0, -1).some((dir) => SPEC_DIRS.has(dir)))))) ||
+          !(
+            OPENAPI_NAME.test(name) &&
+            dirs.findIndex((dir) => SPEC_DIRS.has(dir)) === dirs.length - 1
+          )))) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     PERL_TEST_PATH.test(path) ||
     GRADLE_TEST_PATH.test(path) ||
