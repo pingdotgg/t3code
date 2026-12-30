@@ -536,7 +536,7 @@ describe("DesktopBackendConfiguration", () => {
   });
 
   it.effect(
-    "resolveWsl keeps probed Node and user PATH ahead of system fallbacks in mounted mode",
+    "resolveWsl keeps login-shell PATH order ahead of system fallbacks in mounted mode",
     () =>
       withPackagedWslHarness(
         {
@@ -559,7 +559,7 @@ describe("DesktopBackendConfiguration", () => {
 
             assert.include(
               config.args,
-              "PATH=/home/test/.nvm/versions/node/v24.0.0/bin:/home/test/.local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin",
+              "PATH=/home/test/.local/bin:/home/test/.nvm/versions/node/v24.0.0/bin:/usr/bin:/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin",
             );
           }),
       ),

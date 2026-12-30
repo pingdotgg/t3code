@@ -130,11 +130,6 @@ const WSL_FORWARDED_ENV_NAMES = [
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-const nodeBinDirOf = (nodePath: string): string => {
-  const lastSlash = nodePath.lastIndexOf("/");
-  return lastSlash > 0 ? nodePath.slice(0, lastSlash) : "/usr/bin";
-};
-
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
 
@@ -768,12 +763,9 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
   const runtime = preflight.runtime;
-  const preferredPath =
-    runtime.kind === "executable"
-      ? preflight.resolvedPath
-      : `${nodeBinDirOf(runtime.nodePath)}:${preflight.resolvedPath}`;
   const launchPath =
-    mergePathValues(preferredPath, WSL_SERVER_SYSTEM_PATH, "linux") ?? WSL_SERVER_SYSTEM_PATH;
+    mergePathValues(preflight.resolvedPath, WSL_SERVER_SYSTEM_PATH, "linux") ??
+    WSL_SERVER_SYSTEM_PATH;
   const command =
     runtime.kind === "executable"
       ? [runtime.entryPath]
