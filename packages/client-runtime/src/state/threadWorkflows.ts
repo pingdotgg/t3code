@@ -304,6 +304,23 @@ export function deriveThreadQueueWorkflowState(
   };
 }
 
+/** Whether "Send now" can start this queued run, steer it in, or skip a compaction for it. */
+export function canSendQueuedRun(
+  workflow:
+    | Pick<ThreadQueueWorkflowState, "canSendNow" | "canPromoteToSteer" | "promoteSkipsCompaction">
+    | null
+    | undefined,
+  queued: Pick<QueuedThreadRun, "stopBlocksPromotion" | "startsOwnTurn">,
+): boolean {
+  if (!workflow) return false;
+  return (
+    workflow.canSendNow ||
+    (workflow.canPromoteToSteer &&
+      !queued.stopBlocksPromotion &&
+      (!queued.startsOwnTurn || workflow.promoteSkipsCompaction))
+  );
+}
+
 /** A move inserts before the destination's successor. Null appends, undefined disables. */
 export function queuedRunMoves(
   queued: ReadonlyArray<{ readonly run: Pick<Run, "id"> }>,

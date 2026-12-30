@@ -4,6 +4,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 
 import {
   canForkProjectedAssistantItem,
+  canSendQueuedRun,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
   queuedRunMoves,
@@ -234,6 +235,7 @@ describe("thread workflows", () => {
     expect(
       state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
     ).toEqual([["queued", blocked]]);
+    expect(canSendQueuedRun(state, state.queuedRuns[0]!)).toBe(!blocked);
   });
 
   it("marks queued runs that must start their own turn", () => {

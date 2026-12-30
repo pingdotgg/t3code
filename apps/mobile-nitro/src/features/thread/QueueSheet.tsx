@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { canSendQueuedRun, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -139,19 +139,26 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [queuedRuns.length]);
 
-  const canSteerEntry = (entry: (typeof queuedRuns)[number]) =>
-    (workflow?.canPromoteToSteer ?? false) &&
-    !entry.stopBlocksPromotion &&
-    (!entry.startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+  const busy = resuming || busyRunId !== null;
+  const canEditEntry = (entry: (typeof queuedRuns)[number]) =>
+    !busy &&
+    !savingEdit &&
+    editing?.runId !== entry.run.id &&
+    entry.context?.guest === undefined &&
+    editBlockedReason === null;
+  const canSendEntry = (entry: (typeof queuedRuns)[number]) =>
+    !busy &&
+    !workspaceMissing &&
+    editing?.runId !== entry.run.id &&
+    canSendQueuedRun(workflow, entry);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (resuming || busyRunId !== null) return;
+    if (busy) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
-      if (editing?.runId === runId || entry.context?.guest !== undefined) return;
+      if (!canEditEntry(entry) || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -183,8 +190,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && (workspaceMissing || editing?.runId === runId)) return;
-    if (action === "steer" && !canSteerEntry(entry) && !workflow?.canSendNow) return;
+    if (action === "steer" && !canSendEntry(entry)) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -255,16 +261,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {queuedRuns.map((entry, index) => {
         const { run, text, attachments, context, message } = entry;
         const isEditing = editing?.runId === run.id;
-        const busy = resuming || busyRunId !== null;
-        const canSteer = canSteerEntry(entry);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
-        const canEdit =
-          !busy &&
-          !savingEdit &&
-          !isEditing &&
-          context?.guest === undefined &&
-          editBlockedReason === null;
+        const canSend = canSendEntry(entry);
+        const canEdit = canEditEntry(entry);
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
         const displayText = composerModelMentionsToPlainText(
@@ -366,9 +364,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
               {offersSend ? (
                 <Pressable
                   disabled={!canSend}
-                  onPress={() => {
-                    if (canSend) void act(run.id, "steer");
-                  }}
+                  onPress={() => void act(run.id, "steer")}
                   layout={{ paddingLeft: 16, alignSelf: "stretch", justifyContent: "center" }}
                 >
                   <View

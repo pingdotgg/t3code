@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  canSendQueuedRun,
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -148,12 +149,8 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
-    !props.workspaceMissing &&
-    (workflow?.canSendNow === true ||
-      (workflow?.canPromoteToSteer === true &&
-        !stopBlocksPromotion &&
-        (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
+  const canSendRun = (entry: Parameters<typeof canSendQueuedRun>[1]) =>
+    !props.workspaceMissing && canSendQueuedRun(workflow, entry);
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -203,10 +200,8 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const startsOwnTurn = queued.some(
-      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
-    );
-    if (!canSendRun(startsOwnTurn) || pendingRef.current.has(threadKey)) return;
+    const entry = queued.find(({ run }) => run.id === queuedRunId);
+    if (entry === undefined || !canSendRun(entry) || pendingRef.current.has(threadKey)) return;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
       ? await resume({
@@ -239,10 +234,7 @@ export function QueuedRunsControl({
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
-      if (
-        next.run.id === props.editingRunId ||
-        !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
-      ) {
+      if (next.run.id === props.editingRunId || !canSendRun(next)) {
         return true;
       }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
@@ -394,7 +386,7 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
