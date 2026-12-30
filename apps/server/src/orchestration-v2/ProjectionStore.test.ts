@@ -37,6 +37,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -99,7 +100,12 @@ declare module "node:sqlite" {
 
 const layerTest = Layer.mergeAll(
   ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(
+      Layer.mergeAll(
+        NodeCrypto.layerDigest,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+      ),
+    ),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   ),
   SqlitePersistence.layerMemory,
@@ -12012,12 +12018,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           [msgId],
         );
 
-        // One command more than a handoff can hold: the oldest keeps its place, unread.
+        // Seed 513 commands once and verify the bounded read scales with the token cap while
+        // keeping the 256-row floor at lower/default caps.
         const run3 = RunId.make("run:provider-switch-history:3");
-        const commandIds = Array.from({ length: 257 }, (_, index) =>
+        const allCommandIds = Array.from({ length: 513 }, (_, index) =>
           TurnItemId.make(`item:provider-switch-history:command:${index}`),
         );
-        yield* Effect.forEach(commandIds, (id, index) =>
+        yield* Effect.forEach(allCommandIds, (id, index) =>
           store.apply(
             turnItemUpdatedEvent(
               `event:provider-switch-history:command:${index}`,
@@ -12030,15 +12037,38 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
           ),
         );
-        const commands = yield* store.getProviderSwitchHistory(threadId, [null, run3]);
-        assert.deepEqual(
-          commands.map((item) => item.id),
-          commandIds,
-        );
-        assert.deepEqual(
-          commands.filter((item) => "unread" in item).map((item) => item.id),
-          commandIds.slice(0, 1),
-        );
+        const storeWithEnv = (env: Record<string, string>) =>
+          Layer.fresh(ProjectionStore.layer).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                NodeCrypto.layerDigest,
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+              ),
+            ),
+          );
+        for (const [env, expectedUnreadCount] of [
+          [{}, 257],
+          [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "1024" }, 257],
+          [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "32000" }, 1],
+        ] as const) {
+          const { switched, bounded } = yield* Effect.gen(function* () {
+            const capStore = yield* ProjectionStore.ProjectionStoreV2;
+            return {
+              switched: yield* capStore.getProviderSwitchHistory(threadId, [null, run3]),
+              bounded: yield* capStore.getBoundedHandoffItems(threadId, [null, run3]),
+            };
+          }).pipe(Effect.provide(storeWithEnv(env)));
+          for (const result of [switched, bounded]) {
+            assert.deepEqual(
+              result.map((item) => item.id),
+              allCommandIds,
+            );
+            assert.deepEqual(
+              result.filter((item) => "unread" in item).map((item) => item.id),
+              allCommandIds.slice(0, expectedUnreadCount),
+            );
+          }
+        }
       }),
   );
 

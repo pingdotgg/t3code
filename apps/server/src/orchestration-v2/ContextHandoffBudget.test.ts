@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -26,6 +27,7 @@ import {
   handoffBudget,
   handoffByteCap,
   handoffCoverage,
+  readHandoffTokenCap,
   historyCost,
   renderHistory,
   historyResponseItems,
@@ -706,7 +708,7 @@ describe("handoff budget", () => {
             contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
           },
         }),
-        64_000,
+        256_000,
       );
     }
     assert.equal(handoffBudget({ ...base, tokenCap: 2_000 }), 8_000);
@@ -722,6 +724,48 @@ describe("handoff budget", () => {
       );
     }
   });
+
+  it.effect("honors T3CODE_CONTEXT_HANDOFF_TOKEN_CAP above the default up to 64,000 tokens", () =>
+    Effect.gen(function* () {
+      const largeWindow = {
+        userText: "Continue",
+        attachments: [],
+        providerThread: {
+          ...providerThread,
+          contextUsage: { usedTokens: 0, maxTokens: 1_000_000 },
+        },
+        nativeContextEstimate: 0,
+        modelContextWindow: 1_000_000,
+      };
+      for (const [env, expectedCap, expectedBytes] of [
+        [{}, 16_000, 64_000],
+        [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "not-an-int" }, 16_000, 64_000],
+        [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "500" }, 1_024, 4_096],
+        [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "32000" }, 32_000, 128_000],
+        [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "64000" }, 64_000, 256_000],
+        [{ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "100000" }, 64_000, 256_000],
+      ] as const) {
+        const cap = yield* readHandoffTokenCap.pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        );
+        assert.equal(cap, expectedCap);
+        assert.equal(handoffByteCap(cap), expectedBytes);
+        assert.equal(handoffBudget({ ...largeWindow, tokenCap: cap }), expectedBytes);
+      }
+      assert.equal(handoffByteCap(100_000), 256_000);
+      // Fallback 128k window still caps the budget by remaining context capacity.
+      assert.equal(
+        handoffBudget({
+          tokenCap: 64_000,
+          userText: "Continue",
+          attachments: [],
+          providerThread,
+          nativeContextEstimate: 0,
+        }),
+        95_990,
+      );
+    }),
+  );
 
   it("keeps measured occupancy across a model change", () => {
     const previous = {

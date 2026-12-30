@@ -24,12 +24,12 @@ import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffTokenCapConfig,
   handoffByteCap,
   handoffCoverage,
   type HistoricalAttachedContext,
   historicalMessage,
   limitCommandOutput,
+  readHandoffTokenCap,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -608,10 +608,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
-    const historyBudget = handoffByteCap(
-      yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
+    const historyBudget = handoffByteCap(yield* readHandoffTokenCap);
+    // Keep per-message excerpts capped at the default 8,000-char limit so raising the token cap
+    // does not inflate an excerpt past smaller delivery windows.
+    const excerptChars = Math.floor(
+      Math.min(historyBudget, handoffByteCap(DEFAULT_HANDOFF_TOKEN_CAP)) / 8,
     );
-    const excerptChars = Math.floor(historyBudget / 8);
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {

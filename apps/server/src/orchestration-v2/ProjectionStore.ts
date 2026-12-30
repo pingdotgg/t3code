@@ -86,7 +86,11 @@ import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  HANDOFF_COMMAND_OUTPUT_CHARS,
+  handoffByteCap,
+  readHandoffTokenCap,
+} from "@t3tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -472,14 +476,20 @@ const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
   "file_change",
 ] satisfies ReadonlyArray<(typeof HANDOFF_HISTORY_ITEM_TYPES)[number]>);
 
-// A handoff holds at most 64 KB and a message's IDs and labels alone cost over 250 bytes, so the
-// newest rows of one type can fill it. An older row could at best use leftover bytes, and reading
-// them all loads gigabytes in a long thread.
-const HANDOFF_TOOL_ITEMS_READ = 256;
+// A message's IDs and labels alone cost over 250 bytes, so at least 256 newest rows of one type
+// (scaled up for higher caps) can fill a handoff. Reading older rows loads gigabytes on long threads.
+const HANDOFF_TOOL_ITEM_MIN_BYTES = 250;
+const DEFAULT_HANDOFF_TOOL_ITEMS_READ = 256;
+const handoffToolItemsRead = (tokenCap: number) =>
+  Math.max(
+    DEFAULT_HANDOFF_TOOL_ITEMS_READ,
+    Math.ceil(handoffByteCap(tokenCap) / HANDOFF_TOOL_ITEM_MIN_BYTES),
+  );
 
 /** The tool rows of `rows` (oldest first) that are too old to fit in a handoff. */
 function toolRowsPastHandoff<Row extends { readonly type: string }>(
   rows: ReadonlyArray<Row>,
+  maxPerType = DEFAULT_HANDOFF_TOOL_ITEMS_READ,
 ): ReadonlySet<Row> {
   const past = new Set<Row>();
   const read = new Map<string, number>();
@@ -487,7 +497,7 @@ function toolRowsPastHandoff<Row extends { readonly type: string }>(
     const row = rows[index]!;
     if (!HANDOFF_TOOL_ITEM_TYPES.has(row.type)) continue;
     const count = read.get(row.type) ?? 0;
-    if (count >= HANDOFF_TOOL_ITEMS_READ) past.add(row);
+    if (count >= maxPerType) past.add(row);
     else read.set(row.type, count + 1);
   }
   return past;
@@ -3214,6 +3224,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    const handoffToolItemsLimit = handoffToolItemsRead(yield* readHandoffTokenCap);
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -8822,7 +8833,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${runIds === undefined ? sql`` : sql`AND ${runIdsMatchOnIndex(runIds)}`}
           ORDER BY ordinal ASC, turn_item_id ASC
         `;
-        const past = toolRowsPastHandoff(rows);
+        const past = toolRowsPastHandoff(rows, handoffToolItemsLimit);
         const wanted = rows.filter((row) => row.eligible === 1 && !past.has(row));
         const sizes =
           wanted.length === 0
