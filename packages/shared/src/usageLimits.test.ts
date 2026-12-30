@@ -20,6 +20,7 @@ import {
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
+  resolveFallbackModelSelection,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
@@ -93,6 +94,20 @@ describe("new thread model fallback", () => {
       expected,
     );
   });
+  it("resolveFallbackModelSelection switches a limited selection to fallback", () => {
+    expect(
+      resolveFallbackModelSelection({
+        selection,
+        fallbackSelection: fallback,
+        providers: [limited, available],
+        now,
+      }),
+    ).toEqual({
+      selection: fallback,
+      fallback: { provider: limited, resetsAt: window.resetsAt },
+    });
+  });
+
   it.each([
     { enabled: false },
     { auth: { status: "unauthenticated" as const } },

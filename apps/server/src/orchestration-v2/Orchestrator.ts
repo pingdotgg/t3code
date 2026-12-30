@@ -282,6 +282,8 @@ import {
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { resolveFallbackModelSelection } from "@t3tools/shared/usageLimits";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -2204,6 +2206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -10355,6 +10358,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection = (yield* providerAdapters.list()).includes(tail.instanceId)
         ? tail
         : projection.thread.modelSelection;
+    }
+    if (
+      Option.isSome(providerRegistry) &&
+      !isNativeMaintenanceCommand(command) &&
+      command.manualContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined
+    ) {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      if (settings.fallbackModelSelection !== null) {
+        const providers = yield* providerRegistry.value.getProviders;
+        const resolved = resolveFallbackModelSelection({
+          selection: modelSelection,
+          fallbackSelection: settings.fallbackModelSelection,
+          providers,
+          now: DateTime.toEpochMillis(yield* DateTime.now),
+          settings,
+          projectId: projection.thread.projectId,
+        });
+        if (resolved.fallback !== null && resolved.selection !== null) {
+          modelSelection = resolved.selection;
+        }
+      }
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // A client send resumes a held queue. Answering a question leaves it paused.
