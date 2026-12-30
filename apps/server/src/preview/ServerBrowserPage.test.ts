@@ -16,6 +16,10 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real browser loads its page from this server, outside the Effect runtime.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -97,7 +101,12 @@ describe("server browser capture deadlines", () => {
           outcome = cause;
         });
       const evaluation = control.agent("agent", () =>
-        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
+        ServerBrowserPage.evaluate(
+          new NodeEvents.EventEmitter() as unknown as Page,
+          cdp,
+          { expression: "document.title" },
+          1_000,
+        ),
       );
 
       await vi.advanceTimersByTimeAsync(3_000);
@@ -185,6 +194,27 @@ describe("server browser element refs", () => {
     ]);
   });
 
+  it("captures only pixels without revoking the refs the agent holds", async () => {
+    await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
+    const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
+    const ariaSnapshot = vi.spyOn(page, "ariaSnapshot");
+    const pixels = await ServerBrowserPage.snapshotPixels({
+      page,
+      cdp,
+      renderScale: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+    expect(pixels).toEqual({
+      url: "about:blank",
+      screenshot: { mimeType: "image/png", data: expect.any(String), width: 1280, height: 720 },
+    });
+    expect(ariaSnapshot).not.toHaveBeenCalled();
+    await ServerBrowserPage.click(page, { locator, timeoutMs: 1_000 });
+    expect(await page.locator("button").textContent()).toBe("clicked");
+  });
+
   it("returns from a click once it opens a dialog", async () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
@@ -249,6 +279,19 @@ describe("server browser element refs", () => {
       "inside iframe📖",
     );
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
+  });
+
+  it("reports iframe element boxes where a click by coordinates reaches them", async () => {
+    await page.setContent(
+      `<body style="margin:0"><header style="height:48px"></header>
+      <iframe style="border:0" srcdoc="<body style='margin:0'><button onclick='top.hit=1'>Save</button>"></iframe>`,
+    );
+    await page.frameLocator("iframe").getByRole("button").waitFor();
+    const { accessibilityTree } = await takeSnapshot();
+    const box = /button "Save".*\[box=([^\]]+)\]/.exec(String(accessibilityTree))?.[1];
+    const [x, y, width, height] = box!.split(",").map(Number) as [number, number, number, number];
+    await ServerBrowserPage.click(page, { x: x + width / 2, y: y + height / 2 });
+    expect(await page.evaluate("window.hit")).toBe(1);
   });
 
   it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
@@ -484,9 +527,16 @@ describe("server browser element refs", () => {
     ).resolves.toEqual({ selected: ["b", "late"] });
   });
 
+  it("waits for text shown inside an iframe", async () => {
+    await page.setContent('<iframe srcdoc="<p>Hello</p>"></iframe>');
+    await page.frameLocator("iframe").getByText("Hello").waitFor();
+    await ServerBrowserPage.waitFor(page, { text: "Hello", timeoutMs: 1_000 });
+  });
+
   it("evaluates top-level await and returns the last expression's value", async () => {
     await page.setContent("<title>Ready</title>");
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "await Promise.resolve(); document.title" },
       5_000,
@@ -496,6 +546,7 @@ describe("server browser element refs", () => {
 
   it("still awaits the promise an async function returns", async () => {
     const result = await ServerBrowserPage.evaluate(
+      page,
       cdp,
       { expression: "(async () => { await 0; return 1 })()" },
       5_000,
@@ -511,6 +562,7 @@ describe("server browser element refs", () => {
     });
     await page.goto("http://preview.test/");
     const evaluation = ServerBrowserPage.evaluate(
+      page,
       cdp,
       {
         expression:
@@ -761,4 +813,63 @@ describe("recording encoder cursor", () => {
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
   });
+});
+
+it("earlier requests leave out recorded ones and name each failure", async () => {
+  const server = NodeHttp.createServer((request, response) => {
+    const send = () => {
+      response.statusCode = request.url === "/bad.js" ? 404 : 200;
+      response.end();
+    };
+    if (request.url === "/slow") slow.resolve(send);
+    else send();
+  });
+  const slow = Promise.withResolvers<() => void>();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const [origin, other] = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+    const page = await browser.newPage();
+    await page.goto(`${origin}/`);
+    await page.evaluate(`Promise.all([
+      ...["/twice", "${other}/blocked"].map((url) => fetch(url).catch(() => {})),
+      new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = "${other}/bad.js";
+        script.onerror = resolve;
+        document.head.append(script);
+      }),
+    ]).then(() => fetch("/twice")).then(() => void fetch("/slow"))`);
+    const timed = (count: number) =>
+      page.evaluate(`new Promise((resolve) => {
+        new PerformanceObserver((_, observer) => {
+          if (performance.getEntriesByType("resource").length < ${count}) return;
+          observer.disconnect();
+          resolve();
+        }).observe({ type: "resource", buffered: true });
+      })`);
+    const recorded = { url: `${origin}/twice`, method: "GET", status: 200, failed: false };
+    const read = async () =>
+      (await ServerBrowserPage.earlierRequests(page, [{ ...recorded, timestamp: "" }]))?.map(
+        (entry) => [entry.url, entry.status, entry.errorText],
+      );
+    const ended = [
+      [`${origin}/`, 200, undefined],
+      [`${origin}/twice`, 200, undefined],
+      [`${other}/blocked`, null, "net::ERR_FAILED"],
+      [`${other}/bad.js`, 404, undefined],
+    ];
+    await timed(4);
+    const first = await read();
+    expect(first).toHaveLength(ended.length);
+    expect(first).toEqual(expect.arrayContaining(ended));
+    const slowTimed = timed(5);
+    (await slow.promise)();
+    await slowTimed;
+    expect(await read()).toContainEqual([`${origin}/slow`, 200, undefined]);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });
