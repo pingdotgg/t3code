@@ -228,6 +228,8 @@ export const IssueDetailPanelModel = Schema.Struct({
   editingTitle: Schema.NullOr(Schema.String),
   /** A title save just closed the editor, so Edit title takes focus back as it mounts. */
   titleSaved: Schema.Boolean,
+  /** The title editor was reopened while a title save ran, so that save leaves it open. */
+  titleReopened: Schema.Boolean,
   editingBody: Schema.NullOr(Schema.String),
   /** The description editor shows the draft rendered, as apps/web's Write/Preview toggle. */
   previewingBody: Schema.Boolean,
@@ -659,6 +661,7 @@ export const IssueDetailPanel = Html.component({
         pending: null,
         editingTitle: null,
         titleSaved: false,
+        titleReopened: false,
         editingBody: null,
         previewingBody: false,
         commentDraft: "",
@@ -756,8 +759,18 @@ export const IssueDetailPanel = Html.component({
           notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           ...(write._tag === "Comment" ? { commentDraft: "", audience: "internal" as const } : {}),
+          // apps/web: a save closes only its own editor. One reopened during the save stays open,
+          // moved on to the saved title if it still showed the title the save replaced.
           ...(write._tag === "Update" && write.title !== null
-            ? { editingTitle: null, titleSaved: true }
+            ? $.model.titleReopened && $.model.editingTitle !== null
+              ? {
+                  titleReopened: false,
+                  editingTitle:
+                    $.model.editingTitle === issueOf($.queries.issue)?.title
+                      ? write.title
+                      : $.model.editingTitle,
+                }
+              : { editingTitle: null, titleSaved: true, titleReopened: false }
             : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
         }).run(
@@ -842,7 +855,11 @@ export const IssueDetailPanel = Html.component({
           })(),
         }),
       PressedEditTitle: ($) =>
-        $.evolve({ editingTitle: issueOf($.queries.issue)?.title ?? "", titleSaved: false }),
+        $.evolve({
+          editingTitle: issueOf($.queries.issue)?.title ?? "",
+          titleSaved: false,
+          titleReopened: $.model.pending === "title",
+        }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
@@ -851,7 +868,7 @@ export const IssueDetailPanel = Html.component({
         if (title.length === 0 || title === issueOf($.queries.issue)?.title) {
           return $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton));
         }
-        return $.evolve({ pending: "title" }).run(
+        return $.evolve({ pending: "title", titleReopened: false }).run(
           WriteIssue.make({
             reference: $.props.reference,
             write: IssueWrite.Update({ title, body: null, labels: null, assignees: null }),
