@@ -2104,6 +2104,7 @@
   "71c5d70c46614461": "Using your click finder URL, which doesn't say how many people are on it.",
   "c65c0697f85aa83d": "The click finder is offline. Agents click by looking at screenshots until it's back.",
   "a68e718a3effe60e": "Couldn't check how busy the click finder is.",
+  "deff7e8269df31b7": "Your own click finder isn't answering. Clicks go through TruSphere until it does.",
   "53b9337168a01ffa": "Nobody is using the click finder right now.",
   "0ed5d02d7c47be1f": "1 person is using the click finder right now.",
   "283ccdf87520d769": [["people"], " people are using the click finder right now. Clicks take turns, so they may be slower than usual."],

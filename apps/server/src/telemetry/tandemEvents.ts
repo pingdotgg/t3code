@@ -104,7 +104,10 @@ export const TANDEM_EVENTS = {
     ms: count,
   },
   "tandem.click_finder": {
+    /** Which one took the click. */
     via: oneOf("direct", "trusphere"),
+    /** The person's own click finder did not answer, so TruSphere was asked. */
+    standIn: bool,
     outcome: oneOf("found", "failed"),
     reason: reasonOf(
       "timeout",

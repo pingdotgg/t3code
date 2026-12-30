@@ -1748,7 +1748,8 @@ export const ServerSettings = Schema.Struct({
   ),
   tandemVoiceSpeed: TandemVoiceSpeed.pipe(Schema.withDecodingDefault(Effect.succeed(1))),
   /**
-   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set.
+   * Use the signed-in TruSphere account to proxy click-finder lookups when no custom URL is set, or
+   * when the one that is set does not answer.
    * On by default so signed-in Hub users outside the office network can click by description.
    */
   desktopControlClickFinderViaTruSphere: Schema.Boolean.pipe(

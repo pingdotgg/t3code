@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -150,30 +151,119 @@ describe("ClickFinder routing", () => {
     }),
   );
 
-  it.effect("prefers a configured direct URL over the TruSphere proxy", () =>
-    Effect.gen(function* () {
-      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
-        Effect.die("direct URL must take precedence over TruSphere"),
-      );
-      const testLayer = layer.pipe(
-        Layer.provide(
-          ServerSettingsService.layerTest({
-            desktopControlClickFinderUrl: "http://127.0.0.1:1",
-            desktopControlClickFinderViaTruSphere: true,
-          }),
-        ),
-        Layer.provide(signedLayer),
-      );
-
-      const result = yield* Effect.gen(function* () {
+  it.effect(
+    "says a silent configured address is offline, and rests its frames until it answers",
+    () => {
+      let isUp = false;
+      let requests = 0;
+      const fetch: typeof globalThis.fetch = async () => {
+        requests += 1;
+        if (!isUp) throw new TypeError("EHOSTUNREACH");
+        return new Response(null, { status: 200 });
+      };
+      const tile = {
+        displayId: 1,
+        tileId: "whole",
+        frameId: "frame-1",
+        rect: { x: 0, y: 0, w: 1568, h: 656 },
+        width: 1568,
+        height: 656,
+        capturedAt: 1,
+        jpeg: SAMPLE_FRAME.data,
+      };
+      return Effect.gen(function* () {
         const finder = yield* ClickFinder;
-        expect(yield* finder.configured).toBe(true);
-        return yield* Effect.exit(finder.locate(SAMPLE_FRAME, "the Send button"));
-      }).pipe(Effect.provide(testLayer));
-
-      expect(result._tag).toBe("Failure");
-    }),
+        expect(yield* finder.status).toEqual({ state: "direct" });
+        yield* finder.upload(tile);
+        yield* finder.upload(tile);
+        yield* finder.prefetch(SAMPLE_FRAME);
+        expect(requests).toBe(1);
+        expect(yield* finder.status).toEqual({ state: "offline" });
+        // Someone waits for a click, so it is always tried.
+        yield* Effect.flip(finder.locate(SAMPLE_FRAME, "Send"));
+        expect(requests).toBe(2);
+        isUp = true;
+        yield* TestClock.adjust("30 seconds");
+        yield* finder.upload(tile);
+        expect(yield* finder.tiles(1)).toHaveLength(1);
+        expect(yield* finder.status).toEqual({ state: "direct" });
+      }).pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(
+              ServerSettingsService.layerTest({
+                desktopControlClickFinderUrl: "http://finder.test",
+              }),
+            ),
+          ),
+        ),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
+    },
   );
+
+  it.effect("sends only a click to TruSphere while the configured address is silent", () => {
+    const sent: Array<string> = [];
+    const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+    let isUp = false;
+    const answer = '{"choices":[{"message":{"content":"{\\"x\\":1,\\"y\\":2}"}}]}';
+    const fetch: typeof globalThis.fetch = async () => {
+      if (!isUp) throw new TypeError("EHOSTUNREACH");
+      return new Response(answer.replace("1", "7"), { status: 200 });
+    };
+    const signedLayer = makeSignedClient(
+      Option.some("https://api.trusphere.test"),
+      ({ path }) => {
+        sent.push(path);
+        return Effect.succeed({ status: 200, headers: {}, body: encoder.encode(answer) });
+      },
+      () => ({ success: true, data: { available: true, usage: { people: 1, waiting: 0 } } }),
+    );
+    const run = <A, E>(viaTruSphere: boolean, use: Effect.Effect<A, E, ClickFinder>) =>
+      use.pipe(
+        Effect.provide(
+          layer.pipe(
+            Layer.provide(
+              ServerSettingsService.layerTest({
+                desktopControlClickFinderUrl: "http://finder.test",
+                desktopControlClickFinderViaTruSphere: viaTruSphere,
+              }),
+            ),
+            Layer.provide(signedLayer),
+            Layer.provide(TandemTelemetry.layerTest(events)),
+          ),
+        ),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
+    return Effect.gen(function* () {
+      const off = yield* run(
+        false,
+        Effect.flatMap(ClickFinder, (finder) => Effect.flip(finder.locate(SAMPLE_FRAME, "Send"))),
+      );
+      expect(off.message).toContain("could not be reached");
+      yield* run(
+        true,
+        Effect.gen(function* () {
+          const finder = yield* ClickFinder;
+          yield* finder.prefetch(SAMPLE_FRAME);
+          yield* Effect.flip(finder.locate(SAMPLE_FRAME, "Send", undefined, true));
+          expect(sent).toEqual([]);
+          events.length = 0;
+          expect(yield* finder.locate(SAMPLE_FRAME, "Send")).toEqual({ x: 1, y: 2 });
+          expect(sent).toEqual([TRUSPHERE_CLICK_FINDER_PATH]);
+          expect(yield* finder.status).toMatchObject({ state: "online", standIn: true });
+          isUp = true;
+          expect(yield* finder.locate(SAMPLE_FRAME, "Send")).toEqual({ x: 7, y: 2 });
+          expect(sent).toHaveLength(1);
+          expect(yield* finder.status).toEqual({ state: "direct" });
+          expect(events.map(({ properties }) => properties)).toEqual([
+            { via: "trusphere", standIn: true, outcome: "found", ms: expect.any(Number) },
+            { via: "direct", outcome: "found", ms: expect.any(Number) },
+          ]);
+        }),
+      );
+    });
+  });
 
   it.effect("maps TruSphere sign-in errors to a clear ClickFinderError", () =>
     Effect.gen(function* () {

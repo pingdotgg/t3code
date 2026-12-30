@@ -1179,6 +1179,29 @@ const HELPER_RESTART = Duration.seconds(1);
 /** Quiet from the pill, after a turn that waited for more, before the agent is asked to clarify. */
 const CLARIFY_AFTER = Duration.seconds(4);
 
+const WithId = Schema.Struct({ id: Schema.Number });
+const hasDisplays = Schema.is(
+  Schema.Struct({
+    result: Schema.Struct({ activeDisplay: WithId, displays: Schema.Array(WithId) }),
+  }),
+);
+/** Adds the number the desktop tools know each display by, which is not macOS's id. */
+const withDisplayIndexes = (reply: unknown, displays: HelperInfo["displays"]): unknown => {
+  if (!hasDisplays(reply)) return reply;
+  const indexed = (display: typeof WithId.Type) => {
+    const index = displays.findIndex(({ id }) => id === display.id);
+    return index === -1 ? display : { ...display, index };
+  };
+  const { result } = reply;
+  return {
+    result: {
+      ...result,
+      activeDisplay: indexed(result.activeDisplay),
+      displays: result.displays.map(indexed),
+    },
+  };
+};
+
 const decodeActiveDisplay = Schema.decodeUnknownOption(
   Schema.Struct({
     result: Schema.Struct({ activeDisplay: Schema.Struct({ id: Schema.Number }) }),
@@ -2804,7 +2827,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       { ...params, generation, hubApp: INSTALL_IDENTITY.productName },
       TANDEM_WRITES.has(op) ? turn.allowed : undefined,
     );
-    const reply = yield* TANDEM_WRITES.has(op) ? changingScreen(request) : request;
+    const answer = yield* TANDEM_WRITES.has(op) ? changingScreen(request) : request;
+    const reply = op === "read_screen" ? withDisplayIndexes(answer, info.displays) : answer;
     yield* turn.check;
     if (caller.threadId !== undefined) {
       yield* (yield* cardsNow)?.used(caller.threadId, op, reply) ?? Effect.void;

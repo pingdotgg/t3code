@@ -335,6 +335,11 @@ export function clickFinderStatusLabel(
   resolve: M = mSource,
 ): string {
   if (status.state !== "online") return resolve(CLICK_FINDER_STATE_LABELS[status.state]);
+  if (status.standIn === true) {
+    return resolve(
+      msg("Your own click finder isn't answering. Clicks go through TruSphere until it does."),
+    );
+  }
   const { people } = status;
   if (people === 0) return resolve(msg("Nobody is using the click finder right now."));
   if (people === 1) return resolve(msg("1 person is using the click finder right now."));
