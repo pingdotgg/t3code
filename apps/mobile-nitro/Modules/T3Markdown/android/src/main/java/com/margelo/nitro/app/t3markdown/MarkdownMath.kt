@@ -1,7 +1,5 @@
 package com.margelo.nitro.app.t3markdown
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -286,12 +284,8 @@ internal class MathBlockView(context: Context) : BlockScrollView(context) {
     equation.setPadding(inset, inset, inset, inset)
     equation.renderer = formula.layout?.renderer(size)
     equation.contentDescription = formula.source
-    equation.setOnLongClickListener {
-      context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-        ClipData.newPlainText(style.copyLabel, formula.source),
-      )
-      true
-    }
+    // Android plays its long-press haptic when this returns true, so a blocked copy stays silent.
+    equation.setOnLongClickListener { copyToClipboard(context, style.copyLabel, formula.source) }
     position = key
     if (!sameFormula) restoreX = key?.let { scrollOffsets.get(it) } ?: 0
     equation.requestLayout()
