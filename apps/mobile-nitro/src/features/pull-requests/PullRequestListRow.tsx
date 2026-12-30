@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
+import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ForgeListRow } from "../forge/ForgeListRow.tsx";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
@@ -47,18 +48,18 @@ const DiffStats = memo(function DiffStats(props: {
   readonly additions: number;
   readonly deletions: number;
 }) {
-  const theme = useTheme();
+  const diffColors = useDiffCountColors();
   const hasAdd = props.additions > 0;
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
-      <Text fontSize={11} fontWeight="medium" color={theme.online}>
+      <Text fontSize={11} fontWeight="medium" color={diffColors.added}>
         {hasAdd ? `+${formatCount(props.additions)}` : ""}
       </Text>
       <Text
         fontSize={11}
         fontWeight="medium"
-        color={theme.danger}
+        color={diffColors.removed}
         layout={hasAdd && hasDel ? MARGIN_LEFT_8_LAYOUT : undefined}
       >
         {hasDel ? `−${formatCount(props.deletions)}` : ""}

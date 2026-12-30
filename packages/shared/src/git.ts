@@ -188,8 +188,10 @@ const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
 function normalizeRemoteForParsing(value: string): string {
   const remote = value.trim().replace(/\/+$/g, "").toLowerCase();
-  // Git sends a literal # in an ssh:// path. URL would discard it and the rest of the name.
-  return remote.startsWith("ssh://") ? remote.replaceAll("#", "%23") : remote;
+  // Git sends a literal # in ssh:// and git:// paths. URL would discard the rest of the name.
+  return remote.startsWith("ssh://") || remote.startsWith("git://")
+    ? remote.replaceAll("#", "%23")
+    : remote;
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */

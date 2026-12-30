@@ -1,4 +1,9 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import {
+  hiddenSettingInUse,
+  hiddenSettingsTitle,
+  hiddenSettingsVisible,
+} from "@t3tools/client-runtime/hidden-settings";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
@@ -28,6 +33,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useHiddenSettingsState } from "./useHiddenSettings";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -36,8 +42,12 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const boringSidebarEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
+  const hiddenSettings = useHiddenSettingsState();
+  const { environments } = useEnvironments();
+  const connected = environments.some(
+    (environment) =>
+      environment.connection.phase === "connected" && environment.serverConfig != null,
+  );
 
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
@@ -62,40 +72,29 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
-        <View className="gap-3">
-          <SettingsSection title={gt`Sidebar`}>
-            <SettingsSwitchRow
-              icon="folder"
-              label={gt`Boring sidebar (group by project)`}
-              value={boringSidebarEnabled}
-              onValueChange={(value) => {
-                void savePreferences({ boringSidebarEnabled: value });
-              }}
-            />
-            <SettingsSwitchRow
-              icon="paintbrush"
-              label={gt`Group color background`}
-              value={preferences.value.sidebarThreadGroupTint === true}
-              onValueChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
-          </Text>
-        </View>
-        <View className="gap-3">
-          <SettingsSection title={gt`Chat`}>
-            <SettingsSwitchRow
-              icon="text.bubble"
-              label={gt`Fold background updates`}
-              value={preferences.value.foldBackgroundUpdates === true}
-              onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-            />
-          </SettingsSection>
-          <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
-          </Text>
-        </View>
+        {/* First, so opening Labs with the search phrase shows it without scrolling. */}
+        {hiddenSettingsVisible(hiddenSettings) ? (
+          <View className="gap-3">
+            <SettingsSection title={m(hiddenSettingsTitle)}>
+              <SettingsSwitchRow
+                icon="text.bubble"
+                label={gt`Fold background updates`}
+                value={hiddenSettings.foldBackgroundUpdates}
+                onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+              />
+            </SettingsSection>
+            <Text className="px-2 text-sm text-foreground-muted">
+              {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+            </Text>
+            {hiddenSettingInUse(hiddenSettings) ? null : (
+              <Button
+                label={gt`Hide again`}
+                tone="secondary"
+                onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
+              />
+            )}
+          </View>
+        ) : null}
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -106,13 +105,6 @@ export function SettingsLabsRouteScreen() {
               ? gt`Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.`
               : gt`Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.`
           }
-        />
-        <MachineBetaSection
-          title={gt`Fast worktree checkout`}
-          icon="bolt.circle"
-          capability="fastWorktreeCheckout"
-          setting="fastWorktreeCheckout"
-          description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
         />
         <MachineBetaSection
           title={gt`Delete old tool calls`}
@@ -127,6 +119,11 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
+        {connected ? null : (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Connect an environment to try its betas.`}
+          </Text>
+        )}
       </ScrollView>
     </SettingsScreen>
   );
@@ -318,12 +315,14 @@ export function AutoSettleSettingsRows(props: {
   );
 }
 
-export function WorkingSectionSettings() {
+export function SidebarSettings() {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const boringSidebarEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
 
   return (
     <View className="gap-3">
@@ -343,6 +342,19 @@ export function WorkingSectionSettings() {
           list when they need you. While this is on, active threads are ordered by time and cannot
           be moved.
         </T>
+      </Text>
+      <SettingsSection>
+        <SettingsSwitchRow
+          icon="folder"
+          label={gt`Boring sidebar (group by project)`}
+          value={boringSidebarEnabled}
+          onValueChange={(value) => {
+            void savePreferences({ boringSidebarEnabled: value });
+          }}
+        />
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
       </Text>
     </View>
   );
@@ -371,7 +383,6 @@ export function NewThreadSettingsSection() {
 }
 
 type MachineBetaSetting =
-  | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled";
@@ -386,7 +397,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups";
+  readonly capability?: "deleteOldToolCalls" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {
