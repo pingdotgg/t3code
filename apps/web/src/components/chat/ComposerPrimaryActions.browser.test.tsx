@@ -238,7 +238,7 @@ it("a double click on Steer does not stop the running turn", async () => {
   function FollowUp() {
     const [draft, setDraft] = useState(true);
     return (
-      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+      <div className="flex justify-end">
         <ComposerPrimaryActions
           {...props}
           hasSendableContent={draft}
@@ -249,6 +249,6 @@ it("a double click on Steer does not stop the running turn", async () => {
   }
   await using screen = await render(<FollowUp />);
   await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
-  expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeEnabled();
   expect(props.onInterrupt).not.toHaveBeenCalled();
 });
