@@ -221,7 +221,8 @@ const lastStepAfter =
         blankReply = plannerFinal && reply?.blank === true;
       }
     }
-    // Automatic checkpoints can precede more work. Only /compact ends at its checkpoint.
+    // Only a bare /compact ends at its checkpoint. After an automatic compaction, or /compact with
+    // instructions, the model still replies. agy logs the command trimmed.
     let compacted = false;
     if (
       row.type === CHECKPOINT_STEP_TYPE &&

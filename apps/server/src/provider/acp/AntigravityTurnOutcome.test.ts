@@ -693,10 +693,10 @@ describe("watchAntigravityPromptOutcome", () => {
         );
         assert.isUndefined(
           yield* runRetired([
-            [USER_INPUT, 3, 0, userInput("Explain /compact")],
+            [USER_INPUT, 3, 0, userInput("/compact keep the plan")],
             [CHECKPOINT, 3, 0, Buffer.alloc(0)],
           ]),
-          "automatic compaction can precede the reply",
+          "the model still replies after compacting with instructions",
         );
         assert.isUndefined(
           yield* runRetired([
