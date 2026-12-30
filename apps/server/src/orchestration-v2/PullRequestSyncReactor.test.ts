@@ -1131,8 +1131,8 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
-      name: "a create that runs gh by its full path",
-      input: "cd app && /opt/homebrew/bin/gh pr create --fill",
+      name: "a create that runs every command by its full path",
+      input: "/opt/homebrew/bin/gh api user && /usr/bin/env /opt/homebrew/bin/gh pr create --fill",
       output: "https://github.com/owner/repository/pull/124",
       linked: [124],
     },
