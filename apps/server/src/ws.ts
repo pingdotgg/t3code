@@ -121,10 +121,7 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@dume/shared/FeatureFlags";
 import * as HostProcess from "@dume/shared/HostProcess";
 import * as HttpObservability from "@dume/shared/httpObservability";
-import {
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  extractKeybindingOverrides,
-} from "@dume/shared/keybindings";
+import { KEYBINDINGS_DEFAULTS_DIGEST, extractKeybindingOverrides } from "@dume/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -347,10 +344,7 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@dume/shared/socketFrameParts";
-import {
-  sameUsageLimitCommandCoverage,
-  withUsageLimitsCommands,
-} from "@dume/shared/usageLimits";
+import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@dume/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";

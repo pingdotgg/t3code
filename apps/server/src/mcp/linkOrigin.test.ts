@@ -577,7 +577,9 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         });
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
-      assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "dume_thread_group"));
+      assert.isTrue(
+        (yield* offered(agent(true))).some((tool) => tool.name === "dume_thread_group"),
+      );
       const retry = { clientRequestId: "first-worker" };
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
@@ -769,7 +771,9 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       });
 
       const fs = yield* FileSystem.FileSystem;
-      const newProjectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "dume-link-origin-proj-" });
+      const newProjectRoot = yield* fs.makeTempDirectoryScoped({
+        prefix: "dume-link-origin-proj-",
+      });
       const renamed = yield* call(trusted, "dume_thread_update", {
         threadId: users,
         action: "rename",

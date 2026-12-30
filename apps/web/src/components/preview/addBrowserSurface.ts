@@ -1,7 +1,4 @@
-import {
-  mapAtomCommandResult,
-  type AtomCommandResult,
-} from "@dume/client-runtime/state/runtime";
+import { mapAtomCommandResult, type AtomCommandResult } from "@dume/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { PreviewSessionSnapshot } from "@dume/contracts/preview";
 

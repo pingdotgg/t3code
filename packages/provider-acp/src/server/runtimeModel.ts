@@ -1,8 +1,5 @@
 import * as EffectAcpSchema from "effect-acp/compat";
-import {
-  deriveToolActivityPresentation,
-  mergeToolActivityData,
-} from "@dume/shared/toolActivity";
+import { deriveToolActivityPresentation, mergeToolActivityData } from "@dume/shared/toolActivity";
 import { DUME_MCP_TOOL_NAMES } from "@dume/shared/dumeMcpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
@@ -962,7 +959,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 
 // Known Dum-E inventory gates matches, so server-name separators can stay loose. Kiro titles "@dume/<tool>".
 const DUME_MCP_TITLE_CALL =
-  /^(?:@|mcp[-_]{1,2})?dume[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
+  /^(?:@|mcp[-_]{1,2})?dum[-_ ]?e[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
 const DUME_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
@@ -971,7 +968,7 @@ const DUME_MCP_COMMAND_PROXY_ARGS =
   /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
 
 const DUME_MCP_TITLE_SUFFIX_CALL =
-  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(dume[-_ ]?code MCP Server\)(?::|$)|[-_.]dume[-_ ]?code$)/i;
+  /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(dum[-_ ]?e MCP Server\)(?::|$)|[-_.]dum[-_ ]?e$)/i;
 
 /**
  * glm and Kimi use bare names. Kimi appends streamed JSON arguments. Require a
@@ -989,7 +986,7 @@ function unwrapDumeToolCallProxy(
   identity: AcpMcpToolCallIdentity,
   rawInput: Record<string, unknown> | undefined,
 ): AcpMcpToolCallIdentity {
-  if (!/^dume[-_ ]?code$/i.test(identity.server) || identity.tool !== DUME_MCP_TOOL_CALL_PROXY) {
+  if (!/^dum[-_ ]?e$/i.test(identity.server) || identity.tool !== DUME_MCP_TOOL_CALL_PROXY) {
     return identity;
   }
   // Native MCP wrappers pass `{ name, arguments }` directly; `is_mcp_tool_call` nests them under `arguments`.
@@ -1062,7 +1059,7 @@ export function extractMcpToolCallIdentity(
     : undefined;
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
-  if (/^dume[-_ ]?code$/i.test(metaServerId) && metaToolName.length > 0) {
+  if (/^dum[-_ ]?e$/i.test(metaServerId) && metaToolName.length > 0) {
     if (
       metaToolName === DUME_MCP_TOOL_CALL_PROXY ||
       metaToolName.endsWith(`_${DUME_MCP_TOOL_CALL_PROXY}`) ||
@@ -1085,8 +1082,8 @@ export function extractMcpToolCallIdentity(
   const gooseExtension =
     typeof gooseToolCall?.extensionName === "string" ? gooseToolCall.extensionName.trim() : "";
   const assertsForeignOrigin =
-    (metaServerId.length > 0 && !/^dume[-_ ]?code$/i.test(metaServerId)) ||
-    (gooseExtension.length > 0 && !/^dume[-_ ]?code$/i.test(gooseExtension));
+    (metaServerId.length > 0 && !/^dum[-_ ]?e$/i.test(metaServerId)) ||
+    (gooseExtension.length > 0 && !/^dum[-_ ]?e$/i.test(gooseExtension));
   // goose metadata also tags built-ins; retain their command/file projections instead of classifying as MCP.
   if (assertsForeignOrigin) {
     if (metaServerId.length === 0 || metaToolName.length === 0) return undefined;
@@ -1137,20 +1134,24 @@ export function extractMcpToolCallIdentity(
     if (
       qualified?.[1] &&
       qualified[2] &&
-      /^editor_dume_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
+      /^editor_dume_[0-9a-f]{8}$/.test(qualified[1]) &&
       DUME_MCP_TOOL_NAMES.has(qualified[2])
     ) {
       return { server: "dume", tool: qualified[2] };
     }
-    if (qualified?.[1] && qualified[2] && !/^dume[-_ ]?code$/i.test(qualified[1]))
+    if (qualified?.[1] && qualified[2] && !/^dum[-_ ]?e$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
+    // Before the qualified forms, which would read "dume_queue" as tool "queue" of server "dume".
+    const bareTool = DUME_MCP_BARE_TITLE_CALL.exec(name)?.groups?.tool;
+    if (bareTool !== undefined && DUME_MCP_TOOL_NAMES.has(bareTool)) {
+      return { server: "dume", tool: bareTool };
+    }
     const qualifiedMatch = DUME_MCP_TITLE_CALL.exec(name) ?? DUME_MCP_TITLE_SUFFIX_CALL.exec(name);
     if (qualifiedMatch?.groups?.tool === DUME_MCP_TOOL_CALL_PROXY) {
       return unwrapDumeToolCallProxy({ server: "dume", tool: DUME_MCP_TOOL_CALL_PROXY }, rawInput);
     }
-    const match = qualifiedMatch ?? DUME_MCP_BARE_TITLE_CALL.exec(name);
-    const candidateTool = match?.groups?.tool;
+    const candidateTool = qualifiedMatch?.groups?.tool;
     if (candidateTool !== undefined && DUME_MCP_TOOL_NAMES.has(candidateTool)) {
       return { server: "dume", tool: candidateTool };
     }
@@ -1184,7 +1185,10 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
     heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
     for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
       const tool = match[1];
-      if (tool === undefined || !(DUME_MCP_TOOL_NAMES.has(tool) || tool === DUME_MCP_TOOL_CALL_PROXY)) {
+      if (
+        tool === undefined ||
+        !(DUME_MCP_TOOL_NAMES.has(tool) || tool === DUME_MCP_TOOL_CALL_PROXY)
+      ) {
         continue;
       }
       // Arguments may span lines (multi-line JSON), end at the line (a following command), or come

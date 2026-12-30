@@ -99,7 +99,11 @@ test(
     try {
       await runPromise(settings.apply);
       const project = await dume.project("demo");
-      const thread = await dume.thread({ project, title: "Archived elsewhere", messages: ["first"] });
+      const thread = await dume.thread({
+        project,
+        title: "Archived elsewhere",
+        messages: ["first"],
+      });
       await dume.open("/settings/archived");
       await expect(screen.getByText("No archived threads")).toBeVisible();
 

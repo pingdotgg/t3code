@@ -6,10 +6,7 @@ import {
   type AuthSessionState,
 } from "@dume/contracts/auth";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
-import type {
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@dume/contracts/environment";
+import type { ServerInstallation, ServerSelfUpdateCapability } from "@dume/contracts/environment";
 import type { DesktopUpdateChannel } from "@dume/contracts/ipc";
 import { managedUpdatesDenial } from "@dume/client-runtime/contract-labels";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";

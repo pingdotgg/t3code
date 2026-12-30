@@ -119,9 +119,9 @@ function CheckoutWorktreeLayout({
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         {policyDenial ?? (
           <T>
-            This project's <code>dume.json</code> sets up worktree threads with its own commands. They
-            run on this environment's machine with your permissions, and only as approved here: a
-            command whose text changes needs approval again.
+            This project's <code>dume.json</code> sets up worktree threads with its own commands.
+            They run on this environment's machine with your permissions, and only as approved here:
+            a command whose text changes needs approval again.
           </T>
         )}
         {showCheckout ? (

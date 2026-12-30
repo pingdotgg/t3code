@@ -13,7 +13,7 @@ const kindOf = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?
 
 describe("sourceControlClients.parseChangeRequestUrl", () => {
   it("reads a GitHub pull request, lower-casing the repository", () => {
-    expect(parse("https://github.com/DumeTools/Dume/pull/123")).toEqual({
+    expect(parse("https://github.com/T3Tools/T3Code/pull/123")).toEqual({
       host: "github.com",
       repository: "t3tools/t3code",
       number: 123,
@@ -79,7 +79,7 @@ describe("sourceControlClients.isSameChangeRequest", () => {
     expect(
       sourceControlClients.isSameChangeRequest(
         linked,
-        "https://github.com/PingDotGG/Dume/pull/42/files",
+        "https://github.com/PingDotGG/T3Code/pull/42/files",
       ),
     ).toBe(true);
   });
@@ -108,7 +108,7 @@ describe("sourceControlClients.recognizeRemote", () => {
 describe("sourceControlClients repository keys", () => {
   // Persisted as `repositoryIdentity.canonicalKey` and in thread pull request keys.
   it.each([
-    ["git@github.com:DumeTools/Dume.git", "github.com/t3tools/t3code"],
+    ["git@github.com:T3Tools/T3Code.git", "github.com/t3tools/t3code"],
     ["ssh://git@gitlab.company.com:2222/team/project.git", "gitlab.company.com/team/project"],
   ])("keys %s as %s", (remote, key) => {
     expect(sourceControlClients.repositoryKeyFromRemote(remote)).toBe(key);

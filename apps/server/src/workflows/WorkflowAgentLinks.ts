@@ -269,12 +269,17 @@ export const make = Effect.gen(function* () {
       let counted = turnId;
       while (true) {
         const piece = Math.min(left, Duration.toMillis(WAIT_PIECE));
-        const waited = yield* call(environment, "dume_thread_wait", OrchestratorMcpThreadWaitResult, {
-          threadId: turn.threadId,
-          runId: turnId,
-          untilOutput: true,
-          timeoutMs: piece,
-        });
+        const waited = yield* call(
+          environment,
+          "dume_thread_wait",
+          OrchestratorMcpThreadWaitResult,
+          {
+            threadId: turn.threadId,
+            runId: turnId,
+            untilOutput: true,
+            timeoutMs: piece,
+          },
+        );
         if (waited.output !== undefined) return Option.some(waited.output);
         // An environment that does not know `untilOutput` answers at once: nothing to wait on.
         if (!waited.timedOut) return Option.none<Schema.Json>();

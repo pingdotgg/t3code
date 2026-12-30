@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { DUME_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, type Dum-E } from "./dume.ts";
+import { makeState, rpcClient, runPromise, type DumeApp } from "./dume.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -37,7 +37,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
 
 export async function withProposedPlan(
-  dume: Dum-E,
+  dume: DumeApp,
   origin: string,
   markdown: string,
   verify: () => Promise<void>,

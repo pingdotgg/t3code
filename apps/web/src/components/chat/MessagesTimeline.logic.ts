@@ -22,10 +22,7 @@ import {
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@dume/shared/claudeCompaction";
-import {
-  IDLE_COMPACTING_LABELS,
-  IDLE_COMPACTION_TITLES,
-} from "@dume/client-runtime/user-message";
+import { IDLE_COMPACTING_LABELS, IDLE_COMPACTION_TITLES } from "@dume/client-runtime/user-message";
 import type { CutOffRun } from "@dume/client-runtime/state/thread-history-merge";
 import type { HandoffTimelineRun } from "@dume/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";

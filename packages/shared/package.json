@@ -197,10 +197,10 @@
     "./turnFoldReplies": "./src/turnFoldReplies.ts"
   },
   "dependencies": {
+    "@dume/contracts": "workspace:*",
     "@lezer/markdown": "1.8.3",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@dume/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",
     "ffi-rs": "1.3.7",

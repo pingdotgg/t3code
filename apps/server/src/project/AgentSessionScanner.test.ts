@@ -661,9 +661,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
         // Not offered: the config is unreadable, so the repository could be bare; and
         // the main checkout is reached through a symlink into Dum-E's own state.
-        const configBaseDir = yield* fileSystem.realPath(
-          yield* makeTempDir("dume-scanner-base-"),
-        );
+        const configBaseDir = yield* fileSystem.realPath(yield* makeTempDir("dume-scanner-base-"));
         const links = yield* makeTempDir("dume-workspace-links-");
         const unknown = yield* makeTempDir("dume-workspace-unknown-");
         yield* fileSystem.makeDirectory(path.join(configBaseDir, "state-repo"));

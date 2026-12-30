@@ -1,8 +1,5 @@
 import { ProjectId } from "@dume/contracts/baseSchemas";
-import {
-  TaskFolderError,
-  type WorktreeLayoutCommandKind,
-} from "@dume/contracts/workspaceFolders";
+import { TaskFolderError, type WorktreeLayoutCommandKind } from "@dume/contracts/workspaceFolders";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

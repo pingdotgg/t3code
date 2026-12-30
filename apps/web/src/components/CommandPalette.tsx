@@ -5,11 +5,7 @@ import { promptLinkRepositoryOf } from "@dume/client-runtime/prompt-links";
 import { threadPullRequestLinkMode } from "@dume/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@dume/shared/threadPullRequests";
 
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@dume/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
   getCloneDestinationBrowsePath,

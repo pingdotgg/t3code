@@ -3,10 +3,7 @@ import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { PreviewOpenInput, PreviewSessionSnapshot } from "@dume/contracts/preview";
 import { mediaFileReference } from "@dume/client-runtime/media-reference";
-import {
-  type AtomCommandResult,
-  mapAtomCommandResult,
-} from "@dume/client-runtime/state/runtime";
+import { type AtomCommandResult, mapAtomCommandResult } from "@dume/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";

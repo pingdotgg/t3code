@@ -1,7 +1,4 @@
-import type {
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-} from "@dume/contracts/providerInstance";
+import type { ProviderInstanceConfig, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -11,10 +8,7 @@ import {
   secretSettingsFields,
   type ServerSettings,
 } from "@dume/contracts/settings";
-import {
-  type SettingsSecretValue,
-  isSecretReference,
-} from "@dume/contracts/settingsSecretValue";
+import { type SettingsSecretValue, isSecretReference } from "@dume/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@dume/contracts/usageLimitSourceId";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@dume/provider-acp-registry/client";

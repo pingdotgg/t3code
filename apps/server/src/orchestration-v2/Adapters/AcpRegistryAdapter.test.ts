@@ -289,7 +289,8 @@ const openRegistryHarness = Effect.fn("openRegistryHarness")(function* (
   options: OpenRegistryHarnessOptions = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const cwd = options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-acp-reg-" }));
+  const cwd =
+    options.cwd ?? (yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-acp-reg-" }));
   const instanceId = options.instanceId ?? ProviderInstanceId.make("acp-registry-test");
   const threadId = options.threadId ?? ThreadId.make("thread-acp-registry-test");
   const settings = yield* decodeRegistrySettings(

@@ -275,7 +275,7 @@ export const splitSessionEnvironment = (
   const session: Record<string, string> = {};
   const process: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(environment)) {
-    if (/^Dum-E(?:CODE)?_/.test(name) && value !== instanceEnvironment[name]) {
+    if (/^DUME_/.test(name) && value !== instanceEnvironment[name]) {
       if (value !== undefined) session[name] = value;
     } else process[name] = value;
   }

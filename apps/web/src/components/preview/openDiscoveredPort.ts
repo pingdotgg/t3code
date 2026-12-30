@@ -1,9 +1,6 @@
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { DiscoveredLocalServer } from "@dume/contracts/preview";
-import {
-  mapAtomCommandResult,
-  type AtomCommandResult,
-} from "@dume/client-runtime/state/runtime";
+import { mapAtomCommandResult, type AtomCommandResult } from "@dume/client-runtime/state/runtime";
 
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";

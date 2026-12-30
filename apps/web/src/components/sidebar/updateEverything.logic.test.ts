@@ -247,10 +247,7 @@ describe("collectChannelSwitchTargets", () => {
       ],
       ["old-desktop", "change the update track on that machine"],
       ["behind-desktop", "update Dum-E on that machine"],
-      [
-        "no-nightly",
-        "Example Corp manages Dum-E updates. Only stable releases can be installed.",
-      ],
+      ["no-nightly", "Example Corp manages Dum-E updates. Only stable releases can be installed."],
     ]);
   });
 });

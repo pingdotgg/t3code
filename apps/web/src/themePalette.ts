@@ -63,11 +63,7 @@ import {
   type ContextChipAccentKind,
 } from "./lib/contextChipAccents";
 
-import {
-  markedTextEnglish,
-  translatableError,
-  type MarkedText,
-} from "@dume/client-runtime/errors";
+import { markedTextEnglish, translatableError, type MarkedText } from "@dume/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
@@ -97,11 +93,6 @@ export type {
   ThemeVariantOverrides,
 } from "@dume/shared/themeFile";
 
-const BLOSSOM_THEME_ID = "blossom" as const;
-const GROVE_THEME_ID = "grove" as const;
-const OCEAN_THEME_ID = "ocean" as const;
-const EMBER_THEME_ID = "ember" as const;
-const IRIS_THEME_ID = "iris" as const;
 export const CUSTOM_THEMES_STORAGE_KEY = "dume:themes:v1";
 export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "dume:theme-follow-system";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "dume:theme-appearance-mode";

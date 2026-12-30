@@ -110,7 +110,7 @@ export type ThemeDefinition = Readonly<{
   css?: string;
 }>;
 
-export const DUME_CODE_LIGHT_THEME_COLORS: ThemeColors = {
+export const DUME_LIGHT_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#ffde8b",
   searchMatchForeground: "#21180a",
   searchMatchActiveBackground: "#eea52b",
@@ -174,7 +174,7 @@ export const DUME_CODE_LIGHT_THEME_COLORS: ThemeColors = {
   terminalScrollbarHover: "#bdbdbd",
 };
 
-export const DUME_CODE_DARK_THEME_COLORS: ThemeColors = {
+export const DUME_DARK_THEME_COLORS: ThemeColors = {
   searchMatchBackground: "#8c6c1f",
   searchMatchForeground: "#f5f5f5",
   searchMatchActiveBackground: "#eea52b",

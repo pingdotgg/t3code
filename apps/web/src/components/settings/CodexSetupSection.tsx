@@ -5,10 +5,7 @@ import * as Option from "effect/Option";
 import { AuthProvidersManageScope } from "@dume/contracts/auth";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@dume/contracts/providerInstance";
-import type {
-  ChatGptHandoffInput,
-  ChatGptTransferredProfile,
-} from "@dume/contracts/providerSetup";
+import type { ChatGptHandoffInput, ChatGptTransferredProfile } from "@dume/contracts/providerSetup";
 import type { ServerProvider } from "@dume/contracts/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import {

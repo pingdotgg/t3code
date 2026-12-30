@@ -1,8 +1,4 @@
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@dume/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { ClientSettings } from "@dume/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";

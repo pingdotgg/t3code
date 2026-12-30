@@ -12,9 +12,6 @@ describe("resolveDumeMcpToolPresentation", () => {
       const presentation = resolveDumeMcpToolPresentation(tool);
       for (const prefix of [
         "mcp__dume__",
-        "mcp__dume__",
-        "mcp__dume__",
-        "Dum-E-code.",
         "dume.",
         "dume-direct.",
         "mcp__dume_direct__",

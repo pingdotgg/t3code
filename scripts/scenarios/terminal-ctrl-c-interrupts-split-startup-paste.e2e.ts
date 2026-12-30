@@ -29,7 +29,11 @@ test(
   WEB,
   async ({ dume, app, browser, screen }) => {
     const cwd = await dume.project("demo", { "startup.mjs": PROBE });
-    const thread = await dume.thread({ project: cwd, title: "Startup prompt", messages: ["hello"] });
+    const thread = await dume.thread({
+      project: cwd,
+      title: "Startup prompt",
+      messages: ["hello"],
+    });
     const withFs = <A, E>(use: (fs: FileSystem.FileSystem) => Effect.Effect<A, E>) =>
       runPromise(Effect.flatMap(FileSystem.FileSystem, use));
     const read = (file: string) =>

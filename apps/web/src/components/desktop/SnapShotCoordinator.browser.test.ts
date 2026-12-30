@@ -1,10 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
-import type {
-  DesktopBridge,
-  DesktopSnapShotEvent,
-  DesktopSnapShotId,
-} from "@dume/contracts/ipc";
+import type { DesktopBridge, DesktopSnapShotEvent, DesktopSnapShotId } from "@dume/contracts/ipc";
 import { DEFAULT_CLIENT_SETTINGS } from "@dume/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";

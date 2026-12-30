@@ -7,11 +7,7 @@ import {
   type AtomCommandResult,
 } from "@dume/client-runtime/state/runtime";
 import { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
-import type {
-  WorkflowQuestion,
-  WorkflowRun,
-  WorkflowRunReference,
-} from "@dume/contracts/workflow";
+import type { WorkflowQuestion, WorkflowRun, WorkflowRunReference } from "@dume/contracts/workflow";
 import { formatModelSlugName } from "@dume/shared/model";
 import { formatDuration } from "@dume/shared/orchestrationTimingCopy";
 import {

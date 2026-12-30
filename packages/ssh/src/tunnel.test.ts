@@ -1315,7 +1315,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 // whose server writes the default runtime file the way `dume serve` does.
 describe("archive launch script", () => {
   const windowsHost = HostProcess.Platform.defaultValue() === "win32";
-  const FAKE_T3 = `const fs = require("node:fs");
+  const FAKE_DUME = `const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
@@ -1445,7 +1445,7 @@ const canBind = (port) =>
       const fakeDume = `${root}/fake-dume.cjs`;
       yield* fs.makeDirectory(stateDir, { recursive: true });
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
-      yield* fs.writeFileString(fakeDume, FAKE_T3);
+      yield* fs.writeFileString(fakeDume, FAKE_DUME);
       for (const version of versions) {
         const runtimeDir = `${home}/.dume/runtime/versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });

@@ -747,8 +747,8 @@ function matchToken(
         if (end === -1) continue;
         // A token that opens with punctuation (".ts") brings its own boundary, as in messages.
         if (wordStarts[index] === 1 || token.ownBoundary) {
-          // Whole when the match ends where a word ends: "t3c" is a prefix of
-          // "dume", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
+          // Whole when the match ends where a word ends: "d3c" is a prefix of
+          // "d3code", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
           const whole =
             end >= textLen ||
             (!marksContinueWord(text, end) &&
@@ -839,7 +839,7 @@ function plainWordLength(field: SearchField, start: number, end: number): number
 
 /**
  * Short words followed by a short prefix are noise inside a title ("inth" in "in thread").
- * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
+ * Allow them at its start ("d3co"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: PreparedToken): number {
   const text = field.text;

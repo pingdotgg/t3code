@@ -58,10 +58,7 @@ import type {
 import type { SourceControlWritingStyleSettings } from "@dume/contracts/settings";
 import { SourceControlProviderError, type ChangeRequest } from "@dume/contracts/sourceControl";
 import type { ThreadPullRequestKey } from "@dume/contracts/threadPullRequest";
-import {
-  hasProjectSettingsOverrides,
-  resolveProjectSettings,
-} from "@dume/shared/projectSettings";
+import { hasProjectSettingsOverrides, resolveProjectSettings } from "@dume/shared/projectSettings";
 import {
   formatGeneratedBranchName,
   mergeGitStatusParts,
@@ -2874,7 +2871,10 @@ export const make = Effect.gen(function* () {
     upstreamRef: string | null,
     headContext: Pick<BranchHeadContext, "isCrossRepository" | "remoteName">,
   ) {
-    const configuredRef = yield* gitCore.readConfigValue(cwd, `branch.${branch}.dume-merge-base-ref`);
+    const configuredRef = yield* gitCore.readConfigValue(
+      cwd,
+      `branch.${branch}.dume-merge-base-ref`,
+    );
     if (configuredRef?.startsWith("refs/heads/") || configuredRef?.startsWith("refs/remotes/")) {
       const configuredBranch = yield* gitCore.resolveBranchName(cwd, configuredRef);
       if (configuredBranch) return { baseBranch: configuredBranch, baseRef: configuredRef };

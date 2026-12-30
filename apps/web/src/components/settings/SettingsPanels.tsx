@@ -31,10 +31,7 @@ import {
   type ResponseStreamingMode,
   type QuitConfirmationMode,
 } from "@dume/contracts/settings";
-import {
-  managedUpdatesDenial,
-  managedUpdatesMessage,
-} from "@dume/client-runtime/contract-labels";
+import { managedUpdatesDenial, managedUpdatesMessage } from "@dume/client-runtime/contract-labels";
 import { CLI_RELEASES_PAGE_URL, desktopUpdateChannelOf } from "@dume/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@dume/shared/model";
 import { resolvePastedPath } from "@dume/shared/path";

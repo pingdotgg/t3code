@@ -345,7 +345,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         {
           provider: "github",
           owner: "pingdotgg",
-          repo: "dume",
+          repo: "t3code",
           releaseType: "release",
         },
       ]);
@@ -965,7 +965,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
     assert.match(
       entitlements,
-      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.t3tools\.dume\.webauthn<\/string>\s*<\/array>/u,
+      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.dume\.app\.webauthn<\/string>\s*<\/array>/u,
     );
     assert.match(
       entitlements,

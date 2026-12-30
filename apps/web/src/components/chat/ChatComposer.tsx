@@ -57,10 +57,7 @@ import type {
 } from "@dume/contracts/composerContext";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import { EnvironmentRequestInvalidError } from "@dume/contracts/environmentHttp";
-import {
-  type PreviewAnnotationPayload,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@dume/contracts/ipc";
+import { type PreviewAnnotationPayload, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@dume/contracts/ipc";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@dume/contracts/keybindings";
 import { clampManagedRuntimeMode } from "@dume/contracts/managedPolicy";
 import type { ModelSelection } from "@dume/contracts/modelSelection";

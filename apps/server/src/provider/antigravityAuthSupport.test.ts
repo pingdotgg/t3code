@@ -755,7 +755,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           inherits: [{ path: userSkillsJson }],
         });
         expect(
-          decodeJson(yield* fs.readFileString(path.join(profileDirectory, ".dume-rule-copies.json"))),
+          decodeJson(
+            yield* fs.readFileString(path.join(profileDirectory, ".dume-rule-copies.json")),
+          ),
         ).not.toHaveProperty("config/skills.json");
 
         yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "edited agents rule");

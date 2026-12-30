@@ -666,7 +666,8 @@ const CODEX_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.m
 });
 const DUME_THREAD_ENV_KEY = "shell_environment_policy.set.DUME_THREAD_ID";
 const threadEnvOf = (params: unknown) =>
-  Predicate.hasProperty(params, "config") && Predicate.hasProperty(params.config, DUME_THREAD_ENV_KEY)
+  Predicate.hasProperty(params, "config") &&
+  Predicate.hasProperty(params.config, DUME_THREAD_ENV_KEY)
     ? params.config[DUME_THREAD_ENV_KEY]
     : undefined;
 

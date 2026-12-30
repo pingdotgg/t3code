@@ -104,7 +104,9 @@ function layer(input: {
     Layer.provide(
       ServerConfig.layerTest(
         process.cwd(),
-        input.fileSystem ? "/tmp/dume-source-control-repos" : { prefix: "dume-source-control-repos-" },
+        input.fileSystem
+          ? "/tmp/dume-source-control-repos"
+          : { prefix: "dume-source-control-repos-" },
       ),
     ),
   );

@@ -17,7 +17,10 @@ export function dumeToolSentence(labels: ReadonlyArray<string>): DumeToolSentenc
   return DUME_TOOL_SENTENCES.get(labels.join("\n"));
 }
 
-const DUME_TOOL_SENTENCES: ReadonlyMap<string, DumeToolSentence> = new Map<string, DumeToolSentence>([
+const DUME_TOOL_SENTENCES: ReadonlyMap<string, DumeToolSentence> = new Map<
+  string,
+  DumeToolSentence
+>([
   [
     "Link\nLinking\nLinked\na pull request",
     {

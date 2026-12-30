@@ -424,7 +424,9 @@ describe("promptStashStore", () => {
       await vi.advanceTimersByTimeAsync(1_000);
       const { entry } = afterReload.usePromptStashStore.getState().takeEntry("pending-image");
       expect(entry?.pendingImageCount).toBe(0);
-      expect(entry?.prompt).toBe("Compare with [Terminal 1](dume-context://v1/terminal/ctx-1) here");
+      expect(entry?.prompt).toBe(
+        "Compare with [Terminal 1](dume-context://v1/terminal/ctx-1) here",
+      );
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

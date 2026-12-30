@@ -1082,14 +1082,14 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           yield* fileSystem.makeDirectory(templateDir, { recursive: true });
           yield* fileSystem.writeFileString(
             path.join(templateDir, "config"),
-            `[hook "t3template"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "dumetemplate"]\n\tevent = reference-transaction\n\tcommand = touch "${hookMarker}"\n`,
           );
           yield* fileSystem.writeFileString(
             scopedHookConfig,
-            `[hook "t3scoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
+            `[hook "dumescoped"]\n\tevent = post-checkout\n\tcommand = touch "${hookMarker}"\n`,
           );
-          yield* sh(relBox, ["config", "hook.t3test.event", "post-checkout"]);
-          yield* sh(relBox, ["config", "hook.t3test.command", `touch "${hookMarker}"`]);
+          yield* sh(relBox, ["config", "hook.dumetest.event", "post-checkout"]);
+          yield* sh(relBox, ["config", "hook.dumetest.command", `touch "${hookMarker}"`]);
           yield* sh(relBox, ["config", "includeIf.onbranch:rel-branch.path", scopedHookConfig]);
 
           const baseProcesses = yield* VcsProcess.VcsProcess;
@@ -1126,7 +1126,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
             "export const rel = 42;\n",
           );
           const subConfig = yield* sh(path.join(worktree, "rel"), ["config", "--local", "--list"]);
-          assert.notInclude(subConfig, "t3template");
+          assert.notInclude(subConfig, "dumetemplate");
           assert.isFalse(yield* fileSystem.exists(hookMarker));
         }),
       ),

@@ -461,9 +461,7 @@ it.effect(
         "dume-dev://app/settings/providers?instanceId=work&code=never-forward",
       ]);
       yield* Effect.promise(() => revealed.promise);
-      assert.deepEqual(loadURL.mock.calls, [
-        ["dume-dev://app/settings/providers?instanceId=work"],
-      ]);
+      assert.deepEqual(loadURL.mock.calls, [["dume-dev://app/settings/providers?instanceId=work"]]);
       listeners.get("open-url")!(event, "dume-dev://app/welcome#agents:machine-id");
       assert.equal(event.preventDefault.mock.calls.length, 1);
     }).pipe(
@@ -552,7 +550,10 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         assert.strictEqual(delivery?.returnUrl, request.returnUrl);
       }).pipe(
         Effect.provide(layerDesktopLaunch(true, [], "darwin", undefined, shell, listeners)),
-        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["dume", link] : ["dume"]),
+        Effect.provideService(
+          HostProcess.Arguments,
+          entry === "startup" ? ["dume", link] : ["dume"],
+        ),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
         Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
         Effect.provideService(

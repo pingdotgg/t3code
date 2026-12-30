@@ -139,10 +139,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.include(identity.desktopEntry ?? "", "Name=Dum-E (Beta)");
         assert.include(identity.desktopEntry ?? "", "StartupNotify=true");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/dume;");
-        assert.include(
-          identity.desktopEntry ?? "",
-          "Icon=/xdg/icons/com.dume.App.desktop.png",
-        );
+        assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/com.dume.App.desktop.png");
         assert.equal(
           copyFileSyncMock.mock.calls.length,
           0,

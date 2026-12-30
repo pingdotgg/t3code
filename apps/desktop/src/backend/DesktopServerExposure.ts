@@ -8,10 +8,7 @@ import {
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
 } from "@dume/contracts/ipc";
-import type {
-  AdvertisedEndpoint,
-  AdvertisedEndpointProvider,
-} from "@dume/contracts/remoteAccess";
+import type { AdvertisedEndpoint, AdvertisedEndpointProvider } from "@dume/contracts/remoteAccess";
 import {
   disableOwnedTailscaleServe,
   isTailscaleIpv4Address,

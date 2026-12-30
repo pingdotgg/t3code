@@ -1,7 +1,4 @@
-import {
-  isCompactionCommandMessage,
-  isDelegatedAppThread,
-} from "@dume/contracts/orchestrationV2";
+import { isCompactionCommandMessage, isDelegatedAppThread } from "@dume/contracts/orchestrationV2";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@dume/shared/composerContextReferences";
 
 import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";

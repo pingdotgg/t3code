@@ -1,6 +1,6 @@
 import {
-  DUME_CODE_DARK_THEME_COLORS,
-  DUME_CODE_LIGHT_THEME_COLORS,
+  DUME_DARK_THEME_COLORS,
+  DUME_LIGHT_THEME_COLORS,
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
@@ -566,8 +566,8 @@ function hasViewportMeta(markup: string): boolean {
 }
 
 function bootstrapMarkup(markup: string): string {
-  const dark = htmlRenderTheme(DUME_CODE_DARK_THEME_COLORS, "dark");
-  const light = htmlRenderTheme(DUME_CODE_LIGHT_THEME_COLORS, "light");
+  const dark = htmlRenderTheme(DUME_DARK_THEME_COLORS, "dark");
+  const light = htmlRenderTheme(DUME_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}`;
   return [
     /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',

@@ -5,10 +5,7 @@ import { pastedSecretReferenceFiles } from "@dume/client-runtime/secret-request"
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@dume/contracts/chatAttachment";
-import type {
-  ComposerContextRecord,
-  ThreadContextRecord,
-} from "@dume/contracts/composerContext";
+import type { ComposerContextRecord, ThreadContextRecord } from "@dume/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
 import {
   type ComposerFileAttachment,

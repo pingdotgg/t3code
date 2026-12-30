@@ -25,7 +25,9 @@ test(
         return {
           fakeCodex: path.join(DUME_HOME, "bin/fake-codex"),
           settingsPath: path.join(DUME_HOME, "userdata/settings.json"),
-          originalSettings: yield* fs.readFileString(path.join(DUME_HOME, "userdata/settings.json")),
+          originalSettings: yield* fs.readFileString(
+            path.join(DUME_HOME, "userdata/settings.json"),
+          ),
         };
       }),
     );

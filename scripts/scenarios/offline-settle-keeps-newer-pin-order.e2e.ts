@@ -12,11 +12,16 @@ test(
   async ({ dume, app, browser, screen }) => {
     const project = await dume.project("demo");
     const moved = await dume.thread({ project, title: "First pinned thread", messages: ["Start"] });
-    const other = await dume.thread({ project, title: "Second pinned thread", messages: ["Start"] });
+    const other = await dume.thread({
+      project,
+      title: "Second pinned thread",
+      messages: ["Start"],
+    });
 
     const withClient = <A, E>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E>,
-    ) => runPromise(rpcClient(DUME_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
+    ) =>
+      runPromise(rpcClient(DUME_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
 
     await withClient((client) =>
       Effect.gen(function* () {

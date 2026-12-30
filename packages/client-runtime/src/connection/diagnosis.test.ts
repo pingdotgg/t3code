@@ -105,9 +105,7 @@ describe("presentConnectionDiagnosis", () => {
         ),
       ),
     );
-    expect(proofRejected?.headline).toBe(
-      "Dum-E on Mac mini rejected this device's sign-in proof",
-    );
+    expect(proofRejected?.headline).toBe("Dum-E on Mac mini rejected this device's sign-in proof");
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
 

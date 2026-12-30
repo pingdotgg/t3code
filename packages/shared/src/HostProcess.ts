@@ -39,12 +39,9 @@ function readGlibcVersionRuntime(): string | undefined {
   }
 }
 
-export const LinuxLibc = Context.Reference<"gnu" | "musl">(
-  "@dume/shared/HostProcess/LinuxLibc",
-  {
-    defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
-  },
-);
+export const LinuxLibc = Context.Reference<"gnu" | "musl">("@dume/shared/HostProcess/LinuxLibc", {
+  defaultValue: () => (readGlibcVersionRuntime() === undefined ? "musl" : "gnu"),
+});
 
 export const Hostname = Context.Reference<string>("@dume/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
@@ -60,12 +57,9 @@ export const Username = Context.Reference<string | null>("@dume/shared/HostProce
   },
 });
 
-export const HomeDirectory = Context.Reference<string>(
-  "@dume/shared/HostProcess/HomeDirectory",
-  {
-    defaultValue: () => NodeOS.homedir(),
-  },
-);
+export const HomeDirectory = Context.Reference<string>("@dume/shared/HostProcess/HomeDirectory", {
+  defaultValue: () => NodeOS.homedir(),
+});
 
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
   "@dume/shared/HostProcess/Environment",
@@ -81,12 +75,9 @@ export const WorkingDirectory = Context.Reference<string>(
   },
 );
 
-export const ExecutablePath = Context.Reference<string>(
-  "@dume/shared/HostProcess/ExecutablePath",
-  {
-    defaultValue: () => process.execPath,
-  },
-);
+export const ExecutablePath = Context.Reference<string>("@dume/shared/HostProcess/ExecutablePath", {
+  defaultValue: () => process.execPath,
+});
 
 export const Arguments = Context.Reference<ReadonlyArray<string>>(
   "@dume/shared/HostProcess/Arguments",

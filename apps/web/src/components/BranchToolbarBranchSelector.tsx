@@ -9,10 +9,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@dume/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@dume/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@dume/contracts/auth";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,

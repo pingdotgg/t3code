@@ -6,10 +6,7 @@ import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/Antigrav
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@dume/provider-opencode/server/driver";
-import type {
-  AnyProviderDriver,
-  ProviderUsageReaderEnv,
-} from "@dume/provider-core/server/driver";
+import type { AnyProviderDriver, ProviderUsageReaderEnv } from "@dume/provider-core/server/driver";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv

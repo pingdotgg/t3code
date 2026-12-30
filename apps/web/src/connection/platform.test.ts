@@ -14,10 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
-import {
-  ConnectionBlockedError,
-  ConnectionTransientError,
-} from "@dume/client-runtime/connection";
+import { ConnectionBlockedError, ConnectionTransientError } from "@dume/client-runtime/connection";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,

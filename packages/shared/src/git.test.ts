@@ -19,19 +19,19 @@ import {
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
-    expect(normalizeGitRemoteUrl("git@github.com:DumeTools/Dume.git")).toBe(
+    expect(normalizeGitRemoteUrl("git@github.com:T3Tools/T3Code.git")).toBe(
       "github.com/t3tools/t3code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/DumeTools/Dume.git")).toBe(
+    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git")).toBe(
       "github.com/t3tools/t3code",
     );
-    expect(normalizeGitRemoteUrl("ssh://git@github.com/DumeTools/Dume")).toBe(
+    expect(normalizeGitRemoteUrl("ssh://git@github.com/T3Tools/T3Code")).toBe(
       "github.com/t3tools/t3code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/DumeTools/Dume.git?view=compact")).toBe(
+    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git?view=compact")).toBe(
       "github.com/t3tools/t3code",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/DumeTools/Dume.git#section")).toBe(
+    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git#section")).toBe(
       "github.com/t3tools/t3code",
     );
     expect(normalizeGitRemoteUrl("https://code.example.test/team/%C3%84pp.git")).toBe(
@@ -53,10 +53,10 @@ describe("normalizeGitRemoteUrl", () => {
   });
 
   it("preserves nested group paths for providers like GitLab", () => {
-    expect(normalizeGitRemoteUrl("git@gitlab.com:DumeTools/platform/Dume.git")).toBe(
+    expect(normalizeGitRemoteUrl("git@gitlab.com:T3Tools/platform/Dume.git")).toBe(
       "gitlab.com/t3tools/platform/dume",
     );
-    expect(normalizeGitRemoteUrl("https://gitlab.com/DumeTools/platform/Dume.git")).toBe(
+    expect(normalizeGitRemoteUrl("https://gitlab.com/T3Tools/platform/Dume.git")).toBe(
       "gitlab.com/t3tools/platform/dume",
     );
   });

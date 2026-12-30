@@ -556,9 +556,7 @@ function missingProviderProgramsNote(
       ? msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can install it there when you sign in.`
       : msg`${{ provider }} isn't installed on ${{ environments: labels }}. You can add it now, and it works there once it is.`;
   }
-  return unchecked
-    ? msg`Dum-E checks whether ${{ provider }} is installed once you add it.`
-    : null;
+  return unchecked ? msg`Dum-E checks whether ${{ provider }} is installed once you add it.` : null;
 }
 
 /**

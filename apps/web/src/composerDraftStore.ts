@@ -32,10 +32,7 @@ import {
   EnvironmentContextRecord,
 } from "@dume/contracts/composerContext";
 import type { ScopedProjectRef, ScopedThreadRef } from "@dume/contracts/environment";
-import {
-  PreviewAnnotationPayloadSchema,
-  type PreviewAnnotationPayload,
-} from "@dume/contracts/ipc";
+import { PreviewAnnotationPayloadSchema, type PreviewAnnotationPayload } from "@dume/contracts/ipc";
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,

@@ -1,6 +1,6 @@
 import {
-  DUME_CODE_LIGHT_THEME_COLORS,
-  DUME_CODE_DARK_THEME_COLORS,
+  DUME_LIGHT_THEME_COLORS,
+  DUME_DARK_THEME_COLORS,
   RESERVED_THEME_IDS,
   THEME_COLOR_ROLES,
   type MobileThemeId as SharedMobileThemeId,
@@ -28,7 +28,7 @@ function readSavedThemeColors(
 ): ThemeColors | null {
   if (typeof value !== "object" || value === null) return null;
   const saved = value as Partial<Record<ThemeColorRole, unknown>>;
-  const fallback = appearance === "dark" ? DUME_CODE_DARK_THEME_COLORS : DUME_CODE_LIGHT_THEME_COLORS;
+  const fallback = appearance === "dark" ? DUME_DARK_THEME_COLORS : DUME_LIGHT_THEME_COLORS;
   return Object.fromEntries(
     THEME_COLOR_ROLES.map((role) => {
       const color = saved[role];

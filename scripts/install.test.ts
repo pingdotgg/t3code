@@ -270,7 +270,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh dum
       const link = NodePath.join(binDir, "dume");
       // Like the real CLI, FORCE_COLOR styles the version even through a pipe.
       const desktop = `#!/bin/sh
-if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mt3\\033[0m '; else printf 'dume '; fi
+if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mdume\\033[0m '; else printf 'dume '; fi
 echo 'v1.2.4-nightly.20261226.1'
 `;
       for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
@@ -448,7 +448,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
       );
       expect(availableTools.length).toBeGreaterThan(0);
       for (const checksumTool of availableTools) {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "dume-install-checksum-"));
+        const root = await NodeFSP.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), "dume-install-checksum-"),
+        );
         const home = NodePath.join(root, homeName);
         const version = "1.2.3";
         const stem = `dume-${version}-linux-${HostProcess.Architecture.defaultValue()}`;

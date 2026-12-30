@@ -23,10 +23,7 @@ import {
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@dume/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@dume/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { ProviderDriverKind } from "@dume/contracts/providerInstance";

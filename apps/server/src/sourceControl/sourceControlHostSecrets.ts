@@ -1,9 +1,6 @@
 import type { SecretReference } from "@dume/contracts/secretReference";
 import { secretSettingsFields, type ServerSettings } from "@dume/contracts/settings";
-import {
-  isSecretReference,
-  secretReferencesInSettings,
-} from "@dume/contracts/settingsSecretValue";
+import { isSecretReference, secretReferencesInSettings } from "@dume/contracts/settingsSecretValue";
 import type * as SecretResolver from "@dume/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 

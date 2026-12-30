@@ -37,7 +37,7 @@ export const renderCliShim = (input: {
     const utf8 = [target.executable, target.entry, input.shimPath, input.dumeHome].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
-    const restore = utf8 ? ["chcp %dume_codepage% >nul"] : [];
+    const restore = utf8 ? ["chcp %dumepage% >nul"] : [];
     return [
       "@echo off",
       `rem ${MARKER}`,
@@ -45,10 +45,7 @@ export const renderCliShim = (input: {
       "setlocal EnableExtensions DisableDelayedExpansion",
       // Ctrl-C skips codepage restoration, so switch to UTF-8 only for non-ASCII install paths.
       ...(utf8
-        ? [
-            `for /f "tokens=2 delims=:." %%c in ('chcp') do set "dume_codepage=%%c"`,
-            "chcp 65001 >nul",
-          ]
+        ? [`for /f "tokens=2 delims=:." %%c in ('chcp') do set "dumepage=%%c"`, "chcp 65001 >nul"]
         : []),
       `set "DUME_CLI_PATH=${cmdText(input.shimPath)}"`,
       `if not defined DUME_HOME set "DUME_HOME=${cmdText(input.dumeHome)}"`,

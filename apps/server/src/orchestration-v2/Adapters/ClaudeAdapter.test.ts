@@ -58,7 +58,7 @@ import type * as ProviderContinuationRequests from "@dume/provider-core/server/P
 import * as ProviderEventLoggers from "@dume/provider-core/server/ProviderEventLoggers";
 import { makeProviderFailure } from "@dume/provider-core/server/failure";
 import type * as McpProviderSession from "@dume/provider-core/server/mcpSession";
-import { DUME_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@dume/provider-core/server/orchestrationInstructions";
+import { DUME_BROWSER_TOOL_INSTRUCTIONS } from "@dume/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@dume/provider-testing/adapterHarness";
 import {
   expandAssistantCitationsForProvider,
@@ -881,7 +881,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   });
 
   const DUME_MCP_SERVERS = {
-    "dume": {
+    dume: {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: { Authorization: "Bearer secret-claude-token" },
@@ -1090,7 +1090,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         resume: false,
         cwd: "/workspace",
         ...(input.mcp
-          ? { mcpServers: { "dume": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+          ? { mcpServers: { dume: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
           : {}),
         browserToolsAvailable: input.browserToolsAvailable,
         environment: {},
@@ -1118,7 +1118,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       {
         hookSpecificOutput: {
           hookEventName: "SubagentStart",
-          additionalContext: `${DUME_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
+          additionalContext: `${DUME_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
         },
       },
     ]);
@@ -1131,7 +1131,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-append-cwd-" });
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "dume-claude-append-cwd-",
+        });
         const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-home-" });
         yield* fileSystem.writeFileString(NodePath.join(cwd, "rules.md"), "File sentinel\n");
         yield* fileSystem.makeDirectory(NodePath.join(home, ".claude"));
@@ -1360,7 +1362,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "dume": dumeMcpServer, tracker: retry },
+            mcpServers: { dume: dumeMcpServer, tracker: retry },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: spawn,
@@ -1369,7 +1371,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "dume": dumeMcpServer },
+        servers: { dume: dumeMcpServer },
       });
       assert.deepInclude(
         controlRequests.find((r) => Reflect.get(r, "subtype") === "initialize"),
@@ -1483,7 +1485,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-empty-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "dume-claude-empty-",
+        });
         const projectDir = path.join(configDir, "projects", "-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         yield* fileSystem.writeFileString(
@@ -2407,7 +2411,9 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         assert.deepEqual(calls[0]?.settingSources, ["project", "local"]);
 
         // Missing custom settings is benign; unreadable dir, malformed JSON, or transient resolver failure downgrades only that turn.
-        const failHome = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-pfail-" });
+        const failHome = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "dume-claude-pfail-",
+        });
         const settingsFile = path.join(failHome, "settings.json");
         const openFailHome = Effect.scoped(
           Effect.gen(function* () {
@@ -3380,7 +3386,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
     (scenario) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-root-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "dume-claude-root-",
+        });
         const sourceCursor = "aaaaaaaa-0000-4000-8000-000000000002";
         const projectDir = NodePath.join(configDir, "projects", "-old-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
@@ -5594,7 +5602,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     const setup = Effect.fnUntraced(function* (transcript = keptTurn) {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-revert-" });
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "dume-claude-revert-",
+      });
       const projectDir = path.join(configDir, "projects", "-workspace");
       yield* fileSystem.makeDirectory(projectDir, { recursive: true });
       const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
@@ -10948,7 +10958,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         let changed = false;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-claude-wake-" });
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "dume-claude-wake-",
+        });
         const projectDir = path.join(configDir, "projects", "-workspace");
         yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         const h = yield* makeClaudeHarness({

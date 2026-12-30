@@ -1,8 +1,5 @@
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
-import type {
-  ServerInstallation,
-  ServerSelfUpdateCapability,
-} from "@dume/contracts/environment";
+import type { ServerInstallation, ServerSelfUpdateCapability } from "@dume/contracts/environment";
 import type { ServerConfig } from "@dume/contracts/server";
 import type { ServerUpdateState } from "@dume/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@dume/shared/semver";

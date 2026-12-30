@@ -1,9 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2Run,
-} from "@dume/contracts/orchestrationV2";
+import type { OrchestrationV2AppThread, OrchestrationV2Run } from "@dume/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

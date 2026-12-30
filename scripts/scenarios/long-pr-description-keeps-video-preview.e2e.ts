@@ -21,7 +21,12 @@ test(
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
       Effect.gen(function* () {
-        const issued = yield* makeState(DUME_HOME).cli(["auth", "session", "issue", "--token-only"]);
+        const issued = yield* makeState(DUME_HOME).cli([
+          "auth",
+          "session",
+          "issue",
+          "--token-only",
+        ]);
         const { projects } = yield* HttpClient.execute(
           HttpClientRequest.get(`${origin}/api/projects`).pipe(
             HttpClientRequest.bearerToken(issued.stdout.trim()),

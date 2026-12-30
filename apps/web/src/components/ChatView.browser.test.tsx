@@ -1,9 +1,5 @@
 import { recordServerClock } from "@dume/client-runtime/clock";
-import {
-  scopeProjectRef,
-  scopeThreadRef,
-  scopedThreadKey,
-} from "@dume/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef, scopedThreadKey } from "@dume/client-runtime/environment";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -33,10 +29,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
 } from "@dume/shared/composerContextClipboard";
-import {
-  HTML_RENDER_SELECTION_SCRIPT,
-  injectHtmlRenderBootstrap,
-} from "@dume/shared/htmlRender";
+import { HTML_RENDER_SELECTION_SCRIPT, injectHtmlRenderBootstrap } from "@dume/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@dume/shared/keybindings";
 import { formatComposerContextReference } from "@dume/shared/composerContextReferences";
 import type * as Context from "effect/Context";

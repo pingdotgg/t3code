@@ -1,8 +1,5 @@
 import { squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";
-import {
-  findProjectByPath,
-  inferProjectTitleFromPath,
-} from "@dume/client-runtime/state/projects";
+import { findProjectByPath, inferProjectTitleFromPath } from "@dume/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@dume/contracts/desktopAppActivation";
 import { useMessages, msg } from "gt-react";

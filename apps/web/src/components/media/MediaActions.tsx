@@ -1,13 +1,7 @@
 import { thrownErrorMessage } from "@dume/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import {
-  formatFilePathForClipboard,
-  type MediaActionId,
-} from "@dume/client-runtime/media-actions";
-import {
-  mediaReferenceFileName,
-  type MediaReference,
-} from "@dume/client-runtime/media-reference";
+import { formatFilePathForClipboard, type MediaActionId } from "@dume/client-runtime/media-actions";
+import { mediaReferenceFileName, type MediaReference } from "@dume/client-runtime/media-reference";
 import { resolveAssetUrl } from "@dume/client-runtime/state/assets";
 import { previewFileMimeType } from "@dume/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@dume/client-runtime/state/runtime";

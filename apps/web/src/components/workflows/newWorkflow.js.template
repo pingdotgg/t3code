@@ -1,4 +1,4 @@
-const { workflow, step, agent, ask, stop } = Dum-E;
+const { workflow, step, agent, ask, stop } = Dume;
 
 workflow(
   "my-workflow",

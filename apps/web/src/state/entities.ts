@@ -19,11 +19,7 @@ import {
   type ThreadHistoryMeta,
   type ThreadSyncError,
 } from "@dume/client-runtime/state/threads";
-import {
-  arrayElementsEqual,
-  parseThreadKey,
-  threadKey,
-} from "@dume/client-runtime/state/entities";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "@dume/client-runtime/state/entities";
 import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@dume/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@dume/contracts/environment";
 import type { ThreadIssueLink } from "@dume/contracts/issue";

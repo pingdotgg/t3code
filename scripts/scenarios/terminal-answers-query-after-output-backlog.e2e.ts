@@ -46,7 +46,11 @@ test(
   WEB,
   async ({ dume, app, browser, screen }) => {
     const cwd = await dume.project("demo", { "probe.mjs": PROBE });
-    const thread = await dume.thread({ project: cwd, title: "Terminal output", messages: ["hello"] });
+    const thread = await dume.thread({
+      project: cwd,
+      title: "Terminal output",
+      messages: ["hello"],
+    });
     const terminal = { threadId: ThreadId.make(thread.threadId), terminalId: DEFAULT_TERMINAL_ID };
     const connect = rpcClient(DUME_HOME, app.baseUrl ?? "");
     await runPromise(

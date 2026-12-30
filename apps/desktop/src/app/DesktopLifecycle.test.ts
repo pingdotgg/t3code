@@ -272,7 +272,7 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/Dum-E (Beta)/dume-desktop",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
+          "DUME://pair?token=spent",
           "dume://new?prompt=hello",
         ]),
       );

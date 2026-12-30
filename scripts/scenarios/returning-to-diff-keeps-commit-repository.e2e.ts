@@ -70,7 +70,11 @@ test(
         });
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    const thread = await dume.thread({ project, title: "Inspect API history", messages: ["first"] });
+    const thread = await dume.thread({
+      project,
+      title: "Inspect API history",
+      messages: ["first"],
+    });
 
     await dume.open(thread);
 

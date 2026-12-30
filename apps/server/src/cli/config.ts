@@ -2,11 +2,7 @@ import * as NodeUtil from "node:util";
 
 import * as NetService from "@dume/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@dume/shared/hostClassification";
-import {
-  OtlpHeadersFromString,
-  OtlpProtocol,
-  type SignalExport,
-} from "@dume/shared/observability";
+import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "@dume/shared/observability";
 import * as OtelEnvironment from "@dume/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@dume/shared/serverSettings";
 import { DesktopBackendBootstrap } from "@dume/contracts/desktopBootstrap";
@@ -39,9 +35,7 @@ export const traceFileConfig = Config.String("DUME_TRACE_FILE").pipe(
   Config.option,
   Config.map(Option.getOrUndefined),
 );
-export const traceMaxFilesConfig = Config.Int("DUME_TRACE_MAX_FILES").pipe(
-  Config.withDefault(10),
-);
+export const traceMaxFilesConfig = Config.Int("DUME_TRACE_MAX_FILES").pipe(Config.withDefault(10));
 
 // `--log-level` takes lowercase names and `warning`; the env vars accept the same spellings.
 const logLevelsByName = new Map<string, LogLevel.LogLevel>([
@@ -89,9 +83,7 @@ const EnvServerConfig = Config.all({
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
-  otlpExportIntervalMs: Config.Int("DUME_OTLP_EXPORT_INTERVAL_MS").pipe(
-    Config.withDefault(10_000),
-  ),
+  otlpExportIntervalMs: Config.Int("DUME_OTLP_EXPORT_INTERVAL_MS").pipe(Config.withDefault(10_000)),
   otlpHeaders: Config.schema(OtlpHeadersFromString, "DUME_OTLP_HEADERS").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),

@@ -12,17 +12,17 @@
     "./server/AcpRegistryRuntimeCoordinator": "./src/server/AcpRegistryRuntimeCoordinator.ts"
   },
   "dependencies": {
-    "@noble/hashes": "catalog:",
     "@dume/contracts": "workspace:*",
     "@dume/provider-acp": "workspace:*",
     "@dume/provider-core": "workspace:*",
     "@dume/shared": "workspace:*",
+    "@noble/hashes": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@dume/provider-testing": "workspace:*",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@dume/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

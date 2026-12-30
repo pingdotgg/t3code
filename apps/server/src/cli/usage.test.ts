@@ -464,8 +464,7 @@ describe("dume usage", () => {
       const baseDir = yield* fs.makeTempDirectoryScoped();
       const result = yield* Effect.result(runCli(["usage", "limits", "--base-dir", baseDir]));
       assert.equal(result._tag, "Failure");
-      if (result._tag === "Failure")
-        assert.include(String(result.failure), "running Dum-E server");
+      if (result._tag === "Failure") assert.include(String(result.failure), "running Dum-E server");
       assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata", "statev2.sqlite")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

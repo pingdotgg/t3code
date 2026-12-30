@@ -154,7 +154,11 @@ describe("VcsProcess.run", () => {
       GIT_CEILING_DIRECTORIES: "/home/me/.dume",
     });
     expect(
-      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\dume", "win32"),
+      VcsProcess.ceilingDirectoriesEnv(
+        { GIT_CEILING_DIRECTORIES: "D:\\work" },
+        "C:\\dume",
+        "win32",
+      ),
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\dume;D:\\work" });
   });
 

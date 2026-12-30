@@ -37,8 +37,7 @@ const unscopedEnvironmentIdsAtom = Atom.make((get) =>
   }),
 ).pipe(Atom.withLabel("web-unscoped-permission-environment-ids"));
 
-const dismissalKey = (environmentId: EnvironmentId) =>
-  `dume:permission-update:v1:${environmentId}`;
+const dismissalKey = (environmentId: EnvironmentId) => `dume:permission-update:v1:${environmentId}`;
 
 /** Shows the notice and returns a withdraw that closes it without recording a dismissal. */
 function showPermissionNotice(

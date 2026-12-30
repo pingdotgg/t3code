@@ -12,12 +12,17 @@ test(
   WEB,
   async ({ dume, app, browser, screen }) => {
     const project = await dume.project("demo");
-    const snoozed = await dume.thread({ project, title: "Snoozed for a week", messages: ["Start"] });
+    const snoozed = await dume.thread({
+      project,
+      title: "Snoozed for a week",
+      messages: ["Start"],
+    });
     const awake = await dume.thread({ project, title: "Awake", messages: ["Start"] });
 
     const withClient = <A, E>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E>,
-    ) => runPromise(rpcClient(DUME_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
+    ) =>
+      runPromise(rpcClient(DUME_HOME, app.baseUrl ?? "").pipe(Effect.flatMap(use), Effect.scoped));
     const nextWeek = await withClient((client) =>
       Effect.gen(function* () {
         const snoozedUntil = DateTime.formatIso(DateTime.add(yield* DateTime.now, { days: 7 }));

@@ -27,10 +27,7 @@ import {
 } from "@dume/shared/filePreview";
 import { readImageDimensions, type ImageDimensions } from "@dume/shared/imageDimensions";
 import { MCP_APP_MAX_HTML_BYTES } from "@dume/shared/mcpApp";
-import {
-  isProjectFaviconPath,
-  PROJECT_FAVICON_FALLBACK_MARKER,
-} from "@dume/shared/projectFavicon";
+import { isProjectFaviconPath, PROJECT_FAVICON_FALLBACK_MARKER } from "@dume/shared/projectFavicon";
 import { isNetworkPath } from "@dume/shared/path";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@dume/shared/toolOutput";
 import * as Clock from "effect/Clock";

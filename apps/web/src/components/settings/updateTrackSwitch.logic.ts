@@ -1,9 +1,5 @@
 import { thrownErrorMessage } from "@dume/client-runtime/errors";
-import type {
-  DesktopBridge,
-  DesktopUpdateChannel,
-  DesktopUpdateState,
-} from "@dume/contracts/ipc";
+import type { DesktopBridge, DesktopUpdateChannel, DesktopUpdateState } from "@dume/contracts/ipc";
 import { acceptsTrackSwitchRelease } from "@dume/shared/cliRelease";
 import { mSource, getMessages, msg } from "gt-react";
 

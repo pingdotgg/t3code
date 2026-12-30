@@ -1,8 +1,4 @@
-import type {
-  GitCommandError,
-  VcsSwitchRefInput,
-  VcsSwitchRefResult,
-} from "@dume/contracts/git";
+import type { GitCommandError, VcsSwitchRefInput, VcsSwitchRefResult } from "@dume/contracts/git";
 import type {
   ServerSettings,
   ServerSettingsError,

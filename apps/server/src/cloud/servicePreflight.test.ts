@@ -294,7 +294,11 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
               };
             }),
         }),
-        runtime: { versionDir: "/dume", entryPath: "/dume/dume", sentinelPath: "/dume/.install-complete" },
+        runtime: {
+          versionDir: "/dume",
+          entryPath: "/dume/dume",
+          sentinelPath: "/dume/.install-complete",
+        },
         targetVersion: "9.8.7",
         databasePath: "/missing/statev2.sqlite",
         ...(protocol === undefined ? {} : { launcherProtocol: protocol }),

@@ -35,9 +35,9 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 
 Use **one** source per machine (having both a native policy and a policy file prevents Dum-E from starting):
 
-| OS          | Native policy                                                                     | Policy file (admin-writable only)                 |
-| ----------- | --------------------------------------------------------------------------------- | ------------------------------------------------- |
-| **macOS**   | Device configuration profile for `com.dume.app`                             | `/Library/Application Support/Dume/policy.json` |
+| OS          | Native policy                                                                     | Policy file (admin-writable only)               |
+| ----------- | --------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **macOS**   | Device configuration profile for `com.dume.app`                                   | `/Library/Application Support/Dume/policy.json` |
 | **Windows** | GPO template or `Policy` (`REG_SZ`) under `HKLM\SOFTWARE\Policies\DumeTools\Dume` | `C:\Program Files\Dume\policy.json`             |
 | **Linux**   | —                                                                                 | `/etc/dume/policy.json`                         |
 

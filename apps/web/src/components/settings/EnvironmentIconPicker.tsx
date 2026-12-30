@@ -4,10 +4,7 @@ import {
 } from "@dume/client-runtime/environment-identity";
 import { AuthSettingsWriteScope } from "@dume/contracts/auth";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
-import {
-  ENVIRONMENT_MACHINE_KINDS,
-  isEnvironmentMachineKind,
-} from "@dume/contracts/environment";
+import { ENVIRONMENT_MACHINE_KINDS, isEnvironmentMachineKind } from "@dume/contracts/environment";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@dume/contracts/server";
 import { T, useGT, useMessages } from "gt-react";
 

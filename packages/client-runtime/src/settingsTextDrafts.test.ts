@@ -35,7 +35,11 @@ it("keeps text typed while saves run, whether they fail or not, and forgets a sa
   const third = type(second, "chore/", "fix/");
   expect(patchOver(third, "dume")).toEqual({ prefix: "chore/" });
   // A save the server has not reported yet still shows the old value; its late report is ours.
-  const late = type(withSentTexts(type(null, "feat/", "dume"), { prefix: "feat/" }), "fix/", "dume");
+  const late = type(
+    withSentTexts(type(null, "feat/", "dume"), { prefix: "feat/" }),
+    "fix/",
+    "dume",
+  );
   expect(patchOver(late, "feat/")).toEqual({ prefix: "fix/" });
   const saved = forgetSavedTextDrafts(second, first, { prefix: "feat/" });
   expect(patchOver(saved, "feat/")).toEqual({ prefix: "fix/" });

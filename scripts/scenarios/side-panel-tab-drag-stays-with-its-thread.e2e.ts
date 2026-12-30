@@ -9,7 +9,11 @@ test(
   async ({ dume, app, browser, screen }) => {
     const project = await dume.project("demo");
     const first = await dume.thread({ project, title: "First panel thread", messages: ["Start"] });
-    const second = await dume.thread({ project, title: "Second panel thread", messages: ["Start"] });
+    const second = await dume.thread({
+      project,
+      title: "Second panel thread",
+      messages: ["Start"],
+    });
     await browser.setViewport({ width: 1440, height: 900 });
     await dume.open(first);
     const openTabs = async () => {

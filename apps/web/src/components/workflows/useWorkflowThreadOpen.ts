@@ -1,7 +1,4 @@
-import {
-  type LinkedThreadOpen,
-  resolveLinkedThreadOpen,
-} from "@dume/client-runtime/linked-thread";
+import { type LinkedThreadOpen, resolveLinkedThreadOpen } from "@dume/client-runtime/linked-thread";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 
 import { useConnectedEnvironmentIds, useEnvironmentLabel } from "../../state/environments";

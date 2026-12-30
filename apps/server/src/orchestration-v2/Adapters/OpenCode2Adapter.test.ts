@@ -136,7 +136,7 @@ const ev = (
 const externalMcpRules = [
   rule("dume-*", "*", "deny"),
   rule("dume-c26f2f1fb6fbbcc2_*", "*", "allow"),
-  rule("t3u-*", "*", "deny"),
+  rule("dmu-*", "*", "deny"),
 ];
 const automationRules = [
   rule("automation_create", "*", "deny"),
@@ -4238,7 +4238,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
+  it.effect.each(["html_preview", "mcp__acme__edit_document", "dmu-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
       Effect.gen(function* () {
@@ -4781,7 +4781,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const uMcp = (s: string) => `dmu-c26f2f1f-${s}`;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -4885,7 +4885,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const uMcp = (s: string) => `dmu-c26f2f1f-${s}`;
         const servers = ["alpha", "beta", "gamma"];
         yield* setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -4947,9 +4947,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           {
             external: true,
             beforeResponse: (path) =>
-              path.endsWith("/t3u-c26f2f1f-alpha")
+              path.endsWith("/dmu-c26f2f1f-alpha")
                 ? Deferred.await(addAlpha)
-                : unloading && path.endsWith("/t3u-c26f2f1f-gamma")
+                : unloading && path.endsWith("/dmu-c26f2f1f-gamma")
                   ? Deferred.succeed(othersRemoved, undefined)
                   : Effect.void,
           },
@@ -5052,7 +5052,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("runs a turn without an attached image OpenCode cannot decode", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "dume-oc2-damaged-image-" });
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "dume-oc2-damaged-image-",
+      });
       const good = imgAttach("12345678", "good.png");
       const damaged = imgAttach("abcdefab", "damaged.png");
       const paste = imgAttach("23456789", "image.png");
@@ -6160,7 +6162,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               rule("*", "*", "allow"),
               rule("dume-*", "*", "deny"),
               rule("dume-7c81f4ba96860743_*", "*", "allow"),
-              rule("t3u-*", "*", "deny"),
+              rule("dmu-*", "*", "deny"),
               browserRule,
               ...automationRules,
             ],

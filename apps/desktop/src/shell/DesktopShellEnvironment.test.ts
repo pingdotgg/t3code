@@ -39,11 +39,7 @@ const decodeCache = Schema.decodeUnknownEffect(cacheCodec);
 
 function envOutput(values: Readonly<Record<string, string>>): string {
   return Object.entries(values)
-    .flatMap(([name, value]) => [
-      `__DUME_ENV_${name}_START__`,
-      value,
-      `__DUME_ENV_${name}_END__`,
-    ])
+    .flatMap(([name, value]) => [`__DUME_ENV_${name}_START__`, value, `__DUME_ENV_${name}_END__`])
     .join("\n");
 }
 
@@ -187,7 +183,8 @@ describe("DesktopShellEnvironment", () => {
       const fs = yield* FileSystem.FileSystem;
       const stateDir = yield* fs.makeTempDirectoryScoped();
       const cachePath = `${stateDir}/shell-environment-cache.json`;
-      const inheritedPath = "/tmp/.mount_Dum-E-old123/usr/bin:/launcher/bin:/opt/dume.AppDir/usr/bin";
+      const inheritedPath =
+        "/tmp/.mount_Dum-E-old123/usr/bin:/launcher/bin:/opt/dume.AppDir/usr/bin";
       const cachedPath = "/cached/bin:/tmp/.mount_Dum-E-cache1/usr/bin";
       const discoveredPath = "/fresh/bin:/tmp/.mount_Dum-E-probe1/usr/bin";
       const retainedPath = "/tmp/tools:/tmp/.mount_Other123/usr/bin:/opt/dume.AppDir-backup/bin";

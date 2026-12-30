@@ -80,7 +80,9 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
             (span) => span.status._tag === "Ended" && Exit.hasInterrupts(span.status.exit),
           ).length,
         ).toBe(0);
-        expect(probes.every((span) => span.attributes.get("dume.trace.routine") === true)).toBe(true);
+        expect(probes.every((span) => span.attributes.get("dume.trace.routine") === true)).toBe(
+          true,
+        );
       }),
     );
   });

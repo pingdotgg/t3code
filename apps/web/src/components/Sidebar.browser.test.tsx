@@ -6,11 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@dume/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import * as ThreadUndo from "@dume/client-runtime/state/thread-undo";
 import { sortSettledThreads } from "@dume/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";

@@ -7,10 +7,10 @@
     "./TestSourceControlHost": "./src/TestSourceControlHost.ts"
   },
   "dependencies": {
-    "@effect/platform-node": "catalog:",
     "@dume/contracts": "workspace:*",
     "@dume/shared": "workspace:*",
     "@dume/source-control-core": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

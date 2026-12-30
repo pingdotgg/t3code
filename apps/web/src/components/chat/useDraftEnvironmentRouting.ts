@@ -10,11 +10,7 @@ import type { ThreadContextRecord } from "@dume/contracts/composerContext";
 import type { ScopedProjectRef } from "@dume/contracts/environment";
 import { type ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { resolveReportedProviderEnabled } from "@dume/contracts/settings";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@dume/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";

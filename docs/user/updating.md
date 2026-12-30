@@ -29,10 +29,10 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 ## Update a connected server manually
 
-| Situation                           | Action                                                                                                |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
-| Installed `dume` CLI                  | Run `dume update <version>` on the host (then `dume service restart` if you declined the restart prompt). |
+| Situation                           | Action                                                                                                    |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).            |
+| Installed `dume` CLI                | Run `dume update <version>` on the host (then `dume service restart` if you declined the restart prompt). |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 

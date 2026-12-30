@@ -692,7 +692,9 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       expect(error).toMatchObject({
         _tag: "BootServiceUpdatePendingError",
-        recoveryCommand: expect.stringContaining("/runtime/versions/1.2.3/dume' __service-launcher"),
+        recoveryCommand: expect.stringContaining(
+          "/runtime/versions/1.2.3/dume' __service-launcher",
+        ),
       });
       expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);

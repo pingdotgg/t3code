@@ -259,7 +259,9 @@ it.layer(NodeServices.layer)("dume update launcher", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "dume-update-" }));
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "dume-update-" }),
+      );
       const home = path.join(root, "home");
       const alias = path.join(root, "home-link");
       const baseDir = symlinked ? alias : home;

@@ -143,9 +143,7 @@ describe("ElectronProtocol", () => {
         assert.equal(yield* document(), "custom");
         yield* fs.remove(`${custom}/index.html`);
         assert.include(yield* document(), "Use bundled frontend");
-        const missing = yield* Effect.promise(() =>
-          handler!(new Request("dume://app/missing.js")),
-        );
+        const missing = yield* Effect.promise(() => handler!(new Request("dume://app/missing.js")));
         assert.equal(missing.status, 404);
         yield* frontend.restore;
         assert.equal(yield* document(), "bundled");

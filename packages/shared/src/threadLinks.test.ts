@@ -163,9 +163,9 @@ describe("thread links", () => {
     expect(relabelThreadLinks("[Old](dume-thread://v1/t1)", local, () => undefined)).toBe(
       "[Old](dume-thread://v1/t1)",
     );
-    expect(relabelThreadLinks("See <dume-thread://v1/gone>", local, () => undefined, japanese)).toBe(
-      "See スレッドは利用できなくなりました",
-    );
+    expect(
+      relabelThreadLinks("See <dume-thread://v1/gone>", local, () => undefined, japanese),
+    ).toBe("See スレッドは利用できなくなりました");
   });
 
   it("shows a title with square brackets as written", () => {
@@ -219,7 +219,10 @@ describe("thread links", () => {
       separated,
     );
     expect(labels).toEqual(["Label\u2028> > example"]);
-    for (const escaped of ["\\``<dume-thread://v2/env-1/t1>`", "\\```<dume-thread://v2/env-1/t1>``"]) {
+    for (const escaped of [
+      "\\``<dume-thread://v2/env-1/t1>`",
+      "\\```<dume-thread://v2/env-1/t1>``",
+    ]) {
       expect(threadLinkRefs(escaped, local)).toEqual([]);
     }
     const indented = "    <dume-thread://v2/local/demo>\n\nSee <dume-thread://v2/local/prose>";
@@ -233,9 +236,9 @@ describe("thread links", () => {
     expect(relabelThreadLinks(">     <dume-thread://v2/local/demo>", local, () => "New")).toBe(
       ">     <dume-thread://v2/local/demo>",
     );
-    expect(relabelThreadLinks("Intro\n    <dume-thread://v2/local/prose>", local, () => "New")).toBe(
-      "Intro\n    [New](dume-thread://v2/local/prose)",
-    );
+    expect(
+      relabelThreadLinks("Intro\n    <dume-thread://v2/local/prose>", local, () => "New"),
+    ).toBe("Intro\n    [New](dume-thread://v2/local/prose)");
     for (const eol of ["\n", "\r\n", "\r"]) {
       const unclosed = `Open \`tick${eol}${eol}See <dume-thread://v2/local/t1> \``;
       expect(threadLinkRefs(unclosed, local)).toEqual([ref("local", "t1")]);
@@ -296,9 +299,9 @@ describe("thread links", () => {
         return match;
       });
     });
-    expect(threadLinkRefs("<dume-thread://v2/local/t1> [a](dume-thread://v2/there/t2)", local)).toEqual(
-      [ref("local", "t1"), ref("there", "t2")],
-    );
+    expect(
+      threadLinkRefs("<dume-thread://v2/local/t1> [a](dume-thread://v2/there/t2)", local),
+    ).toEqual([ref("local", "t1"), ref("there", "t2")]);
   });
 
   it("keeps a title's backslashes and markup characters as written", () => {
@@ -389,8 +392,8 @@ describe("hosted thread links", () => {
     const link = hostedThreadLink(thread);
     expect(link).toBe("https://app.dume.invalid/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
     expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
-    expect(hostedThreadLink(thread, "https://preview.dume.codes/")).toMatch(
-      /^https:\/\/preview\.dume\.codes\/threads\//,
+    expect(hostedThreadLink(thread, "https://preview.dume.invalid/")).toMatch(
+      /^https:\/\/preview\.dume\.invalid\/threads\//,
     );
 
     const literal = ref("local", "task%3A1");
@@ -420,7 +423,9 @@ describe("hosted thread links", () => {
       hosted: true,
     });
     expect(parseThreadLinkHref("https://app.dume.invalid/threads/local/task.")).toBeNull();
-    expect(parseThreadLinkHref("https://app.dume.invalid/threads/env-1/thread-1?prompt=go")).toBeNull();
+    expect(
+      parseThreadLinkHref("https://app.dume.invalid/threads/env-1/thread-1?prompt=go"),
+    ).toBeNull();
     expect(parseThreadLinkHref("https://app.dume.invalid/threads/env-1/thread-1/extra")).toBeNull();
     expect(parseThreadLinkHref("https://app.dume.invalid/threads/env-1")).toBeNull();
     expect(parseThreadLinkHref("https://app.dume.invalid/env-1/thread-1")).toBeNull();
@@ -488,8 +493,8 @@ describe("hosted thread links", () => {
     expect(threadLinkRefs("|a|\n|-|\n|https://app.dume.invalid/threads/local/t1|", local)).toEqual([
       ref("local", "t1"),
     ]);
-    expect(threadLinkRefs("https://app.dume.invalid/threads/local/task.foo?prompt=go", local)).toEqual(
-      [],
-    );
+    expect(
+      threadLinkRefs("https://app.dume.invalid/threads/local/task.foo?prompt=go", local),
+    ).toEqual([]);
   });
 });

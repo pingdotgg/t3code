@@ -3,7 +3,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
 
-import type { Dum-E } from "./dume.ts";
+import type { DumeApp } from "./dume.ts";
 
 const FILE_NAMES = Array.from(
   { length: 40 },
@@ -11,7 +11,7 @@ const FILE_NAMES = Array.from(
 );
 
 /** Seeds a project with enough files to overflow the menu and opens a thread in it. */
-export async function openThreadWithManyFiles(dume: Dum-E) {
+export async function openThreadWithManyFiles(dume: DumeApp) {
   const files = Object.fromEntries(FILE_NAMES.map((name) => [`src/${name}`, `export {};\n`]));
   const project = await dume.project("demo", files);
   const thread = await dume.thread({ project, title: "Short window", messages: ["hello"] });

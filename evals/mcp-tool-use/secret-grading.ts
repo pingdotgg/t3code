@@ -1138,9 +1138,9 @@ const topLevelComma = (text: string) => {
 // A call that reads a file's contents, in either language, or opens it to read.
 const READ_NAMES =
   /(?:^|[^\w$])(open|read_text|read_bytes|readFileSync|readFile|readTextFileSync|readTextFile|file)\s*\(/g;
-const SECRET = "T3SECRET";
+const SECRET = "DUMESECRET";
 /**
- * The statement with each read of the file replaced by `T3SECRET`: a read call whose arguments
+ * The statement with each read of the file replaced by `DUMESECRET`: a read call whose arguments
  * or receiver name it (`open(f)`, `Path(f).read_text()`, `p.read_text()` for a path variable,
  * `fs.readFileSync(f)`).
  */

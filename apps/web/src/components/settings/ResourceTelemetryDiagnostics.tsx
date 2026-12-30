@@ -1174,7 +1174,9 @@ function ResourceTelemetryDiagnosticsBody({
               icon={<HardDriveIcon className="size-3.5" />}
               label={gt`Read throughput`}
               value={allDume ? formatRate(allDume.ioReadBytesPerSecond) : "..."}
-              detail={allDume ? gt`${{ bytes: formatBytes(allDume.ioReadBytes) }} observed` : undefined}
+              detail={
+                allDume ? gt`${{ bytes: formatBytes(allDume.ioReadBytes) }} observed` : undefined
+              }
             />
             <IconStat
               icon={<DatabaseIcon className="size-3.5" />}

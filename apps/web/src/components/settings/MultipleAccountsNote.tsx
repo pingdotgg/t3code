@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  hasSignedInAccount,
-  MULTIPLE_ACCOUNTS_FAQ_URL,
-} from "@dume/client-runtime/new-provider";
+import { hasSignedInAccount, MULTIPLE_ACCOUNTS_FAQ_URL } from "@dume/client-runtime/new-provider";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@dume/contracts/providerInstance";
 import { T, Var } from "gt-react";

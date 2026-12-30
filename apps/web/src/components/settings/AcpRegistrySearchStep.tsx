@@ -5,10 +5,7 @@ import {
 } from "@dume/contracts/acpRegistry";
 import { AuthProvidersManageScope } from "@dume/contracts/auth";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
-import {
-  type ProviderInstanceConfig,
-  ProviderDriverKind,
-} from "@dume/contracts/providerInstance";
+import { type ProviderInstanceConfig, ProviderDriverKind } from "@dume/contracts/providerInstance";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import {
   isAtomCommandInterrupted,

@@ -22,9 +22,9 @@ irm https://raw.githubusercontent.com/prnvtripathi/dum-e/main/scripts/install.ps
 
 Set `DUME_VERSION=<ver>` to pin a version. On macOS and Linux, if the desktop app already set up a newer `dume`, the script keeps it unless you set this.
 
-| Task                          | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| Start server and open web app | `dume` (or `dume ./my-project`)                                             |
+| Task                          | Command                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------- |
+| Start server and open web app | `dume` (or `dume ./my-project`)                                           |
 | Start server without browser  | `dume serve`                                                              |
 | Set up remote access          | `dume up` ([Remote access](./remote-access.md))                           |
 | Run in the background         | `dume service install` ([Background service](./background-service.md))    |
@@ -88,8 +88,8 @@ If a working CLI times out during Dum-E's readiness check, increase its probe de
 DUME_CODEX_PROBE_TIMEOUT_MS=60000 DUME_CLAUDE_PROBE_TIMEOUT_MS=60000 dume serve
 ```
 
-| Provider     | Environment variable                   |
-| ------------ | -------------------------------------- |
+| Provider     | Environment variable                 |
+| ------------ | ------------------------------------ |
 | Codex        | `DUME_CODEX_PROBE_TIMEOUT_MS`        |
 | Claude       | `DUME_CLAUDE_PROBE_TIMEOUT_MS`       |
 | Antigravity  | `DUME_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |

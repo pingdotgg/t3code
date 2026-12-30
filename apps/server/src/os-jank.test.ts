@@ -59,9 +59,7 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
       Effect.provideService(HostProcess.Environment, env),
       Effect.provideService(PosixShellProbe, () => {
         calls += 1;
-        return Effect.succeed(
-          "__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n",
-        );
+        return Effect.succeed("__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n");
       }),
       Effect.provide(NodeServices.layer),
     );
@@ -155,9 +153,7 @@ it.effect("fills a missing SHELL from the account shell but keeps an explicit on
         Effect.provideService(PosixAccountShell, () => "/bin/zsh"),
         Effect.provideService(PosixShellProbe, (file) => {
           probedShells.push(file);
-          return Effect.succeed(
-            "__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n",
-          );
+          return Effect.succeed("__DUME_ENV_PATH_START__\n/opt/tools/bin\n__DUME_ENV_PATH_END__\n");
         }),
         Effect.provide(NodeServices.layer),
       );

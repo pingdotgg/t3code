@@ -163,7 +163,9 @@ it.effect("reclaims only abandoned index refresh files beside a linked worktree'
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-stale-refresh-linked-" });
+    const root = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "dume-stale-refresh-linked-",
+    });
     const repository = path.join(root, "repository");
     const cwd = path.join(root, "linked");
     yield* fileSystem.makeDirectory(repository);
@@ -2550,7 +2552,9 @@ it.effect("restores edits to skip-worktree files whose checkpoint content matche
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "dume-skip-worktree-restore-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "dume-skip-worktree-restore-",
+    });
     const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     const skippedPath = path.join(cwd, "skipped.txt");
     yield* fileSystem.writeFileString(skippedPath, "original\n");
@@ -3092,7 +3096,9 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     const capturedAt = 2_000_000_000_000;
     yield* TestClock.setTime(capturedAt);
     const targetRef = CheckpointRef.make("refs/dume/orchestration-v2/checkpoints/test/ordinal/0");
-    const preRewindRef = CheckpointRef.make("refs/dume/orchestration-v2/checkpoints/test/pre-rewind");
+    const preRewindRef = CheckpointRef.make(
+      "refs/dume/orchestration-v2/checkpoints/test/pre-rewind",
+    );
     yield* driver.checkpoints.captureCheckpoint({
       cwd,
       checkpointRef: targetRef,
@@ -3233,7 +3239,9 @@ it.effect(
       yield* git(["commit", "-m", "initial"]);
 
       const targetRef = CheckpointRef.make("refs/dume/orchestration-v2/checkpoints/fb/ordinal/0");
-      const preRewindRef = CheckpointRef.make("refs/dume/orchestration-v2/checkpoints/fb/pre-rewind");
+      const preRewindRef = CheckpointRef.make(
+        "refs/dume/orchestration-v2/checkpoints/fb/pre-rewind",
+      );
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
 
       const prepareAndRestore = Effect.gen(function* () {

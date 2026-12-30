@@ -1,9 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@dume/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef, scopeThreadRef } from "@dume/client-runtime/environment";
 import { scopeProject, scopeThreadShell } from "@dume/client-runtime/state/models";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@dume/contracts/environment";

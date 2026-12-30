@@ -1,10 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderThreadId,
-  ThreadId,
-} from "@dume/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ProviderThreadId, ThreadId } from "@dume/contracts/baseSchemas";
 import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 

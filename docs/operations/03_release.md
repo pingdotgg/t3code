@@ -12,11 +12,11 @@ The release stays a draft until all files are uploaded, so no updater sees a par
 
 ## What reads a release
 
-| File                                               | Read by                                         |
-| -------------------------------------------------- | ----------------------------------------------- |
-| `dume-<version>-<platform>-<arch>.tar.gz` / `.zip`   | `dume update`, the install scripts, and SSH setup |
-| `SHA256SUMS`, `release.json`                       | The same, to verify the download                |
-| `latest*.yml`, `.dmg`, `.zip`, `.exe`, `.AppImage` | The desktop app's updater                       |
+| File                                               | Read by                                           |
+| -------------------------------------------------- | ------------------------------------------------- |
+| `dume-<version>-<platform>-<arch>.tar.gz` / `.zip` | `dume update`, the install scripts, and SSH setup |
+| `SHA256SUMS`, `release.json`                       | The same, to verify the download                  |
+| `latest*.yml`, `.dmg`, `.zip`, `.exe`, `.AppImage` | The desktop app's updater                         |
 
 The install scripts and the model list are read from `main`, so a change to either applies as soon as it is merged.
 

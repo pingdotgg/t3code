@@ -14512,13 +14512,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           "Closed #25391, #24213, and #16016 as fixed, verified all contract schemas and client caches, updated the retry loop, and pushed the rebased branch cleanly after running every targeted test suite.",
         );
         const watchOrd = ord;
-        yield* addWork(
-          anchorThread,
-          runAnchor,
-          nodeAnchor,
-          ord++,
-          "mcp__dume__watch_pull_request",
-        );
+        yield* addWork(anchorThread, runAnchor, nodeAnchor, ord++, "mcp__dume__watch_pull_request");
         const thinSignoff = yield* addAssistant(
           anchorThread,
           runAnchor,

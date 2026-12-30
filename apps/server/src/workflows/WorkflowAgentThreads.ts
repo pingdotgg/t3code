@@ -1,11 +1,5 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type RunId,
-} from "@dume/contracts/baseSchemas";
+import { CommandId, MessageId, ProjectId, ThreadId, type RunId } from "@dume/contracts/baseSchemas";
 import type { ModelSelection } from "@dume/contracts/modelSelection";
 import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {

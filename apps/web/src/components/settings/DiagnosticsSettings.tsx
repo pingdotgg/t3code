@@ -4,10 +4,7 @@ import { isStaleProcessSignalMessage } from "@dume/client-runtime/process-signal
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { resolveUsageAccess } from "@dume/client-runtime/state/usage-access";
 import { environmentSession } from "../../state/session";
-import {
-  AuthOrchestrationOperateScope,
-  AuthEnvironmentMaintainScope,
-} from "@dume/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope } from "@dume/contracts/auth";
 import type {
   ServerProcessDiagnosticsEntry,
   ServerProcessResourceHistorySummary,

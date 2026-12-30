@@ -199,7 +199,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
   Object.assign(globalThis, {
-    Dum-E: { ...dume, workflow },
+    Dume: { ...dume, workflow },
     Effect: effect,
     Schema: schema,
     Option: option,

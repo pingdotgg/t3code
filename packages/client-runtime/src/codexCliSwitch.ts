@@ -1,9 +1,6 @@
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@dume/contracts/managedPolicy";
-import type {
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-} from "@dume/contracts/providerInstance";
+import type { ProviderInstanceConfig, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@dume/contracts/server";
 import type { ServerSettings } from "@dume/contracts/settings";
 import { usesChatGptSharing } from "@dume/shared/usageLimits";

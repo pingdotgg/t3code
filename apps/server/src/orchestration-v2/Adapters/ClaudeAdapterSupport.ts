@@ -13,10 +13,7 @@ import type {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderSession,
 } from "@dume/contracts/orchestrationV2";
-import {
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
-} from "@dume/contracts/providerInstance";
+import { defaultInstanceIdForDriver, ProviderDriverKind } from "@dume/contracts/providerInstance";
 import type * as IdAllocator from "@dume/provider-core/server/IdAllocator";
 import type * as McpProviderSessions from "@dume/provider-core/server/McpProviderSessions";
 import type { McpProviderSessionConfig } from "@dume/provider-core/server/mcpSession";

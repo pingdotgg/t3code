@@ -1,10 +1,5 @@
 /// <reference lib="dom" />
-import type {
-  IssueComment,
-  IssueCommentsPage,
-  IssueDetail,
-  IssueRef,
-} from "@dume/contracts/issue";
+import type { IssueComment, IssueCommentsPage, IssueDetail, IssueRef } from "@dume/contracts/issue";
 import { expect } from "e2e";
 
 import { test, WEB } from "./dume.ts";

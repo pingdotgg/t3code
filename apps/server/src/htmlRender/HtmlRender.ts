@@ -15,8 +15,8 @@ import {
   type HtmlRenderReference,
 } from "@dume/shared/htmlRender";
 import {
-  DUME_CODE_DARK_THEME_COLORS,
-  DUME_CODE_LIGHT_THEME_COLORS,
+  DUME_DARK_THEME_COLORS,
+  DUME_LIGHT_THEME_COLORS,
   type ThemeAppearance,
 } from "@dume/shared/themePalettes";
 import * as Context from "effect/Context";
@@ -555,7 +555,7 @@ const MEASURE_WIDTHS = [
 ];
 
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
-  htmlRenderTheme(DUME_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
+  htmlRenderTheme(DUME_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
 
 const make = Effect.gen(function* () {
@@ -810,7 +810,7 @@ const make = Effect.gen(function* () {
     const inlined = yield* inline(source, input.localImages);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
-      appearance === "light" ? DUME_CODE_LIGHT_THEME_COLORS : DUME_CODE_DARK_THEME_COLORS,
+      appearance === "light" ? DUME_LIGHT_THEME_COLORS : DUME_DARK_THEME_COLORS,
       appearance,
       HTML_RENDER_MEASURE_FONTS,
     );

@@ -63,7 +63,11 @@ test(
         });
       }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
-    const thread = await dume.thread({ project, title: "Inspect API changes", messages: ["first"] });
+    const thread = await dume.thread({
+      project,
+      title: "Inspect API changes",
+      messages: ["first"],
+    });
     await dume.open(thread);
 
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();

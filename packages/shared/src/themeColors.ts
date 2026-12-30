@@ -6,8 +6,8 @@ import { converter, parse } from "culori/fn";
 
 import {
   BLOSSOM_THEME,
-  DUME_CODE_DARK_THEME_COLORS,
-  DUME_CODE_LIGHT_THEME_COLORS,
+  DUME_DARK_THEME_COLORS,
+  DUME_LIGHT_THEME_COLORS,
   THEME_COLOR_ROLES,
   type ThemeAppearance,
   type ThemeColorRole,
@@ -23,11 +23,11 @@ export function isThemeColor(value: unknown): value is string {
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === "dark") {
     return (standardDarkThemeColors ??= decodeThemeColors({
-      ...DUME_CODE_DARK_THEME_COLORS,
+      ...DUME_DARK_THEME_COLORS,
       canvas: "#000000",
     }));
   }
-  return (standardLightThemeColors ??= decodeThemeColors(DUME_CODE_LIGHT_THEME_COLORS));
+  return (standardLightThemeColors ??= decodeThemeColors(DUME_LIGHT_THEME_COLORS));
 }
 
 export type ThemeRgbColor = {

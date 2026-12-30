@@ -3617,57 +3617,59 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not resend delivered Dum-E instructions when the native session is reopened", () =>
-    Effect.gen(function* () {
-      const open = (initialNativeThreadId?: string) =>
-        openAcpHarness({
-          ensureThread: initialNativeThreadId === undefined,
-          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
-          runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+  it.effect(
+    "does not resend delivered Dum-E instructions when the native session is reopened",
+    () =>
+      Effect.gen(function* () {
+        const open = (initialNativeThreadId?: string) =>
+          openAcpHarness({
+            ensureThread: initialNativeThreadId === undefined,
+            ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+            runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+          });
+        const delivered = yield* Effect.gen(function* () {
+          const acp = yield* open();
+          yield* acp.thread.turn("Say hi");
+          assert.include(promptText(acp.controller().prompts().at(-1)), "<dume_instructions>");
+          return acp.thread.currentProviderThread();
+        }).pipe(Effect.scoped);
+
+        const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        const providerThread = yield* reopened.harness.session.resumeThread({
+          providerThread: delivered,
+          modelSelection: reopened.modelSelection,
+          runtimePolicy: reopened.runtimePolicy,
         });
-      const delivered = yield* Effect.gen(function* () {
-        const acp = yield* open();
-        yield* acp.thread.turn("Say hi");
-        assert.include(promptText(acp.controller().prompts().at(-1)), "<dume_instructions>");
-        return acp.thread.currentProviderThread();
-      }).pipe(Effect.scoped);
+        assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
+        yield* reopened.harness.session.startTurn(
+          yield* reopened.turnInputFor(providerThread, "Say bye", 2),
+        );
+        yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+        const prompt = promptText(reopened.controller().prompts().at(-1));
+        assert.include(prompt, "Say bye");
+        assert.notInclude(prompt, "<dume_instructions>");
+        assert.notInclude(prompt, "<runtime_info>");
 
-      const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      const providerThread = yield* reopened.harness.session.resumeThread({
-        providerThread: delivered,
-        modelSelection: reopened.modelSelection,
-        runtimePolicy: reopened.runtimePolicy,
-      });
-      assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
-      yield* reopened.harness.session.startTurn(
-        yield* reopened.turnInputFor(providerThread, "Say bye", 2),
-      );
-      yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
-      const prompt = promptText(reopened.controller().prompts().at(-1));
-      assert.include(prompt, "Say bye");
-      assert.notInclude(prompt, "<dume_instructions>");
-      assert.notInclude(prompt, "<runtime_info>");
-
-      // A compaction before the reopened session's first prompt must survive the next reopen too.
-      const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      yield* idle.harness.session.resumeThread({
-        providerThread: delivered,
-        modelSelection: idle.modelSelection,
-        runtimePolicy: idle.runtimePolicy,
-      });
-      yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
-      const compacted = yield* idle.harness.awaitEventOf(
-        "provider_thread.updated",
-        (e) => e.sessionScoped === true,
-      );
-      const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
-      yield* afterCompaction.harness.session.startTurn(
-        yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
-      );
-      yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
-      const resent = promptText(afterCompaction.controller().prompts().at(-1));
-      assert.include(resent, "<dume_instructions>");
-    }).pipe(Effect.provide(layerTest)),
+        // A compaction before the reopened session's first prompt must survive the next reopen too.
+        const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        yield* idle.harness.session.resumeThread({
+          providerThread: delivered,
+          modelSelection: idle.modelSelection,
+          runtimePolicy: idle.runtimePolicy,
+        });
+        yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
+        const compacted = yield* idle.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.sessionScoped === true,
+        );
+        const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+        yield* afterCompaction.harness.session.startTurn(
+          yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
+        );
+        yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
+        const resent = promptText(afterCompaction.controller().prompts().at(-1));
+        assert.include(resent, "<dume_instructions>");
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("[#64835] opening a required session fails instead of starting another one", () =>

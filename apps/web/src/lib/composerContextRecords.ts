@@ -1,7 +1,4 @@
-import {
-  capitalizeTerm,
-  sourceControlClients,
-} from "@dume/client-runtime/source-control-clients";
+import { capitalizeTerm, sourceControlClients } from "@dume/client-runtime/source-control-clients";
 import type { EnvironmentId, MessageId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { ChatFileAttachment, ChatImageAttachment } from "@dume/contracts/chatAttachment";
 import {

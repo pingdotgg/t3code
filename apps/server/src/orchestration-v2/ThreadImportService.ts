@@ -1,10 +1,4 @@
-import {
-  CommandId,
-  EventId,
-  ProjectId,
-  ThreadId,
-  type RunId,
-} from "@dume/contracts/baseSchemas";
+import { CommandId, EventId, ProjectId, ThreadId, type RunId } from "@dume/contracts/baseSchemas";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,

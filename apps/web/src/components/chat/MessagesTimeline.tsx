@@ -30,10 +30,7 @@ import {
   type RunId,
   ThreadId,
 } from "@dume/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-} from "@dume/contracts/orchestrationV2";
+import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@dume/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@dume/contracts/worktreeSetup";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import { parseScopedThreadKey } from "@dume/client-runtime/environment";

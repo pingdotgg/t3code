@@ -1127,6 +1127,28 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  // The server and most tools share the "dume" prefix, so a bare name must not split into one.
+  it.each([
+    "dume_queue",
+    "dume_thread_read",
+    'dume_thread_read: {"threadId"',
+    "mcp_dume_dume_queue",
+  ])("recovers a Dum-E tool titled %s", (title) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "bare-dume-call",
+      kind: "other",
+      title,
+      status: "pending",
+      rawInput: {},
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "dume",
+      tool: title.includes("queue") ? "dume_queue" : "dume_thread_read",
+    });
+  });
+
   it("recovers Dum-E identity from fx calls titled with a display name", () => {
     // fx 0.0.20 names the call in `name` and `_meta.fx.toolCall.mcp`; `title` is for display.
     const toolCall = toolCallFromUpdate({

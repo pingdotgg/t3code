@@ -14,10 +14,7 @@ import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
 import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
 import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
 import * as SourceControlRateLimit from "@dume/source-control-core/server/SourceControlRateLimit";
-import {
-  collectUint8StreamChunks,
-  decodeUtf8,
-} from "@dume/provider-core/server/collectStreamText";
+import { collectUint8StreamChunks, decodeUtf8 } from "@dume/provider-core/server/collectStreamText";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";

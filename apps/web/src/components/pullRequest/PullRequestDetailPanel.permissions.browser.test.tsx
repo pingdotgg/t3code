@@ -2,10 +2,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@dume/client-runtime/state/pull-requests";
 import { scopedProjectKey } from "@dume/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
-} from "@dume/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@dume/contracts/auth";
 import { EnvironmentId, ProjectId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@dume/contracts/pullRequest";
 import { SourceControlProviderKind } from "@dume/contracts/sourceControl";

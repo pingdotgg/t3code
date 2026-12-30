@@ -6,15 +6,15 @@ Run Dum-E as a background user service on Linux, macOS, or Windows so your host 
 
 Install the `dume` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                                    | Command                                                        |
-| --------------------------------------- | -------------------------------------------------------------- |
-| Set up access from other devices        | `dume up`                                                        |
-| Check how other devices reach it        | `dume status`                                                    |
-| Install and start (or repair)           | `dume service install`                                           |
-| Check status and log path               | `dume service status`                                            |
-| Update to a newer release               | `dume update`                                                    |
-| Restart                                 | `dume service restart`                                           |
-| Stop and remove from startup            | `dume service uninstall`                                         |
+| Task                                    | Command                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| Set up access from other devices        | `dume up`                                                     |
+| Check how other devices reach it        | `dume status`                                                 |
+| Install and start (or repair)           | `dume service install`                                        |
+| Check status and log path               | `dume service status`                                         |
+| Update to a newer release               | `dume update`                                                 |
+| Restart                                 | `dume service restart`                                        |
+| Stop and remove from startup            | `dume service uninstall`                                      |
 | Remove service, launcher, and downloads | `dume uninstall` (keeps `~/.dume/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `dume pair` or `dume up` on the host to connect a device.
@@ -81,13 +81,13 @@ offered.
 
 Run `dume service status` on the host to see the log path and health checks:
 
-| Status                                 | Fix                                                                                                                                             |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status                                 | Fix                                                                                                                                           |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Dum-E as root. |
-| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
-| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status dume.service`, then run `dume service install`.                                                     |
-| `restart-pending`                      | Run `dume service restart` to switch to the newly installed version.                                                                              |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                         |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                              |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status dume.service`, then run `dume service install`.                                                    |
+| `restart-pending`                      | Run `dume service restart` to switch to the newly installed version.                                                                          |
 
 ## Reclaim database space
 

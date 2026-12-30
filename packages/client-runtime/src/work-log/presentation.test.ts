@@ -198,7 +198,7 @@ describe("resolveWorkEntryToolPresentation", () => {
       id: "clone",
       createdAt: "2026-09-19T00:00:00.000Z",
       tone: "tool",
-      label: "Dum-E-code.dume_project_clone",
+      label: "dume.dume_project_clone",
       toolLifecycleStatus: "inProgress",
       itemType: "dynamic_tool",
       toolData: { output: { isError: true } },
@@ -209,7 +209,7 @@ describe("resolveWorkEntryToolPresentation", () => {
     expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(true);
     const childFailure = {
       ...entry,
-      label: "Dum-E-code.task_status",
+      label: "dume.task_status",
       toolLifecycleStatus: "completed" as const,
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
@@ -238,7 +238,7 @@ describe("resolveWorkEntryToolPresentation", () => {
     ]);
     expect(group.summary).toBe("Did not watch 1 pull request");
   });
-  it.each(["mcp__dume__preview_click", "Dum-E-code.preview_click"])(
+  it.each(["mcp__dume__preview_click", "dume.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {
       expect(resolveWorkEntryToolPresentation({ label })).toEqual({

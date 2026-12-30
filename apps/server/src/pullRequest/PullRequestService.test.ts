@@ -912,7 +912,7 @@ it.effect("reads a repository once when several worktrees share it", () =>
           id: "p2",
           title: "dume worktree",
           workspaceRoot: "/b",
-          repository: "PingDotGG/Dume",
+          repository: "PingDotGG/T3Code",
         }),
       ],
       providers: [

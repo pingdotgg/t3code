@@ -1,9 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
-import {
-  defaultInstanceIdForDriver,
-  ProviderInstanceId,
-} from "@dume/contracts/providerInstance";
+import { defaultInstanceIdForDriver, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import {
   resolveProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValue,

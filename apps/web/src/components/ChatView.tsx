@@ -90,10 +90,7 @@ import {
 } from "@dume/contracts/auth";
 import type { EnvironmentId, MessageId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@dume/contracts/chatAttachment";
-import type {
-  ResponseContextRecord,
-  ThreadContextRecord,
-} from "@dume/contracts/composerContext";
+import type { ResponseContextRecord, ThreadContextRecord } from "@dume/contracts/composerContext";
 import type { ScopedThreadRef } from "@dume/contracts/environment";
 import type { PreviewAnnotationPayload } from "@dume/contracts/ipc";
 import type { ModelSelection } from "@dume/contracts/modelSelection";

@@ -54,9 +54,7 @@ export const DesktopConfig = Config.all({
   otlpTracesUrl: trimmedString("DUME_OTLP_TRACES_URL"),
   otlpMetricsUrl: trimmedString("DUME_OTLP_METRICS_URL"),
   otlpLogsUrl: trimmedString("DUME_OTLP_LOGS_URL"),
-  otlpExportIntervalMs: Config.Int("DUME_OTLP_EXPORT_INTERVAL_MS").pipe(
-    Config.withDefault(10_000),
-  ),
+  otlpExportIntervalMs: Config.Int("DUME_OTLP_EXPORT_INTERVAL_MS").pipe(Config.withDefault(10_000)),
   otlpHeaders: Config.schema(OtlpHeadersFromString, "DUME_OTLP_HEADERS").pipe(Config.option),
   otlpProtocol: Config.schema(OtlpProtocol, "DUME_OTLP_PROTOCOL").pipe(
     Config.withDefault("http/json"),

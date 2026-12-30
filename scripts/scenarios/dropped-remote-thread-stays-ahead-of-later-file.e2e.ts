@@ -9,7 +9,11 @@ test(
   WEB,
   async ({ dume, app, browser, screen }) => {
     const project = await dume.project("demo");
-    const target = await dume.thread({ project, title: "Target work", messages: ["Target prompt"] });
+    const target = await dume.thread({
+      project,
+      title: "Target work",
+      messages: ["Target prompt"],
+    });
     const second = makeState(SECOND_HOME);
     const server = startSecondServer(app.baseUrl ?? "");
     try {

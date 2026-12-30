@@ -1,9 +1,6 @@
 import { chatGptSwitchBack, codexCliSwitch } from "@dume/client-runtime/codex-cli-switch";
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
-import type {
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-} from "@dume/contracts/providerInstance";
+import type { ProviderInstanceConfig, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import type { ServerProvider } from "@dume/contracts/server";
 import { useMessages } from "gt-react";
 import { AlertTriangleIcon } from "lucide-react";

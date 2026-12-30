@@ -42,7 +42,10 @@ describe("capToolItemForStorage", () => {
   });
 
   it("leaves an MCP app's call whole, because its frame receives it", () => {
-    const item = tool({ html: "x".repeat(200_000) }, { dumeMcpApp: {}, result: "x".repeat(200_000) });
+    const item = tool(
+      { html: "x".repeat(200_000) },
+      { dumeMcpApp: {}, result: "x".repeat(200_000) },
+    );
     expect(capToolItemForStorage(item)).toBe(item);
   });
 });

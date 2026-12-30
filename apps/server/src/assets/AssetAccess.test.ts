@@ -14,13 +14,7 @@ import {
   AssetPreviewTypeValidationError,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@dume/contracts/assets";
-import {
-  CommandId,
-  EventId,
-  ProjectId,
-  ThreadId,
-  TurnItemId,
-} from "@dume/contracts/baseSchemas";
+import { CommandId, EventId, ProjectId, ThreadId, TurnItemId } from "@dume/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@dume/contracts/providerInstance";
 import type * as ProviderAdapter from "@dume/provider-core/server/ProviderAdapter";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@dume/shared/projectFavicon";
@@ -702,7 +696,9 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "dume-link-" }));
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "dume-link-" }),
+        );
         yield* fs.writeFileString(path.join(root, "page.xhtml"), "<html/>");
         yield* fs.writeFileString(path.join(root, "real.pdf"), "%PDF-1.4");
         const link = path.join(root, "report.pdf");

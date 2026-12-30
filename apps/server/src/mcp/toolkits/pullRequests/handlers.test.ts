@@ -1,11 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  GitRefName,
-  ProjectId,
-  RunId,
-  ThreadId,
-} from "@dume/contracts/baseSchemas";
+import { EnvironmentId, GitRefName, ProjectId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@dume/contracts/orchestrationProject";
 import type { OrchestrationV2ServerCommand as OrchestrationCommand } from "@dume/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@dume/contracts/providerInstance";
@@ -88,11 +82,11 @@ function makeProject(
     locator: {
       source: "git-remote",
       remoteName: "origin",
-      remoteUrl: "git@github.com:DumeTools/Dume.git",
+      remoteUrl: "git@github.com:T3Tools/T3Code.git",
     },
     provider: SourceControlProviderKind.make("github"),
-    displayName: "DumeTools/Dume",
-    owner: "DumeTools",
+    displayName: "T3Tools/T3Code",
+    owner: "T3Tools",
     name: "Dume",
   },
 ): OrchestrationProjectShell {
@@ -398,13 +392,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_pull_request", {
-          url: "https://github.com/DumeTools/Dume/pull/123/files",
+          url: "https://github.com/T3Tools/T3Code/pull/123/files",
         });
         expect(result).toEqual({
           host: "github.com",
           repository: "t3tools/t3code",
           number: 123,
-          url: "https://github.com/DumeTools/Dume/pull/123/files",
+          url: "https://github.com/T3Tools/T3Code/pull/123/files",
           alreadyLinked: false,
         });
         expect(yield* Ref.get(harness.commands)).toMatchObject([
@@ -454,7 +448,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         const result = yield* harness.call("link_pull_request", {
-          url: "https://github.com/DumeTools/Dume/pull/123",
+          url: "https://github.com/T3Tools/T3Code/pull/123",
           host: "vcs.example.com",
           repository: "team/project",
           number: 456,
@@ -2111,18 +2105,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             "0\t0\trun (mode 100644 => 100755)",
             "0\t0\told => new",
             "-\t-\tlogo (binary)",
-            "12\dume\told.csv => new.csv (not in the patch)",
+            "12\t3\told.csv => new.csv (not in the patch)",
             "7\t5\thuge.json (not in the patch)",
           ].join("\n"),
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
-        expect(first.patchFile).toMatch(/t3tools-dume-42-abc123\.patch$/);
+        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
-        expect(second.patchFile).toMatch(/t3tools-dume-42-abc123-from-2\.patch$/);
+        expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
         const third = (yield* harness.call("pull_request_read", { cursor: second.nextCursor! }))
           .diff!;
         expect(third.files).toBe("?\t?\tunknown (not in the patch)");

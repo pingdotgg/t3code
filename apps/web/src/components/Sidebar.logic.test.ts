@@ -42,10 +42,7 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@dume/client-runtime/state/thread-sort";
-import {
-  adjacentGroupMembers,
-  placePinnedGroups,
-} from "@dume/client-runtime/state/thread-groups";
+import { adjacentGroupMembers, placePinnedGroups } from "@dume/client-runtime/state/thread-groups";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@dume/contracts/baseSchemas";
 import { ProviderInstanceId } from "@dume/contracts/providerInstance";
 

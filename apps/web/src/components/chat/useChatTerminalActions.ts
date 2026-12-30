@@ -1,10 +1,7 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@dume/client-runtime/errors";
 
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@dume/client-runtime/state/shell";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@dume/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";

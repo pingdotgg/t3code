@@ -440,7 +440,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
       Effect.provide(
         ServerSecretStore.layer.pipe(
           Layer.provide(
-            ServerConfig.layerTest(process.cwd(), { prefix: "dume-codex-driver-outdated-secrets-" }),
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "dume-codex-driver-outdated-secrets-",
+            }),
           ),
         ),
       ),

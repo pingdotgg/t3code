@@ -842,7 +842,9 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
       Effect.gen(function* () {
         const listed = yield* service
           .gatewayServers({})
-          .pipe(Effect.provideService(HostProcess.Environment, { DUME_TEST_MCP_KEY: "key-secret" }));
+          .pipe(
+            Effect.provideService(HostProcess.Environment, { DUME_TEST_MCP_KEY: "key-secret" }),
+          );
         const keyed = listed.servers.find((server) => server.name === "keyed");
         assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${DUME_TEST_MCP_KEY}");
         assert.notInclude(JSON.stringify(listed), "key-secret");

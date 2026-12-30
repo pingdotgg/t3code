@@ -865,7 +865,9 @@ describe("Regressions: Run Execution", () => {
         Story.runningTurn(parent, "spawn and finish"),
         Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
         Story.emit(Provider.turnCompleted(parent)),
-        Story.emit(Provider.streamFailed(parent, { cause: "provider process exited", raisedByDume })),
+        Story.emit(
+          Provider.streamFailed(parent, { cause: "provider process exited", raisedByDume }),
+        ),
         Story.runs(parent, ["completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, expected);

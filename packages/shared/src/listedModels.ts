@@ -1,8 +1,5 @@
 import type { ProjectId } from "@dume/contracts/baseSchemas";
-import {
-  isManagedDriverAllowed,
-  type ManagedPolicySummary,
-} from "@dume/contracts/managedPolicy";
+import { isManagedDriverAllowed, type ManagedPolicySummary } from "@dume/contracts/managedPolicy";
 import type { ModelSelection } from "@dume/contracts/modelSelection";
 import { isProviderDriverKind } from "@dume/contracts/providerInstance";
 import type { ServerProvider } from "@dume/contracts/server";

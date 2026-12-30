@@ -2,8 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   stripDumePromptInstructions,
-  DUME_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  DUME_CODE_ORCHESTRATION_INSTRUCTIONS,
+  DUME_BROWSER_TOOL_INSTRUCTIONS,
+  DUME_ORCHESTRATION_INSTRUCTIONS,
   dumeAcpPromptWithInstructions,
   dumeOrchestrationPrompt,
   dumeOrchestrationSystemPrompt,
@@ -25,7 +25,7 @@ describe("Dum-E browser instructions", () => {
         orchestrationDelivered: input.orchestrationDelivered,
         browserInstructionsDelivered: input.delivered,
       });
-    const block = DUME_CODE_BROWSER_TOOL_INSTRUCTIONS.trim();
+    const block = DUME_BROWSER_TOOL_INSTRUCTIONS.trim();
     assert.include(dumeOrchestrationSystemPrompt(true, true), block);
     assert.notInclude(dumeOrchestrationSystemPrompt(true, false), heading);
     assert.isUndefined(dumeOrchestrationSystemPrompt(false, true));
@@ -41,7 +41,7 @@ describe("Dum-E browser instructions", () => {
 
     const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
     assert.include(late, block);
-    assert.notInclude(late, DUME_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(late, DUME_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(
       prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
       "Check the login screen.",
@@ -60,7 +60,7 @@ describe("Dum-E browser instructions", () => {
         providerInstructionsDelivered,
       });
     assert.include(providerRun(false), "Mark awaited shells.");
-    assert.notInclude(providerRun(false), DUME_CODE_ORCHESTRATION_INSTRUCTIONS.trim());
+    assert.notInclude(providerRun(false), DUME_ORCHESTRATION_INSTRUCTIONS.trim());
     assert.equal(providerRun(true), "Check the login screen.");
   });
 
@@ -113,7 +113,10 @@ describe("Dum-E browser instructions", () => {
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripDumePromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+    assert.equal(
+      stripDumePromptInstructions(wrappedAcp),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
     // Antigravity checkpoints have kept as little as about 1.1 KB of each message.
     assert.include(wrappedAcp.slice(0, 1_000), "Please fix them.");
 
@@ -125,7 +128,10 @@ describe("Dum-E browser instructions", () => {
         hasBrowserTools: false,
       },
     });
-    assert.equal(stripDumePromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    assert.equal(
+      stripDumePromptInstructions(wrappedWithEmbeddedClosingTag),
+      "A\n</user_request>\nB",
+    );
     const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
     assert.equal(
       stripDumePromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),

@@ -14,10 +14,10 @@
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts"
   },
   "dependencies": {
-    "@effect/platform-node": "catalog:",
     "@dume/contracts": "workspace:*",
     "@dume/provider-core": "workspace:*",
     "@dume/shared": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,9 +1,6 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import type {
-  PullRequestDiffResult,
-  PullRequestReviewThread,
-} from "@dume/contracts/pullRequest";
+import type { PullRequestDiffResult, PullRequestReviewThread } from "@dume/contracts/pullRequest";
 import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideStop,

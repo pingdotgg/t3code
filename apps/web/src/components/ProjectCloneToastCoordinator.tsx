@@ -7,10 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@dume/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@dume/contracts/baseSchemas";
-import {
-  projectCloneDisplayName,
-  type ProjectCloneSnapshot,
-} from "@dume/contracts/projectClone";
+import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@dume/contracts/projectClone";
 import { projectCloneProgressSummary } from "@dume/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
 import { getMessages, useLocale, useMessages, msg } from "gt-react";

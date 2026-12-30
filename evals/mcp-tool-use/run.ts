@@ -657,7 +657,7 @@ const claudeQueryOptions = (model: Model, browser = true) => {
     nativeThreadId: "mcp-tool-use-eval",
     resume: false,
     cwd: null,
-    mcpServers: { "dume": { type: "http", url: "http://127.0.0.1/mcp" } },
+    mcpServers: { dume: { type: "http", url: "http://127.0.0.1/mcp" } },
     browserToolsAvailable: browser,
   };
   return makeClaudeQueryOptions(input);
@@ -956,7 +956,7 @@ const codexCall = (name: string, input: unknown) => {
           : `python3 -c ${JSON.stringify(`from pathlib import Path; p=Path(${JSON.stringify(file)}); p.write_text(p.read_text().replace(${JSON.stringify(args.old_string)}, ${JSON.stringify(args.new_string)}))`)}`;
     return `text(await tools.exec_command(${JSON.stringify({ cmd: command })}));`;
   }
-  return `text(await tools.${name.replace("mcp__dume__", "mcp__dume__")}(${JSON.stringify(input)}));`;
+  return `text(await tools.${name}(${JSON.stringify(input)}));`;
 };
 const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
   messages.flatMap((message) =>
@@ -2699,7 +2699,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (previewError !== undefined) return failed(previewError.message);
   }
   const fromWorld = mock === undefined || mock === "default";
-  if (sample.backgroundWait && isDumeName(call.name) && name === "dume_background_wait" && fromWorld) {
+  if (
+    sample.backgroundWait &&
+    isDumeName(call.name) &&
+    name === "dume_background_wait" &&
+    fromWorld
+  ) {
     const result = yield* sample.backgroundWait(input);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
@@ -3175,7 +3180,7 @@ export const executeCodex = async (
 
 const codexCatalog = (base: Base) => [
   ...base.dume.map((tool) => ({
-    name: tool.name.replace("mcp__dume__", "mcp__dume__"),
+    name: tool.name,
     description: `${valueText(tool.description)}\nInput JSON schema: ${JSON.stringify(tool.input_schema)}`,
   })),
   ...[

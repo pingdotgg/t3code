@@ -59,27 +59,27 @@ export const dumeOrchestrationInstructions = (options: DumeOrchestrationOptions 
 ${dumeOrchestrationSections(true, options).join("\n\n")}
 `;
 
-export const DUME_CODE_ORCHESTRATION_INSTRUCTIONS = dumeOrchestrationInstructions();
+export const DUME_ORCHESTRATION_INSTRUCTIONS = dumeOrchestrationInstructions();
 
-export const DUME_CODE_BROWSER_TOOL_INSTRUCTIONS = `
+export const DUME_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## Dum-E browser
 
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
-const DUME_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
+const DUME_ACP_DEFERRED_PROXY_INSTRUCTIONS =
   "Deferred Dum-E tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any Dum-E tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `html_preview`, `html_render`, `dume_thread_*`, `dume_project_*`, `dume_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
-const DUME_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the Dum-E tools are absent and \`DUME_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$DUME_ACP_MCP_NODE" \${DUME_ACP_MCP_ENTRYPOINT:+"$DUME_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`DUME_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`DUME_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:DUME_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
+const DUME_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the Dum-E tools are absent and \`DUME_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$DUME_ACP_MCP_NODE" \${DUME_ACP_MCP_ENTRYPOINT:+"$DUME_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`DUME_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`DUME_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:DUME_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
 
-const DUME_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Dum-E interaction mode: Default
+const DUME_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Dum-E interaction mode: Default
 
 Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Dum-E supplies a different interaction-mode instruction.`;
 
-const DUME_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## Dum-E interaction mode: Plan
+const DUME_ACP_PLAN_MODE_INSTRUCTIONS = `## Dum-E interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Dum-E supplies a different interaction-mode instruction.`;
 
@@ -93,16 +93,16 @@ export interface DumeAcpInstructionState {
 export function dumeAcpInstructions(state: DumeAcpInstructionState): string {
   return [
     state.interactionMode === "plan"
-      ? DUME_CODE_ACP_PLAN_MODE_INSTRUCTIONS
-      : DUME_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
+      ? DUME_ACP_PLAN_MODE_INSTRUCTIONS
+      : DUME_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(state.hasDumeMcp
       ? [
-          ...(state.hasBrowserTools ? [DUME_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          DUME_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(state.hasBrowserTools ? [DUME_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          DUME_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(state.toolExposure === "deferred-proxy"
-            ? [DUME_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
+            ? [DUME_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
-          DUME_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+          DUME_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),
   ].join("\n\n");
@@ -206,8 +206,8 @@ export function stripDumePromptInstructions(text: string): string {
 }
 
 const orchestrationInstructions = (hasBrowserTools: boolean) =>
-  DUME_CODE_ORCHESTRATION_INSTRUCTIONS +
-  (hasBrowserTools ? `\n${DUME_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
+  DUME_ORCHESTRATION_INSTRUCTIONS +
+  (hasBrowserTools ? `\n${DUME_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
 
 function prependDumeOrchestrationInstructions(prompt: string, instructions: string): string {
   return `<dume_orchestration_instructions>${instructions.trim()}</dume_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -229,7 +229,7 @@ export function dumeOrchestrationPrompt(input: {
     ...(input.orchestrationDelivered
       ? [
           input.hasBrowserTools && !input.browserInstructionsDelivered
-            ? DUME_CODE_BROWSER_TOOL_INSTRUCTIONS
+            ? DUME_BROWSER_TOOL_INSTRUCTIONS
             : undefined,
         ]
       : [orchestrationInstructions(input.hasBrowserTools)]),

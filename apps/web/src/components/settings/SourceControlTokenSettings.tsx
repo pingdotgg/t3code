@@ -1,9 +1,6 @@
 import type { EnvironmentId } from "@dume/contracts/baseSchemas";
 import type { SecretReference } from "@dume/contracts/secretReference";
-import {
-  isSecretReference,
-  type SettingsSecretValue,
-} from "@dume/contracts/settingsSecretValue";
+import { isSecretReference, type SettingsSecretValue } from "@dume/contracts/settingsSecretValue";
 import { T, useGT, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";

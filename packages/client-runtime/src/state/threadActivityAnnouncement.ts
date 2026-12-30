@@ -1,8 +1,5 @@
 import type { RunId } from "@dume/contracts/baseSchemas";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2RunStatus,
-} from "@dume/contracts/orchestrationV2";
+import type { OrchestrationV2Run, OrchestrationV2RunStatus } from "@dume/contracts/orchestrationV2";
 import { latestExecutedRun } from "@dume/shared/orchestrationV2ThreadError";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";

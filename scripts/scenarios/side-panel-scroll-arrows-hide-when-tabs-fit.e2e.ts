@@ -10,7 +10,10 @@ test(
     const names = ["architecture", "configuration", "implementation", "troubleshooting"].map(
       (section) => `workspace-${section}-notes.txt`,
     );
-    const project = await dume.project("demo", Object.fromEntries(names.map((name) => [name, name])));
+    const project = await dume.project(
+      "demo",
+      Object.fromEntries(names.map((name) => [name, name])),
+    );
     const input = {
       project,
       title: "Workspace notes",

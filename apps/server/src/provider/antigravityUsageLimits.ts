@@ -21,10 +21,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@dume/provider-core/server/collectStreamText";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-} from "@dume/provider-core/server/usageLimits";
+import { clampPercent, makeUnavailableUsageLimits } from "@dume/provider-core/server/usageLimits";
 
 import {
   antigravityUsageEnvironment,

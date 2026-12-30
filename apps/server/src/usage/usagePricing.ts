@@ -1,9 +1,5 @@
 import type { UsageModelPriceOverride } from "@dume/contracts/settings";
-import type {
-  UsageCategoryCost,
-  UsageCostSource,
-  UsageTokenTotals,
-} from "@dume/contracts/usage";
+import type { UsageCategoryCost, UsageCostSource, UsageTokenTotals } from "@dume/contracts/usage";
 
 import type { UsageRecord, UsageSpeed } from "@dume/provider-core/server/usage";
 

@@ -1,7 +1,4 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentAuthorizationError,
-} from "@dume/contracts/auth";
+import { AuthOrchestrationOperateScope, EnvironmentAuthorizationError } from "@dume/contracts/auth";
 import { EnvironmentId } from "@dume/contracts/baseSchemas";
 import { EDITORS, EditorId } from "@dume/contracts/editor";
 import {

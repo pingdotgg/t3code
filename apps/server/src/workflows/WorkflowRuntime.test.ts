@@ -38,7 +38,7 @@ const hold = `Dume.workflow("hold", { version: 1, payload: Schema.Struct({}), re
   Effect.map(Dume.wait("go", { returns: Schema.String }), (said) => Option.getOrElse(said, () => "nobody")),
 );
 `;
-const greet = (says: string) => `const { workflow } = Dum-E;
+const greet = (says: string) => `const { workflow } = Dume;
 workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
   Effect.succeed(${JSON.stringify(says)}),
 );
@@ -198,17 +198,17 @@ it.effect(
         assert.include(misspelt.problems[0]?.message ?? "", "does not take `retries`");
         const late = yield* definitions.save(
           "late.ts",
-          'Dume.workflow("late", { version: 1, payload: Dum-E.Tick, triggers: [Dume.daily("9am")] }, () => Effect.void);\n',
+          'Dume.workflow("late", { version: 1, payload: Dume.Tick, triggers: [Dume.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
         const weekday = yield* definitions.save(
           "weekday.ts",
-          'Dume.workflow("weekday", { version: 1, payload: Dum-E.Tick, triggers: [Dume.daily("09:00", 1)] }, () => Effect.void);\n',
+          'Dume.workflow("weekday", { version: 1, payload: Dume.Tick, triggers: [Dume.daily("09:00", 1)] }, () => Effect.void);\n',
         );
         assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
-          'Dume.workflow("banana", { version: 1, payload: Dum-E.Tick, triggers: [Dume.every("banana")] }, () => Effect.void);\n',
+          'Dume.workflow("banana", { version: 1, payload: Dume.Tick, triggers: [Dume.every("banana")] }, () => Effect.void);\n',
         );
         assert.include(banana.problems[0]?.message ?? "", 'Write one such as "5 minutes"');
         const minute = yield* definitions.save(
@@ -218,7 +218,7 @@ it.effect(
         assert.include(minute.problems[0]?.message ?? "", "does not take `minute`");
         const twoHooks = yield* definitions.save(
           "hooks.ts",
-          'Dume.workflow("hooks", { version: 1, payload: Dum-E.WebhookRequest, triggers: [Dume.webhook("in"), Dume.webhook("in")] }, () => Effect.void);\n',
+          'Dume.workflow("hooks", { version: 1, payload: Dume.WebhookRequest, triggers: [Dume.webhook("in"), Dume.webhook("in")] }, () => Effect.void);\n',
         );
         assert.include(twoHooks.problems[0]?.message ?? "", 'two hooks named "in"');
         assert.include((yield* definitions.remove("hold.ts")).problems[0]?.message ?? "", "hold@1");
@@ -567,8 +567,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
 );
 
 const other = (triggers: string) =>
-  `Dume.workflow("other", { version: 1, payload: Dum-E.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
-const monthly = `Dume.workflow("monthly", { version: 1, payload: Dum-E.Tick, triggers: [Dume.every("30 days")] }, () =>
+  `Dume.workflow("other", { version: 1, payload: Dume.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
+const monthly = `Dume.workflow("monthly", { version: 1, payload: Dume.Tick, triggers: [Dume.every("30 days")] }, () =>
   Effect.void,
 );
 `;

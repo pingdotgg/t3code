@@ -2985,7 +2985,12 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
     const worktreePath = path.join(cwd, "worktree");
 
     const creation = yield* driver
-      .createWorktree({ cwd, refName: "main", newRefName: "dume/slow-checkout", path: worktreePath })
+      .createWorktree({
+        cwd,
+        refName: "main",
+        newRefName: "dume/slow-checkout",
+        path: worktreePath,
+      })
       .pipe(Effect.forkChild);
     yield* Deferred.await(checkoutStarted);
     yield* TestClock.adjust("6 minutes");
@@ -7856,7 +7861,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const snapshot = driver.readStatusRefreshRefs(cwd);
         const before = yield* snapshot;
         assert.isNotNull(before);
-        yield* git(cwd, ["update-ref", "refs/dume/orchestration-v2/checkpoints/thread/turn", first]);
+        yield* git(cwd, [
+          "update-ref",
+          "refs/dume/orchestration-v2/checkpoints/thread/turn",
+          first,
+        ]);
         assert.equal(yield* snapshot, before);
         const customRefs = [
           "refs/custom/topic",
@@ -7868,7 +7877,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         for (const ref of customRefs) assert.include(loose ?? "", ref);
         yield* git(cwd, ["pack-refs", "--all"]);
         assert.equal(yield* snapshot, loose);
-        yield* git(cwd, ["update-ref", "refs/dume/orchestration-v2/checkpoints/thread/next", first]);
+        yield* git(cwd, [
+          "update-ref",
+          "refs/dume/orchestration-v2/checkpoints/thread/next",
+          first,
+        ]);
         assert.equal(yield* snapshot, loose);
 
         yield* git(cwd, ["checkout", "-b", "same-commit"]);
@@ -7925,7 +7938,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
         assert.equal(traced, initial);
-        yield* git(cwd, ["update-ref", "refs/dume/orchestration-v2/checkpoints/thread/turn", "HEAD"]);
+        yield* git(cwd, [
+          "update-ref",
+          "refs/dume/orchestration-v2/checkpoints/thread/turn",
+          "HEAD",
+        ]);
         assert.equal(yield* snapshot, initial);
         yield* git(cwd, ["fetch", "origin"]);
         assert.equal(yield* snapshot, initial);
@@ -12027,7 +12044,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(status.branchChanges?.deletions, 0);
         // gh pr create consumes this setting verbatim as the hosted target branch.
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/from-upstream.dume-merge-base"),
+          yield* driver.readConfigValue(
+            worktreePath,
+            "branch.feature/from-upstream.dume-merge-base",
+          ),
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");

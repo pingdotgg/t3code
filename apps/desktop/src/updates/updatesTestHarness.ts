@@ -349,9 +349,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
     ),
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
-    Layer.provide(
-      Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/Dum-E (Beta)/dume-desktop"),
-    ),
+    Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/Dum-E (Beta)/dume-desktop")),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provide(

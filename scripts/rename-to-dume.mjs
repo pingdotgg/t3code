@@ -8,7 +8,7 @@ const SKIP =
   /^(\.repos\/|patches\/|third-party-licenses\/|apps\/web\/deps\/|apps\/desktop\/resources\/dmg\/|docs\/superpowers\/|LICENSE$|TRADEMARK\.md$|README\.md$|PLAN\.md$|pnpm-lock\.yaml$|scripts\/rename-to-dume\.mjs$)/;
 
 const KEEP =
-  /(?<![A-Za-z0-9+/])(?![A-Za-z0-9+/]*(?:t3tools|t3code|navcode))[A-Za-z0-9+/]{60,}|t3\.(?:chat|gg|tools)|T3 (?:Connect|Chat|Tools)|(?:github\.com[/:]|raw\.githubusercontent\.com\/|(?<![\w-]))(?:pingdotgg|t3tools)\/t3code(?![\w-])/g;
+  /(?<![A-Za-z0-9+/])(?![A-Za-z0-9+/]*(?:t3tools|t3code|navcode|\bt3\/))[A-Za-z0-9+/]{60,}|\d-t3\.\d|t3\.(?:chat|gg|tools)|T3 (?:Connect|Chat|Tools)|(?:github\.com[/:]|raw\.githubusercontent\.com\/|(?<![\w-]))(?:pingdotgg|t3tools)\/t3code(?![\w-])/g;
 
 const RULES = [
   [/%3At3%3A/g, "%3Adume%3A"],
@@ -52,9 +52,15 @@ const ALLOWED = [
   /float32/i, // number types
   /\b(?:evt|msg|tool|toolu|call|ses|prt|req)_\w+/, // recorded provider ids
   /attempt3|edit3_|greet3|Digit3|ext3|fusermount3|out32|st3\b/, // ordinary words ending in t before 3
+  /\bbt3kw2qpn\b|\bt3[0-9](?:@|s?\b)|\bt3m(?:10s)?\b|t3dotgg/, // recorded ids, percentages, durations, a sample owner
+  /static-rsc-1\/QTOkEL[\w-]+|silentDirect30m|t3_write_pty/, // a recorded image URL; a duration; a name in a prebuilt .wasm
   /VT3\w+|vt3xx/i, // terminal models
   /(?<![\w.])t3tools\/[\w$-]+/, // sample repositories in tests
 ];
+
+// Sample GitHub repositories in tests, which only have to match each other.
+const TEST_SAMPLES =
+  /T3Tools(?:\/platform)?(?:[/-]T3Code)?|(?<![\w-])t3code\b|PingDotGG\/T3Code|\bT3$|^t3$/i;
 
 const apply = (text) => {
   const kept = [];
@@ -66,6 +72,10 @@ const apply = (text) => {
 const SELF_TEST = [
   ["mcp__t3-code__t3_thread_read", "mcp__dume__dume_thread_read"],
   ["T3.workflow", "Dume.workflow"],
+  [
+    "t3/persistence/PullRequestReviewGuides/PullRequestReviewGuideRepository",
+    "dume/persistence/PullRequestReviewGuides/PullRequestReviewGuideRepository",
+  ],
   ["T3ProjectFile t3Home hasT3Mcp T3CODE_HOME", "DumeProjectFile dumeHome hasDumeMcp DUME_HOME"],
   ["refs/t3/x ~/.t3/x ~/.navcode/x bin/t3.cmd", "refs/dume/x ~/.dume/x ~/.dume/x bin/dume.cmd"],
   ["com.t3tools.T3Code.desktop com.t3tools.t3code", "com.dume.App.desktop com.dume.app"],
@@ -124,6 +134,7 @@ if (mode === "--check") {
           let rest = token;
           for (const allowed of ALLOWED)
             rest = rest.replace(new RegExp(allowed, `g${allowed.flags}`), "");
+          if (file.includes(".test.")) rest = rest.replace(TEST_SAMPLES, "");
           if (/t3|navcode/i.test(rest))
             found.set(`${file}:${where === "path" ? 0 : index + 1} ${token}`, rest);
         }

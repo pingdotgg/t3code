@@ -267,8 +267,7 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
 });
 
 /** Where a configuration profile's managed preferences land on macOS. */
-export const MACOS_MANAGED_PREFERENCES_PATH =
-  "/Library/Managed Preferences/com.dume.app.plist";
+export const MACOS_MANAGED_PREFERENCES_PATH = "/Library/Managed Preferences/com.dume.app.plist";
 const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\DumeTools\\Dume";
 /**
  * The registry key Group Policy and Intune write to on Windows. It holds either the Group Policy

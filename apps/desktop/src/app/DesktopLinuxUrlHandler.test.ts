@@ -27,7 +27,7 @@ interface RecordedRegistration {
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const HANDLER_PATH = "/home/alice/.local/share/com.dume.App/open-url";
 const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
-  appImagePath: "/home/alice/Applications/Dum-E.AppImage",
+  appImagePath: "/home/alice/Applications/Dum-E (Nightly).AppImage",
   executablePath: process.execPath,
   pid: process.pid,
   dumeHome: Option.none(),
@@ -42,7 +42,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     linuxDesktopEntryName: "com.dume.App.desktop",
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
-    appImagePath: Option.some("/home/alice/Applications/Dum-E.AppImage"),
+    appImagePath: Option.some("/home/alice/Applications/Dum-E (Nightly).AppImage"),
     configuredDumeHome: Option.none(),
     path,
     ...overrides,

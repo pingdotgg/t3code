@@ -231,15 +231,15 @@ describe("scoreThreadSearch", () => {
           branch: "dume/diagnose-connect",
           projectTitle: "dume",
         }),
-        thread("T3 Connect Tunnel Lifecycle Review", { projectTitle: "dume" }),
+        thread("Dume Connect Tunnel Lifecycle Review", { projectTitle: "dume" }),
       ])[0],
-    ).toBe("T3 Connect Tunnel Lifecycle Review");
+    ).toBe("Dume Connect Tunnel Lifecycle Review");
     expect(
       rankTitles("dume", [
         thread("Fix sidebar lag", { ...busy, projectTitle: "dume", branch: "dume/sidebar" }),
-        thread("Dum-E vs Gemini Token Volume", { projectTitle: "slophouse" }),
+        thread("Dume vs Gemini Token Volume", { projectTitle: "slophouse" }),
       ])[0],
-    ).toBe("Dum-E vs Gemini Token Volume");
+    ).toBe("Dume vs Gemini Token Volume");
   });
 
   it("matches pull request numbers, branches, and projects with every token somewhere", () => {
@@ -265,8 +265,8 @@ describe("scoreThreadSearch", () => {
       [],
     );
     // Words with digits still forgive one.
-    expect(rankTitles("t3coed", [thread("dume perf audit"), thread("Other")])).toEqual([
-      "dume perf audit",
+    expect(rankTitles("d3coed", [thread("d3code perf audit"), thread("Other")])).toEqual([
+      "d3code perf audit",
     ]);
     expect(rankTitles("oath2", [thread("Fix oauth2 redirect")])).toEqual(["Fix oauth2 redirect"]);
     // A typo beats a mid-word accident: "ilde" is "idle", not the middle of "Builder".
@@ -528,7 +528,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       ],
     });
     for (const query of [
-      "dume#22889",
+      "t3code#22889",
       "github.com/pingdotgg/t3code/pull/22889",
       "https://github.com/pingdotgg/t3code/pull/22889/files",
       "5fe6f59c",
@@ -538,7 +538,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     }
     expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
     // A number is never cut short.
-    for (const query of ["github.com/pingdotgg/t3code/pull/2288", "dume#2288"]) {
+    for (const query of ["github.com/pingdotgg/t3code/pull/2288", "t3code#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
   });

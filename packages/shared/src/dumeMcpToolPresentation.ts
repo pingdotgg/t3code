@@ -115,13 +115,7 @@ function tool(
 }
 
 // Codex registers "dume-direct" for Dum-E tools kept out of Code Mode.
-const DUME_MCP_SERVER_ALIASES = new Set([
-  "dume",
-  "dume",
-  "dume",
-  "dume-direct",
-  "dume_direct",
-]);
+const DUME_MCP_SERVER_ALIASES = new Set(["dume", "dum-e", "dum_e", "dume-direct", "dume_direct"]);
 
 // `server: null` removes the server, so that call reads as a removal.
 const MCP_SERVER_REMOVE = tool(
@@ -272,7 +266,10 @@ const DUME_MCP_TOOL_DEFINITIONS = {
     ["Hand off", "Handing off", "Handed off", "thread to a git worktree"],
     "worktree-handoff",
   ),
-  dume_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  dume_worktree_status: tool(
+    ["Get", "Getting", "Got", "thread worktree status"],
+    "worktree-status",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
@@ -389,7 +386,10 @@ const DUME_MCP_TOOL_DEFINITIONS = {
     ["List", "Listing", "Listed", "pending questions"],
     "question-list",
   ),
-  dume_pending_request_read: tool(["Read", "Reading", "Read", "pending questions"], "question-read"),
+  dume_pending_request_read: tool(
+    ["Read", "Reading", "Read", "pending questions"],
+    "question-read",
+  ),
   dume_pending_request_respond: tool(
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
@@ -398,7 +398,10 @@ const DUME_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
-  dume_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
+  dume_thread_configure: tool(
+    ["Use", "Using", "Used", "thread model settings"],
+    "thread-configure",
+  ),
   dume_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
   dume_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
   dume_thread_merge_back: tool(
@@ -407,9 +410,15 @@ const DUME_MCP_TOOL_DEFINITIONS = {
   ),
   dume_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   dume_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
-  dume_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
+  dume_thread_organize: tool(
+    ["Organize", "Organizing", "Organized", "a thread"],
+    "thread-organize",
+  ),
   dume_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  dume_thread_update: tool(["Update", "Updating", "Updated", "Dum-E thread metadata"], "thread-update"),
+  dume_thread_update: tool(
+    ["Update", "Updating", "Updated", "Dum-E thread metadata"],
+    "thread-update",
+  ),
   dume_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   dume_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   dume_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -444,14 +453,20 @@ const DUME_MCP_TOOL_DEFINITIONS = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  dume_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  dume_thread_launch: tool(
+    ["Launch", "Launching", "Launched", "a project thread"],
+    "thread-create",
+  ),
   dume_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",
   ),
   dume_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   dume_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  dume_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  dume_project_create: tool(
+    ["Register", "Registering", "Registered", "a project"],
+    "project-create",
+  ),
   dume_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   dume_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   dume_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
@@ -510,15 +525,16 @@ function parseDumeMcpToolName(value: string): string | null {
       : null;
   }
 
-  const namespaceMatch =
-    /^(?<server>dume[-_]code[-_]direct|dume|dume|dume)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
-      label,
-    );
+  const namespaceMatch = /^(?<server>dume[-_]direct|dum[-_]?e)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    label,
+  );
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?dume[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+  // Before the prefix match, which would read "dume_queue" as tool "queue" of server "dume".
+  if (Object.hasOwn(DUME_MCP_TOOLS, label)) return label;
+  const prefixed = /^(?:mcp[-_]{1,2})?dum[-_ ]?e(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(DUME_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
@@ -550,9 +566,11 @@ const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefin
   dume_queue: (action) => `dume_queue_${action}`,
   dume_pending_request: (action) => `dume_pending_request_${action}`,
   dume_thread_transfer: (action) =>
-    ({ fork: "dume_thread_fork", merge_back: "dume_thread_merge_back", status: "dume_thread_transfers" })[
-      action
-    ],
+    ({
+      fork: "dume_thread_fork",
+      merge_back: "dume_thread_merge_back",
+      status: "dume_thread_transfers",
+    })[action],
 };
 
 /** Pass the call's input so an action tool resolves to the labels and summary of its action. */

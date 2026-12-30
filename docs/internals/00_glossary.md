@@ -14,7 +14,7 @@ Shared vocabulary across Dum-E. Architecture and lifecycle constraints belong in
 | Worktree       | A separate Git checkout a thread can use instead of the project's main checkout.                |
 | Thread         | The durable conversation and work history for a project. Survives provider process exits.       |
 | Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles. |
-| Dum-E home        | The base data directory. Runtime state normally lives under its `userdata` directory.           |
+| Dum-E home     | The base data directory. Runtime state normally lives under its `userdata` directory.           |
 
 ## Orchestration
 
@@ -32,10 +32,10 @@ Shared vocabulary across Dum-E. Architecture and lifecycle constraints belong in
 
 | Term              | Meaning                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| Provider          | The agent runtime Dum-E controls, such as Codex or Claude Code.                                            |
+| Provider          | The agent runtime Dum-E controls, such as Codex or Claude Code.                                              |
 | Driver            | The integration for a provider kind.                                                                         |
 | Provider instance | One configured provider, with its own settings and lifecycle. Multiple instances can use the same driver.    |
-| Adapter           | The boundary translating a provider's native protocol into Dum-E operations and events.                    |
+| Adapter           | The boundary translating a provider's native protocol into Dum-E operations and events.                      |
 | Session           | The provider runtime attached to a thread. A session can be stopped and resumed without deleting the thread. |
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |

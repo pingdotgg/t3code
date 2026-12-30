@@ -28,7 +28,15 @@ test(
       ),
     );
     const added = await runPromise(
-      makeState(DUME_HOME).cli(["project", "add", workspace, "--track", tracked, "--title", "demo"]),
+      makeState(DUME_HOME).cli([
+        "project",
+        "add",
+        workspace,
+        "--track",
+        tracked,
+        "--title",
+        "demo",
+      ]),
     );
     const projectId = /Added project (\S+) /.exec(added.stdout)?.[1];
     if (!projectId) throw new Error("The scenario project was not added");

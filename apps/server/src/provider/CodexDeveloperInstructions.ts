@@ -2,7 +2,7 @@ import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@dume/provider-core/server/runtimeInstructions";
 
 import {
-  DUME_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  DUME_BROWSER_TOOL_INSTRUCTIONS,
   dumeOrchestrationSections,
 } from "@dume/provider-core/server/orchestrationInstructions";
 
@@ -21,7 +21,7 @@ const normalizeAvailability = (
 
 /** Instructions for unavailable tools would steer the model away from its remaining automation. */
 const toolInstructions = (tools: DumeToolAvailability): string =>
-  tools.browser ? DUME_CODE_BROWSER_TOOL_INSTRUCTIONS : "";
+  tools.browser ? DUME_BROWSER_TOOL_INSTRUCTIONS : "";
 
 export interface CodexRuntimeInfo {
   readonly model: string;
