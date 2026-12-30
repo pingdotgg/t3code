@@ -5,9 +5,13 @@ import {
   linkWithMintedCode,
 } from "@t3tools/client-runtime/link-batch";
 import {
+  linkFormTarget,
+  peerLinkStatusText,
+  typedAddressProblem,
+} from "@t3tools/client-runtime/link-form";
+import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
-  linkDestination,
   linkPairing,
   staleLinkChoices,
   linkRequestFailureMessage,
@@ -20,12 +24,12 @@ import {
   atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { getMessages, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getMessages, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { textDirection } from "../../textDirection";
 
@@ -192,7 +196,7 @@ function LinkedEnvironmentRow({
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
-  const status = peerLinkStatusText(health, gt);
+  const status = peerLinkStatusText(health, m);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -356,21 +360,22 @@ export function LinkEnvironmentDialog({
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
-  const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
+  const {
+    selected,
+    machine,
+    needsAddress,
+    key: targetKey,
+  } = linkFormTarget(machines, { choice, address });
   // Only for the machine the dialog opened for: another choice or address is another machine.
   const prefilledAddress =
     selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
-  const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
-  // A picked machine that left the list has no address here either.
-  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
   const expected = machine ?? prefilledExpected;
-  const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
@@ -475,8 +480,7 @@ export function LinkEnvironmentDialog({
     failureToast(gt`Could not link the environment`, linkRequestFailureMessage(minted.failure, m));
     return null;
   };
-  // Naming a machine lets the server move its link, which a typed address must not do. Links made
-  // elsewhere are not pushed, so this asks again. Settles to whether linking may go on.
+  // Links made elsewhere are not pushed, so this asks again. Settles to whether linking may go on.
   const typedAddressMayLink = async (target: NonNullable<typeof machine>, url: string) => {
     const links = await readLinks({ environmentId, input: {} });
     if (links._tag === "Failure") {
@@ -489,15 +493,9 @@ export function LinkEnvironmentDialog({
       }
       return false;
     }
-    const current = links.value.links.find(
-      (candidate) =>
-        candidate.environmentId === target.environmentId && candidate.status !== "expired",
-    );
-    if (current === undefined || current.urls.includes(linkDestination(url))) return true;
-    failureToast(
-      gt`Could not link the environment`,
-      gt`${{ label: target.label }} is already linked at another address. If it moved, forget that link first.`,
-    );
+    const problem = typedAddressProblem(links.value.links, target, url, m);
+    if (problem === null) return true;
+    failureToast(gt`Could not link the environment`, problem);
     return false;
   };
   const submit = async () => {
@@ -623,7 +621,7 @@ export function LinkEnvironmentDialog({
           <DialogDescription>
             <T>
               Agents here can then launch, message and wait on threads there. It appears under
-              Authorized clients in that environment's Sharing & access, where it can be revoked.
+              Clients in that environment's Sharing & access, where it can be revoked.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -728,7 +726,7 @@ export function LinkEnvironmentDialog({
                   <span className="block text-xs text-muted-foreground">
                     <T>
                       Create a link on <Var>{machine.label}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
+                      Clients → Create link, then paste its code here.
                     </T>
                   </span>
                 ) : null}
@@ -773,25 +771,6 @@ export function LinkEnvironmentDialog({
       </DialogPopup>
     </Dialog>
   );
-}
-
-/** What a link's health means for the user, in a sentence. */
-export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
-  return health.kind === "expired"
-    ? gt`Expired. Link it again with a new pairing code.`
-    : health.kind === "unreachable"
-      ? (health.detail ?? gt`Not answering right now.`)
-      : health.kind === "failing"
-        ? health.detail
-        : health.expiresInDays !== null
-          ? gt`${plural(
-              { days: health.expiresInDays },
-              {
-                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
-                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
-              },
-            )}`
-          : gt`Reachable`;
 }
 
 /** Forgets `link` from `environmentId` after the user confirms. */
