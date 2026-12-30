@@ -66,8 +66,9 @@ describe("TandemTranscript", () => {
     current = say(current, "schick es nochmal", 300, { id: "u2" }).transcript;
     current = say(current, "schick es noch mal", 500, { id: "u2", final: true }).transcript;
     const ground = (quote: string | undefined, after: number, within = 8, lostAt?: number) =>
-      groundOf(current, quote, within, after, 600, lostAt);
-    expect(ground("Schick es noch mal.", 200)).toEqual({ words: 8, said: 300, at: 500 });
+      groundOf(current, quote, within, after, [], 600, lostAt);
+    const again = { words: 8, said: 300, at: 500, by: ["u2", "schick es noch mal"] };
+    expect(ground("Schick es noch mal.", 200)).toEqual(again);
     expect(ground("Schick es noch mal.", 400)).toBeUndefined();
     expect(ground("send it to Sam", 200)).toBeUndefined();
     expect(ground("send it again", 200)).toBeUndefined();
@@ -80,11 +81,19 @@ describe("TandemTranscript", () => {
     expect(ground("send it again", -Infinity, 8, 50)).toEqual({ words: 8, said: 500, at: 500 });
     expect(ground("send it again", -Infinity, 8, 200)).toBeUndefined();
     expect(ground("noch mal", -Infinity, 4)).toEqual({ words: 4, said: 100, at: 100 });
+    // Its step was done after both: only the words that approved it are used up.
+    const after = (by: ReadonlyArray<string> | undefined, quote?: string) =>
+      groundOf(current, quote, 8, -Infinity, [{ at: 550, by }], 600);
+    expect(after(["u1", "send it to sam"], "Schick es noch mal")).toEqual(again);
+    expect(after(["u1", "send it to sam"], "send it to Sam")).toBeUndefined();
+    expect(after(["c1:4", "schick es noch mal"], "Schick es noch mal")).toBeUndefined();
+    expect(after(["u1", "send it to sam"])).toBeUndefined();
+    expect(after(undefined, "Schick es noch mal")).toBeUndefined();
   });
 
   it("finds a quote typed with one apostrophe and heard with the other", () => {
     const old = say(EMPTY_TRANSCRIPT, "good morning", 0, { final: true }).transcript;
     const { transcript } = say(old, "tell Sam I’m late", 100, { id: "u2", final: true });
-    expect(groundOf(transcript, "tell Sam I'm late", 6, 50, 200)).toMatchObject({ said: 100 });
+    expect(groundOf(transcript, "tell Sam I'm late", 6, 50, [], 200)).toMatchObject({ said: 100 });
   });
 });

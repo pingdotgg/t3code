@@ -1451,11 +1451,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
+      const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
       const sendAs = (
         trigger: { readonly id: string; readonly createdBy: "user" | "agent" },
         verdict: TandemApprovals.Verdict = "free",
+        fails?: ThreadManagementService.ThreadManagementError,
       ) =>
         Effect.gen(function* () {
+          const undone = yield* Ref.make(0);
           const sent = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
           const sender = makeThreadProjection(senderId, {
             runs: [makeRun({ id: runId, threadId: senderId, status: "running" })],
@@ -1471,15 +1474,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               }),
             ],
           });
-          const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             yield* (yield* TandemApprovals.TandemApprovals).serve({
               check: () => Effect.succeed(verdict),
-              undone: () => Effect.void,
+              undone: () => Ref.update(undone, (count) => count + 1),
               declined: () => Effect.void,
             });
-            yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+            const sending = service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+            yield* fails === undefined ? sending : Effect.flip(sending);
           }).pipe(
             Effect.provide(
               layerOrchestratorMcp({
@@ -1492,6 +1495,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                     sendToThread: (input) =>
                       Ref.update(sent, (all) => [...all, input]).pipe(
+                        Effect.andThen(fails === undefined ? Effect.void : Effect.fail(fails)),
                         Effect.as({
                           dispatch: emptyDispatchResult,
                           message: makeMessage({
@@ -1509,6 +1513,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
             ),
           );
           const [input] = yield* Ref.get(sent);
+          if (fails !== undefined) return { undone: yield* Ref.get(undone) };
           return { createdBy: input?.createdBy, senderThreadId: input?.senderThreadId };
         });
 
@@ -1533,6 +1538,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       });
       const typed = { id: `${TANDEM_MESSAGE_ID_PREFIX}3`, createdBy: "user" } as const;
       assert.isTrue(Exit.isFailure(yield* Effect.exit(sendAs(typed, "refused"))));
+
+      // The approval is only given back when the message certainly never went out.
+      const unread = (sent: { readonly afterDispatch?: true }) =>
+        new ThreadManagementService.ThreadManagementProjectionLoadError({
+          projectId: target.thread.projectId,
+          threadId: targetId,
+          ...sent,
+          cause: "unreadable",
+        });
+      assert.deepEqual(yield* sendAs(draft, "approved", unread({ afterDispatch: true })), {
+        undone: 0,
+      });
+      assert.deepEqual(yield* sendAs(draft, "approved", unread({})), { undone: 1 });
 
       const draftExit = yield* Effect.exit(
         sendAs({ id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}u-1:1`, createdBy: "user" }),

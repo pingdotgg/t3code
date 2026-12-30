@@ -427,6 +427,13 @@ const make = Effect.gen(function* () {
     return editsOutside(path, item, [...roots, ...real]);
   });
 
+  // The board only has bubbles launched here, and reading any other thread is work for nothing.
+  const launched = new Set<ThreadId>();
+  const shellOfEnded = (event: BubbleEvent) =>
+    event.kind === "run" && launched.has(event.threadId)
+      ? shellOf(event.threadId)
+      : Effect.succeed(null);
+
   return TandemBubbles.of({
     warm,
     launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished, approved, screen }) {
@@ -437,6 +444,7 @@ const make = Effect.gen(function* () {
         yield* name(ready, goal);
         return ready;
       }).pipe(spareLock.withPermits(1));
+      launched.add(threadId);
       const { current } = wanted;
       const rules = pillRules(
         false,
@@ -582,12 +590,12 @@ const make = Effect.gen(function* () {
       }),
       Stream.filterEffect((event) =>
         event.kind === "run" && REPLACEABLE.has(event.status)
-          ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
+          ? Effect.map(shellOfEnded(event), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),
       Stream.mapEffect((event) =>
         event.kind === "run" && event.status === "failed"
-          ? Effect.map(shellOf(event.threadId), (shell) =>
+          ? Effect.map(shellOfEnded(event), (shell) =>
               shell?.lastErrorClass === "usage_limit"
                 ? { ...event, limit: { resetAt: shell.usageLimitResetAt ?? null } }
                 : event,

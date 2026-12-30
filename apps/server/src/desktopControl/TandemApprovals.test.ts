@@ -69,9 +69,12 @@ it.effect("keeps a sending tool from running until the session says it is approv
     });
     const handlers = McpToolAccess.toLayer(SendToolkit, {
       t3_messaging_send: McpToolAccess.reads(({ text }) =>
-        text === "Nobody"
+        text === "Nobody" || text === "Lost"
           ? Effect.fail(
-              new OrchestratorMcpFailure({ code: "invalid_request", message: "No such contact." }),
+              new OrchestratorMcpFailure({
+                code: text === "Nobody" ? "invalid_request" : "orchestration_error",
+                message: text,
+              }),
             )
           : Ref.update(sent, (count) => count + 1).pipe(Effect.as({ sent: true })),
       ),
@@ -88,6 +91,13 @@ it.effect("keeps a sending tool from running until the session says it is approv
       assert.strictEqual(yield* Ref.get(undone), 0);
       yield* server.callTool({ name: "t3_messaging_send", arguments: { text: "Nobody" } });
       assert.strictEqual(yield* Ref.get(undone), 1);
+      // It may have gone out before Ping stopped answering.
+      yield* server.callTool({ name: "t3_messaging_send", arguments: { text: "Lost" } });
+      assert.strictEqual(yield* Ref.get(undone), 1);
+      yield* server
+        .callTool({ name: "t3_messaging_send", arguments: { txt: "Late" } })
+        .pipe(Effect.exit);
+      assert.strictEqual(yield* Ref.get(undone), 2);
     }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
       Effect.provideService(McpSchema.McpServerClient, client),

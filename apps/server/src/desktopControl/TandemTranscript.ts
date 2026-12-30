@@ -1,5 +1,7 @@
 import type { TandemHeard } from "@t3tools/contracts/tandemSession";
 
+import { spentAt, type Use } from "./TandemApprovalRecords.ts";
+
 /** How much of the talk an ask carries. */
 const WINDOW_MS = 30_000;
 /** A word is settled once this many updates in a row left it alone. */
@@ -154,6 +156,8 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
   };
 };
 
+const bareOf = ({ text }: Word) => bare(text);
+
 const lastOf = (words: ReadonlyArray<Word>, said: string) => {
   const wanted = split(said).map(bare).filter(Boolean);
   for (let from = words.length - wanted.length; from >= 0; from--) {
@@ -171,28 +175,41 @@ export interface Ground {
   /** When the first and the last of them were said. */
   readonly said: number;
   readonly at: number;
+  /**
+   * What tells a quote that was found from others: the utterances it is in and its text, since what
+   * was said once can be heard twice.
+   */
+  readonly by?: ReadonlyArray<string>;
 }
 
 /**
  * What an approval rests on: `quote`, as said last among the first `within` words, or else all of
  * them, if nothing older is there that could be meant. A quote that isn't found can be of older
- * words that are gone. Older: from before `since` (Stop, or its step was done) or before `lostAt`.
+ * words that are gone. Older: from before Stop, before `lostAt`, or before a use of the step, which
+ * a quote only is if the same words were used.
  */
 export const groundOf = (
   transcript: Transcript,
   quote: string | undefined,
   within: number,
-  since: number,
+  stoppedAt: number,
+  uses: ReadonlyArray<Use>,
   now: number,
   lostAt = -Infinity,
 ): Ground | undefined => {
+  const since = Math.max(stoppedAt, spentAt(uses));
   const after = Math.max(since, lostAt);
   const read = transcript.words.slice(0, Math.max(0, within - transcript.dropped));
   const quotes = quote !== undefined && split(quote).some((word) => bare(word) !== "");
   const found = quotes ? lastOf(read, quote) : undefined;
   const said = found && read[found.from]?.at;
-  if (found !== undefined && said !== undefined && said > after) {
-    return { words: transcript.dropped + found.end, said, at: read[found.end - 1]?.at ?? said };
+  if (found !== undefined && said !== undefined) {
+    const quoted = read.slice(found.from, found.end);
+    const by = [...new Set(quoted.map(({ source }) => source)), quoted.map(bareOf).join(" ")];
+    if (said > Math.max(stoppedAt, lostAt, spentAt(uses, by))) {
+      const words = transcript.dropped + found.end;
+      return { words, said, at: quoted.at(-1)?.at ?? said, by };
+    }
   }
   if (quotes && found === undefined && since > -Infinity) return undefined;
   if (read.some(({ at }) => at <= after)) return undefined;

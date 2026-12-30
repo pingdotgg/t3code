@@ -263,11 +263,16 @@ before the handler):
   the decision read is newer than that moment, there is no old yes to mistake for this one, so it
   counts without a quote as well. Otherwise an approval with no quote or an older one becomes the
   question. So does one whose quote isn't found, however long ago Stop or that step was, as it can
-  be of older words that are gone; before either, a first request may be misquoted. It is never
+  be of older words that are gone; before either, a first request may be misquoted. What a step
+  uses up is the words that approved it: a quote found in another utterance than theirs is a new
+  yes, whichever came first, so "send Sam the invoice" and then "and tell Sam I'm running late" are
+  both sent without a question. It is never
   dropped, and no list of words decides it, so it works in any language.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
-  call failed. What a bubble does outside The Hub's tools counts as done when its turn completes.
+  call failed in a way that certainly did nothing: its handler never ran, or the message was refused
+  before it went out. After any other failure it may have happened, and one yes must not do it
+  twice. What a bubble does outside The Hub's tools counts as done when its turn completes.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is

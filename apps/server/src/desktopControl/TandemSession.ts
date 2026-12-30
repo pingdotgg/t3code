@@ -436,15 +436,8 @@ export const make = Effect.gen(function* () {
     const context: TandemBoardLogic.ApplyContext = {
       now: yield* nowIso,
       rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
-      ground: (quote, doneAt) =>
-        TandemTranscript.groundOf(
-          words,
-          quote,
-          read.words,
-          Math.max(stoppedAt, doneAt),
-          nowMs,
-          lostAt,
-        ),
+      ground: (quote, uses) =>
+        TandemTranscript.groundOf(words, quote, read.words, stoppedAt, uses, nowMs, lostAt),
       yes: ({ words: end, at }) => {
         // The call says where in its audio the yes ended. Its words reach the session a little later.
         const latest = from === undefined ? at : Math.min(at, startedAt + read.heard.audioMs);

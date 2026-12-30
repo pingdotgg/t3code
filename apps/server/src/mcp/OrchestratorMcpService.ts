@@ -5602,7 +5602,14 @@ const make = Effect.gen(function* () {
                     `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                   ),
           ),
-          Effect.tapError(() => notSent),
+          // Past these, the message may be out, and one yes must not send it twice.
+          Effect.tapError((error) =>
+            error.code === "thread_not_sendable" ||
+            error.code === "invalid_request" ||
+            ToolFailures.orchestrationStage(error) === "target"
+              ? notSent
+              : Effect.void,
+          ),
         );
       // The key alone names the send, so a replay under it would drop a different message unseen.
       // Compare with what the first send stored, not the message a user may since have edited;

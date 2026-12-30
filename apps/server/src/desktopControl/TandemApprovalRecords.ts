@@ -13,6 +13,9 @@ export interface Step {
   readonly to: string;
 }
 
+/** Which words a yes was found in, where a quote says so; compared with those of another. */
+type By = ReadonlyArray<string> | undefined;
+
 export interface ApprovalRecord {
   readonly approval: TandemApproval;
   /** Every version so far, the current one last. */
@@ -23,9 +26,11 @@ export interface ApprovalRecord {
     readonly version: number;
     readonly words: number;
     readonly said: number;
+    readonly by?: By;
   };
   /** Once approved: when the words for it were said, so one from before Stop is known. */
   readonly said?: number;
+  readonly by?: By;
   /** When the bubble did it, null if it only tried. The next time needs newer words. */
   readonly done?: number | null;
 }
@@ -34,7 +39,13 @@ export interface ApprovalRecord {
 export interface Taken {
   readonly bubbleId: string;
   readonly at: number;
-  readonly steps: ReadonlyArray<Step>;
+  readonly steps: ReadonlyArray<Step & { readonly by?: By }>;
+}
+
+/** One time a step was done, and the words that approved it, which are used up. */
+export interface Use {
+  readonly at: number;
+  readonly by?: By;
 }
 
 type Records = ReadonlyArray<ApprovalRecord>;
@@ -108,7 +119,7 @@ const count = (
   record: ApprovalRecord,
   via: TandemApprovalVia,
   version: number,
-  said: number,
+  { said, by }: Pick<Grounds, "said" | "by">,
 ) => ({
   records: records.map((one): ApprovalRecord =>
     one === record
@@ -116,6 +127,7 @@ const count = (
           approval: { ...record.approval, approved: { version, via } },
           versions: record.versions,
           said,
+          by,
         }
       : one,
   ),
@@ -145,24 +157,46 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const sameEnd = (a: Step, b: Step) =>
   a.action === b.action && (a.action === "delete" ? same(a.what, b.what) : same(a.to, b.to));
 
-/** When a step was last done, by whichever bubble or by any but `besides`. */
-export const doneAt = ({ done }: Pick<Used, "done">, step: Step, besides?: string) =>
-  done.findLast(
-    ({ bubbleId, steps }) => bubbleId !== besides && steps.some((one) => sameEnd(one, step)),
-  )?.at ?? -Infinity;
+/** Every time a step was done, by whichever bubble or by any but `besides`. */
+export const usesOf = (
+  { done }: Pick<Used, "done">,
+  step: Step,
+  besides?: string,
+): ReadonlyArray<Use> =>
+  done.flatMap(({ bubbleId, at, steps }) =>
+    bubbleId === besides
+      ? []
+      : steps.flatMap((one) => (sameEnd(one, step) ? [{ at, by: one.by }] : [])),
+  );
 
-/** The words for it are newer than the time after which they count. */
-export const isSince = ({ said = -Infinity }: ApprovalRecord, after: number) => said > after;
+/** Words from before this are used up. Uses known to rest on other words than `by` don't matter. */
+export const spentAt = (uses: ReadonlyArray<Use>, by?: By) =>
+  uses.reduce(
+    (latest, use) =>
+      by !== undefined && use.by !== undefined && !use.by.some((one) => by.includes(one))
+        ? latest
+        : Math.max(latest, use.at),
+    -Infinity,
+  );
+
+/** No use of its step took its words. */
+export const isUnspent = ({ said = -Infinity, by }: ApprovalRecord, uses: ReadonlyArray<Use>) =>
+  said > spentAt(uses, by);
 
 /** Whether a step of this kind may be taken, or its approval waits for its words. */
 export const standing = (
   records: Records,
   action: TandemIrreversibleAction,
-  /** When the user last pressed Stop, or another bubble took that step: older words are used up. */
-  after: (step: Step) => number,
+  /** When the user last pressed Stop, and when other bubbles took that step. */
+  stoppedAt: number,
+  uses: (step: Step) => ReadonlyArray<Use>,
 ): "approved" | "hearing" | "refused" => {
   const own = records.filter(({ approval }) => approval.action === action);
-  if (own.some((record) => !isPending(record) && isSince(record, after(record.approval)))) {
+  const counts = (record: ApprovalRecord) =>
+    !isPending(record) &&
+    (record.said ?? -Infinity) > stoppedAt &&
+    isUnspent(record, uses(record.approval));
+  if (own.some(counts)) {
     return "approved";
   }
   return own.some(({ held }) => held !== undefined) ? "hearing" : "refused";
@@ -190,7 +224,7 @@ export const take = (
     records: records.map((one) => (taken.includes(one) ? { ...one, done: at } : one)),
     done: [
       ...done.slice(-50),
-      { bubbleId, at, steps: taken.map(({ approval }) => stepOf(approval)) },
+      { bubbleId, at, steps: taken.map(({ approval, by }) => ({ ...stepOf(approval), by })) },
     ],
   };
 };
@@ -211,8 +245,8 @@ export const untake = (
   return {
     records: records.map((one) => {
       if (one.approval.action !== action || one.done !== failed.at) return one;
-      const before = doneAt(own, one.approval);
-      return { ...one, done: isSince(one, before) ? null : before };
+      const uses = usesOf(own, one.approval);
+      return { ...one, done: isUnspent(one, uses) ? null : spentAt(uses, one.by) };
     }),
     done: left,
   };
@@ -233,6 +267,7 @@ export const withoutReplaced = (records: Records, step: Step): Records => {
 export interface Grounds {
   /** When its words were said. */
   readonly said: number;
+  readonly by?: By;
   /** The version on screen as the user said yes. */
   readonly seen?: (approvalId: string) => number | undefined;
   /** Words up to here can still change, and it counts once they no longer can. */
@@ -245,7 +280,7 @@ export interface Grounds {
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, seen, unsettled: words, stale = false }: Grounds,
+  { said, by, seen, unsettled: words, stale = false }: Grounds,
   step?: Step,
 ): Approved => {
   const record =
@@ -261,10 +296,10 @@ export const approve = (
   }
   const { id, version: current } = record.approval;
   const version = via === "instruction" ? current : (seen?.(id) ?? current);
-  if (words === undefined) return count(records, record, via, version, said);
+  if (words === undefined) return count(records, record, via, version, { said, by });
   return {
     records: records.map((one) =>
-      one === record ? { ...record, held: { via, version, words, said } } : one,
+      one === record ? { ...record, held: { via, version, words, said, by } } : one,
     ),
     told: undefined,
   };
@@ -305,11 +340,11 @@ export const settle = (records: Records, { settled, readTo, over = false }: Hear
   const told: Array<string> = [];
   for (const record of records) {
     if (record.held === undefined) continue;
-    const { via, version, words, said } = record.held;
+    const { via, version, words } = record.held;
     // More may belong to an instruction, until the model read on and left it as it was.
     const whole = via === "spoken-yes" || readTo === undefined || readTo > words;
     if (settled >= words && whole) {
-      const counted = count(next, record, via, version, said);
+      const counted = count(next, record, via, version, record.held);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
     } else if (over) {

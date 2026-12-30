@@ -5824,10 +5824,17 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
 const REPLY_LOST = "(reply lost)";
 /** In a goal: its thread's turns can't be read. */
 const RUNS_LOST = "(turns lost)";
+/** The threads whose shell was read, in order. */
+const shellReads: Array<ThreadId> = [];
 const layerRepliesLost = Layer.effect(
   ThreadManagementService.ThreadManagementService,
   Effect.map(ThreadManagementService.ThreadManagementService, (threads) => ({
     ...threads,
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.suspend(() => {
+        shellReads.push(threadId);
+        return threads.getThreadShell(threadId);
+      }),
     getThreadRecords: ((threadId, ...rest) =>
       threads.getThreadShell(threadId).pipe(
         Effect.orElseSucceed(() => null),
@@ -5964,19 +5971,30 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       }
       const { runs } = yield* orchestrator.getThreadProjection(threadId);
       assert.lengthOf(runs, 3);
+      // Any other thread's turn ends without its thread being read.
+      const other = ThreadId.make("thread:not-a-bubble");
       const done = yield* bubbles.events.pipe(
-        Stream.filter((event) => event.kind === "run" && event.status === "completed"),
+        Stream.filter(
+          (event) =>
+            event.kind === "run" && event.status === "completed" && event.threadId === threadId,
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const seen = yield* bubbles.events.pipe(
+        Stream.filter((event) => event.kind === "run" && event.threadId === other),
         Stream.runHead,
         Effect.forkScoped({ startImmediately: true }),
       );
       const now = yield* DateTime.now;
-      for (const run of runs) {
+      const elsewhere = { ...runs[0]!, id: RunId.make("run:not-a-bubble"), threadId: other };
+      for (const run of [elsewhere, ...runs]) {
         yield* eventSink.write({
           events: [
             {
               id: EventId.make(`${run.id}:completed-event`),
               type: "run.updated",
-              threadId,
+              threadId: run.threadId,
               runId: run.id,
               occurredAt: now,
               payload: { ...run, status: "completed", startedAt: now, completedAt: now },
@@ -5986,6 +6004,8 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       }
       const last = Option.getOrThrow(yield* Fiber.join(done));
       assert.propertyVal(last, "runId", runs[2]!.id);
+      assert.isTrue(Option.isSome(yield* Fiber.join(seen)));
+      assert.notInclude(shellReads, other);
     }).pipe(Effect.scoped),
   );
 
