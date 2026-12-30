@@ -12119,14 +12119,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const inside = yield* runGitStdoutWithOptions(
         "GitVcsDriver.wouldReplaceIgnoredFile.folder",
         root,
+        // On some disks the folder found above is spelled with another case than the added name.
         [
-          "--literal-pathspecs",
           "ls-files",
           "--others",
           "--ignored",
           "--exclude-standard",
           "--",
-          name,
+          `:(top,literal,icase)${name}`,
         ],
         { maxOutputBytes: 1, appendTruncationMarker: true },
       );
@@ -12210,15 +12210,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "Git index is locked by another command.",
           cause,
         });
-      const [root = "", gitIndexPath = ""] = (yield* runGitStdout(
+      const gitPaths = (yield* runGitStdout(
         "GitVcsDriver.refreshCheckedOutBranch.indexPath",
         input.cwd,
         ["rev-parse", "--show-toplevel", "--git-path", "index"],
-      )).split(/\r?\n/);
+      )).trimEnd();
+      const rootEnd = gitPaths.lastIndexOf("\n");
+      const root = gitPaths.slice(0, rootEnd);
       // Git's relative paths use the physical cwd, even when the project uses a symlink.
       const indexPath = path.resolve(
         yield* fileSystem.realPath(input.cwd).pipe(Effect.mapError(lockFailed)),
-        gitIndexPath,
+        gitPaths.slice(rootEnd + 1),
       );
       const lockPath = `${indexPath}.lock`;
       let lockHeld = false;
