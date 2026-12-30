@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  previewAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
 }));
 
@@ -152,6 +153,27 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
     },
     useEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
     readEnvironmentScope: (_environmentId, scope) => scope === AuthSourceControlWriteScope,
+  };
+});
+vi.mock(import("~/state/filesystem"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFilesystemReadAccess: (...args: Parameters<typeof actual.useFilesystemReadAccess>) => {
+      const access = actual.useFilesystemReadAccess(...args);
+      return state.previewAtom === null ? access : { ...access, canReadFiles: true };
+    },
+  };
+});
+vi.mock(import("~/state/review"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    reviewEnvironment: {
+      ...actual.reviewEnvironment,
+      diffPreview: ((target: Parameters<typeof actual.reviewEnvironment.diffPreview>[0]) =>
+        state.previewAtom ?? actual.reviewEnvironment.diffPreview(target)) as never,
+    },
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
@@ -477,6 +499,51 @@ it("names the Changes row's line counts in words for screen readers", async () =
 
   const changes = page.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+});
+
+it("does not show the tracked-only part of a preview as the Changes totals", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    repo: {
+      currentBranch: "feature",
+      refs: [{ name: "feature", current: true, isDefault: false, worktreePath: "/work/repo" }],
+    },
+    workingTree: { insertions: 1350, deletions: 350 },
+  });
+  const tracked = { path: "a.ts", previousPath: null, additions: 50, deletions: 50 };
+  const preview = (
+    files: readonly (typeof tracked)[],
+    incomplete: boolean,
+  ): AsyncResult.AsyncResult<unknown> =>
+    AsyncResult.success(
+      {
+        cwd: "/work/repo",
+        sources: [{ kind: "branch-range", baseRef: "main", files }],
+        ...(incomplete ? { incomplete } : {}),
+      },
+      { waiting: incomplete },
+    );
+  const previewAtom = Atom.make(preview([tracked], true));
+  state.previewAtom = previewAtom;
+  onTestFinished(() => {
+    state.previewAtom = null;
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} isGitRepo />);
+
+  const changes = page.getByRole("button", { name: /^Changes/ });
+  await expect.element(changes).toBeVisible();
+  expect(changes.element().textContent).not.toContain("+50");
+
+  appAtomRegistry.set(
+    previewAtom,
+    preview(
+      [tracked, { path: "untracked.ts", previousPath: null, additions: 1000, deletions: 0 }],
+      false,
+    ),
+  );
+  await expect.element(changes).toHaveAccessibleName(/1,?050 additions, 50 deletions/);
 });
 
 it("keeps the message and left-out files of a commit that fails after you left the folder", async () => {
