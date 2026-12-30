@@ -175,6 +175,7 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 // incremental_vacuum yields one zero-column row per freed page. run() stops at the first.
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
+const beginTransactionControl = /^\s*BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?\s*$/i;
 
 // Settings that belong to a connection, so a replacement writer needs them again. Values stored in
 // the file (journal_mode, user_version) and pragmas that run a command must not be replayed.
@@ -266,6 +267,8 @@ const prepare = (sql, cached) => {
   statements.set(sql, entry);
   return entry;
 };
+let failedTxId;
+let failedTxError;
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -275,19 +278,52 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, values, raw, safeIntegers, received, savepoints, batch } = request;
+  if (request.fireAndForget) {
+    if (db !== undefined) {
+      try {
+        db.exec(request.sql);
+      } catch (error) {
+        if (!/no transaction is active/i.test(String(error && error.message ? error.message : error))) {
+          if (db.isTransaction !== false) {
+            try {
+              db.exec("ROLLBACK");
+            } catch {
+              try { db.close(); } catch {}
+              db = undefined;
+              parentPort.close();
+            }
+          }
+        }
+      }
+    }
+    return;
+  }
+  const { id, values, raw, safeIntegers, savepoints, batch, txId } = request;
+  const received = request.received ?? workerData.received;
   let sql = request.sql;
   let operation = "open";
   let iterator;
   let atomic = false;
+  let controlsApplied = 0;
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
+    if (txId !== undefined && txId === failedTxId) {
+      parentPort.postMessage({ id, error: failedTxError });
+      return;
+    }
+    if (txId !== undefined && failedTxId !== undefined) {
+      failedTxId = undefined;
+      failedTxError = undefined;
+    }
     operation = "execute";
     if (request.atomic) {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
     }
-    for (const savepoint of savepoints) db.exec(savepoint);
+    for (const control of savepoints) {
+      db.exec(control);
+      controlsApplied++;
+    }
     const canceled = () => workerData.readOnly && Atomics.load(received, 1);
     let rows = [];
     let bytes = 0;
@@ -367,7 +403,22 @@ parentPort.on("message", (request) => {
     }
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
-    parentPort.postMessage({ id, error: { operation, ...describe(error) } });
+    const unappliedControls = savepoints.length - controlsApplied;
+    const failure = {
+      operation,
+      ...describe(error),
+      ...(unappliedControls > 0 ? { unappliedControls } : {}),
+    };
+    if (
+      controlsApplied === 0 &&
+      savepoints.length > 0 &&
+      ${beginTransactionControl}.test(savepoints[0]) &&
+      txId !== undefined
+    ) {
+      failedTxId = txId;
+      failedTxError = { operation, ...describe(error) };
+    }
+    parentPort.postMessage({ id, error: failure });
   }
 });
 `;
@@ -422,6 +473,7 @@ interface WorkerFailure {
   readonly code?: unknown;
   readonly errcode?: unknown;
   readonly errstr?: unknown;
+  readonly unappliedControls?: number;
 }
 
 type WorkerStartup =
@@ -488,6 +540,8 @@ const quietRollback = (
 
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
+const beginsTransaction = (sql: string) => beginTransactionControl.test(sql);
+const endsTransactionControl = (sql: string) => /^\s*(?:COMMIT|ROLLBACK)\s*$/i.test(sql);
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
@@ -600,6 +654,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   let writerClosed = false;
 
   const start = () => {
+    // Writable workers never cancel in-flight queries, so one reusable buffer avoids per-statement
+    // SharedArrayBuffer allocation while still pacing multi-batch results.
+    const sharedReceived = !readOnly
+      ? new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+      : undefined;
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
       workerData: {
@@ -609,10 +668,13 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         allowExtension: false,
         prepareCacheSize: 200,
         settings: [...settings.values()],
+        ...(sharedReceived ? { received: sharedReceived } : {}),
       },
     });
-    // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
-    const pendingSavepoints: string[] = [];
+    // Materialize BEGIN and nested savepoints with the first statement; empty transactions need no round trip.
+    const pendingControls: string[] = [];
+    let nextTxId = 0;
+    let currentTxId: number | undefined;
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -623,12 +685,15 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       {
         readonly endsTransaction: boolean;
         readonly received: Int32Array;
+        readonly sentControls: ReadonlyArray<string>;
         readonly rows: Array<unknown>;
         readonly resume: (reply: WorkerReply) => void;
       }
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
+      pendingControls.length = 0;
+      currentTxId = undefined;
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -664,6 +729,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
+      if (
+        "error" in reply &&
+        reply.error.unappliedControls !== undefined &&
+        reply.error.unappliedControls > 0
+      ) {
+        const restored = request.sentControls.slice(
+          request.sentControls.length - reply.error.unappliedControls,
+        );
+        pendingControls.unshift(...restored);
+        if (restored.length > 0 && beginsTransaction(restored[0]!)) {
+          // Advance txId so already-queued sibling requests stay failed, while a caught retry starts fresh.
+          currentTxId = ++nextTxId;
+        }
+      }
       options.onReply?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
@@ -690,10 +769,14 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const reply = Effect.callback<ReadonlyArray<any>, SqlError.SqlError>((resume) => {
           const id = nextRequestId++;
           // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
-          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          const received =
+            sharedReceived ??
+            new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          const sentControls = [...pendingControls];
           pending.set(id, {
             endsTransaction,
             received,
+            sentControls,
             rows: [],
             resume: (reply) => {
               if ("error" in reply)
@@ -713,13 +796,17 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           });
           if (pending.size === 1) worker.ref();
           const cached = "sql" in input && input.cached && !hasLargeBinding(input.params);
+          const isOuterEnd = "sql" in input && endsTransactionControl(input.sql);
           const message = {
             id,
             safeIntegers,
             ...input,
             cached,
-            received,
-            savepoints: [...pendingSavepoints],
+            ...(sharedReceived ? {} : { received }),
+            savepoints: sentControls,
+            ...(currentTxId !== undefined && !isOuterEnd && !("atomic" in input && input.atomic)
+              ? { txId: currentTxId }
+              : {}),
           };
           try {
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
@@ -729,8 +816,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             if (pending.size === 0) worker.unref();
             throw error;
           }
-          // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
-          pendingSavepoints.length = 0;
+          // An unsent control must stay queued, or its rollback would target an older sibling's.
+          pendingControls.length = 0;
           if (options.role === "writer") return;
           return Effect.sync(() => {
             Atomics.store(received, 1, 1);
@@ -789,20 +876,81 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       executeUnprepared(sql, params, rowTransform) {
         // Read snapshots need deferred BEGIN; readonly connections reject IMMEDIATE and EXCLUSIVE.
         const statement = readOnly && /^\s*BEGIN\b/i.test(sql) ? "BEGIN" : sql;
+        const noParams = params === undefined || params.length === 0;
         const effect = Effect.suspend(() => {
-          if (!readOnly && /^SAVEPOINT effect_sql_\d+$/.test(statement)) {
-            pendingSavepoints.push(statement);
+          if (
+            stoppedMessage === undefined &&
+            noParams &&
+            currentTxId === undefined &&
+            pendingControls.length === 0 &&
+            beginsTransaction(statement)
+          ) {
+            currentTxId = ++nextTxId;
+            pendingControls.push(statement);
+            return Effect.succeed([]);
+          }
+          if (
+            stoppedMessage === undefined &&
+            noParams &&
+            /^SAVEPOINT effect_sql_\d+$/.test(statement)
+          ) {
+            pendingControls.push(statement);
             return Effect.succeed([]);
           }
           const rollback = /^ROLLBACK TO SAVEPOINT (effect_sql_\d+)$/.exec(statement);
-          if (rollback !== null) {
-            const pending = pendingSavepoints.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
-            if (pending !== -1) {
-              pendingSavepoints.splice(pending);
+          if (rollback !== null && noParams) {
+            const index = pendingControls.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
+            if (index !== -1) {
+              pendingControls.splice(index);
               return Effect.succeed([]);
             }
           }
-          if (statement === "COMMIT" || statement === "ROLLBACK") pendingSavepoints.length = 0;
+          if (noParams && endsTransactionControl(statement)) {
+            const isCommit = /^\s*COMMIT\s*$/i.test(statement);
+            if (
+              pendingControls.length > 0 &&
+              beginsTransaction(pendingControls[0]!) &&
+              (stoppedMessage === undefined || readOnly || !isCommit)
+            ) {
+              pendingControls.length = 0;
+              currentTxId = undefined;
+              return Effect.succeed([]);
+            }
+            pendingControls.length = 0;
+            if (readOnly) {
+              currentTxId = undefined;
+              if (stoppedMessage !== undefined) return Effect.succeed([]);
+              try {
+                // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+                worker.postMessage({ id: 0, fireAndForget: true, sql: statement });
+              } catch {
+                // The worker is closing; read-only cleanup is moot.
+              }
+              return Effect.succeed([]);
+            }
+            const end = quietRollback(
+              statement,
+              request({
+                sql: statement,
+                params: [],
+                cached: false,
+                values: false,
+                raw: false,
+              }),
+            );
+            return isCommit
+              ? Effect.tap(end, () =>
+                  Effect.sync(() => {
+                    currentTxId = undefined;
+                  }),
+                )
+              : Effect.ensuring(
+                  end,
+                  Effect.sync(() => {
+                    currentTxId = undefined;
+                  }),
+                );
+          }
           return quietRollback(
             statement,
             request({
