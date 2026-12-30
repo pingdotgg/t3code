@@ -1,6 +1,6 @@
 // ReaderPanel.swift: a floating, draggable Liquid Glass card for text too long for a speech bubble
-// (the `reader` op behind `tandem_show`). Only the card itself takes the mouse; it opens near the top
-// right of the display in use, scrolled to the top.
+// (the `reader` op behind `tandem_show`). Only the card itself takes the mouse; it opens scrolled to
+// the top, beside what it is about when the op says, else near the top right of the display in use.
 
 import AppKit
 
@@ -29,10 +29,12 @@ private final class ReaderWindow: NSPanel {
 }
 
 private final class ReaderHeader: NSView {
+  var onDrag: () -> Void = {}
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {
     if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    onDrag()
     window?.performDrag(with: event)
   }
 }
@@ -41,7 +43,7 @@ private final class ReaderContent: NSView {
   override var isFlipped: Bool { true }
 }
 
-final class ReaderPanel {
+final class ReaderPanel: TandemSurface {
   private static let width: CGFloat = 460
   private static let maxHeight: CGFloat = 420
   private static let minHeight: CGFloat = 140
@@ -60,6 +62,10 @@ final class ReaderPanel {
   private let copyButton = PillButton(symbol: "doc.on.doc")
   private let closeButton = PillButton(symbol: "xmark")
   private let scroll = NSTextView.scrollableTextView()
+  private(set) var size = CGSize(width: width, height: maxHeight)
+  /// Its place is the user's until it closes.
+  private var dragged = false
+  let takesMouse = true
   private var body: NSTextView { scroll.documentView as! NSTextView }
 
   init() {
@@ -73,6 +79,12 @@ final class ReaderPanel {
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 2)
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     window.onEscape = { [weak self] in self?.dismiss() }
+
+    header.onDrag = { [weak self] in
+      guard let self else { return }
+      self.dragged = true
+      tandemCards.release(self)
+    }
 
     title.font = .boldSystemFont(ofSize: 14)
     title.lineBreakMode = .byTruncatingTail
@@ -108,7 +120,7 @@ final class ReaderPanel {
   func setPointerPassthrough(_ on: Bool) { window.ignoresMouseEvents = on }
 
   /// Opens or replaces the card; empty text takes it away.
-  func show(title heading: String, text: String) {
+  func show(title heading: String, text: String, anchor: CardAnchor? = nil) {
     guard !text.isEmpty else { return dismiss() }
     title.stringValue = heading
     body.string = text
@@ -125,6 +137,13 @@ final class ReaderPanel {
     let height = min(
       Self.maxHeight, room.height,
       max(Self.minHeight, ceil(measured.height) + Self.headerHeight + Self.pad + 4))
+    size = CGSize(width: Self.width, height: height)
+    if let anchor, !dragged {
+      layout(width: Self.width, height: height)
+      tandemCards.place(self, id: "reader", anchor: anchor)
+      return body.scroll(.zero)
+    }
+    tandemCards.forget(self)
     // An open card on this display stays where the user left it, growing downward.
     let stays = window.isVisible && room.intersects(window.frame) && window.screen == screen
     let left = stays ? window.frame.minX : room.maxX - Self.width
@@ -139,7 +158,21 @@ final class ReaderPanel {
   func dismiss() {
     window.orderOut(nil)
     body.string = ""
+    dragged = false
+    tandemCards.forget(self)
   }
+
+  var windowNumber: Int { window.isVisible ? window.windowNumber : 0 }
+  var frame: CGRect {
+    globalRect(fromCocoa: window.frame, primaryHeight: CGDisplayBounds(CGMainDisplayID()).height)
+  }
+
+  func move(to rect: CGRect) {
+    window.setFrame(NSRect(origin: cocoaPoint(CGPoint(x: rect.minX, y: rect.maxY)), size: rect.size), display: true)
+  }
+
+  func show() { if !window.isVisible { window.orderFrontRegardless() } }
+  func hide() { window.orderOut(nil) }
 
   private func layout(width: CGFloat, height: CGFloat) {
     glass.frame = NSRect(x: 0, y: 0, width: width, height: height)

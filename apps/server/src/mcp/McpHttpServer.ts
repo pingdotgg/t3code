@@ -138,10 +138,7 @@ import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as TandemRoutines from "../desktopControl/TandemRoutines.ts";
-import * as TandemSession from "../desktopControl/TandemSession.ts";
 import * as TandemRoutineHandlers from "./toolkits/desktop/routineHandlers.ts";
-import * as TandemSessionHandlers from "./toolkits/desktop/sessionHandlers.ts";
-import { TandemSessionToolkit } from "./toolkits/desktop/sessionTools.ts";
 import { TandemRoutinesToolkit } from "./toolkits/desktop/routineTools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -2143,7 +2140,6 @@ const layerDesktopToolkit = Layer.unwrap(
           toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           toolkitRegistration(TandemTaskToolkit, DesktopHandlers.layerTandemTasks),
           toolkitRegistration(TandemRoutinesToolkit, TandemRoutineHandlers.layer),
-          toolkitRegistration(TandemSessionToolkit, TandemSessionHandlers.layer),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
           servedToolkitRegistration(TandemListToolkit, TandemHandlers.layerList),
           servedToolkitRegistration(TandemWriteToolkit, TandemHandlers.layerWrite),
@@ -2156,7 +2152,6 @@ const layerDesktopToolkit = Layer.unwrap(
               Layer.provideMerge(
                 Layer.mergeAll(
                   DesktopControl.layer,
-                  TandemSession.layer,
                   TandemMemory.layer,
                   TandemTaskLedger.layer,
                   DesktopActor.layer,

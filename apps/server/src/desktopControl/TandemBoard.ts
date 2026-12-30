@@ -85,6 +85,9 @@ const withBoard = (state: SessionState, change: Partial<TandemBoard>): SessionSt
   board: { ...state.board, ...change, revision: state.board.revision + 1 },
 });
 
+export const withListening = (state: SessionState, listening: TandemListeningState): SessionState =>
+  state.board.listening === listening ? state : withBoard(state, { listening });
+
 const withBubble = (
   state: SessionState,
   id: string,
@@ -146,7 +149,10 @@ const end = (
   outcome: TandemSessionLogEntry["outcome"],
   now: string,
 ): Applied => {
-  const quiet = outcome.kind === "popped" && state.work.get(bubble.id)?.stepped !== true;
+  const quiet =
+    outcome.kind === "popped" &&
+    bubble.state !== "landed" &&
+    state.work.get(bubble.id)?.stepped !== true;
   return {
     state: withoutBubble(state, bubble.id),
     effects: [
@@ -265,15 +271,15 @@ const applyAction = (
     case "add":
     case "steer": {
       const bubble = bubbleOf(state, action.bubbleId);
-      return bubble === undefined
-        ? unchanged
-        : deliver(
-            state,
-            bubble,
-            { decisionId, kind: action.kind, text: action.text },
-            context.rewritten,
-            action.status,
-          );
+      if (bubble === undefined) return unchanged;
+      const goal = action.kind === "steer" && isOwned(bubble) ? action.text : bubble.goal;
+      return deliver(
+        withBubble(state, bubble.id, { goal }),
+        { ...bubble, goal },
+        { decisionId, kind: action.kind, text: action.text },
+        context.rewritten,
+        action.status,
+      );
     }
     case "merge": {
       const from = bubbleOf(state, action.from);
@@ -289,7 +295,14 @@ const applyAction = (
         : end(
             state,
             bubble,
-            { kind: "popped", why: action.why ?? "The user's words changed." },
+            {
+              kind: "popped",
+              why:
+                action.why ??
+                (bubble.state === "landed"
+                  ? "Finished, and the subject moved on."
+                  : "The user's words changed."),
+            },
             context.now,
           );
     }
@@ -301,11 +314,12 @@ const applyAction = (
         ],
       };
     case "listen":
+      // Off stays off until the user presses something; words from before can still be decided on.
+      if (state.board.listening === "off" || state.board.listening === action.state) {
+        return unchanged;
+      }
       return {
-        state:
-          state.board.listening === action.state
-            ? state
-            : withBoard(state, { listening: action.state }),
+        state: withListening(state, action.state),
         effects: [{ kind: "listen", state: action.state }],
       };
     // The approval bubble and its check are built with the control queue.
@@ -336,8 +350,14 @@ const applySlip = (
     return { state, effects: [] };
   const action = slip.action?.trim() ?? "";
   const target = slip.target?.trim() ?? "";
+  const said = (now: string, then: string | null) => now !== "" && same(now, then);
+  // With neither part left, this is another request, and the bubble of the last one carries on.
   const current =
-    before === null || before.bubbleId === null ? undefined : bubbleOf(state, before.bubbleId);
+    before !== null &&
+    before.bubbleId !== null &&
+    (said(action, before.slip.action) || said(target, before.slip.target))
+      ? bubbleOf(state, before.bubbleId)
+      : undefined;
   // Nothing left of the request: it was finished, and its bubble carries on.
   if (action === "" && target === "") return { state: { ...state, slip: null }, effects: [] };
   if (action === "" || target === "") {
@@ -392,8 +412,8 @@ export const applyDecision = (
     effects.push(...applied.effects);
   }
   if (decision.slip === undefined) return { state: next, effects };
-  // An action says what the words mean, so the slip only starts a bubble when it stands alone.
-  if (decision.actions.length > 0) {
+  // Any other action already says what the new words ask for, so the slip starts nothing.
+  if (decision.actions.some(({ kind }) => kind !== "keep" && kind !== "pop")) {
     return {
       state:
         started === undefined
@@ -402,7 +422,8 @@ export const applyDecision = (
       effects,
     };
   }
-  return applySlip(next, decision.slip, decision.id, context);
+  const slipped = applySlip(next, decision.slip, decision.id, context);
+  return { state: slipped.state, effects: [...effects, ...slipped.effects] };
 };
 
 /** The bubble's thread exists, so what waited for it goes out. */

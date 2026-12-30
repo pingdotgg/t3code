@@ -270,10 +270,7 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
   /** On a regular fork of a side chat, the thread that supplied the side chat's context. */
   sideChatContextThreadId: Schema.optional(ThreadId),
-  /**
-   * An agent step of a workflow run, which the thread's `workflowRun` names. Without one, a thread
-   * the server uses only to talk to a model.
-   */
+  /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
@@ -3807,8 +3804,6 @@ export const OrchestrationV2Command = Schema.Union([
     launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
-    /** Only the server sets this, for a thread it talks to a model through; no list shows it. */
-    internal: Schema.optional(Schema.Boolean),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({

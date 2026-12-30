@@ -1,5 +1,6 @@
 /** Joins the pill to the live session: its words go in, and replies and bubble status come out. */
-import type { TandemBoard } from "@t3tools/contracts/tandemSession";
+import type { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
+import type { TandemBoard, TandemListeningState } from "@t3tools/contracts/tandemSession";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -10,11 +11,22 @@ import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemSession from "./TandemSession.ts";
 
+/** What only the server knows about the pill; what is left out stays as it is. */
+export interface PillMood {
+  readonly sleeping?: boolean;
+  readonly asking?: boolean;
+}
+
 interface Pill {
   /** What the pill's status says; repeats are dropped. */
   readonly show: (working: boolean, text: string) => Effect.Effect<void>;
-  readonly reply: (text: string) => Effect.Effect<void>;
-  readonly listen: (on: boolean) => Effect.Effect<void>;
+  /** `subjectChanged` clears what was said about the subject before. */
+  readonly reply: (text: string, subjectChanged: boolean) => Effect.Effect<void>;
+  /** Undefined when the pill can't be seen, which keeps the microphone off. */
+  readonly listen: (
+    on: boolean,
+  ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
+  readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
   readonly screen: Effect.Effect<string | undefined>;
   /** The words reached whoever acts on them, so batches chosen from now on are up to date. */
@@ -48,14 +60,32 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     yield* pill.show(bubble !== undefined, bubble?.status ?? "");
   });
 
+  const listen = Effect.fn("TandemSessionPill.listen")(function* (state: TandemListeningState) {
+    // First, so no word is taken between the microphone going on and the pill falling asleep.
+    if (state !== "off") yield* pill.mood({ sleeping: state === "sleeping" });
+    const listening = yield* pill.listen(state !== "off");
+    if (listening === undefined) yield* session.listens("off");
+    return listening;
+  });
+
   yield* session.boards.pipe(Stream.runForEach(status), Effect.forkScoped);
+  yield* session.boards.pipe(
+    Stream.map((board) => board.bubbles.some(({ approval }) => approval !== undefined)),
+    Stream.changes,
+    Stream.runForEach((asking) =>
+      Effect.flatMap(session.on, (on) =>
+        on ? pill.mood({ asking }).pipe(Effect.ignore) : Effect.void,
+      ),
+    ),
+    Effect.forkScoped,
+  );
   yield* session.outputs.pipe(
     Stream.runForEach((output) => {
       switch (output.kind) {
         case "reply":
-          return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH));
+          return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
         case "listen":
-          return pill.listen(output.state === "listening");
+          return listen(output.state).pipe(Effect.ignore);
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
@@ -67,10 +97,14 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
 
   return {
     session,
+    listen,
     /** Whether the session took the event; what it leaves goes on as today. */
     take: Effect.fn("TandemSessionPill.take")(function* (event: PillEvent) {
       if (!(yield* session.on)) return false;
       switch (event.kind) {
+        case "listening":
+          yield* session.listens(event.state);
+          return true;
         case "opened":
           yield* session.opened;
           yield* look;

@@ -9,7 +9,6 @@ import type {
   TandemBoard,
   TandemBubble,
   TandemHeard,
-  TandemIntentSlip,
   TandemListeningState,
 } from "@t3tools/contracts/tandemSession";
 import * as Clock from "effect/Clock";
@@ -31,9 +30,9 @@ import * as KevBinding from "../bots/KevBinding.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
-import type { Situation, SourceEvent } from "./TandemDecisionSource.ts";
+import type { Answer, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
-import { leftBoard } from "./TandemRules.ts";
+import { CALLED_BACK, leftBoard } from "./TandemRules.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
@@ -77,16 +76,15 @@ export class TandemSession extends Context.Service<
     readonly opened: Effect.Effect<void>;
     /** One line about the screen, for the next decision. */
     readonly screen: (summary: string) => Effect.Effect<void>;
-    /** Applies one answer of the decision source. */
-    readonly decide: (input: {
-      readonly actions: ReadonlyArray<TandemAction>;
-      readonly slip?: TandemIntentSlip | undefined;
-    }) => Effect.Effect<void>;
     /** A bubble told the user something. */
     readonly reported: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     readonly taskNews: (news: TaskNews) => Effect.Effect<void>;
+    /** One line of news for the next decision. */
+    readonly noted: (line: string) => Effect.Effect<void>;
     /** Ends one bubble, as the user asked from a client. */
     readonly pop: (bubbleId: string) => Effect.Effect<void>;
+    /** What the pill's microphone does now, whoever changed it. */
+    readonly listens: (state: TandemListeningState) => Effect.Effect<void>;
     /** The threads of the bubbles at work now. */
     readonly workingThreads: Effect.Effect<ReadonlyArray<ThreadId>>;
     /** Stops what every bubble is doing; they stay on the board. */
@@ -158,8 +156,6 @@ export const make = Effect.gen(function* () {
       },
     };
   });
-  const source = yield* fallback.open(situation);
-
   const carryOut = (effects: ReadonlyArray<TandemBoardLogic.SessionEffect>, finished: boolean) =>
     Effect.forEach(effects, (effect) => perform(effect, finished), { discard: true });
 
@@ -284,10 +280,7 @@ export const make = Effect.gen(function* () {
     return choice === "addition" ? { ...action, kind: "add" as const } : action;
   });
 
-  const decide: TandemSession["Service"]["decide"] = Effect.fn("TandemSession.decide")(function* (
-    input,
-  ) {
-    yield* source.received;
+  const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const basis = yield* Ref.get(asked);
     if (basis?.heard.rev === (yield* Ref.get(transcript)).rev) yield* Ref.set(unread, undefined);
     const actions = yield* Effect.forEach(input.actions, judged);
@@ -311,8 +304,6 @@ export const make = Effect.gen(function* () {
       { id, words: basis?.words ?? 0, rewritten: false },
     ]);
     yield* SubscriptionRef.set(state, applied.state);
-    // Only now, so the next ask reads the board this decision made.
-    yield* source.answered;
     yield* Effect.logInfo("tandem.decision", {
       id,
       rev: basis?.heard.rev,
@@ -322,14 +313,24 @@ export const make = Effect.gen(function* () {
     yield* carryOut(applied.effects, basis?.typed === true);
     yield* PubSub.publish(outputs, { kind: "decided" });
   }, lock.withPermits(1));
+  const source = yield* fallback.open(situation, decide);
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
+    // Asleep, nothing said goes any further, not even into memory.
+    if (!words.typed && (yield* SubscriptionRef.get(state)).board.listening === "sleeping") {
+      return true;
+    }
     if ((yield* SubscriptionRef.get(state)).board.path === "thread") return false;
     const at = yield* Clock.currentTimeMillis;
     const heard = TandemTranscript.hear(yield* Ref.get(transcript), { ...words, at });
     yield* Ref.set(transcript, heard.transcript);
     if (heard.changedFrom === null) {
       yield* Ref.update(unread, (waiting) => (waiting?.id === words.id ? words : waiting));
+      const last = (yield* Ref.get(asked))?.heard;
+      // The model may have waited for these words to settle, and no more are coming.
+      if (words.final && last?.tentative === true && last.rev === heard.transcript.rev) {
+        yield* source.changed(false);
+      }
       return true;
     }
     const from = heard.changedFrom;
@@ -344,6 +345,13 @@ export const make = Effect.gen(function* () {
 
   const onSource = Effect.fn("TandemSession.onSource")(function* (event: SourceEvent) {
     if (event.kind === "asked") return;
+    if (event.kind === "wake") {
+      if ((yield* SubscriptionRef.get(state)).board.listening !== "sleeping") return;
+      yield* edit((now) => TandemBoardLogic.withListening(now, "listening"));
+      yield* tell(CALLED_BACK);
+      yield* PubSub.publish(outputs, { kind: "listen", state: "listening" });
+      return;
+    }
     yield* edit((now) => TandemBoardLogic.withPath(now, "thread"));
     const words = yield* Ref.getAndSet(unread, undefined);
     // Words still being said reach the thread whole, as its own draft or finished request.
@@ -390,7 +398,6 @@ export const make = Effect.gen(function* () {
   return TandemSession.of({
     on,
     hear,
-    decide,
     opened: Effect.gen(function* () {
       if (!(yield* on)) return;
       yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
@@ -411,6 +418,15 @@ export const make = Effect.gen(function* () {
       );
       yield* tell(`Task ${task.id} (${task.title}): ${said.finding}`);
     }, lock.withPermits(1)),
+    noted: tell,
+    listens: Effect.fn("TandemSession.listens")(function* (listening) {
+      const before = (yield* SubscriptionRef.get(state)).board.listening;
+      yield* edit((now) => TandemBoardLogic.withListening(now, listening));
+      if (listening === before) return;
+      if (listening === "listening") yield* tell(CALLED_BACK);
+      if (listening === "off")
+        yield* tell("The person closed the microphone: they are done talking.");
+    }),
     pop: Effect.fn("TandemSession.pop")(function* (bubbleId) {
       const applied = TandemBoardLogic.applyDecision(
         yield* SubscriptionRef.get(state),

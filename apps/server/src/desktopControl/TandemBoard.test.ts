@@ -95,6 +95,43 @@ describe("applyDecision", () => {
     expect(after.state.board.bubbles).toMatchObject([{ id: "b1", goal: "Open Shopify" }]);
   });
 
+  it("starts a slip's bubble next to keep, and a second request leaves the first alone", () => {
+    const build = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [{ kind: "keep" }], { action: "Check", target: "the build" }),
+      context(),
+    );
+    expect(kinds(build)).toEqual(["launch"]);
+    const { state } = TandemBoard.launched(build.state, "b1", thread("b1"));
+    const next = TandemBoard.applyDecision(
+      state,
+      decision("d2", [], { action: "Find", target: null }),
+      context(),
+    );
+    const flight = TandemBoard.applyDecision(
+      next.state,
+      decision("d3", [], { action: "Find", target: "a flight" }),
+      context(),
+    );
+    expect([...kinds(next), ...kinds(flight)]).toEqual(["launch"]);
+    expect(flight.state.board.bubbles.map(({ goal }) => goal)).toEqual([
+      "Check the build",
+      "Find a flight",
+    ]);
+  });
+
+  it("lets finished work go, with a log line, while the slip starts what comes next", () => {
+    const next = TandemBoard.applyDecision(
+      TandemBoard.landed(running(false), "b1", "Done"),
+      decision("d2", [{ kind: "pop", bubbleId: "b1" }], { action: "Open", target: "Shopify" }),
+      context(),
+    );
+    expect(kinds(next)).toEqual(["end", "log", "launch"]);
+    expect(next.effects[1]).toMatchObject({
+      entry: { bubbleId: "b1", outcome: { why: "Finished, and the subject moved on." } },
+    });
+  });
+
   it("holds words for a bubble until its thread exists, without those a rewrite replaced", () => {
     const started = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),
@@ -139,6 +176,7 @@ describe("applyDecision", () => {
       decision("d2", [{ kind: "steer", bubbleId: "b1", text: "Look at refunds" }]),
       context(),
     );
+    expect(steered.state.board.bubbles[0]?.goal).toBe("Look at refunds");
     expect(steered.effects).toMatchObject([
       {
         kind: "send",

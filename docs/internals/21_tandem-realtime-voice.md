@@ -91,7 +91,7 @@ revision (prefix changed) or a newly spoken stop word does. A new utterance leav
 `desktop_act` batch alone and steers the turn after it.
 
 Server to helper:
-`{"op":"ack","id":"u-…","rev":2,"outcome":"dispatched|duplicate|superseded|dropped"}`. Every
+`{"op":"ack","utterance":"u-…","rev":2,"outcome":"dispatched|duplicate|superseded|dropped"}`. Every
 revision gets exactly one terminal ack, including drafts the server coalesced away or dropped.
 Acks are events on the helper's output side, not replies on its one request lane, so they never
 wait behind a running batch. The helper resends an unacknowledged revision, same id and rev,

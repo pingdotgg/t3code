@@ -55,10 +55,10 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
 
 ### What today's code gives placement
 
-- **Cards beside a box.** `calloutFrame` (`InkEngine.swift`) places a card beside an anchor
+- **Cards beside a box.** `calloutFrame` (`TandemGeometry.swift`) places a card beside an anchor
   rectangle (right, left, below, above), keeps its side as words grow, and avoids covering the
   anchor.
-- **A bubble beside the cursor.** `bubbleFrame` (`InkEngine.swift`) already places a bubble beside a
+- **A bubble beside the cursor.** `bubbleFrame` (`TandemGeometry.swift`) already places a bubble beside a
   cursor point and keeps its side and nearest corner as it grows; the agent cursor's status words
   (`say`) use it.
 - **A confirm beside its target.** `ConfirmPill.swift` shows a countdown pill just right of and
@@ -81,15 +81,9 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
 - **Windows.** The Windows helper draws no ink, pill or cards and has no window or element tools, so
   nothing, approval bubbles included, has a surface there yet.
 
-**Near the cursor, not covering anything (how it could work; proposal):**
-
-- **Free space:** start from `bubbleFrame`'s four sides of the cursor and drop any side that covers
-  the focused element or text caret (Accessibility gives their frames) or the window's content
-  under the cursor; take the side that covers least, as `calloutFrame` already does for anchors.
-- **The cursor moves:** a bubble stays where it appeared and does not chase the cursor; it moves
-  only if the cursor or caret comes onto it, or the user moves to another display.
-- **Full-screen apps:** the same rule inside the full-screen window, which needs the ink panels to
-  join full-screen spaces like the pill does.
+**Near the cursor:** a card stays where it appeared and does not chase the cursor. It moves only if
+the cursor or caret comes onto it, or the user moves to another display. After getting out of the
+pointer's way once it holds still, or the user could never reach its close button.
 
 **Approval placement (proposal):** beside the exact field or button if visible (Holo or the element
 tree), else beside the app window, on the same display; if the action will open something, start by
@@ -100,30 +94,25 @@ above.
 single-window share does not show them today (question 21). Nothing is decided for Tandem's other
 elements during sharing.
 
-**Decided: an approval bubble follows its target when the target moves.** How is open. Braden's
-idea, not a decision: anchor the bubble to a point in the target's window, and treat the anchor
-disappearing as covered or closed. The orchestrating thread's suggestion, to evaluate: follow the
-Accessibility element if there is one, else the window id plus an offset, else visual matching; and
-tell covered and closed from the window list rather than from a lost anchor, because scrolling also
-loses the anchor.
+**Decided: a card follows its target when the target moves** (`TandemCards.swift`). It keeps the
+control's place inside its window and moves with the window; the control itself is read again only
+while something moves or scrolls, and four times a second otherwise. Why it works this way:
 
-What today's code offers and what it does not:
-
-- **Element and window handles.** `AccessibilityEngine.swift` keeps element handles and reports a
-  stale one as an expected failure (doc 23); `CGWindowListCopyWindowInfo` gives on-screen windows,
-  bounds and stacking order, which "covered" needs. Calling `calloutFrame` again with a changed
-  rectangle would move a card.
-- **Cost and smoothness while dragging** are unmeasured: reading a window's bounds on a timer while
-  it is dragged, or an Accessibility observer per app for move and resize notices, are the two
-  sources, and how smoothly either tracks a live drag has to be tried.
-- **Which apps expose usable elements:** Slack is Electron and browsers are Chromium, which build
-  their Accessibility tree only when asked (`AXManualAccessibility`), so a first read can be thin
-  (doc 23). They are the first to test.
-- **Other Spaces and full screen:** Accessibility lists only windows on the current Space (plus
-  minimized ones), so a target on another Space looks gone; and the ink panels do not join
-  full-screen Spaces today.
-- **Windows** needs its own source (UI Automation for elements, window move events for bounds) and
-  a surface to draw on; the Windows helper has neither today.
+- **Window moves come from WindowServer** (`SLSRequestNotificationsForWindows`, private). It follows
+  a drag as closely as reading the bounds on every frame and costs nothing at rest. Without it a
+  card falls back to those reads.
+- **Chromium and Electron report a control's place late** (about twice a second while scrolling, and
+  after the window during a move) and cut one that is off screen to a line at the edge. So a card on
+  a page trusts the window while it moves, and steps aside while the page scrolls.
+- **A Chromium browser may expose no page controls.** A card there keeps its spot until the page
+  scrolls, then sits beside the window.
+- **Covered and closed come from the window list,** never from a lost control: scrolling can
+  lose it too.
+- **A window still listed is not still open.** Apps keep closed windows around, so one that left the
+  screen counts as closed unless it is minimized, hidden with its app or on another Space.
+- **A crash is known only from the report macOS writes** about half a second later; the exit status
+  `NSWorkspace` gives is 0 for a crash too. A force quit writes none, so it counts as closed.
+- **Windows** needs its own source for both and a surface to draw on; it has neither today.
 
 **When the target goes out of view (decided by Braden):**
 
@@ -134,8 +123,6 @@ What today's code offers and what it does not:
 - **Window closed:** the bubble goes away, as if he had said no.
 - **App crashed:** the bubble moves near the cursor and offers to reopen the app and continue what
   he asked ("Slack crashed. Do you want me to reopen it and continue?"); on yes, Tandem does both.
-
-How the bubble follows a moving target stays a proposal (above).
 
 ### Everything that assumes a fixed place today
 
@@ -290,6 +277,18 @@ Decided by Braden:
   `{ on: boolean }` (mute or unmute the pill's microphone). It grows to cover listening, sleeping
   and off, so "go to sleep" and "stop listening altogether" are both things the user can tell
   Tandem.
+
+**Who owns the state.** The helper owns the microphone, so it is the truth about listening, sleeping
+and off, and reports every change as a `listening` event, whoever made it; the session's board
+follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
+A decision never opens a microphone that is off, because a late one can still rest on words from
+before the user closed it.
+Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
+starts a new recognizer, because the old one's text still holds what was said while it slept.
+
+**Waking.** The cluster call's `wake` event reaches the session as a decision source's `wake`. The
+fallback has nothing that hears it: until question 27 is answered, the pill's microphone button, a
+double press or a tap-then-hold wakes it.
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
 differs, so there is no mode to choose.
@@ -590,12 +589,19 @@ connection drops, the session runs the earlier design for as long as needed:
   never waits for a pause. Each ask sends one packet: the rules (cached by the provider), the board,
   the last ~30 s of transcript, a one-line screen summary and what changed. It answers with the
   same actions, newer answers replace older actions the same way, and approval works the same.
-- **Model.** A fast hosted model on the user's own subscription: Haiku through Claude, Gemini Flash
-  through Antigravity, or a GPT mini through Codex. One warm, reused provider session, because agent
-  providers cost seconds to start one (doc 20). In today's code a provider session belongs to a
-  thread, so it runs on an internal, hidden thread used only as transport (open question 12). The
-  model answers with one tool call (`tandem_orchestrate`, backed by a `TandemSession` method). Asking
-  about once a second, and only while words change, is the usage control.
+- **Model.** A fast hosted model on the user's own subscription: Haiku through Claude,
+  or a GPT mini through Codex. One warm, reused provider session, because agent providers cost
+  seconds to start one (doc 20). Asking about once a second, and only while words change, is the
+  usage control. Haiku tends to hold back on words still marked tentative, so an utterance that ends
+  on such words gets one more ask.
+- **Nothing said is saved.** Asks carry the transcript, so they never go through a thread: thread
+  messages, the event history and provider session files would all keep it. The provider session has
+  no thread and saves nothing (`ProviderInstance.openUnsavedChat`: Claude with session persistence
+  off, Codex with an ephemeral thread), and a provider that cannot do that does not offer it.
+  Antigravity cannot: its session writes files that can only be deleted afterwards. The chat has no
+  tools, so the model answers in JSON. The user's own provider settings still apply to it, so
+  anything there that would send the conversation to another model, such as Claude Code's advisor, is
+  turned off.
 - **The Decision Engine decides conflicts (decided, both paths); the orchestrator acts.**
   TruSphere's decision engine (Kev's "System One", `apps/server/src/bots/Kev.ts`, `KevBinding.ts`;
   Hub tool in #229) answers whether new words conflict with a bubble (and, on the fallback, can
@@ -718,7 +724,8 @@ slices, and a second reader for a `cancel` op that sets `StopSignal` from the se
 ## Tidy screen and the board
 
 Each reply and callout carries its bubble id; a `reply` that says the subject changed clears that
-bubble's answer and callouts. Every client also gets a board view over the existing connection, so a
+bubble's answer and callouts. A finished bubble leaves the same way, with a session-log line: the
+orchestrator pops it when a new request moves on, never a timer. Every client also gets a board view over the existing connection, so a
 phone can watch and stop bubbles remotely.
 
 ## Today's Tandem-thread plumbing: replaced and reused
@@ -793,8 +800,7 @@ times from the helper's monotonic clock and the `tandem.voice` log.
 | Utterances that fell back to the thread path, and why     | reported, not targeted                                                   |
 
 Unit tests where the logic is pure: decision triggers, action handling, merge and pop, lease order, the ping dedupe.
-Evals for the orchestrator's prompt and `tandem_orchestrate` description, per `evals/README.md`,
-with the hard cases above.
+The orchestrator's rules have their own eval, `evals/tandem-orchestrator`, with the hard cases above.
 
 ## What this reverses
 
@@ -892,8 +898,8 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 6. **Queue fairness:** corrections first, then approved actions, then the rest is the proposal;
    slice length is spike tuning. _Later:_ whether a short task cuts ahead of a long one.
 7. _Closed:_ no cap on bubbles for now (25 if one is ever needed; not built).
-8. **Default fallback provider:** Haiku where available is the suggestion. Order of preference when
-   someone has several subscriptions?
+8. **Default fallback provider:** Haiku where available, then a small GPT, is what runs now. Is that
+   the right order when someone has several subscriptions?
 9. **Irreversible shell and screen actions:** the tool-layer check covers classed tools The Hub
    can see. A provider's shell runs outside it unless the bubble runs in a permission mode that
    asks, and a shell command or a click on Send cannot be classed exactly. How should approval cover
@@ -902,8 +908,7 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     preference offer?
 11. _Closed:_ the Decision Engine decides conflicts and the orchestrator acts. Still to confirm:
     whether it also judges the other board actions on the fallback.
-12. **The fallback model's transport:** accept a hidden internal thread for its provider session,
-    or build a thread-less provider session first?
+12. _Closed:_ the fallback model's provider session has no thread, because nothing said may be saved.
 13. **The live board after a restart:** acceptable to lose it (threads and ledger tasks survive), or
     persist a board snapshot?
 14. **Audio to our cluster:** any notice on the pill while a call streams (Gemini Live shows "To
@@ -924,8 +929,12 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
 22. _Closed:_ words said during the first second of push-to-talk count.
-23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
+23. **Who owns the listening switch:** built as: the session cuts the words off while it sleeps, so
+    the orchestrator never sees them. Confirm?
 24. _Closed:_ from off, click the pill or double-press Control.
 25. _Closed:_ "stop" means stop for a minute; the models work out the rest from context.
 26. _Later:_ how he sees the other running tasks, and what the pill shows when the newest one
     finishes.
+27. **Waking by voice on the fallback:** with no cluster call nothing listens for it. Ask the
+    subscription model about each thing said while asleep, use a small model on the Mac, or keep
+    the button and the Control key as the only ways?

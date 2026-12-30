@@ -16,7 +16,7 @@ struct TandemFailure: Error {
 
 // MARK: - Attributes
 
-private func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
   var value: CFTypeRef?
   return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
 }
@@ -25,7 +25,7 @@ private func axString(_ element: AXUIElement, _ name: String) -> String? {
   axValue(element, name) as? String
 }
 
-private func axElement(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+func axElement(_ element: AXUIElement, _ name: String) -> AXUIElement? {
   guard let value = axValue(element, name), CFGetTypeID(value) == AXUIElementGetTypeID() else {
     return nil
   }
@@ -40,7 +40,7 @@ private func axBool(_ element: AXUIElement, _ name: String) -> Bool? {
   axValue(element, name) as? Bool
 }
 
-private func axFrame(_ element: AXUIElement) -> CGRect? {
+func axFrame(_ element: AXUIElement) -> CGRect? {
   guard let position = axValue(element, kAXPositionAttribute),
     let size = axValue(element, kAXSizeAttribute)
   else { return nil }
@@ -57,7 +57,7 @@ private func axSet(_ element: AXUIElement, _ name: String, _ value: CFTypeRef) -
   AXUIElementSetAttributeValue(element, name as CFString, value) == .success
 }
 
-private func axRole(_ element: AXUIElement) -> String {
+func axRole(_ element: AXUIElement) -> String {
   let role = axString(element, kAXRoleAttribute) ?? ""
   return role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
 }
@@ -93,14 +93,14 @@ private typealias GetWindow = @convention(c) (AXUIElement, UnsafeMutablePointer<
 private let getWindow: GetWindow? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
   .map { unsafeBitCast($0, to: GetWindow.self) }
 
-private func windowId(_ element: AXUIElement) -> CGWindowID {
+func windowId(_ element: AXUIElement) -> CGWindowID {
   var id: CGWindowID = 0
   _ = getWindow?(element, &id)
   return id
 }
 
 /// `contents` asks Electron and Chromium apps, which build their tree only on request, for theirs.
-private func application(_ pid: pid_t, contents: Bool = false) -> AXUIElement {
+func application(_ pid: pid_t, contents: Bool = false) -> AXUIElement {
   let element = AXUIElementCreateApplication(pid)
   AXUIElementSetMessagingTimeout(element, 1)
   if contents { axSet(element, "AXManualAccessibility", kCFBooleanTrue) }
@@ -136,6 +136,9 @@ final class ElementHandles {
 }
 
 private let handles = ElementHandles()
+
+/// The element behind an id from the last read. On the request thread, as every use of the handles is.
+func tandemElement(_ id: String) -> AXUIElement? { handles.element(id) }
 
 // MARK: - Screens
 
@@ -548,7 +551,14 @@ private func actElement(_ request: [String: Any]) throws -> [String: Any] {
   }
   let element = try findElement(request, action: action)
   let id = request["elementId"] as? String ?? handles.id(for: element)
-  let acted: [String: Any] = ["elementId": id, "role": axRole(element), "label": axLabel(element)]
+  var acted: [String: Any] = ["elementId": id, "role": axRole(element), "label": axLabel(element)]
+  // Where a card about this element goes, read before the action can take the element away.
+  if onMain({ launcher.sessionVoice }), let frame = axFrame(element),
+    let window = axElement(element, kAXWindowAttribute).map(windowId), window != 0
+  {
+    acted["windowId"] = Int(window)
+    acted["rect"] = ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]
+  }
   let before = ScreenState.now()
   if stopRequested() { throw Stopped() }
   notePosted()

@@ -632,6 +632,113 @@ do {
     print("FAIL - session pill states")
   }
 }
+do {
+  enum Input { case down, up, key, scroll, shift }
+  /// Plays input at the given seconds through the watcher, and ticks it at every tenth in between.
+  func gestures(_ inputs: [(Double, Input)], until end: Double, on: Bool = true) -> [ControlKeyGesture.Action] {
+    var seen: [ControlKeyGesture.Action] = []
+    let watcher = ControlKeyWatcher(enabled: { on }, perform: { seen.append($0) })
+    var left = inputs[...]
+    for tenth in 0...Int(end * 10) {
+      let now = Double(tenth) / 10
+      watcher.tick(at: now)
+      while let (at, input) = left.first, at <= now + 0.001 {
+        left.removeFirst()
+        switch input {
+        case .down: watcher.saw(.flagsChanged, keyCode: 59, flags: .maskControl, at: at)
+        case .up: watcher.saw(.flagsChanged, keyCode: 59, flags: [], at: at)
+        case .shift: watcher.saw(.flagsChanged, keyCode: 56, flags: [.maskControl, .maskShift], at: at)
+        case .key: watcher.saw(.keyDown, keyCode: 8, flags: .maskControl, at: at)
+        case .scroll: watcher.saw(.scrollWheel, keyCode: 0, flags: .maskControl, at: at)
+        }
+      }
+    }
+    return seen
+  }
+  func check(_ name: String, _ passed: Bool) {
+    if passed {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)")
+    }
+  }
+  let tap: [(Double, Input)] = [(0.1, .down), (0.2, .up)]
+  check(
+    "a tap, then Control held for a second, talks until it is let go",
+    gestures(tap + [(0.4, .down), (3, .up)], until: 4) == [.pressed, .hold, .holdEnded])
+  check(
+    "a double press is not a hold, and one press, a slow second one or a long first one is neither",
+    gestures(tap + [(0.4, .down), (0.5, .up)], until: 3) == [.pressed, .doublePress]
+      && gestures(tap, until: 3) == [] && gestures([(0.1, .down), (3, .up)], until: 4) == []
+      && gestures(tap + [(1, .down), (1.1, .up)], until: 3) == []
+      && gestures(tap + [(0.4, .down), (1.2, .up)], until: 3) == [.pressed, .abandoned])
+  check(
+    "another key, a modifier or a scroll ends the gesture, before the second and after it",
+    gestures(tap + [(0.4, .down), (0.6, .key), (3, .up)], until: 4) == [.pressed, .abandoned]
+      && gestures(tap + [(0.4, .down), (2, .scroll), (3, .up)], until: 4) == [.pressed, .hold, .holdEnded]
+      && gestures([(0.1, .down), (0.2, .shift), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == []
+      && gestures([(0.1, .down), (0.2, .key), (0.3, .up), (0.4, .down), (0.5, .up)], until: 3) == [])
+  check(
+    "with the live session off, Control does nothing",
+    gestures(tap + [(0.4, .down), (3, .up)], until: 4, on: false) == []
+      && gestures(tap + [(0.4, .down), (0.5, .up)], until: 3, on: false) == [])
+}
+do {
+  let room = CGRect(x: 0, y: 25, width: 1000, height: 700)
+  let card = CGSize(width: 200, height: 60)
+  func check(_ name: String, _ passed: Bool) {
+    if passed {
+      print("ok - \(name)")
+    } else {
+      failures += 1
+      print("FAIL - \(name)")
+    }
+  }
+
+  // A pointer in the corner, over a word, while a wide field holds the caret.
+  let field = CGRect(x: 40, y: 600, width: 920, height: 90)
+  let work = WorkSpot(
+    cursor: CGPoint(x: 960, y: 590), caret: CGRect(x: 700, y: 640, width: 1, height: 18), field: field,
+    hovered: CGRect(x: 900, y: 580, width: 90, height: 18))
+  let near = cardNearCursor(card, work: work, room: room, avoiding: [])
+  check(
+    "a card near the cursor leaves the field, the caret and what is pointed at in view",
+    room.contains(near) && !near.intersects(field) && !near.intersects(work.hovered!) && !near.contains(work.cursor))
+
+  let target = CGRect(x: 700, y: 300, width: 120, height: 30)
+  let first = cardBeside(card, target: target, room: room, avoiding: [])
+  let nudged = cardBeside(card, target: target.offsetBy(dx: 30, dy: 0), room: room, avoiding: [], keeping: first.side)
+  let second = cardBeside(card, target: target, room: room, avoiding: [first.rect])
+  check(
+    "a card keeps its side while its target moves, and two about one target don't overlap",
+    first.side == nudged.side && !nudged.rect.intersects(target.offsetBy(dx: 30, dy: 0))
+      && !second.rect.intersects(first.rect) && !second.rect.intersects(target))
+
+  let view = CGRect(x: 100, y: 100, width: 600, height: 400)
+  let above = CGRect(x: 200, y: -300, width: 120, height: 30)
+  let edge = cardAtEdge(card, target: above, view: view, room: room)
+  check(
+    "a card whose target scrolled off the top waits at the top edge",
+    isScrolledAway(above, from: view) && view.contains(edge) && edge.minY < 120)
+  // What Chromium reports for a control above a list that starts under a 60-point header.
+  let cut = CGRect(x: 200, y: 160, width: 80, height: 1)
+  check(
+    "a control Chromium cut to a line counts as scrolled away, and its card stays under the header",
+    isScrolledAway(cut, from: view) && cardAtEdge(card, target: cut, view: view, room: room).minY > 160)
+
+  func window(_ id: UInt32, _ bounds: CGRect, pid: pid_t = 9, layer: Int = 0) -> ListedWindow {
+    ListedWindow(id: id, pid: pid, layer: layer, bounds: bounds, alpha: 1)
+  }
+  let mine = window(1, view)
+  let spot = CGRect(x: 200, y: 200, width: 100, height: 30)
+  check(
+    "a target is covered by windows over most of it, not by the Dock or Tandem's own",
+    isCovered(spot, of: 1, by: [window(2, view), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [window(2, CGRect(x: 200, y: 0, width: 50, height: 900)), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [window(2, view, layer: 20), window(3, view, pid: 5), mine], own: 5)
+      && !isCovered(spot, of: 1, by: [mine, window(2, view)], own: 5))
+}
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

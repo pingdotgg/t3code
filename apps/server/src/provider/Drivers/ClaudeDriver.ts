@@ -19,6 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
+import { makeClaudeUnsavedChat } from "../../textGeneration/ClaudeUnsavedChat.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { supportsBotToolPolicy } from "../../bots/toolPolicy.ts";
@@ -237,6 +238,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelCatalog,
       modelRoutes.route,
     );
+    const openUnsavedChat = yield* makeClaudeUnsavedChat(effectiveConfig, processEnv, modelCatalog);
 
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     const readOrganizationId = usageAccess.pipe(
@@ -585,6 +587,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       orchestrationAdapter,
       textGeneration,
+      openUnsavedChat,
       investigatesCheckout: true,
       consumeResetCredit,
       auth,

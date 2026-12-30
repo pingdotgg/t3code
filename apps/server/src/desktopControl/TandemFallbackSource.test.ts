@@ -1,0 +1,83 @@
+import { assert, it } from "@effect/vitest";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
+
+import type { Answer, Situation } from "./TandemDecisionSource.ts";
+import * as TandemFallbackSource from "./TandemFallbackSource.ts";
+
+const situation: Effect.Effect<Situation> = Effect.succeed({
+  heard: { rev: 1, settled: 0, tentative: true, audioMs: 0 },
+  packet: {
+    board: {
+      revision: 0,
+      path: "fallback",
+      listening: "listening",
+      bubbles: [],
+      queue: [],
+      driving: null,
+    },
+    settled: "",
+    tentative: "open it",
+    screen: undefined,
+    changed: [],
+  },
+});
+
+/** The source with a chat whose every question the test answers. */
+const openSource = Effect.gen(function* () {
+  const chats = yield* Queue.unbounded<void>();
+  const questions = yield* Queue.unbounded<{
+    readonly answer: Deferred.Deferred<string, TextGenerationError>;
+    readonly cutOff: Deferred.Deferred<void>;
+  }>();
+  const decisions = yield* Queue.unbounded<Answer>();
+  const source = yield* TandemFallbackSource.make(
+    Queue.offer(chats, undefined).pipe(
+      Effect.as({
+        ask: Effect.fnUntraced(function* () {
+          const answer = yield* Deferred.make<string, TextGenerationError>();
+          const cutOff = yield* Deferred.make<void>();
+          yield* Queue.offer(questions, { answer, cutOff });
+          return yield* Deferred.await(answer).pipe(
+            Effect.onInterrupt(() => Deferred.succeed(cutOff, undefined)),
+          );
+        }),
+      }),
+    ),
+  ).open(situation, (answer) => Queue.offer(decisions, answer).pipe(Effect.asVoid));
+  return { source, chats, questions, decisions };
+});
+
+it.effect("cuts off an answer when a correction arrives, and decides on the next one", () =>
+  Effect.gen(function* () {
+    const { source, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    const first = yield* Queue.take(questions);
+    yield* source.changed(true);
+    yield* Deferred.await(first.cutOff);
+    yield* TestClock.adjust("1 second");
+    const second = yield* Queue.take(questions);
+    yield* Deferred.succeed(second.answer, 'Sure: {"actions":[{"kind":"ignore"}]}');
+    assert.deepStrictEqual(yield* Queue.take(decisions), { actions: [{ kind: "ignore" }] });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("starts a new chat when one that worked stops", () =>
+  Effect.gen(function* () {
+    const { source, chats, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, '{"actions":[]}');
+    yield* Queue.take(decisions);
+    yield* source.changed(false);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.fail(
+      (yield* Queue.take(questions)).answer,
+      new TextGenerationError({ operation: "unsavedChat", detail: "Claude stopped." }),
+    );
+    yield* Queue.take(questions);
+    assert.lengthOf(yield* Queue.takeAll(chats), 2);
+  }).pipe(Effect.scoped),
+);

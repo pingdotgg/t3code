@@ -5,6 +5,8 @@ import type {
   AcpRegistryOperationError,
   AcpRegistrySetProviderInput,
 } from "@t3tools/contracts/acpRegistry";
+import type { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   ProviderDriverKind,
   ResolvedProviderInstanceEnvironment,
@@ -45,6 +47,12 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
     readonly workspaceModelsPending?: boolean;
   };
 
+/** A conversation with one model that lives in memory and has no tools. */
+export interface UnsavedChat {
+  /** One turn: what the model answered. Interrupting it ends the turn. */
+  readonly ask: (text: string) => Effect.Effect<string, TextGenerationError>;
+}
+
 export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
@@ -83,6 +91,15 @@ export interface ProviderInstance {
   readonly textGeneration: ProviderTextGeneration;
   /** Its text generation can investigate a checkout read-only, which review guides need. */
   readonly investigatesCheckout?: boolean;
+  /**
+   * Opens a chat of which the provider saves nothing to disk, until the scope closes. Only a
+   * provider that can run without saving has this.
+   */
+  readonly openUnsavedChat?: (input: {
+    readonly modelSelection: ModelSelection;
+    /** Replaces the provider's own system prompt. */
+    readonly instructions: string;
+  }) => Effect.Effect<UnsavedChat, TextGenerationError, Scope.Scope>;
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;

@@ -92,9 +92,20 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
-To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its thread, end it, clear it once it's done, or stop everything.
+While the live session is on, the Control key starts and stops listening anywhere on your Mac:
 
-It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or Gemini Flash through Antigravity, or a small GPT model through Codex. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
+- **Press Control twice** to start listening, and twice again to stop.
+- **Tap Control, then press and hold it** to talk only while you hold it. Listening starts after a second, and what you said during that second counts. Let go when you're done; Tandem carries on with what you asked.
+
+Pressing any other key, clicking or scrolling while you hold Control ends it, so shortcuts such as Control-C work as usual.
+
+You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. For now it can't hear you call it back: press the pill's microphone or press Control twice to wake it.
+
+With **Read replies aloud** on, the live session says its replies instead of writing them on screen.
+
+To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its thread, end it, clear it once it's done, or stop everything. Finished work also leaves by itself when you ask for something on another subject.
+
+It is off by default, and changes apply the next time listening starts. While it's on, your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. What you say is kept in memory only, never in a thread or a log on your Mac. That uses some of your plan's usage while you talk. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
 
 ## Hearing replies
 

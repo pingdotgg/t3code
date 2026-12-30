@@ -26,6 +26,8 @@ import * as DesktopControl from "./DesktopControl.ts";
 import { classifyPillRequest } from "./PillAnswer.ts";
 import type { LiveVoiceEvent } from "./LiveVoiceBridge.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
+import { emptyState } from "./TandemBoard.ts";
+import * as TandemSession from "./TandemSession.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemVoice from "./TandemVoice.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
@@ -96,6 +98,8 @@ const setup = (options: {
   readonly liveAllowed?: boolean;
   /** Use the real ClickFinder.layer instead of the fake finder. */
   readonly realFinder?: boolean;
+  /** Tandem's live session is on; takes the text of each card it shows. */
+  readonly sessionCards?: Queue.Queue<string>;
   /** Saved reply-voice settings, and whether Kokoro is installed. */
   readonly voice?: {
     readonly replies?: boolean;
@@ -238,6 +242,15 @@ const setup = (options: {
         if (on && options.pillShows === false) return undefined;
         return (mic.on = on);
       }),
+    ...(options.sessionCards === undefined
+      ? {}
+      : {
+          cards: {
+            show: ({ text }) => Queue.offer(options.sessionCards!, text).pipe(Effect.asVoid),
+            clear: () => Effect.void,
+            events: Stream.never,
+          },
+        }),
     cursor: (style, color) => Effect.sync(() => void cursors.push({ style, color })),
     ack: (id, rev, outcome) => Effect.sync(() => void acks.push({ id, rev, outcome })),
     act: (steps, generation) =>
@@ -337,6 +350,11 @@ const setup = (options: {
         ? Layer.empty
         : Layer.succeed(TruSphereVoiceClient.TruSphereVoiceClient, voiceClient),
     ),
+    Layer.provide(
+      options.sessionCards === undefined
+        ? Layer.empty
+        : Layer.succeed(TandemSession.TandemSession, idleSession),
+    ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
     Layer.provide(Layer.succeed(HostProcess.Platform, options.platform ?? "darwin")),
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
@@ -402,6 +420,29 @@ const setup = (options: {
     layer,
   };
 };
+
+const idleSession = TandemSession.TandemSession.of({
+  on: Effect.succeed(true),
+  hear: () => Effect.succeed(true),
+  opened: Effect.void,
+  screen: () => Effect.void,
+  reported: () => Effect.void,
+  taskNews: () => Effect.void,
+  noted: () => Effect.void,
+  pop: () => Effect.void,
+  listens: () => Effect.void,
+  workingThreads: Effect.succeed([]),
+  stop: Effect.void,
+  board: Effect.succeed(emptyState("fallback").board),
+  boards: Stream.never,
+  outputs: Stream.never,
+});
+
+const layerScriptedHelper = (path: string) =>
+  DesktopControl.layerMacHelper.pipe(
+    Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
+  );
 
 describe("DesktopControl", () => {
   it("tells a research request from a quick one", () => {
@@ -1290,18 +1331,33 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         yield* Fiber.join(received);
         yield* Fiber.interrupt(notice);
         expect((yield* mac.info).front).toEqual(before.front);
-      }).pipe(
-        Effect.provide(
-          DesktopControl.layerMacHelper.pipe(
-            Layer.provide(
-              Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: helper }),
-            ),
-            Layer.provide(
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }),
-            ),
-          ),
-        ),
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("names the utterance it acknowledges apart from the request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.op === "ack") require("node:fs").writeFileSync(${JSON.stringify(`${directory}/ack`)}, line);
+  console.log(JSON.stringify({ id: request.id, ok: true }));
+});
+`,
       );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.flatMap(DesktopControl.MacHelper, (mac) =>
+        mac.ack("u-1", 2, "dispatched"),
+      ).pipe(Effect.provide(layerScriptedHelper(helper)));
+      expect(JSON.parse(yield* fs.readFileString(`${directory}/ack`))).toMatchObject({
+        utterance: "u-1",
+        rev: 2,
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -1778,6 +1834,45 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         expect(refused.message).toContain("stopped Tandem");
         expect(mic.on).toBe(false);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("Tandem sleeps only in the live session", () => {
+    const { mic, layer } = setup({});
+    return Effect.gen(function* () {
+      const sessionCards = yield* Queue.unbounded<string>();
+      const desktop = yield* DesktopControl.DesktopControl;
+      const refused = yield* Effect.flip(desktop.setListening(true, thread, true));
+      expect(refused.message).toContain("live session");
+      expect(mic.on).toBe(false);
+      const session = setup({ sessionCards });
+      yield* Effect.gen(function* () {
+        const inSession = yield* DesktopControl.DesktopControl;
+        expect(yield* inSession.setListening(true, thread, true)).toEqual({
+          listening: true,
+          sleeping: true,
+        });
+      }).pipe(Effect.provide(session.layer));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("with voice on, the live session says a reply instead of writing it", () =>
+    Effect.gen(function* () {
+      const reply = Effect.fnUntraced(function* (replies: boolean) {
+        const sessionCards = yield* Queue.unbounded<string>();
+        const { spoken, layer } = setup({ sessionCards, voice: { replies } });
+        const written = yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          expect(yield* desktop.speakReply({ text: "Three are open." }, thread)).toEqual({
+            spoken: replies,
+            shown: !replies,
+          });
+          return replies ? yield* Queue.size(sessionCards) : yield* Queue.take(sessionCards);
+        }).pipe(Effect.provide(layer));
+        return { spoken, written };
+      });
+      expect(yield* reply(true)).toEqual({ spoken: ["Three are open."], written: 0 });
+      expect(yield* reply(false)).toEqual({ spoken: [], written: "Three are open." });
     }),
   );
 

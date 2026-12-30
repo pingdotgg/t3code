@@ -537,10 +537,11 @@ final class PointerPassthrough {
         launcher.setPointerPassthrough(true)
         inkEngine.setPointerPassthrough(true)
         readerPanel.setPointerPassthrough(true)
+        tandemCards.hideCloseButton()
       }
       return Set(
         launcher.ownWindowNumbers + inkEngine.interactiveWindowNumbers
-          + readerPanel.interactiveWindowNumbers)
+          + readerPanel.interactiveWindowNumbers + tandemCards.interactiveWindowNumbers)
     }
     guard !ownIDs.isEmpty else { return }
     let cocoa = cocoaPoint(point)
@@ -640,6 +641,8 @@ final class UserInputMonitor {
     guard isPhysical(type, event) else { return }
 
     let now = CACurrentMediaTime()
+    controlKeyWatcher.saw(
+      type, keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags, at: now)
 
     switch type {
     case .flagsChanged:
