@@ -2099,6 +2099,76 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Only writers that take index.lock are held off, so the move must not assume what HEAD holds.
+  it.effect.each(["branch", "detached HEAD"] as const)(
+    "branch refresh keeps a commit another tool gives the %s during the move",
+    (head) =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, ".gitattributes", "incoming.txt filter=writer\n");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "Base"]);
+        const base = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const other = yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Other"]);
+        yield* writeTextFile(cwd, "incoming.txt", "incoming");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "Target"]);
+        const targetCommit = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", base]);
+        if (head === "detached HEAD") yield* git(cwd, ["checkout", "--detach"]);
+        const ref = head === "branch" ? `refs/heads/${initialBranch}` : "--no-deref HEAD";
+        yield* git(cwd, [
+          "config",
+          "filter.writer.smudge",
+          `git update-ref ${ref} ${other} && cat`,
+        ]);
+
+        const refreshed = yield* Effect.exit(driver.refreshCheckedOutBranch({ cwd, targetCommit }));
+
+        assert.isTrue(Exit.isFailure(refreshed));
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), other);
+        assert.equal(
+          yield* git(cwd, ["branch", "--show-current"]),
+          head === "branch" ? initialBranch : "",
+        );
+        assert.isFalse(yield* fs.exists(NodePath.join(cwd, "incoming.txt")));
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  // Git checkout prints the error and still exits 0 when it cannot write a file.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "branch refresh fails when an incoming file cannot be written",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "locked/file.txt", "old");
+        yield* git(cwd, ["add", "-A"]);
+        yield* git(cwd, ["commit", "-m", "Base"]);
+        const base = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, "locked/file.txt", "new");
+        yield* git(cwd, ["commit", "-am", "Target"]);
+        const targetCommit = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["reset", "--hard", base]);
+        const locked = NodePath.join(cwd, "locked");
+        yield* fs.chmod(locked, 0o555);
+
+        const refreshed = yield* Effect.exit(
+          driver.refreshCheckedOutBranch({ cwd, targetCommit }),
+        ).pipe(Effect.ensuring(Effect.orDie(fs.chmod(locked, 0o755))));
+
+        assert.isTrue(Exit.isFailure(refreshed));
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), base);
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
     Effect.gen(function* () {
       const driver = yield* GitVcsDriver.GitVcsDriver;
