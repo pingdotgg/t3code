@@ -1791,7 +1791,7 @@ function deriveFeedFoldRetainedAssistantIds(
     const wakeIndexes = foldBackgroundUpdates
       ? group.wakeNoticeIndexes
       : new Set(group.wakeSegments.map((segment) => segment.startIndex));
-    const replies: TurnFoldReplyEntry[] = [];
+    const replies: TurnFoldReplyEntry[] = group.steeredBeforeOutput ? [{ kind: "steer" }] : [];
     for (let index = 0; index <= group.entries.length; index += 1) {
       if (steerIndexes.has(index)) replies.push({ kind: "steer" });
       if (wakeIndexes.has(index)) {
@@ -1802,10 +1802,10 @@ function deriveFeedFoldRetainedAssistantIds(
     }
     const superseded = foldBackgroundUpdates
       ? selectSupersededTurnFoldUpdateIds(replies)
-      : selectSupersededWakeAnswerIds(
-          group.steeredBeforeOutput ? [{ kind: "steer" }, ...replies] : replies,
-        );
-    for (const id of superseded) retained.delete(id);
+      : group.wakeSegments.length > 0
+        ? selectSupersededWakeAnswerIds(replies)
+        : undefined;
+    for (const id of superseded ?? []) retained.delete(id);
     for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
       retained.add(id);
     }

@@ -292,7 +292,7 @@ export function selectSupersededWakeAnswerIds(
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
  * responded to, the answer a wake followed, and the answer a short sign-off
- * followed. `superseded` holds the background updates that may fold.
+ * followed. `superseded` holds the replies a later one replaced.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
