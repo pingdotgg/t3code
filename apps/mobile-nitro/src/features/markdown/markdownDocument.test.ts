@@ -11,6 +11,7 @@ import {
   androidMathJson,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
+  markdownAppLink,
   markdownLinksJson,
   markdownLinkUrls,
   markdownParts,
@@ -323,6 +324,21 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
+  it("marks inline code and formatted app links as tappable without replacing their text", () => {
+    const url = "/Applications/Foo.app";
+    const color = "#0096af";
+    for (const text of ["`/Applications/Foo.app`", "[**Launch**](/Applications/Foo.app)"]) {
+      expect(JSON.parse(markdownLinksJson(text, color))).toEqual([
+        { url, color, appLink: true, icon: "context-chip-icons/app-window.png", iconTint: color },
+      ]);
+    }
+    expect([
+      ...markdownLinkUrls("`/Applications/Foo XL.app` and `/Applications/tool run.sh`"),
+    ]).toEqual(["/Applications/Foo XL.app"]);
+    const icon = "https://host.test/icon.png";
+    expect(markdownAppLink(url, color, icon)).toEqual({ url, color, appLink: true, icon });
+  });
+
   it("turns file links and file path code spans into pills, leaving web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
