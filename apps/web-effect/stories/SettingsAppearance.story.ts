@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { loadLocale } from "../src/i18n/messages.ts";
 import { AppRoute } from "../src/routes.ts";
+import { RestoreThemeEditorOpener } from "../src/components/settings/themeEditorInspect.ts";
 import { makePlayApp } from "../testkit/PlayApp.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
@@ -164,4 +165,18 @@ it.effect("a theme color takes bare hex at once and shorthand on Enter, as apps/
     yield* play.keydown(hex, "Enter");
     yield* play.expect(row).toHaveText(/#aabbcc/);
   }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
+);
+
+it.effect(
+  "the theme editor gives focus back to what opened it once it closes, as apps/web (#68619)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
+      // The mount's body runs only in a browser; it refocuses the opener once the panel is gone.
+      yield* play.expectMount(
+        HtmlLocator.role("dialog", { name: "Create theme" }),
+        RestoreThemeEditorOpener({}),
+      );
+    }).pipe(Effect.provide(settingsApp("/settings/appearance"))),
 );

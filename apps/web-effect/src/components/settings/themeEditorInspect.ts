@@ -257,3 +257,30 @@ export const RevealThemeColorRow = Mount.makeStream(
       ),
     ),
 );
+
+/**
+ * apps/web's theme editor focus restore: the control that opened the panel takes focus back once
+ * it closes, unless something else already took focus as it closed.
+ */
+export const RestoreThemeEditorOpener = Mount.make(
+  "RestoreThemeEditorOpener",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.gen(function* () {
+      const owner = node.ownerDocument;
+      const opener = owner.activeElement;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (!(opener instanceof HTMLElement) || node.contains(opener)) return;
+          // The browser drops focus to the body only once the panel has left the document.
+          queueMicrotask(() => {
+            const active = owner.activeElement;
+            if ((active === null || active === owner.body) && opener.isConnected) {
+              opener.focus({ preventScroll: true });
+            }
+          });
+        }),
+      );
+      return yield* Effect.never;
+    }),
+);
