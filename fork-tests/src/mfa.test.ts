@@ -362,6 +362,31 @@ describe("an org that wants more of a sign-in", () => {
     }
   });
 
+  it("lets nobody cancel its invitations whom it refuses, whichever org they have active", async () => {
+    const { owner, set } = await newTeam("inviting");
+    const admin = await instance.cloud.signUp("inviting-admin");
+    await instance.cloud.join(owner, admin, "admin");
+    const invited = await done(
+      owner.auth("POST", "/api/auth/organization/invite-member", {
+        email: "guest@example.com",
+        role: "member",
+        organizationId: owner.orgId,
+      }),
+    );
+    await done(set({ requireMfaForPasswordUsers: true }));
+    // Their own org, which asks for nothing.
+    await done(
+      admin.auth("POST", "/api/auth/organization/set-active", { organizationId: admin.orgId }),
+    );
+    const cancel = () =>
+      admin.auth("POST", "/api/auth/organization/cancel-invitation", {
+        invitationId: invited.json.id,
+      });
+    expect(await cancel()).toMatchObject({ status: 403, json: { code: "MFA_REQUIRED" } });
+    await enroll(admin);
+    expect((await cancel()).status).toBe(200);
+  });
+
   it("ends a sign-in for itself alone once it is too old", async () => {
     const { member, visit, orgsOf, set } = await newTeam("fresh");
     for (const days of [0, 91, 1.5]) {
@@ -383,18 +408,100 @@ describe("an org that wants more of a sign-in", () => {
     await done(set({ sessionMaxAgeDays: null }));
     expect(await visit(member)).toEqual(ALLOWED);
   });
+
+  /** What the CLI can do with this token: undefined once it linked a machine, or why the org refuses it. */
+  const linkWith = async (who: CloudUser, token: string) => {
+    const api = instance.cloud.client({ authorization: `Bearer ${token}` });
+    const linked = instance.cloud.link({ ...who, api }, makeMachine());
+    const refusal = await linked.then(
+      () => undefined,
+      (error: Error) => /"policyCode":"(\w+)"/.exec(error.message)?.[1] ?? error.message,
+    );
+    const { environments } = (await done(api("GET", "/v1/environments"))).json;
+    expect(environments.length > 0, "lists the machines of the org").toBe(refusal === undefined);
+    return refusal;
+  };
+  const refresh = async (refresh_token: string) => {
+    const form = { grant_type: "refresh_token", client_id: "cabricode-cli", refresh_token };
+    const cli = instance.cloud.client({ "content-type": "application/x-www-form-urlencoded" });
+    const reply = cli("POST", "/api/auth/oauth2/token", new URLSearchParams(form).toString());
+    return (await done(reply)).json as { access_token: string; refresh_token: string };
+  };
+
+  it("counts the CLI's age from the sign-in that approved it, also once it is refreshed", async () => {
+    const { owner, set } = await newTeam("cli-age");
+    await done(set({ sessionMaxAgeDays: 1 }));
+    const fresh = await instance.cliTokensOf(owner);
+    expect(await linkWith(owner, fresh.access_token)).toBeUndefined();
+    expect(await linkWith(owner, (await refresh(fresh.refresh_token)).access_token)).toBe(
+      undefined,
+    );
+    await instance.rows(
+      `update session set created_at = now() - interval '3 days' where user_id = '${owner.id}'`,
+    );
+    const tokens = await instance.cliTokensOf(owner);
+    const refreshed = await refresh(tokens.refresh_token);
+    for (const { access_token } of [tokens, refreshed, await refresh(refreshed.refresh_token)]) {
+      expect(await linkWith(owner, access_token)).toBe("SESSION_EXPIRED_BY_ORG_POLICY");
+    }
+  });
+
+  it("asks the CLI for a second factor by how its approver came in, not by what they linked", async () => {
+    const { owner, set } = await newTeam("cli-mfa");
+    await done(set({ requireMfaForPasswordUsers: true }));
+    await instance.rows(
+      `insert into account (id, account_id, provider_id, user_id, created_at, updated_at)
+       values ('linked-${owner.id}', 'x', 'oidc', '${owner.id}', now(), now())`,
+    );
+    const byPassword = await instance.cliTokensOf(owner);
+    await instance.rows(`update session set auth_method = 'sso' where user_id = '${owner.id}'`);
+    const bySso = await instance.cliTokensOf(owner);
+    // The session that approved it may be gone.
+    await instance.rows(`delete from session where user_id = '${owner.id}'`);
+    expect(await linkWith(owner, byPassword.access_token)).toBe("MFA_REQUIRED");
+    expect(await linkWith(owner, bySso.access_token)).toBeUndefined();
+    const refreshed = await refresh(byPassword.refresh_token);
+    expect(await linkWith(owner, refreshed.access_token)).toBe("MFA_REQUIRED");
+    const refreshedSso = await refresh(bySso.refresh_token);
+    expect(await linkWith(owner, refreshedSso.access_token)).toBeUndefined();
+  });
+
+  it("refuses a CLI token that does not say how its person signed in", async () => {
+    const { owner, set } = await newTeam("cli-unknown");
+    const { access_token } = await instance.cliTokensOf(owner);
+    await instance.rows(
+      `update oauth_refresh_token set auth_time = null, reference_id = null, session_id = null
+       where user_id = '${owner.id}'`,
+    );
+    const bare = await instance.cliTokensOf(owner, "openid");
+    for (const token of [access_token, bare.access_token]) {
+      await done(
+        set({ sessionMaxAgeDays: null, requireMfaForPasswordUsers: false }, instance.root),
+      );
+      expect(await linkWith(owner, token)).toBeUndefined();
+      await done(set({ sessionMaxAgeDays: 90 }));
+      expect(await linkWith(owner, token)).toBe("SESSION_EXPIRED_BY_ORG_POLICY");
+      await done(set({ sessionMaxAgeDays: null, requireMfaForPasswordUsers: true }, instance.root));
+      expect(await linkWith(owner, token)).toBe("MFA_REQUIRED");
+    }
+  });
 });
 
 const SERVER = process.env.CABRICODE_TEST_POSTGRES_URL ?? "";
 const SIGN_IN_MIGRATION = "20261230073706";
+const APPROVER_MIGRATION = "20261230083439";
 type Database = Awaited<ReturnType<typeof createDatabase>>;
 
 /** Needs a server of its own, which TRD.md says how to start. PGlite never waits for a lock. */
 describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
-  it("migrates a new database and one that is in use to the same schema", async () => {
+  // Each of these stops before a migration, and then applies it and all that came later.
+  it.each([
+    ["the sign-in rules", SIGN_IN_MIGRATION],
+    ["what a host request's approver signed in with", APPROVER_MIGRATION],
+  ])("migrates a new database and one from before %s to the same schema", async (_, before) => {
     const [fresh, used] = await Promise.all([
       createDatabase(SERVER),
-      createDatabase(SERVER, SIGN_IN_MIGRATION),
+      createDatabase(SERVER, before),
     ]);
     const rowsOf = async ({ db }: Database, query: string) =>
       ((await db.execute(query)) as unknown as { rows: Array<Record<string, unknown>> }).rows;
@@ -405,6 +512,9 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
       insert into session (id, expires_at, token, created_at, updated_at, user_id)
         values ('s1', now() + interval '1 day', 't1', now(), now(), 'u1');
       insert into cabricode_org_settings (org_id) values ('o1');
+      insert into cabricode_host_requests (request_id, environment_id, environment_public_key, host_key_thumbprint,
+          address_digest, network_digest, managed_tunnels_enabled, reported_json, status, approver_user_id, last_seen_at, expires_at)
+        values ('r1', 'env', 'key', 'thumb', 'address', 'network', false, '{}', 'approved', 'u1', now(), now() + interval '1 day');
     `);
     await Promise.all([fresh.upgrade(), used.upgrade()]);
     // The server does this each time it starts.
@@ -423,6 +533,12 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
         session_max_age_days: null,
       },
     ]);
+    expect(
+      await rowsOf(
+        used,
+        "select status, approver_signed_in_at, approver_auth_method from cabricode_host_requests",
+      ),
+    ).toEqual([{ status: "approved", approver_signed_in_at: null, approver_auth_method: null }]);
     for (const days of [0, 91]) {
       await expect(
         used.db.execute(`update cabricode_org_settings set session_max_age_days = ${days}`),

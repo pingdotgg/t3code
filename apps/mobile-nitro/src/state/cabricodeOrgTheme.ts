@@ -20,6 +20,7 @@ export const installOrgThemeAdoption = () =>
   orgDefaults.install({
     registry: appAtomRegistry,
     remoteAtom,
+    activeOrgAtom: cabricodeAccount.activeOrgAtom,
     saveStored: storeOrgDefaults,
     adopt: (patchFor) => {
       const { lightThemeId, darkThemeId, orgDefaultsApplied, threadRowLayoutSetAt } =

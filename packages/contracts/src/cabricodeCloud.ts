@@ -1204,8 +1204,8 @@ export type CabriCodeSandboxCreateAnswer = typeof CabriCodeSandboxCreateAnswer.T
 /** What a provisioner reports later, signed with the template's secret. */
 export const CabriCodeSandboxCallbackInput = Schema.Struct({
   status: Schema.Literals(["running", "stopped", "failed"]),
-  /** Checked against the address when present: every sandbox of a template shares one secret. */
-  instanceId: Schema.optional(Schema.String),
+  /** Checked against the address: every sandbox of a template shares one secret. */
+  instanceId: Schema.String,
   externalId: Schema.optional(Schema.NullOr(SandboxExternalName)),
   environmentId: Schema.optional(Schema.NullOr(SandboxExternalName)),
   errorMessage: Schema.optional(Schema.NullOr(Schema.String)),

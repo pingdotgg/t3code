@@ -38,6 +38,8 @@ const TRANSIENT_FORMAT = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 /** How far the identity provider's clock may be off. */
 const CLOCK_SKEW_MS = 2 * 60 * 1_000;
 const MIN_RSA_BITS = 2_048;
+const MAX_INCLUSIVE_PREFIXES = 32;
+const MAX_PREFIX_LIST_LENGTH = 1_024;
 
 const DIGESTS: Readonly<Record<string, string>> = {
   "http://www.w3.org/2001/04/xmlenc#sha256": "sha256",
@@ -89,6 +91,7 @@ export const readCertificate = (pem: string) => {
 };
 
 export const createRequestId = () => `_cabri_${NodeCrypto.randomBytes(20).toString("hex")}`;
+export const isRequestId = (text: string) => /^_cabri_[0-9a-f]{40}$/.test(text);
 
 export const buildLoginUrl = (input: {
   readonly requestId: string;
@@ -142,7 +145,13 @@ const inclusivePrefixesOf = (method: XmlElement) => {
   if (children.length > 1 || !list) {
     return refuse("The signature uses a canonicalization that is not supported.");
   }
-  return (attributeOf(list, "PrefixList") ?? "").split(/\s+/).filter((prefix) => prefix !== "");
+  const tooMany = "The signature lists too many namespace prefixes.";
+  const listed = attributeOf(list, "PrefixList") ?? "";
+  // Before splitting it, which would make an array of whatever a stranger sent.
+  if (listed.length > MAX_PREFIX_LIST_LENGTH) return refuse(tooMany);
+  const prefixes = new Set(listed.split(/\s+/));
+  prefixes.delete("");
+  return prefixes.size > MAX_INCLUSIVE_PREFIXES ? refuse(tooMany) : [...prefixes];
 };
 
 /**

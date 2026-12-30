@@ -8,6 +8,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { type CloudDatabase, utcNow } from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
+import { auditCancelled, cancelDispatchesOf } from "../issues/dispatches.ts";
 import { invitation, member, user } from "../persistence/auth-schema.ts";
 import {
   environmentGrants,
@@ -373,6 +374,12 @@ export const endMembership = async (
       or(grantsTo(userId), inArray(environmentGrants.environmentId, [...owned])),
     ),
   );
+  const departed = await EnvironmentSessions.queueDeparture(tx, {
+    userId,
+    orgId,
+    reason: by.action,
+  });
+  const cancelled = await cancelDispatchesOf(tx, userId, orgId);
   await recordAudit(tx, {
     ...by,
     orgId,
@@ -381,5 +388,6 @@ export const endMembership = async (
     metadata: { ...ended, ...by.metadata },
   });
   await auditHandOver(tx, userId, handedOver, by);
-  return EnvironmentSessions.queueDeparture(tx, { userId, orgId, reason: by.action });
+  await auditCancelled(tx, cancelled, by);
+  return departed;
 };

@@ -125,7 +125,10 @@ const makeWebhookSandboxDriver = (
     create: Effect.fn("WebhookSandboxDriver.create")(function* (to, request) {
       const payload = { action: "create", ...request };
       const { status, error, text, sent } = yield* send(to, payload, MAX_ANSWER_BYTES);
-      if (error !== null) return { error, mayRun: sent && status === null };
+      if (error !== null) {
+        // The last two come from whatever stands in front of the provisioner.
+        return { error, mayRun: sent && (status === null || status === 502 || status === 504) };
+      }
       const answer = decodeAnswer(text);
       return Option.isSome(answer)
         ? { created: answer.value }

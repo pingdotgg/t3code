@@ -188,6 +188,9 @@ export const hostRequests = pgTable(
     reported: jsonb("reported_json").notNull().$type<RelayHostRequestReported>(),
     status: text("status").notNull().$type<RelayHostRequestStatus>(),
     approverUserId: text("approver_user_id").references(() => user.id, { onDelete: "cascade" }),
+    /** How the approver had signed in, for the policy of the org that the machine joins later. */
+    approverSignedInAt: instant("approver_signed_in_at"),
+    approverAuthMethod: text("approver_auth_method"),
     createdAt: createdAt(),
     lastSeenAt: instant("last_seen_at").notNull(),
     expiresAt: instant("expires_at").notNull(),

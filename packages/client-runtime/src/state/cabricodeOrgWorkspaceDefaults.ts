@@ -55,13 +55,15 @@ const REFRESH_AFTER_MS = 5 * 60_000;
 
 /**
  * Saves what the cloud answers whenever it differs. A failed read keeps the last answer, so a theme
- * does not go away offline. Forget it when the person signs out.
+ * does not go away offline, unless it is of another org than the active one, which may refuse this
+ * sign-in. Forget it when the person signs out.
  */
 export function followOrgDefaults(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly remoteAtom: Atom.Atom<
     AsyncResult.AsyncResult<CabriCodeOrgWorkspaceDefaults | null, unknown>
   >;
+  readonly activeOrgAtom: Atom.Atom<AsyncResult.AsyncResult<CabriCodeActiveOrgState, unknown>>;
   /** Leaves out what this app has no use for. */
   readonly keep?: (defaults: CabriCodeOrgWorkspaceDefaults) => CabriCodeOrgWorkspaceDefaults;
   /** What was saved last. */
@@ -71,7 +73,16 @@ export function followOrgDefaults(input: {
 }): { readonly refreshIfOld: () => void; readonly stop: () => void } {
   const { registry, remoteAtom, keep = (defaults) => defaults, read, save, now = Date.now } = input;
   let readAt = now();
-  const stop = registry.subscribe(
+  const stopActiveOrg = registry.subscribe(
+    input.activeOrgAtom,
+    (result) => {
+      if (!AsyncResult.isSuccess(result) || result.waiting) return;
+      const stored = decodeOrgWorkspaceDefaults(read());
+      if (stored && stored.orgId !== result.value.activeOrganizationId) save(null);
+    },
+    { immediate: true },
+  );
+  const stopRemote = registry.subscribe(
     remoteAtom,
     (result) => {
       if (!AsyncResult.isSuccess(result) || result.waiting) return;
@@ -88,6 +99,9 @@ export function followOrgDefaults(input: {
       readAt = now();
       registry.refresh(remoteAtom);
     },
-    stop,
+    stop: () => {
+      stopActiveOrg();
+      stopRemote();
+    },
   };
 }

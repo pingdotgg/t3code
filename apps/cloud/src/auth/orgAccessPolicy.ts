@@ -5,6 +5,7 @@ import {
   type CabriCodeSignInFacts,
 } from "@t3tools/contracts/cabricodeCloud";
 import { and, eq, exists, isNotNull, ne, not, or, type SQL, sql } from "drizzle-orm";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import type { CloudDatabase } from "../db.ts";
@@ -41,7 +42,7 @@ const mayUsePassword = (db: CloudDatabase, { method }: CabriCodeSignInFacts) => 
 /**
  * Why the org refuses this sign-in, or null, for a query that joins `user` and left joins
  * `orgSettings`. Someone who used a provider needs no second factor here: that is the provider's to
- * ask for. A credential that no sign-in dates has no age, and a linked machine has neither.
+ * ask for. An API key, which no sign-in dates, has no age, and a linked machine has neither.
  */
 export const orgPolicyRefusal = (db: CloudDatabase, signIn: CabriCodeSignInFacts | null) => {
   if (signIn === null) return sql<CabriCodeOrgPolicyCode | null>`null::text`;
@@ -84,6 +85,8 @@ export const findRefusingOrgs = async (
   return rows.flatMap(({ orgId, code }) => (code === null ? [] : [{ orgId, code }]));
 };
 
+const NEVER = DateTime.toDateUtc(DateTime.makeUnsafe(0));
+
 export const signInOf = (row: {
   readonly createdAt: Date | null;
   readonly authMethod: string | null;
@@ -91,6 +94,15 @@ export const signInOf = (row: {
   at: row.createdAt,
   method: row.authMethod === "password" || row.authMethod === "sso" ? row.authMethod : null,
 });
+
+/**
+ * For what outlives the session behind it and keeps how the person signed in: what is not known
+ * counts as the worst it could be, so that no policy lets it through.
+ */
+export const keptSignInOf = (row: Parameters<typeof signInOf>[0]): CabriCodeSignInFacts => {
+  const { at, method } = signInOf(row);
+  return { at: at ?? NEVER, method: method ?? "password" };
+};
 
 /** For a session made from another one: still the same sign-in, and as old. */
 export const sameSignIn = (source: { readonly createdAt: Date }) => ({

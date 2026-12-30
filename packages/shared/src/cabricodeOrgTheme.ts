@@ -49,7 +49,7 @@ export function orgThemeCssProblem(css: string): string | null {
     themeCssLoadsRemoteFiles(css) ||
     themeCssWithoutDeclarations(css, themeCssValueFetches) !== css
   ) {
-    return "The CSS loads files. Remove @import, image-set(), escapes, and url() that is not data: or #id.";
+    return "The CSS loads files. Remove @import, image-set(), escapes, quotes that are not closed, and url() that is not data: or #id.";
   }
   if (/expression\s*\(|javascript\s*:/i.test(css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ""))) {
     return "The CSS contains a script. Remove expression() and javascript:.";

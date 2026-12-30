@@ -82,6 +82,7 @@ export function startOrgThemeAdoption(): () => void {
   const follower = followOrgDefaults({
     registry: appAtomRegistry,
     remoteAtom: remoteOrgDefaultsAtom,
+    activeOrgAtom: cabricodeAccount.activeOrgAtom,
     read: readStoredOrgDefaults,
     save: storeOrgDefaults,
   });

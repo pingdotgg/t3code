@@ -10,9 +10,10 @@ import {
   makeMachine,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { isSignedWith, startWebhookReceiver } from "@cabricode/cloud/testkit/webhookReceiver";
+import * as Effect from "effect/Effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { utilization } from "../../apps/cloud/src/analytics/BudgetService.ts";
+import { BudgetService, utilization } from "../../apps/cloud/src/analytics/BudgetService.ts";
 import { createDatabase } from "../../apps/cloud/src/testkit/realPostgres.ts";
 import { done, type Instance, startInstance } from "./instance.ts";
 
@@ -307,8 +308,10 @@ describe("budgets", () => {
       currentTokens: 850,
       percentUsed: 85,
     });
-    for (const theirs of ["Design", "Max", "Secret", "177", max.id, design, ids.design!, ids.max!])
-      expect(JSON.stringify(forMia), theirs).not.toContain(theirs);
+    // Without the ids checked above, any of which may hold "177" by chance.
+    const seen = JSON.stringify(forMia.map(({ budgetId: _, ...notice }) => notice));
+    for (const theirs of ["Design", "Max", "Secret", "177", max.id, design])
+      expect(seen, theirs).not.toContain(theirs);
     expect((await noticesFor(max)).map(({ status }) => status)).toEqual(["exceeded", "exceeded"]);
     // Not even for managing the org: the dashboard is for that.
     for (const who of [owner, admin, viewer]) expect(await noticesFor(who)).toEqual([]);
@@ -603,6 +606,66 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
     );
     expect(new Set(await Promise.all(rush(1_000)))).toEqual(new Set([200]));
     expect(await alerted()).toEqual([...once(EXCEEDED), ...once(WARNING)]);
+    await cloud.stop();
+    expect(await database.drop()).toBe(0);
+  });
+
+  it("deletes an account that its budgets name while they are judged, without a deadlock", async () => {
+    const database = await createDatabase(SERVER);
+    await database.upgrade();
+    const { cloud, root, rows } = await startInstance({ publicOrigin: PUBLIC_ORIGIN }, database.db);
+    const owner = await cloud.signUp("Olive");
+    const people = Array.from({ length: 40 }, (_, index) => `p${index}`);
+    const values = (row: (id: string) => string) => people.map(row).join();
+    await rows(`insert into "user" (id, name, email)
+      values ${values((id) => `('${id}', '${id}', '${id}@example.com')`)}`);
+    await rows(`insert into member (id, organization_id, user_id, role, created_at)
+      values ${values((id) => `('${id}', '${owner.orgId}', '${id}', 'member', now())`)}`);
+    await rows(`insert into cabricode_org_budgets (org_id, name, scope_type, scope_id, monthly_token_limit)
+      values ${values((id) => `('${owner.orgId}', '${id}', 'user', '${id}', 10)`)}`);
+    await rows(`insert into cabricode_usage_rollups (org_id, user_id, environment_id, bucket_date, provider, model, input_tokens)
+      values ${values((id) => `('${owner.orgId}', '${id}', 'laptop', '${today()}', 'claude', 'opus', 100)`)}`);
+    const { webhook } = (
+      await done(
+        owner.api("POST", "/v1/admin/webhooks", {
+          orgId: owner.orgId,
+          name: "Slack",
+          url: "http://127.0.0.1:9/hook",
+          events: ["analytics.*"],
+        }),
+      )
+    ).json;
+    const evaluate = Effect.flatMap(BudgetService, (budgets) =>
+      budgets.evaluate(owner.orgId, people),
+    );
+    for (let round = 0; round < 40; round++) {
+      // Someone who left the org, so that nothing but the rows that name them is in the way.
+      const gone = `gone${round}`;
+      await rows(
+        `insert into "user" (id, name, email) values ('${gone}', 'Gone', '${gone}@example.com')`,
+      );
+      await rows(
+        `update cabricode_org_budgets set created_by_user_id = '${gone}',
+         last_warn_month = null, last_exceeded_month = null`,
+      );
+      await rows(
+        `update cabricode_webhooks set created_by_user_id = '${gone}' where id = '${webhook.id}'`,
+      );
+      await Promise.all([
+        done(root.api("DELETE", `/v1/admin/users/${gone}`)),
+        ...Array.from({ length: 4 }, () => cloud.run(evaluate)),
+      ]);
+    }
+    expect(
+      await rows(
+        "select count(*)::int as named from cabricode_org_budgets where created_by_user_id is not null",
+      ),
+    ).toEqual([{ named: 0 }]);
+    expect(
+      await rows(
+        "select count(*)::int as times from cabricode_audit_logs where action like 'analytics.%'",
+      ),
+    ).toEqual([{ times: 40 * 40 * 2 }]);
     await cloud.stop();
     expect(await database.drop()).toBe(0);
   });

@@ -102,6 +102,13 @@ describe("a provider lets in", () => {
       error: null,
       userId: id,
     });
+    // Neither the first sign-in nor the next leaves the provider's ID token behind.
+    expect(
+      await instance.rows(
+        `select id_token, access_token is null as bare from account
+         where user_id = '${id}' and provider_id = '${providerId}'`,
+      ),
+    ).toEqual([{ id_token: null, bare: false }]);
   });
 
   it("someone a superadmin invited, and not someone anybody else did", async () => {

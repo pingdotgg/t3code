@@ -60,6 +60,7 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -100,6 +101,11 @@ import * as CloudDb from "../db.ts";
 import { actorOf, isActiveGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
+import {
+  auditCancelled,
+  cancelDispatchesOf,
+  cancelRefusedDispatches,
+} from "../issues/dispatches.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import {
   account,
@@ -118,18 +124,27 @@ import {
 } from "../persistence/paging.ts";
 import {
   auditLogs,
+  chatOpsEndpoints,
   environmentGrants,
   environmentLinks,
+  issueDispatches,
+  issueDispatchRules,
+  issues,
   orgBudgets,
+  orgMcpServers,
   orgPolicies,
+  orgPolicyKeys,
   orgSettings,
   orgSkills,
+  orgThemes,
   sandboxInstances,
+  sandboxTemplates,
   sharedThreadSnapshots,
   teamMembers,
   teams,
   tunnelAllocations,
   userMfa,
+  webhooks,
 } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
@@ -1260,14 +1275,7 @@ export const layer = Layer.effect(
           }
 
           const ended = await deleteCredentials(tx, userId);
-          // Their name leaves these rows with the account. In one order for everyone, or that could
-          // deadlock with a team that is deleted meanwhile.
-          await tx
-            .select({ id: orgSkills.id })
-            .from(orgSkills)
-            .where(or(eq(orgSkills.createdByUserId, userId), eq(orgSkills.updatedByUserId, userId)))
-            .orderBy(asc(orgSkills.id))
-            .for("update");
+          await lockNamed(tx, userId, NAMED_IN_ORG);
           const handedOver = await handOver(
             tx,
             userId,
@@ -1283,15 +1291,30 @@ export const layer = Layer.effect(
             .from(environmentLinks)
             .where(ownLinks);
           for (const { endpointKey } of linked) await releaseTunnel(tx, endpointKey);
-          await EnvironmentLinks.revokeGrants(tx, or(grantsTo(userId), ...linked.map(grantsOf)));
+          const lostGrants = or(grantsTo(userId), ...linked.map(grantsOf));
+          await tx
+            .select({ id: environmentGrants.id })
+            .from(environmentGrants)
+            .where(
+              or(
+                eq(environmentGrants.grantedByUserId, userId),
+                and(lostGrants, isNull(environmentGrants.revokedAt)),
+              ),
+            )
+            .orderBy(asc(environmentGrants.id))
+            .for("update");
+          await EnvironmentLinks.revokeGrants(tx, lostGrants);
+          await lockNamed(tx, userId, [
+            [
+              sharedThreadSnapshots,
+              sharedThreadSnapshots.id,
+              [sharedThreadSnapshots.createdByUserId],
+            ],
+          ]);
           await SharedThreads.revokeLinksOf(tx, userId);
           await Handoffs.deleteOfAccount(tx, userId);
-          await tx
-            .delete(orgBudgets)
-            .where(and(eq(orgBudgets.scopeType, "user"), eq(orgBudgets.scopeId, userId)));
-          const by = { actorUserId: caller.principal.userId, headers: caller.headers };
+          const reason = "Its only member was deleted.";
           for (const { orgId } of lastIn) {
-            const reason = "Its only member was deleted.";
             await tx
               .update(organization)
               .set({
@@ -1299,6 +1322,28 @@ export const layer = Layer.effect(
                 suspendedReason: reason,
               })
               .where(eq(organization.id, orgId));
+          }
+          const departed = await EnvironmentSessions.queueDeparture(tx, {
+            userId,
+            reason: "user.deleted",
+          });
+          const isTheirBudget = and(
+            eq(orgBudgets.scopeType, "user"),
+            eq(orgBudgets.scopeId, userId),
+          );
+          await tx
+            .select({ id: orgBudgets.id })
+            .from(orgBudgets)
+            .where(or(isTheirBudget, eq(orgBudgets.createdByUserId, userId)))
+            .orderBy(asc(orgBudgets.id))
+            .for("update");
+          await tx.delete(orgBudgets).where(isTheirBudget);
+          await lockNamed(tx, userId, NAMED_IN_WORK);
+          const cancelled = await cancelDispatchesOf(tx, userId);
+          await tx.delete(user).where(eq(user.id, userId));
+
+          const by = { actorUserId: caller.principal.userId, headers: caller.headers };
+          for (const { orgId } of lastIn) {
             await recordAudit(tx, {
               ...by,
               action: "organization.suspended",
@@ -1308,11 +1353,6 @@ export const layer = Layer.effect(
               metadata: { reason },
             });
           }
-          const departed = await EnvironmentSessions.queueDeparture(tx, {
-            userId,
-            reason: "user.deleted",
-          });
-          await tx.delete(user).where(eq(user.id, userId));
           await recordAudit(tx, {
             ...by,
             action: "user.deleted",
@@ -1326,6 +1366,7 @@ export const layer = Layer.effect(
             },
           });
           await auditHandOver(tx, userId, handedOver, by);
+          await auditCancelled(tx, cancelled, by);
           return departed;
         });
         yield* streams.closeStreamsOf(userId);
@@ -1385,19 +1426,22 @@ export const layer = Layer.effect(
           }
           const ended = await banAccount(tx, userId, reason ?? null);
           const handedOver = await handOver(tx, userId, orgIds);
+          const departed = await EnvironmentSessions.queueDeparture(tx, {
+            userId,
+            reason: "user.banned",
+          });
+          const cancelled = await cancelDispatchesOf(tx, userId);
+          const by = { actorUserId: caller.principal.userId, headers: caller.headers };
           await recordAudit(tx, {
+            ...by,
             action: "user.banned",
-            actorUserId: caller.principal.userId,
             targetType: "user",
             targetId: userId,
             metadata: { reason: reason ?? null, ...ended },
-            headers: caller.headers,
           });
-          await auditHandOver(tx, userId, handedOver, {
-            actorUserId: caller.principal.userId,
-            headers: caller.headers,
-          });
-          return EnvironmentSessions.queueDeparture(tx, { userId, reason: "user.banned" });
+          await auditHandOver(tx, userId, handedOver, by);
+          await auditCancelled(tx, cancelled, by);
+          return departed;
         });
         yield* streams.closeStreamsOf(userId);
         yield* sessions.deliver({ ...departure, ...by(caller) });
@@ -1721,6 +1765,12 @@ export const layer = Layer.effect(
                   : sql`now() + make_interval(hours => ${expiresInHours}::int)`,
             })
             .returning();
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: replaced ? await EnvironmentSessions.selectHosts(tx, linksOf(target)) : [],
+            ...actorOf(input),
+            reason: "grant.replaced",
+          });
+          const cancelled = replaced ? await cancelRefusedDispatches(tx, target) : [];
           await recordAudit(tx, {
             action: "grant.created",
             orgId,
@@ -1737,10 +1787,9 @@ export const layer = Layer.effect(
             },
             headers: caller.headers,
           });
-          const queued = await EnvironmentSessions.queueRevocations(tx, {
-            hosts: replaced ? await EnvironmentSessions.selectHosts(tx, linksOf(target)) : [],
-            ...actorOf(input),
-            reason: "grant.replaced",
+          await auditCancelled(tx, cancelled, {
+            actorUserId: caller.principal.userId,
+            headers: caller.headers,
           });
           return { grant: toGrant(created!, team?.name), queued };
         });
@@ -1774,10 +1823,17 @@ export const layer = Layer.effect(
             )
             .returning();
           if (!revoked) return notFound("Grant");
+          const ending = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: await EnvironmentSessions.selectHosts(tx, linksOf(target)),
+            ...actorOf(revoked),
+            reason: "grant.revoked",
+          });
+          const cancelled = await cancelRefusedDispatches(tx, target);
+          const by = { actorUserId: caller.principal.userId, headers: caller.headers };
           await recordAudit(tx, {
+            ...by,
             action: "grant.revoked",
             orgId,
-            actorUserId: caller.principal.userId,
             targetType: "environment",
             targetId: environmentId,
             metadata: {
@@ -1786,13 +1842,9 @@ export const layer = Layer.effect(
               subjectId: revoked.subjectId,
               accessLevel: revoked.accessLevel,
             },
-            headers: caller.headers,
           });
-          return EnvironmentSessions.queueRevocations(tx, {
-            hosts: await EnvironmentSessions.selectHosts(tx, linksOf(target)),
-            ...actorOf(revoked),
-            reason: "grant.revoked",
-          });
+          await auditCancelled(tx, cancelled, by);
+          return ending;
         });
         yield* sessions.deliver({ queued, ...by(caller) });
       }, EnvironmentSessions.finishAfterHangup),
@@ -1865,6 +1917,44 @@ export const layer = Layer.effect(
     });
   }),
 );
+
+type NamedRows = readonly [table: PgTable, id: PgColumn, people: ReadonlyArray<PgColumn>];
+/** What names an account it does not belong to, in the lock order of TRD.md. */
+const NAMED_IN_ORG: ReadonlyArray<NamedRows> = [
+  [orgSettings, orgSettings.orgId, [orgSettings.updatedByUserId]],
+  [orgPolicies, orgPolicies.orgId, [orgPolicies.updatedByUserId]],
+  [orgPolicyKeys, orgPolicyKeys.id, [orgPolicyKeys.createdByUserId]],
+  [orgMcpServers, orgMcpServers.id, [orgMcpServers.createdByUserId]],
+  [orgThemes, orgThemes.id, [orgThemes.createdByUserId]],
+  [orgSkills, orgSkills.id, [orgSkills.createdByUserId, orgSkills.updatedByUserId]],
+];
+const NAMED_IN_WORK: ReadonlyArray<NamedRows> = [
+  [sandboxTemplates, sandboxTemplates.id, [sandboxTemplates.createdByUserId]],
+  [issues, issues.id, [issues.authorUserId]],
+  [issueDispatchRules, issueDispatchRules.id, [issueDispatchRules.createdByUserId]],
+  [issueDispatches, issueDispatches.id, [issueDispatches.requestedByUserId]],
+  [chatOpsEndpoints, chatOpsEndpoints.id, [chatOpsEndpoints.createdByUserId]],
+  [webhooks, webhooks.id, [webhooks.createdByUserId]],
+];
+
+/**
+ * Before an account is deleted, which takes its name out of these rows in whatever order the
+ * database finds them, and would deadlock with whoever locks several of them.
+ */
+const lockNamed = async (
+  tx: CloudDb.CloudDatabase,
+  userId: string,
+  rows: ReadonlyArray<NamedRows>,
+) => {
+  for (const [table, id, people] of rows) {
+    await tx
+      .select({ id })
+      .from(table)
+      .where(or(...people.map((person) => eq(person, userId))))
+      .orderBy(asc(id))
+      .for("no key update");
+  }
+};
 
 const by = ({ principal, headers }: AdminCaller) => ({ endedByUserId: principal.userId, headers });
 

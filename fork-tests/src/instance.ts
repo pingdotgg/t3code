@@ -35,19 +35,23 @@ export const startInstance = async (
     return cloud.signedIn(headers["set-auth-token"] as string, json.user.id, email);
   };
   /** Signs the CLI in as someone who approves its code in their browser. */
-  const cliTokenOf = async (who: CloudUser): Promise<string> => {
+  const cliTokensOf = async (
+    who: CloudUser,
+    scope = "openid offline_access",
+  ): Promise<{ readonly access_token: string; readonly refresh_token: string }> => {
     const cli = cloud.client({ "content-type": "application/x-www-form-urlencoded" });
     const form = (fields: Record<string, string>) => new URLSearchParams(fields).toString();
     const client_id = "cabricode-cli";
     const { device_code, user_code: userCode } = (
-      await done(cli("POST", "/api/auth/device/code", form({ client_id, scope: "openid" })))
+      await done(cli("POST", "/api/auth/device/code", form({ client_id, scope })))
     ).json;
     await done(who.auth("GET", `/api/auth/device?user_code=${userCode}`));
     await done(who.auth("POST", "/api/auth/device/approve", { userCode }));
     const grant_type = "urn:ietf:params:oauth:grant-type:device_code";
     const token = form({ grant_type, device_code, client_id });
-    return (await done(cli("POST", "/api/auth/oauth2/token", token))).json.access_token;
+    return (await done(cli("POST", "/api/auth/oauth2/token", token))).json;
   };
+  const cliTokenOf = async (who: CloudUser) => (await cliTokensOf(who)).access_token;
   const email = "root@example.com";
   await done(
     cloud.client()("POST", "/v1/bootstrap/setup", {
@@ -65,6 +69,7 @@ export const startInstance = async (
     signIn,
     trySignIn,
     cliTokenOf,
+    cliTokensOf,
     rows: async (query: string) =>
       ((await cloud.db.execute(query)) as { rows: Array<Record<string, any>> }).rows,
     /** The newest entries of the whole instance, first. */

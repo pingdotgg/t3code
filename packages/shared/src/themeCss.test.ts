@@ -30,6 +30,10 @@ describe("themeCssLoadsRemoteFiles", () => {
     ['@import "x.css";', true],
     ['.a\\" {} @import "x.css"; .b\\" {}', true],
     [".a { background: url(https://example.invalid/x.png); }", true],
+    // A browser ends the string at the end of its line, so the comment never starts there.
+    ['a{x:" /* \n } b { background: url(https://evil.example/a) } /* */ }', true],
+    ["a{x:'#/* \n } @import 'x.css'; /* */ }", true],
+    ["/* it's fine */ a::after { content: \"it's\"; }", false],
   ])("%s", (css, loads) => {
     expect(themeCssLoadsRemoteFiles(css)).toBe(loads);
   });

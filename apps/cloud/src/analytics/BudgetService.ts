@@ -299,22 +299,20 @@ const lockBudget = async (tx: CloudDb.CloudDatabase, { orgId, budgetId }: Budget
 
 type BudgetEvent = (typeof CABRICODE_BUDGET_EVENTS)[number];
 
-/** Whether this is the first alert of its kind this month, and notes that it is out. */
-const claimAlert = async (
-  tx: CloudDb.CloudDatabase,
-  budgetId: string,
-  event: BudgetEvent,
+/** The alerts that are the first of their kind this month. The budget has to be locked. */
+const dueAlerts = (
+  { lastWarnMonth, lastExceededMonth }: BudgetRow,
+  status: ReturnType<typeof utilization>["status"],
   month: string,
-) => {
-  const warning = event === "analytics.budget_warning";
-  const last = warning ? orgBudgets.lastWarnMonth : orgBudgets.lastExceededMonth;
-  const claimed = await tx
-    .update(orgBudgets)
-    .set(warning ? { lastWarnMonth: month } : { lastExceededMonth: month })
-    // Not merely another month: a slow one from last month must not undo this month's.
-    .where(and(eq(orgBudgets.id, budgetId), or(isNull(last), lt(last, month))))
-    .returning({ id: orgBudgets.id });
-  return claimed.length > 0;
+): ReadonlyArray<BudgetEvent> => {
+  // Not merely another month: a slow one from last month must not undo this month's.
+  const isDue = (last: string | null) => last === null || last < month;
+  return [
+    ...(status !== "ok" && isDue(lastWarnMonth) ? (["analytics.budget_warning"] as const) : []),
+    ...(status === "exceeded" && isDue(lastExceededMonth)
+      ? (["analytics.budget_exceeded"] as const)
+      : []),
+  ];
 };
 
 export const layer = Layer.effect(
@@ -488,14 +486,17 @@ export const layer = Layer.effect(
           for (const { budget, scopeLabel } of due) {
             const spend = spent(budget);
             const { percentUsed, status } = utilization(budget, spend);
-            const events: ReadonlyArray<BudgetEvent> =
-              status === "ok"
-                ? []
-                : status === "warning"
-                  ? ["analytics.budget_warning"]
-                  : ["analytics.budget_warning", "analytics.budget_exceeded"];
+            const events = dueAlerts(budget, status, month);
+            if (events.length === 0) continue;
+            // Once for both: a second update of a row locks the account it names, which is too late.
+            await tx
+              .update(orgBudgets)
+              .set({
+                ...(events.includes("analytics.budget_warning") && { lastWarnMonth: month }),
+                ...(events.includes("analytics.budget_exceeded") && { lastExceededMonth: month }),
+              })
+              .where(eq(orgBudgets.id, budget.id));
             for (const action of events) {
-              if (!(await claimAlert(tx, budget.id, action, month))) continue;
               await recordAudit(tx, {
                 action,
                 orgId,

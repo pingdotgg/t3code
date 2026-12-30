@@ -25,12 +25,14 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as HttpClient from "effect/http/HttpClient";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg } from "gt-i18n";
@@ -175,6 +177,17 @@ export const fetchSharedThreadSnapshot = Effect.fn("sharedThreads.read")(functio
   });
 });
 
+/** `Atom.pull` fails on a stream without items. */
+const emptyWithoutItems = <A, E>(
+  pages: Atom.PullResult<A, E>,
+): AsyncResult.AsyncResult<
+  { readonly done: boolean; readonly items: ReadonlyArray<A> },
+  E | Cause.NoSuchElementError
+> =>
+  Option.exists(AsyncResult.error(pages), Cause.isNoSuchElementError)
+    ? AsyncResult.success({ done: true, items: [] }, { waiting: pages.waiting })
+    : pages;
+
 /** What the signed-in user can share with, what is shared there, and the ways to change it. */
 export function createSharedThreadAtoms<R, E>(
   runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>,
@@ -210,7 +223,7 @@ export function createSharedThreadAtoms<R, E>(
           ),
         );
       })
-      .pipe(Atom.withLabel(`${label}:shared-snapshots:${orgId}`)),
+      .pipe(Atom.map(emptyWithoutItems), Atom.withLabel(`${label}:shared-snapshots:${orgId}`)),
   );
 
   const targetFrom = (registry: AtomRegistry.AtomRegistry, orgId: CabriCodeOrgId) =>

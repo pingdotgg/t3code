@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "4e15406d-f776-4079-b0b5-a9aa943dbd79",
+  "prevIds": ["e34486da-4591-4a36-ae51-5468335d279f"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_host_requests", "approver_signed_in_at"],
+      "writes": [
+        "s|col|public.cabricode_host_requests.approver_signed_in_at",
+        "n|col|public.cabricode_host_requests.approver_signed_in_at",
+        "e|col|public.cabricode_host_requests.approver_signed_in_at"
+      ],
+      "reads": ["n|tbl|public.cabricode_host_requests", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_host_requests", "approver_auth_method"],
+      "writes": [
+        "s|col|public.cabricode_host_requests.approver_auth_method",
+        "n|col|public.cabricode_host_requests.approver_auth_method",
+        "e|col|public.cabricode_host_requests.approver_auth_method"
+      ],
+      "reads": ["n|tbl|public.cabricode_host_requests", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_host_requests",
+        "name": "approver_signed_in_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_host_requests",
+        "name": "approver_auth_method",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

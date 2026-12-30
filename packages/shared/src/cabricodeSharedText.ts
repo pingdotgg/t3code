@@ -17,7 +17,7 @@ const JWT = /(?<![\w-])(?=[\w-]+\.[\w-]+\.[\w-])([\w-]*?)eyJ[\w-]+\.[\w-]+\.[\w-
 const PRIVATE_KEY =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/gu;
 const CABRICODE_TOKEN =
-  /\b(?:cabshare_|cabri_adm_|cabri_scim_|t3env_|whsec_|cops_)[A-Za-z0-9_-]{8,}/gu;
+  /\b(?:cabshare_|cabri_adm_|cabri_scim_|t3env_|whsec_|cops_|sbxsec_)[A-Za-z0-9_-]{8,}/gu;
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/giu;
 
 /**

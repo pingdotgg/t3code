@@ -4,18 +4,20 @@ import type {
   CabriCodeIssueDispatch,
   CabriCodeIssueKey,
 } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, or, type SQL, sql } from "drizzle-orm";
 
-import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { type AuditEvent, type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { highestOrgRole, holdsRole, isActiveUser } from "../auth/organizations.ts";
 import type { CloudDatabase } from "../db.ts";
 import { findEnvironmentAccess } from "../environments/EnvironmentGrants.ts";
 import { selectActiveLinks } from "../environments/EnvironmentLinks.ts";
+import { member, user } from "../persistence/auth-schema.ts";
 import {
   environmentLinks,
   issueDispatches,
   issueDispatchRules,
-  type issues,
-  type issueScopes,
+  issues,
+  issueScopes,
 } from "../persistence/schema.ts";
 import { consumeRateLimit } from "../rateLimits.ts";
 
@@ -79,9 +81,169 @@ export const mayOperate = async (tx: CloudDatabase, userId: string | null, targe
   return access?.link.id === target.id && access.grantedAccessLevel !== "connect";
 };
 
-/** The org's own machines take work from any of its rules, personal ones from their people's. */
-export const mayRuleReach = async (tx: CloudDatabase, userId: string | null, target: Target) =>
-  target.ownershipMode === "org" || (await mayOperate(tx, userId, target));
+/** What someone who can still sign in holds in the org now. */
+const standingIn = async (tx: CloudDatabase, userId: string | null, orgId: string) => {
+  if (userId === null) return undefined;
+  const [row] = await tx
+    .select({
+      role: member.role,
+      isSuperadmin: sql<boolean>`${holdsRole(user.role, "superadmin")} is true`,
+    })
+    .from(user)
+    .leftJoin(member, and(eq(member.userId, user.id), eq(member.organizationId, orgId)))
+    .where(and(eq(user.id, userId), isActiveUser));
+  return row && { isSuperadmin: row.isSuperadmin, role: highestOrgRole(row.role ?? "") };
+};
+
+/**
+ * Whether a rule may send work to a machine, by what its last author may do now. The org's own
+ * machines take it from everyone who manages the org, except an owner's, which are for owners.
+ */
+export const mayRuleReach = async (tx: CloudDatabase, authorId: string | null, target: Target) => {
+  const author = await standingIn(tx, authorId, target.orgId);
+  const isOwner = author?.isSuperadmin || author?.role === "owner";
+  if (!isOwner && author?.role !== "admin") return false;
+  if (target.ownershipMode === "org") {
+    if (isOwner) return true;
+    const holder = await standingIn(tx, target.ownerUserId, target.orgId);
+    if (holder?.role !== "owner") return true;
+  }
+  return mayOperate(tx, authorId, target);
+};
+
+/** Whether someone may start an agent by hand, through a rule that reaches the machine or without. */
+export const mayStart = async (
+  tx: CloudDatabase,
+  userId: string | null,
+  target: Target,
+  viaRule: boolean,
+) => {
+  const role = (await standingIn(tx, userId, target.orgId))?.role;
+  if (role === undefined || role === "viewer") return false;
+  return (viaRule && target.ownershipMode === "org") || (await mayOperate(tx, userId, target));
+};
+
+/** Why nobody stands behind work that is still queued any more, or undefined. */
+export const dispatchProblem = async (
+  tx: CloudDatabase,
+  row: Pick<
+    DispatchRow,
+    "orgId" | "environmentId" | "ruleId" | "triggerSource" | "requestedByUserId"
+  >,
+): Promise<string | undefined> => {
+  const target = await findTarget(tx, row.orgId, row.environmentId);
+  if (!target) return "The machine is not linked to the organization any more.";
+  const [rule] =
+    row.ruleId === null
+      ? []
+      : await tx
+          .select({ authorId: issueDispatchRules.createdByUserId })
+          .from(issueDispatchRules)
+          .where(eq(issueDispatchRules.id, row.ruleId));
+  const isManual = row.triggerSource === "manual";
+  if (rule ? !(await mayRuleReach(tx, rule.authorId, target)) : !isManual) {
+    return "The rule was deleted, or whoever set it up may not use this machine any more.";
+  }
+  return !isManual || (await mayStart(tx, row.requestedByUserId, target, rule !== undefined))
+    ? undefined
+    : "Whoever asked for this may not use this machine any more.";
+};
+
+const CANCELLED = {
+  status: "cancelled",
+  completedAt: sql`now()`,
+  updatedAt: sql`now()`,
+} as const;
+
+export const cancelLocked = async (tx: CloudDatabase, id: string, errorMessage: string) =>
+  tx
+    .update(issueDispatches)
+    .set({ ...CANCELLED, errorMessage })
+    .where(eq(issueDispatches.id, id));
+
+interface CancelledDispatch {
+  readonly id: string;
+  readonly orgId: string;
+  readonly environmentId: string;
+  readonly issueKey: string;
+  readonly reason: string;
+}
+
+/** Pass the result to `auditCancelled`, once every other lock is taken. */
+const cancelQueued = async (
+  tx: CloudDatabase,
+  match: SQL,
+  reasonFor: (row: DispatchRow) => string | Promise<string | undefined>,
+): Promise<ReadonlyArray<CancelledDispatch>> => {
+  const queued = await tx
+    .select({ row: issueDispatches, scopeKey: issueScopes.key, number: issues.number })
+    .from(issueDispatches)
+    .innerJoin(issues, eq(issues.id, issueDispatches.issueId))
+    .innerJoin(issueScopes, eq(issueScopes.id, issues.scopeId))
+    .where(and(match, eq(issueDispatches.status, "queued")))
+    .orderBy(asc(issueDispatches.id))
+    .for("update", { of: issueDispatches });
+  const cancelled: Array<CancelledDispatch> = [];
+  for (const { row, scopeKey, number } of queued) {
+    const reason = await reasonFor(row);
+    if (reason === undefined) continue;
+    await cancelLocked(tx, row.id, reason);
+    const { id, orgId, environmentId } = row;
+    cancelled.push({ id, orgId, environmentId, issueKey: `${scopeKey}-${number}`, reason });
+  }
+  return cancelled;
+};
+
+/** What someone who leaves the org, or every org, asked for, and what waits for a rule of theirs. */
+export const cancelDispatchesOf = (tx: CloudDatabase, userId: string, orgId?: string) =>
+  cancelQueued(
+    tx,
+    and(
+      orgId === undefined ? undefined : eq(issueDispatches.orgId, orgId),
+      or(
+        eq(issueDispatches.requestedByUserId, userId),
+        inArray(
+          issueDispatches.ruleId,
+          tx
+            .select({ id: issueDispatchRules.id })
+            .from(issueDispatchRules)
+            .where(eq(issueDispatchRules.createdByUserId, userId)),
+        ),
+      ),
+    )!,
+    () => "Whoever asked for this, or set up its rule, lost access to the organization.",
+  );
+
+/** What nobody may send to a machine any more, after grants on it ended. */
+export const cancelRefusedDispatches = (
+  tx: CloudDatabase,
+  { orgId, environmentId }: { readonly orgId: string; readonly environmentId: string },
+) =>
+  cancelQueued(
+    tx,
+    and(
+      eq(issueDispatches.orgId, orgId),
+      eq(issueDispatches.environmentId, environmentId as EnvironmentId),
+    )!,
+    (row) => dispatchProblem(tx, row),
+  );
+
+export const auditCancelled = async (
+  tx: CloudDatabase,
+  cancelled: ReadonlyArray<CancelledDispatch>,
+  by: Pick<AuditEvent, "actorUserId" | "headers" | "metadata">,
+) => {
+  for (const { id, orgId, environmentId, issueKey, reason } of cancelled) {
+    await recordAudit(tx, {
+      ...by,
+      action: "issue.dispatch_cancelled",
+      orgId,
+      targetType: "issue",
+      targetId: issueKey,
+      metadata: { dispatchId: id, environmentId, reason, ...by.metadata },
+    });
+  }
+};
 
 interface QueueInput {
   readonly dispatched: DispatchedIssue;

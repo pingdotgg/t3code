@@ -198,10 +198,76 @@ describe("a response is refused when", () => {
     expect(() => read(xml)).toThrow(message);
   });
 
+  it.each([
+    [
+      "one element declares thousands of namespaces, and thousands inherit them",
+      `<a ${Array.from({ length: 8_000 }, (_, at) => `xmlns:n${at}="u"`).join(" ")}>${"<b/>".repeat(5_000)}</a>`,
+      /too many namespaces/,
+    ],
+    [
+      "nested elements declare more and more of them",
+      `${Array.from({ length: 8 }, (_, depth) => `<a ${Array.from({ length: 10 }, (_, at) => `xmlns:n${depth}x${at}="u"`).join(" ")}>`).join("")}${"</a>".repeat(8)}`,
+      /too many namespaces/,
+    ],
+    [
+      "elements side by side declare them over and over",
+      `<a>${'<b xmlns:n="u"/>'.repeat(3_000)}</a>`,
+      /too many namespaces/,
+    ],
+    [
+      "a long namespace would be written out for each element",
+      `<a xmlns:n="${"u".repeat(100_000)}">${"<n:b/>".repeat(9_000)}</a>`,
+      /too long/,
+    ],
+    [
+      "the signature lists thousands of prefixes",
+      good.replace(
+        '<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#">',
+        `$&<ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="${Array.from({ length: 70_000 }, (_, at) => at.toString(36)).join(" ")}"/>`,
+      ),
+      /too many namespace prefixes/,
+    ],
+    [
+      "the signature lists a few dozen prefixes",
+      good.replace(
+        '<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#">',
+        `$&<ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="${Array.from({ length: 33 }, (_, at) => `p${at}`).join(" ")}"/>`,
+      ),
+      /too many namespace prefixes/,
+    ],
+  ])("%s, at once", (_when, xml, message) => {
+    const times = [1, 2, 3].map(() => {
+      // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- the bound is the feature: the first of these took 450 ms and 400 MB, and now takes 2 ms.
+      const from = performance.now();
+      expect(() => read(xml)).toThrow(message);
+      // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- see above.
+      return performance.now() - from;
+    });
+    // Far above what it takes, for a busy CI runner. The message above is what shows that a cap holds.
+    expect(Math.min(...times)).toBeLessThan(500);
+  });
+
   it("the clocks are more than two minutes apart, and not before", () => {
     expect(read(at({ notOnOrAfter: -100 })).nameId).toBe("sub-ada");
     expect(read(at({ notBefore: 100 })).nameId).toBe("sub-ada");
   });
+});
+
+it("takes the namespaces that providers declare on every value", () => {
+  const groups = Array.from({ length: 200 }, (_, at) => `group-${at}`);
+  const { id, xml } = makeAssertion({ ...input, attributes: { ...input.attributes, groups } });
+  // Used on the element, or canonicalization would leave them out.
+  const declared = xml.replaceAll(
+    "<saml:AttributeValue>",
+    '<saml:AttributeValue xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="xs:string">',
+  );
+  const canonical = declared.replaceAll(/ xmlns:xs="[^"]*"/g, "");
+  const signed = signXml(keys, { id, xml: canonical, marker: "<!--signature-->" });
+  const response = withoutMarkers(wrapResponse(input, signed)).replaceAll(
+    " xmlns:xsi=",
+    ' xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi=',
+  );
+  expect(read(response).groups).toEqual(groups);
 });
 
 it("takes certificates with or without their PEM frame, and no weak ones", () => {

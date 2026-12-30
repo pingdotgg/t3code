@@ -6,20 +6,30 @@ import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, isAPIError } from "better-auth/api";
 import { parseCookies, setSessionCookie } from "better-auth/cookies";
 import { handleOAuthUserInfo } from "better-auth/oauth2";
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { cabricodeSamlAddresses } from "@t3tools/contracts/cabricodeSignIn";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as CloudConfig from "../config.ts";
-import type { CloudDatabase } from "../db.ts";
+import { type CloudDatabase, utcNow } from "../db.ts";
+import { verification } from "../persistence/auth-schema.ts";
 import { samlAssertions, samlProviders } from "../persistence/schema.ts";
 import { adminErrorUrl, handOff, Handoff } from "./adminSso.ts";
-import { buildLoginUrl, createRequestId, readSamlResponse, SamlError } from "./saml.ts";
+import {
+  buildLoginUrl,
+  createRequestId,
+  isRequestId,
+  readSamlResponse,
+  SamlError,
+} from "./saml.ts";
 import { GROUPS, samlAccountProvider } from "./sso.ts";
 
 const REQUEST_LIFETIME_SECONDS = 5 * 60;
 export const SAML_MAX_BODY_BYTES = 256 * 1024;
+
+/** Sign-ins that a browser began and did not finish each leave a cookie, for five minutes. */
+const MAX_PENDING_PER_BROWSER = 10;
 
 const Pending = Schema.Struct({
   providerId: Schema.String,
@@ -72,7 +82,8 @@ export const samlSso = (
 ) => {
   const webApp = webOrigins[0] ?? publicOrigin;
   const isSecure = publicOrigin.startsWith("https://");
-  const cookieOf = (requestId: string) => `${isSecure ? "__Host-" : ""}cabricode.saml.${requestId}`;
+  const cookiePrefix = `${isSecure ? "__Host-" : ""}cabricode.saml.`;
+  const cookieOf = (requestId: string) => cookiePrefix + requestId;
   const cookieAttributes = {
     path: "/",
     httpOnly: true,
@@ -190,6 +201,31 @@ export const samlSso = (
         async (ctx) => {
           const refuse = (code: string, message: string) =>
             new APIError("UNAUTHORIZED", { code, message });
+          const expired = () =>
+            refuse(
+              "SAML_REQUEST_EXPIRED",
+              "This sign-in is no longer valid in this browser. Start it again.",
+            );
+          // Reading the response is work that only a browser with a sign-in under way may ask for.
+          const cookies = parseCookies(ctx.headers?.get(COOKIES_HEADER) ?? "");
+          const begun = [...cookies.keys()]
+            .flatMap((name) =>
+              name.startsWith(cookiePrefix) ? name.slice(cookiePrefix.length) : [],
+            )
+            .filter(isRequestId)
+            .map((id) => `saml:${id}`);
+          const [waiting] = await db
+            .select({ id: verification.id })
+            .from(verification)
+            .where(
+              and(
+                // The latest ones, which browsers send last.
+                inArray(verification.identifier, begun.slice(-MAX_PENDING_PER_BROWSER)),
+                gt(verification.expiresAt, utcNow),
+              ),
+            )
+            .limit(1);
+          if (!waiting) throw expired();
           const { providerId } = ctx.params;
           const provider = await findProvider(providerId);
           if (!provider) {
@@ -211,14 +247,9 @@ export const samlSso = (
             throw refuse("INVALID_SAML_RESPONSE", error.detail);
           }
           const { requestId, assertionId, expiresAt } = identity;
-          const expired = () =>
-            refuse(
-              "SAML_REQUEST_EXPIRED",
-              "This sign-in is no longer valid in this browser. Start it again.",
-            );
           // Or a page could sign its visitors in to an account of its owner.
           const cookie = cookieOf(requestId);
-          if (!parseCookies(ctx.headers?.get(COOKIES_HEADER) ?? "").has(cookie)) throw expired();
+          if (!cookies.has(cookie)) throw expired();
           ctx.setCookie(cookie, "", { ...cookieAttributes, maxAge: 0 });
           const stored = await ctx.context.internalAdapter.consumeVerificationValue(
             `saml:${requestId}`,

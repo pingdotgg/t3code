@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   RELAY_HOST_REQUEST_TYP,
   RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
@@ -6,8 +6,8 @@ import {
 import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { user as userTable } from "../persistence/auth-schema.ts";
-import { auditLogs } from "../persistence/schema.ts";
+import { session as sessionTable, user as userTable } from "../persistence/auth-schema.ts";
+import { auditLogs, orgSettings } from "../persistence/schema.ts";
 import {
   type Cloud,
   type CloudUser,
@@ -366,6 +366,58 @@ describe("host requests", () => {
       linked.json.endpointRuntime,
     );
     expect((await host.next("welcome")).hostname).toMatch(/\.tunnels\.test$/);
+  });
+
+  it("ask of the approver what the org asks of a sign-in, also when the machine links", async () => {
+    const owner = await cloud.signUp("Strict");
+    await cloud.db.update(userTable).set({ emailVerified: true }).where(eq(userTable.id, owner.id));
+    const demand = (days: number | null) =>
+      cloud.db
+        .insert(orgSettings)
+        .values({ orgId: owner.orgId, sessionMaxAgeDays: days })
+        .onConflictDoUpdate({ target: orgSettings.orgId, set: { sessionMaxAgeDays: days } });
+    const signedInDaysAgo = (days: number) =>
+      cloud.db
+        .update(sessionTable)
+        .set({ createdAt: sql`now() - make_interval(days => ${days})` })
+        .where(eq(sessionTable.userId, owner.id));
+    const newRequest = async () => {
+      const machine = makeMachine();
+      const { requestId } = (await ask(machine, owner.email)).json;
+      const approve = () =>
+        owner.api("POST", `/v1/client/host-requests/${requestId}/approve`, {
+          hostKeyThumbprint: hostKeyThumbprint(machine.publicKeyPem)!,
+        });
+      const link = async () => {
+        const anonymous = cloud.client();
+        const proof = machine.sign(RELAY_HOST_REQUEST_TYP, {
+          action: "poll",
+          environmentPublicKey: machine.publicKeyPem,
+          requestId,
+        });
+        const polled = await anonymous("POST", `/v1/host-requests/${requestId}/poll`, { proof });
+        return anonymous("POST", `/v1/host-requests/${requestId}/link`, {
+          proof: machine.linkProof(polled.json.challenge),
+        });
+      };
+      return { approve, link };
+    };
+    const refusal = { status: 401, json: { policyCode: "SESSION_EXPIRED_BY_ORG_POLICY" } };
+
+    await demand(1);
+    await signedInDaysAgo(3);
+    const late = await newRequest();
+    expect(await late.approve()).toMatchObject(refusal);
+    await signedInDaysAgo(0);
+    expect((await late.approve()).status).toBe(200);
+    expect((await late.link()).status).toBe(200);
+
+    await demand(null);
+    await signedInDaysAgo(3);
+    const early = await newRequest();
+    expect((await early.approve()).status).toBe(200);
+    await demand(1);
+    expect(await early.link()).toMatchObject(refusal);
   });
 
   it("record who rejected them", async () => {

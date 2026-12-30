@@ -78,7 +78,10 @@ export class AutomationAdminService extends Context.Service<
       orgId: CabriCodeOrgId,
       filter: ScopeFilter,
     ) => Effect.Effect<ReadonlyArray<CabriCodeDispatchRule>, ReadError>;
-    /** Only for a machine of the org's own, or one that the caller may operate. */
+    /**
+     * Only for a machine of the org's own, or one that the caller may operate. An owner's machine
+     * is no admin's to use, also when it is the org's.
+     */
     readonly createRule: (
       caller: AdminCaller,
       orgId: CabriCodeOrgId,
@@ -345,7 +348,9 @@ export const layer = Layer.effect(
         ? undefined
         : new CabriCodeForbiddenError({
             detail:
-              "This is someone's own machine. Ask its owner for operate access, or to hand it to the organization.",
+              target.ownershipMode === "org"
+                ? "This machine is in the care of an owner of the organization. Ask an owner to set up the rule, or for operate access."
+                : "This is someone's own machine. Ask its owner for operate access, or to hand it to the organization.",
           });
     };
 
@@ -467,11 +472,26 @@ export const layer = Layer.effect(
           if (isRefusal(current)) return current;
           const [rule] = isUuid(ruleId)
             ? await tx
-                .delete(issueDispatchRules)
+                .select()
+                .from(issueDispatchRules)
                 .where(and(eq(issueDispatchRules.id, ruleId), eq(issueDispatchRules.orgId, orgId)))
-                .returning()
+                .for("update")
             : [];
           if (!rule) return notFound("Dispatch rule");
+          // It leaves these rows, in whatever order the database finds them.
+          await tx
+            .select({ id: issueDispatches.id })
+            .from(issueDispatches)
+            .where(eq(issueDispatches.ruleId, ruleId))
+            .orderBy(asc(issueDispatches.id))
+            .for("no key update");
+          await tx
+            .select({ id: chatOpsEndpoints.id })
+            .from(chatOpsEndpoints)
+            .where(eq(chatOpsEndpoints.defaultRuleId, ruleId))
+            .orderBy(asc(chatOpsEndpoints.id))
+            .for("no key update");
+          await tx.delete(issueDispatchRules).where(eq(issueDispatchRules.id, ruleId));
           await auditRule(tx, caller, "deleted", rule);
           return undefined;
         });
