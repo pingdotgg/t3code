@@ -37,6 +37,10 @@ import {
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -44,12 +48,14 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
@@ -909,6 +915,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (yield* thread.turn("build", { runtimePolicy: policy() })).terminal.status,
         "completed",
       );
+    }),
+  );
+
+  // regression: #68991
+  it.effect("keeps a row per call when turns and threads repeat a model's call ID", () =>
+    Effect.gen(function* () {
+      const OTHER = "ses_other00000000000000000000";
+      const create = (id: string) => [
+        ...reqData("session.create", "<any>", sessionInfo({ id })),
+        ...instructionsPut(id),
+      ];
+      const run = (sid: string) => [
+        ...promptSeq("<any>", undefined, sid),
+        execStart(sid),
+        ...toolOk("functions.shell:0", "shell", { command: "echo hi" }, [], {}, false, sid),
+        execOk(sid),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...create(SESSION),
+        ...run(SESSION),
+        ...run(SESSION),
+        ...create(OTHER),
+        ...run(OTHER),
+      ]);
+      const ensure = (id: ThreadId) =>
+        harness.ensureThread({
+          threadId: id,
+          title: TITLE,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+      const first = yield* ensure(threadId);
+      yield* first.turn("hi");
+      yield* first.turn("again");
+      const second = yield* ensure(ThreadId.make("thread:opencode2-adapter:other"));
+      yield* second.turn("hi");
+      const calls = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "command_execution" && turnItem.status === "completed"
+            ? [turnItem.id]
+            : [],
+        );
+      assert.lengthOf(calls, 3);
+      assert.lengthOf(new Set(calls), 3);
     }),
   );
 
@@ -3289,7 +3341,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(
         harness
           .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "call_gap")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId?.endsWith(":call_gap"))
           .map((e) => e.turnItem.status),
         ["interrupted"],
       );
@@ -3317,7 +3369,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, "call-background"]],
+          [[threadId, `attempt:${threadId}:1:call-background`]],
         );
       }),
   );
@@ -3580,6 +3632,48 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { terminal } = yield* thread.turn(text, {
         inlineContextLength: text.length - userText.length,
       });
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+    }),
+  );
+
+  it.effect("[#67446] loads the $skill a citation's comment names, not one in the cited text", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("review")]),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const cited = "My attempt to invoke $greet was blocked.";
+      const text = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment:cited"),
+          threadId,
+          messageId: MessageId.make("message:cited"),
+          text: cited,
+          start: 0,
+          end: cited.length,
+          prefix: "",
+          suffix: "",
+          comment: "$review why",
+        }),
+      );
+      const { terminal } = yield* thread.turn(text);
       assert.equal(terminal.status, "completed");
       assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
     }),
@@ -4246,7 +4340,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
-            e.turnItem.nativeItemRef?.nativeId === "call-image" ? [e.turnItem] : [],
+            e.turnItem.nativeItemRef?.nativeId?.endsWith(":call-image") ? [e.turnItem] : [],
           );
         assert.deepEqual(
           items.map((i) => i.status),
@@ -4442,15 +4536,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.isFalse(
           all.some(
-            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.startsWith("call-todo-"),
+            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.includes("call-todo-"),
           ),
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-denied"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-denied")),
           { type: "dynamic_tool", status: "failed" },
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-malformed"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-malformed")),
           { type: "dynamic_tool", status: "completed" },
         );
         const dyn = all.filter((i) => i.type === "dynamic_tool");
@@ -5290,7 +5384,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { harness, thread } = yield* openResumed([
         ...req("message.list", { sessionID: SESSION, order: "asc", limit: "100" }, history),
         ...promptSeq(),
+        stepStarted(),
         stepEnded({ input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 2500 } }),
+        stepStarted(),
+        stepEnded({ input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }),
         execOk(),
       ]);
       const snap = yield* thread.readSnapshot();
@@ -5303,10 +5400,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "msg_user_1");
       yield* thread.turn("hi");
-      assert.deepInclude(
-        harness.providerTurns().findLast((t) => t.completedAt !== null)?.turnTokenUsage,
-        { inputTokens: 4000, cachedInputTokens: 300, cacheCreationTokens: 2500, outputTokens: 40 },
-      );
+      const ended = harness.providerTurns().findLast((t) => t.completedAt !== null);
+      assert.deepInclude(ended?.turnTokenUsage, {
+        usageStatus: "complete",
+        inputTokens: 4000,
+        cachedInputTokens: 300,
+        cacheCreationTokens: 2500,
+        outputTokens: 40,
+      });
+      assert.equal(ended?.tokenUsage?.usedTokens, 4040);
     }),
   );
 
@@ -5439,12 +5541,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("matches a whitespace-only subagent report after an earlier lost report", () =>
     Effect.gen(function* () {
+      const childTool = (id: string) =>
+        toolOk(id, "shell", { command: "echo hi" }, [], {}, false, CHILD);
       const { harness, thread } = yield* openResumed([
         ...launchedAndRunning,
+        ...childTool("prompt"),
+        ...childTool("root"),
         textEnded("msg_child_1", "FIRST_OK", CHILD),
         execOk(CHILD),
         ...callAgain(),
         execStart(CHILD),
+        ...childTool("prompt"),
         textEnded("msg_child_draft", "Earlier text", CHILD),
         textEnded("msg_child_2", "\n\n", CHILD),
         subagentReport("msg_nested", "Done", { sid: CHILD, child: DEEP }),
@@ -5464,6 +5571,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
       );
       assert.equal(second.subagent.result, "\n\n");
+      const childItems = harness
+        .turnItems()
+        .filter((i) => i.threadId === second.subagent.childThreadId);
+      assert.lengthOf(
+        childItems.filter((i) => i.type === "user_message"),
+        2,
+      );
+      assert.lengthOf(
+        childItems.filter((i) => i.type === "command_execution"),
+        3,
+      );
+      assert.isFalse(
+        harness.eventsOf("node.updated").some(({ node }) => node.parentNodeId === node.id),
+      );
     }),
   );
 
@@ -5603,6 +5724,55 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         .pipe(Effect.timeoutOption("5 seconds"), TestClock.withLive);
       assert.isTrue(Option.isSome(terminal), "the turn is still retrying after the retry budget");
       assert.deepInclude(Option.getOrThrow(terminal), { status: "failed" });
+    }),
+  );
+
+  // regression: #67454
+  it.effect("does not count host sleep toward the retry budget", () =>
+    Effect.gen(function* () {
+      const testClock = yield* TestClock.testClockWith(Effect.succeed);
+      const awake = yield* Latch.make(true);
+      const hostClock: TestClock.TestClock = {
+        ...testClock,
+        sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+      };
+      yield* Effect.gen(function* () {
+        const tickMs = 30_000;
+        const asleep = Array.from(
+          { length: PROVIDER_RETRY_BUDGET_MS / tickMs + 4 },
+          (_, index) => `asleep ${index}`,
+        );
+        const gate = makeProviderReplayGate([...asleep, "next attempt"]);
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            retryEv(2, 5_000, { type: "provider.transport", message: "Can't reach the provider." }),
+            ...asleep.map((label) => ev("server.heartbeat", {}, label)),
+            ev(
+              "session.text.ended",
+              { sessionID: SESSION, assistantMessageID: ASSISTANT, ordinal: 0, text: "DONE" },
+              "next attempt",
+            ),
+            execOk(),
+          ],
+          { replayGate: gate },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+        yield* awake.close;
+        // Heartbeats only keep the replayed event stream from reconnecting.
+        for (const [index, label] of asleep.entries()) {
+          yield* TestClock.adjust(tickMs);
+          gate.release(label);
+          yield* Effect.promise(() => gate.waitForReached(asleep[index + 1] ?? "next attempt"));
+        }
+        yield* awake.open;
+        yield* TestClock.adjust("1 second");
+        assert.lengthOf(harness.terminals(), 0, "the turn ended on wake");
+        gate.release("next attempt");
+        assert.deepInclude(yield* turn.awaitTerminal(), { status: "completed", failure: null });
+      }).pipe(Effect.provideService(Clock.Clock, hostClock));
     }),
   );
 
@@ -5921,9 +6091,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              ["call-background", undefined],
+              [`attempt:${threadId}:1:call-background`, undefined],
               ["sh_root", undefined],
-              ["sh_child", "call-background"],
+              ["sh_child", `attempt:${threadId}:1:call-background`],
             ],
           ],
         ],

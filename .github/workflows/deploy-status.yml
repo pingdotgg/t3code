@@ -1,0 +1,53 @@
+name: Deploy status page
+
+# Kept apart from the relay deploy, which may be switched off during the incident this page reports.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - infra/status/**
+      - .github/workflows/deploy-status.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: status-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy status page
+    # A manual run from another branch would deploy that branch to production.
+    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 10
+    environment:
+      name: status-production
+      url: https://status.t3.codes
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/status...
+
+      - name: Deploy
+        run: vp run --filter @t3tools/status deploy --stage prod --yes --no-input
+        env:
+          ALCHEMY_TELEMETRY_DISABLED: "1"
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -242,6 +242,14 @@ describe("indexHasAdditionalEntries", () => {
         assert.strictEqual(indexHasAdditionalEntries(withSub, base, { prefix: "other/" }), false);
         assert.strictEqual(indexHasAdditionalEntries(withSub, base, { prefix: "sub/" }), true);
         assert.strictEqual(
+          indexHasAdditionalEntries(withSub, base, { prefix: "other/", ignoreCase: true }),
+          false,
+        );
+        assert.strictEqual(
+          indexHasAdditionalEntries(withSub, base, { prefix: "SUB/", ignoreCase: true }),
+          true,
+        );
+        assert.strictEqual(
           indexHasAdditionalEntries(withSub, base, { ignorePaths: new Set(["sub/b.txt"]) }),
           false,
         );
