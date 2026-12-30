@@ -130,8 +130,17 @@ const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+const latestVersions = (definitions: ReadonlyArray<WorkflowDefinition>) => [
+  ...new Map(
+    definitions
+      .toSorted((left, right) => left.version - right.version)
+      .map((definition) => [definition.name, definition]),
+  ).values(),
+];
+
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
+  before: ReadonlyArray<WorkflowDefinition> | undefined,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
@@ -432,14 +441,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted();
     return earlier[0] ?? id;
   };
-  // A schedule taken out and put back is new again: its first run is one interval away.
-  yield* store.triggersKeep(
-    latestDefinitions.flatMap((definition) =>
+  const stateIds = (definitions: ReadonlyArray<WorkflowDefinition>) =>
+    definitions.flatMap((definition) =>
       definition.triggers.flatMap((trigger) =>
         trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
       ),
-    ),
-  );
+    );
+  // A schedule taken out and put back is new again: its first run is one interval away. While a
+  // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
+  if (before === undefined) {
+    yield* store.triggersKeep(new Set(stateIds(latestDefinitions)));
+  } else if (before.length > 0) {
+    const out = new Set(stateIds(latestVersions(before)));
+    for (const id of stateIds(latestDefinitions)) out.delete(id);
+    if (out.size > 0) yield* store.triggersKeep(new Set(savedIds.filter((id) => !out.has(id))));
+  }
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
   let schedulesSweptAt: DateTime.DateTime | undefined;
@@ -1732,11 +1748,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
- * Only one process may run this layer against a database.
+ * Only one process may run this layer against a database. `before` is given when a definitions
+ * file could not be taken in: the definitions that ran last, whose triggers are the only ones
+ * known to be taken out when they are missing here.
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  before?: ReadonlyArray<WorkflowDefinition>,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1745,7 +1764,7 @@ export const layer = (
     Layer.empty,
     ...registered.map(([definition, engine]) => layerDefinition(definition, engine)),
   );
-  return Layer.effect(Workflows, make(registered)).pipe(
+  return Layer.effect(Workflows, make(registered, before)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
     Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),
