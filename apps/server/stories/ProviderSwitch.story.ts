@@ -238,6 +238,42 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#69118] rewinds the first switched prompt when a rewound run precedes it", () => {
+    const t1 = Thread.ref("edit-switch-edit");
+    return story(
+      Story.runningTurn(t1, "investigate memory leak"),
+      Story.emit(Provider.assistantMessage(t1, "FOUND_LEAK")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "DISCARDED_PROMPT")),
+      Story.turnStarts(t1, "DISCARDED_PROMPT"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(codex.rollbackThread, { threadId: t1 }),
+      Story.succeed(codex.rollbackThread),
+
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "WRONG_PATCH")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /FOUND_LEAK[\s\S]*WRONG_PATCH$/, { provider: claude }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "rolled_back", "completed"]),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(claude.rollbackThread, { threadId: t1, target: { type: "thread_start" } }),
+      Story.succeed(claude.rollbackThread),
+      Story.when(Thread.send(t1, "patch the cache")),
+      // The kept history arrives once, without either discarded prompt.
+      Story.turnStarts(
+        t1,
+        /^(?![\s\S]*FOUND_LEAK[\s\S]*FOUND_LEAK)(?![\s\S]*(?:DISCARDED_PROMPT|WRONG_PATCH))[\s\S]*FOUND_LEAK[\s\S]*patch the cache$/,
+        { provider: claude },
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "rolled_back", "rolled_back", "completed"]),
+    );
+  });
+
   it.effect("[#65727] Stop settles old-provider work while a new-provider turn waits", () => {
     const thread = Thread.ref("stop-during-provider-handoff");
     return story(
