@@ -9,6 +9,7 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
+import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -57,6 +58,23 @@ const manualMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER,
   packageName: null,
 });
+
+/**
+ * Runs a generation while the instance's sign-in cannot change. Only a refused access is reworded:
+ * the generation's own error carries what callers decide retries on.
+ */
+export const withSignInAccess = <A>(
+  withAccess: NonNullable<ProviderAuthController["withAccess"]>,
+  operation: string,
+  effect: Effect.Effect<A, TextGenerationError>,
+) =>
+  withAccess(effect).pipe(
+    Effect.scoped,
+    Effect.catchTags({
+      ProviderSetupError: (cause) =>
+        Effect.fail(new TextGenerationError({ operation, detail: cause.detail })),
+    }),
+  );
 
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
@@ -396,16 +414,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     resolveRuntime,
   );
   const protect = <A>(operation: string, effect: Effect.Effect<A, TextGenerationError>) =>
-    runtime.auth.controller.withAccess!(effect).pipe(
-      Effect.scoped,
-      Effect.mapError(
-        (cause) =>
-          new TextGenerationError({
-            operation,
-            detail: "detail" in cause ? cause.detail : "Codex text generation failed.",
-          }),
-      ),
-    );
+    withSignInAccess(runtime.auth.controller.withAccess!, operation, effect);
   const textGeneration: ProviderInstance["textGeneration"] = {
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),

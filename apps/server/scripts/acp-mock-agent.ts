@@ -6,6 +6,7 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";
+import * as Option from "effect/Option";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -29,7 +30,6 @@ const hangPromptForever = process.env.T3_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.T3_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const failLoadSession = process.env.T3_ACP_FAIL_LOAD_SESSION === "1";
-const rejectedModel = process.env.T3_ACP_REJECT_MODEL;
 const emitLoadReplay = process.env.T3_ACP_EMIT_LOAD_REPLAY === "1";
 const loadReplyDelayMs = Number(process.env.T3_ACP_LOAD_REPLY_DELAY_MS ?? "0");
 const rejectPromptUntilLoaded = process.env.T3_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
@@ -229,6 +229,7 @@ const program = Effect.gen(function* () {
   const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
     Config.withDefault(0),
   );
+  const rejectedModel = yield* Config.option(Config.String("T3_ACP_REJECT_MODEL"));
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
   const nativeCancelRelease = yield* Deferred.make<void>();
@@ -524,8 +525,8 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleSetSessionConfigOption((request) =>
     Effect.gen(function* () {
-      if (request.configId === "model" && request.value === rejectedModel) {
-        return yield* AcpError.AcpRequestError.invalidParams(`Unknown model ID: ${rejectedModel}`);
+      if (request.configId === "model" && Option.contains(rejectedModel, request.value)) {
+        return yield* AcpError.AcpRequestError.invalidParams(`Unknown model ID: ${request.value}`);
       }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
