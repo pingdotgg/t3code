@@ -2641,7 +2641,9 @@ const make = Effect.gen(function* () {
         needsUserAction,
       })
       .pipe(
-        Effect.timeout("15 seconds"),
+        Effect.timeout(
+          (input.awaited ? runtime.value.backgroundWaitTimeoutMs : undefined) ?? 15_000,
+        ),
         Effect.mapError(
           (cause) =>
             new ThreadManagementBackgroundWaitError({
