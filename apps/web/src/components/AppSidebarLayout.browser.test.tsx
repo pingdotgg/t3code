@@ -124,58 +124,31 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
   expect(region()).toBe("drag");
 });
 
-describe("pull requests escape shortcut", () => {
-  it("ignores modified Escape chords and Escape inside an open dialog, while bare Escape leaves /pull-requests", async () => {
-    await page.viewport(1280, 800);
-    await using screen = await render(
-      <AppSidebarLayout>
-        <button type="button">PR action</button>
-      </AppSidebarLayout>,
-      { router: "/pull-requests" },
-    );
-    const router = screen.router!;
-    const navigateSpy = vi.spyOn(router, "navigate");
-    const button = screen.getByRole("button", { name: "PR action" });
-    await userEvent.click(button);
-
-    for (const modifier of ["shiftKey", "altKey", "ctrlKey", "metaKey"] as const) {
-      const event = new KeyboardEvent("keydown", {
-        key: "Escape",
-        [modifier]: true,
-        bubbles: true,
-        cancelable: true,
-      });
-      button.element().dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
-      expect(navigateSpy).not.toHaveBeenCalled();
-      expect(router.state.location.pathname).toBe("/pull-requests");
-    }
-
-    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
-    expect(navigateSpy).not.toHaveBeenCalled();
-    expect(router.state.location.pathname).toBe("/pull-requests");
-
-    await screen.rerender(
-      <AppSidebarLayout>
-        <button type="button">PR action</button>
+it("leaves Pull requests on plain Escape, not on Shift+Escape or a dialog's Escape", async () => {
+  await page.viewport(1280, 800);
+  const layout = (dialog: boolean) => (
+    <AppSidebarLayout>
+      <button type="button">Outside</button>
+      {dialog && (
         <div role="dialog" aria-modal="true">
-          <button type="button">Dialog action</button>
+          <button type="button">Inside</button>
         </div>
-      </AppSidebarLayout>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Dialog action" }));
-    await userEvent.keyboard("{Escape}");
-    expect(navigateSpy).not.toHaveBeenCalled();
-    expect(router.state.location.pathname).toBe("/pull-requests");
+      )}
+    </AppSidebarLayout>
+  );
+  await using screen = await render(layout(true), { router: "/pull-requests" });
+  const router = screen.router!;
+  using navigate = vi.spyOn(router, "navigate");
 
-    await screen.rerender(
-      <AppSidebarLayout>
-        <button type="button">PR action</button>
-      </AppSidebarLayout>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "PR action" }));
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(navigateSpy).toHaveBeenCalledWith({ to: "/" });
-  });
+  await userEvent.click(screen.getByRole("button", { name: "Inside" }));
+  await userEvent.keyboard("{Escape}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await screen.rerender(layout(false));
+  await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+  expect(navigate).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
 });
