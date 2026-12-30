@@ -13703,11 +13703,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completionWake: command.completionWake,
       updatedAt: now,
     };
-    // Finalization skips delivery only while settled_only sees a live parent run, leaving completionDelivery unset.
+    // Unset or pending means no wake is reserved yet. A claimed task already has one, even if the
+    // parent run ended since, so planning it again would duplicate the wake.
     const planRecords =
       command.completionWake === "always" &&
       isTerminalDelegatedTaskStatus(task.status) &&
-      task.completionDelivery === undefined
+      (task.completionDelivery === undefined || task.completionDelivery.state === "pending")
         ? yield* readDelegatedCompletionPlanRecords(parentThreadId, task).pipe(
             Effect.mapError(
               (cause) => new OrchestratorProjectionError({ threadId: parentThreadId, cause }),
