@@ -152,6 +152,26 @@ describe("cloneUrlForProtocol", () => {
     );
   });
 
+  it.each([
+    "git@host.example:~/repo",
+    "git@host.example:~git/repo.git",
+    "git@git.sr.ht:../other/repo.git",
+    "ssh://git@host.example/~git/repo.git",
+    "ssh://git@host.example/%7Egit/repo.git",
+  ])("does not rewrite the home-relative path of %s to HTTPS", (url) => {
+    expect(cloneUrlForProtocol(url, "https")).toBeNull();
+  });
+
+  it.each([
+    ["git@git.example.org:~owner/repo", "https://git.example.org/~owner/repo"],
+    [
+      "ssh://me@git.launchpad.net/~owner/project/+git/repo",
+      "https://git.launchpad.net/~owner/project/+git/repo",
+    ],
+  ])("still rewrites the ~owner path of %s to HTTPS", (url, expected) => {
+    expect(cloneUrlForProtocol(url, "https")).toBe(expected);
+  });
+
   it("keeps the URL as is for its own protocol and drops HTTPS credentials on switch", () => {
     expect(cloneUrlForProtocol("https://token@github.com/a/b.git", "https")).toBe(
       "https://token@github.com/a/b.git",
