@@ -14,6 +14,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>$(APP_URL_SCHEME)</string>
+				<string>t3code</string>
 			</array>
 		</dict>
 	</array>

@@ -38,6 +38,13 @@
         <data android:scheme="t3nitro" />
         <data android:scheme="t3nitro-dev" />
       </intent-filter>
+      <!-- The link `t3 pair` prints. Other t3code:// links stay with the React Native app. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="t3code" android:host="pair" />
+      </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
