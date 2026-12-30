@@ -49,6 +49,7 @@ import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
+  getModelSelectionStringOptionValue,
   modelSelectionsEqual,
   SLASH_COMMAND_PATTERN,
   trimMessageText,
@@ -10677,6 +10678,36 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             error._tag === "AcpRequestError" && error.code === -32602
               ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
               : error;
+          const writeOption = (optionId: string, value: string | boolean) =>
+            runtime.setConfigOption(optionId, value).pipe(
+              Effect.catchTags({
+                AcpRequestError: (error) =>
+                  error.code === -32602
+                    ? Effect.logWarning("ACP session rejected a configuration option value", {
+                        optionId,
+                        value,
+                        detail: error.message,
+                      })
+                    : Effect.fail(error),
+              }),
+            );
+          // An agent can reset its model when its provider changes, so an offered provider goes
+          // before the model. One it does not offer yet stays with the other options below.
+          const provider = getModelSelectionStringOptionValue(modelSelection, "provider");
+          const providerOption = (yield* runtime.getConfigOptions).find(
+            ({ id }) => id === "provider",
+          );
+          const providerChoice =
+            flavor.applyModelSelection === undefined &&
+            provider !== undefined &&
+            providerOption?.type === "select" &&
+            providerOption.category !== "mode" &&
+            providerOption.category !== "collaboration_mode"
+              ? flattenSelectChoices(providerOption.options).find(
+                  (choice) => acpChoiceId(choice.value) === provider,
+                )
+              : undefined;
+          if (providerChoice !== undefined) yield* writeOption("provider", providerChoice.value);
           // Returns false when the live catalog does not offer the model yet.
           const applyCatalogModel = Effect.fnUntraced(function* () {
             // Stored catalog choices can expire; explicitly configured custom IDs
@@ -10770,6 +10801,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const optionSelections = [...explicitSelections, ...implicitSelections].flatMap(
             (selection) => {
               if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
+              if (providerChoice !== undefined && selection.id === "provider") return [];
               if (!withinCeiling(selection)) return [];
               return [
                 selection.value === ACP_EMPTY_OPTION_VALUE
@@ -10818,18 +10850,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (!advertisedValues.includes(selection.value)) continue;
             }
-            yield* runtime.setConfigOption(selection.id, selection.value).pipe(
-              Effect.catchTags({
-                AcpRequestError: (error) =>
-                  error.code === -32602
-                    ? Effect.logWarning("ACP session rejected a configuration option value", {
-                        optionId: selection.id,
-                        value: selection.value,
-                        detail: error.message,
-                      })
-                    : Effect.fail(error),
-              }),
-            );
+            yield* writeOption(selection.id, selection.value);
           }
           // An option such as a provider switch can change which models the agent offers.
           if (modelPending && !(yield* applyCatalogModel())) {

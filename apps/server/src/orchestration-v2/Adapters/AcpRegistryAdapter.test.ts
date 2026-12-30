@@ -660,7 +660,10 @@ describe("AcpRegistryAdapter", () => {
     );
 
     // Cline 3.0.76: model catalog follows the provider option.
-    it.effect("applies the selected provider before checking the model it offers", () =>
+    it.effect.each([
+      { label: "checking the model it offers", offered: false },
+      { label: "setting a model the switch resets", offered: true },
+    ])("applies the selected provider before $label", ({ offered }) =>
       Effect.gen(function* () {
         const provOpt = (v: string) =>
           selectOpt("provider", "_provider", v, ["cline", "cline-pass"]);
@@ -669,7 +672,10 @@ describe("AcpRegistryAdapter", () => {
         const passCatalog = [passModel, freeModel];
         const { controller } = yield* openPicks({
           runtime: {
-            configOptions: [provOpt("cline"), selectOpt("model", "model", freeModel, [freeModel])],
+            configOptions: [
+              provOpt("cline"),
+              selectOpt("model", "model", freeModel, offered ? passCatalog : [freeModel]),
+            ],
             onSetConfigOption: (configId, value) =>
               Effect.succeed({
                 configOptions:
