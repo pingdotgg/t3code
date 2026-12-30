@@ -8697,5 +8697,10 @@
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
   "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
-  "c8145a1f7a638f34": ["Auf ", ["environments"], " können sie sich über CabriCode Cloud wieder anmelden, weil die Genehmigung deaktiviert ist."]
+  "c8145a1f7a638f34": ["Auf ", ["environments"], " können sie sich über CabriCode Cloud wieder anmelden, weil die Genehmigung deaktiviert ist."],
+  "1e52176319241b59": "Startet",
+  "feb80f06a9336470": "Läuft",
+  "183208d50e503624": "Wird gestoppt",
+  "229fa88e55c92e60": "Gestoppt",
+  "9951ba29e246239b": "Fehlgeschlagen"
 }

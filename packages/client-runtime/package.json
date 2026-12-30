@@ -155,6 +155,7 @@
     "./state/cabricodeMobileOrgDefaults": "./src/state/cabricodeMobileOrgDefaults.ts",
     "./state/cabricodeMultiplayer": "./src/state/cabricodeMultiplayer.ts",
     "./state/cabricodeOrgWorkspaceDefaults": "./src/state/cabricodeOrgWorkspaceDefaults.ts",
+    "./state/cabricodeSandboxes": "./src/state/cabricodeSandboxes.ts",
     "./state/cabricodeSharedThreads": "./src/state/cabricodeSharedThreads.ts",
     "./state/cabricodeThreadAuthors": "./src/state/cabricodeThreadAuthors.ts",
     "./state/filesystem": "./src/state/filesystem.ts",

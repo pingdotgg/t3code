@@ -29,13 +29,21 @@ interface Answer {
 export const startWebhookReceiver = async () => {
   const received: Array<Received> = [];
   const waiting = new Set<() => void>();
-  const state: { answer: Answer } = { answer: { status: 204 } };
+  const state: { answer: Answer | ((request: Received) => Answer | Promise<Answer>) } = {
+    answer: { status: 204 },
+  };
   const server = NodeHttp.createServer((request, response) => {
-    void NodeStreamConsumers.text(request).then((body) => {
-      const { status, headers, body: answer } = state.answer;
-      response.writeHead(status, headers).end(answer);
-      received.push({ headers: request.headers, body, json: JSON.parse(body) });
+    void NodeStreamConsumers.text(request).then(async (body) => {
+      const arrived = { headers: request.headers, body, json: JSON.parse(body) };
+      received.push(arrived);
       for (const check of waiting) check();
+      const { answer } = state;
+      const {
+        status,
+        headers,
+        body: text,
+      } = typeof answer === "function" ? await answer(arrived) : answer;
+      response.writeHead(status, headers).end(text);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -8513,5 +8513,10 @@
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
   "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
-  "c8145a1f7a638f34": ["En ", ["environments"], " pueden volver a iniciar sesión con CabriCode Cloud, porque la aprobación está desactivada."]
+  "c8145a1f7a638f34": ["En ", ["environments"], " pueden volver a iniciar sesión con CabriCode Cloud, porque la aprobación está desactivada."],
+  "1e52176319241b59": "Iniciando",
+  "feb80f06a9336470": "En ejecución",
+  "183208d50e503624": "Deteniendo",
+  "229fa88e55c92e60": "Detenido",
+  "9951ba29e246239b": "Error"
 }

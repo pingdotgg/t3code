@@ -208,6 +208,93 @@ Every linked machine copies the enabled ones to `~/.cabricode/userdata/org-skill
 - The model policy is a note for whoever uses the entry. CabriCode doesn't enforce it.
 - Deleting a team deletes its skills. Unlinking a machine, or suspending the organization, removes the copy.
 
+## Let your team launch sandboxes
+
+A sandbox is a short-lived machine that a member starts when they need one, and that stops by itself. You choose what members can launch, and a small service of your own, the **provisioner**, creates and removes the machines. CabriCode never holds the keys to your servers or cloud account.
+
+1. Set up a provisioner on a public `https://` address. Addresses in a private network are refused. What it has to do is [below](#write-a-provisioner).
+2. In the dashboard, open **Sandboxes** and choose **Create template**. Give it the provisioner's address, a machine, and limits.
+3. Copy the signing secret into the provisioner. It is shown only once. If you lose it, choose **Rotate secret**.
+
+Members then find **Cloud sandboxes** in the web and desktop app under **Settings → Access**. They pick a template, start a sandbox, and see how it is doing. Viewers can't start one.
+
+- A sandbox stops when nobody has chosen **Extend** for as long as the idle timeout, and at the latest at the end of its longest life. Work that wasn't pushed is lost. CabriCode can't see whether someone is working in it, so set a generous idle timeout.
+- Both limits count a person's or the organization's sandboxes from every template.
+- With **Allowed repositories**, members can only start from repositories at or under those addresses.
+- **Active instances** lists every sandbox of the organization. **Force stop** ends one that isn't yours.
+- Starting a sandbox gives nobody access to it. To use it in CabriCode, link the machine like [any other](#6-link-your-machines), for example from its image, and share it under **Environments**.
+
+### Write a provisioner
+
+CabriCode sends `POST` requests with JSON to the template's address. Answer within 10 seconds, and do slow work afterwards. Redirects aren't followed.
+
+**`create`** asks for a machine:
+
+```json
+{
+  "action": "create",
+  "instanceId": "0f8c…",
+  "orgId": "org_…",
+  "orgSlug": "acme",
+  "templateSlug": "node-24",
+  "requestedByUserId": "user_…",
+  "label": "Fix the login",
+  "repoUrl": "https://github.com/acme/web",
+  "branch": "main",
+  "config": {
+    "image": "node:24",
+    "cpuCores": 4,
+    "idleTimeoutMinutes": 60,
+    "maxLifetimeMinutes": 480
+  },
+  "callbackUrl": "https://cloud.example.com/v1/sandboxes/0f8c…/callback"
+}
+```
+
+`repoUrl` and `branch` can be `null`, and `config` only has what the template sets. Answer `200` with your own name for the machine. Leave out `status`, or send `provisioning`, if it isn't up yet:
+
+```json
+{ "externalId": "vm-42", "status": "running", "environmentId": "optional" }
+```
+
+Any other status counts as a refusal, and the member sees the start of your answer as the reason.
+
+**`stop`** asks you to remove it: `{ "action": "stop", "instanceId", "externalId", "orgId", "templateSlug", "reason" }`. Answer any `2xx` once it is gone or sure to go, and `404` if you don't know it. `externalId` is `null` when CabriCode never got your answer to `create`, so find the machine by `instanceId` too. Without a confirmation, CabriCode asks again every minute for a day.
+
+**To report back**, send `POST` to `callbackUrl` with `status` set to `running`, `stopped`, or `failed`, and optionally `instanceId`, `externalId`, `environmentId`, and `errorMessage`. The answer is `204`. On `409` the sandbox has already ended, so remove the machine.
+
+Requests are signed in both directions, and you should check each one before you trust it. `X-CabriCode-Timestamp` is the time in seconds. `X-CabriCode-Signature-256` is `sha256=` and the hex HMAC-SHA256 of that timestamp, a dot, and the unchanged body. The key is the whole secret, `sbxsec_` included.
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const sign = (secret, timestamp, body) =>
+  "sha256=" + createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
+
+// `body` is the request's text, before you parse it.
+function isFromCabriCode(secret, headers, body) {
+  const timestamp = headers["x-cabricode-timestamp"] ?? "";
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) < 300)) return false;
+  const expected = Buffer.from(sign(secret, timestamp, body));
+  const given = Buffer.from(headers["x-cabricode-signature-256"] ?? "");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+async function report(secret, callbackUrl, update) {
+  const body = JSON.stringify(update);
+  const timestamp = Math.floor(Date.now() / 1000);
+  return fetch(callbackUrl, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-cabricode-timestamp": String(timestamp),
+      "x-cabricode-signature-256": sign(secret, timestamp, body),
+    },
+    body,
+  });
+}
+```
+
 ## Keep shared machines when people leave
 
 A machine belongs to whoever linked it, and stops working in the organization when they leave. For a build server or another shared machine, open **Environments** in the dashboard, choose **Ownership**, and set it to **Org-owned**. When its owner leaves, it then goes to another owner of the organization, or to an admin if there is none, and everyone else keeps their access.

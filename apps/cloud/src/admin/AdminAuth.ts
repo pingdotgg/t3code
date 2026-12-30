@@ -33,6 +33,11 @@ export type AdminPrincipal = CabriCodeAdminPrincipal["Service"];
 export const instanceRoleOf = (role: string | null): CabriCodeInstanceRole =>
   parseRoles(role ?? "").has("superadmin") ? "superadmin" : "user";
 
+const TOKEN_USER_PREFIX = "token:";
+/** Whether a compliance token asks, and not a person. */
+export const isCompliancePrincipal = ({ userId }: AdminPrincipal) =>
+  userId.startsWith(TOKEN_USER_PREFIX);
+
 export const isSuperadmin = (principal: AdminPrincipal) => principal.instanceRole === "superadmin";
 
 /** The orgs the caller owns or administers. */
@@ -149,7 +154,7 @@ export const layer = Layer.effectContext(
           );
       }
       const principal: AdminPrincipal = {
-        userId: `token:${found.id}`,
+        userId: `${TOKEN_USER_PREFIX}${found.id}`,
         email: "",
         instanceRole: found.orgId === null ? "superadmin" : "user",
         orgMemberships:

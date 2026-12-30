@@ -12,8 +12,15 @@ import { clientSecretUse } from "./auth/ssoCrypto.ts";
 import * as CloudConfig from "./config.ts";
 import * as CloudDb from "./db.ts";
 import { account, jwks } from "./persistence/auth-schema.ts";
-import { mintKeys, orgPolicyKeys, ssoProviders, webhooks } from "./persistence/schema.ts";
+import {
+  mintKeys,
+  orgPolicyKeys,
+  sandboxTemplates,
+  ssoProviders,
+  webhooks,
+} from "./persistence/schema.ts";
 import { policyKeyUse } from "./policy/policyKeys.ts";
+import { templateSecretUse } from "./sandboxes/SandboxDriver.ts";
 
 /** Names the row and nothing of what is in it. */
 class UnreadableSecretError extends Schema.TaggedError<UnreadableSecretError>()(
@@ -120,6 +127,11 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
     .from(orgPolicyKeys)
     .orderBy(orgPolicyKeys.id)
     .for(LOCK);
+  const templates = await tx
+    .select({ row: sandboxTemplates.id, encrypted: sandboxTemplates.secretEncrypted })
+    .from(sandboxTemplates)
+    .orderBy(sandboxTemplates.id)
+    .for(LOCK);
   const hooks = await tx
     .select({ row: webhooks.id, encrypted: webhooks.secretEncrypted })
     .from(webhooks)
@@ -193,6 +205,18 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
             .where(eq(orgPolicyKeys.id, stored.row)),
       })),
       ours(policyKeyUse),
+    ),
+    cabricode_sandbox_templates: await move(
+      "cabricode_sandbox_templates",
+      templates.map((stored) => ({
+        ...stored,
+        write: (secretEncrypted) =>
+          tx
+            .update(sandboxTemplates)
+            .set({ secretEncrypted })
+            .where(eq(sandboxTemplates.id, stored.row)),
+      })),
+      ours(templateSecretUse),
     ),
     cabricode_webhooks: await move(
       "cabricode_webhooks",

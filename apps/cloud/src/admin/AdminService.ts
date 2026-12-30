@@ -124,6 +124,7 @@ import {
   orgPolicies,
   orgSettings,
   orgSkills,
+  sandboxInstances,
   sharedThreadSnapshots,
   teamMembers,
   teams,
@@ -131,6 +132,7 @@ import {
 } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
+import { isActiveSandbox } from "../sandboxes/SandboxTemplates.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
 import { releaseTunnel } from "../environments/TunnelAllocations.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
@@ -1239,6 +1241,16 @@ export const layer = Layer.effect(
             return conflict(
               "This person is the last owner of an organization with other members. Make someone else its owner first.",
             );
+          }
+          // Their rows go with the account, and nobody would know any more what to stop. No new one
+          // starts while the account is locked.
+          const [sandbox] = await tx
+            .select({ id: sandboxInstances.id })
+            .from(sandboxInstances)
+            .where(and(eq(sandboxInstances.requestedByUserId, userId), isActiveSandbox))
+            .limit(1);
+          if (sandbox) {
+            return conflict("This person still has active sandboxes. Stop them first.");
           }
 
           const ended = await deleteCredentials(tx, userId);

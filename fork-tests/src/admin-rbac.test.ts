@@ -133,6 +133,8 @@ interface Target {
   readonly budgetId: string;
   readonly themeId: string;
   readonly skillId: string;
+  readonly sandboxTemplateId: string;
+  readonly instanceId: string;
   readonly webhookId: string;
   readonly deliveryId: string;
   readonly tokenId: string;
@@ -239,6 +241,24 @@ const SKILL_ROUTES: Record<string, object | undefined> = {
   "PATCH /v1/admin/orgs/:orgId/skills/:skillId": { enabled: false },
   "DELETE /v1/admin/orgs/:orgId/skills/:skillId": undefined,
 };
+
+/** Nothing answers at this name, so nothing is launched from it here. */
+const SANDBOX_TEMPLATE = {
+  name: "Mine",
+  slug: "mine",
+  driver: "webhook",
+  provisionerUrl: "https://provisioner.invalid/hook",
+  config: {},
+};
+/** In an order in which one target can take them all. */
+const SANDBOX_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/sandbox-templates": undefined,
+  "POST /v1/admin/orgs/:orgId/sandbox-templates": SANDBOX_TEMPLATE,
+  "PATCH /v1/admin/orgs/:orgId/sandbox-templates/:templateId": { enabled: false },
+  "POST /v1/admin/orgs/:orgId/sandbox-templates/:templateId/rotate-secret": undefined,
+  "DELETE /v1/admin/orgs/:orgId/sandbox-templates/:templateId": undefined,
+  "POST /v1/admin/sandboxes/:instanceId/stop": undefined,
+};
 /** Nothing answers at this name, and nothing that happens here is sent to it. */
 const WEBHOOK = {
   orgId: ":orgId",
@@ -289,6 +309,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   ...BUDGET_ROUTES,
   ...THEME_ROUTES,
   ...SKILL_ROUTES,
+  ...SANDBOX_ROUTES,
   ...INTEGRATION_ROUTES,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
@@ -301,6 +322,7 @@ const SCOPED_ROUTES = [
   "GET /v1/admin/analytics/seats",
   "GET /v1/admin/analytics/export?format=csv",
   "GET /v1/admin/shared-threads",
+  "GET /v1/admin/sandboxes",
   "GET /v1/admin/webhooks",
   "GET /v1/admin/tokens",
   "GET /v1/admin/scim-tokens",
@@ -345,6 +367,7 @@ const statusesOf = async (
     const path = template
       .replace("scim-tokens/:tokenId", "scim-tokens/:scimTokenId")
       .replace("mint-keys/:keyId", "mint-keys/:mintKeyId")
+      .replace("sandbox-templates/:templateId", "sandbox-templates/:sandboxTemplateId")
       .replace(/:(\w+)/gu, (_, name) => target[name as keyof Target]);
     const sent =
       body &&
@@ -429,6 +452,21 @@ const newSkill = async (by: CloudUser, orgId: string): Promise<string> =>
       by.api("POST", `/v1/admin/orgs/${orgId}/skills`, { ...SKILL, slug: `skill-${++skills}` }),
     )
   ).json.id;
+
+let sandboxes = 0;
+/** A template, and a sandbox that runs without one, as no provisioner answers here. */
+const newSandbox = async (by: CloudUser, orgId: string) => {
+  const slug = `template-${++sandboxes}`;
+  const path = `/v1/admin/orgs/${orgId}/sandbox-templates`;
+  const made = await done(by.api("POST", path, { ...SANDBOX_TEMPLATE, slug }));
+  const instanceId = `sandbox-${sandboxes}`;
+  await cloud.db.execute(`
+    insert into cabricode_sandbox_instances
+      (id, org_id, requested_by_user_id, label, status, idle_expires_at, max_expires_at, last_activity_at)
+    values ('${instanceId}', '${orgId}', '${by.id}', 'Mine', 'running',
+      now() + interval '1 hour', now() + interval '1 hour', now())`);
+  return { sandboxTemplateId: made.json.template.id, instanceId };
+};
 /** An org's admins get no SCIM token, so `ownedBy` makes it for them. */
 const newIntegrations = async (by: CloudUser, orgId: string, ownedBy = by) => {
   const { webhook } = (await done(by.api("POST", "/v1/admin/webhooks", { ...WEBHOOK, orgId })))
@@ -491,6 +529,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     budgetId: await newBudget(by, orgId),
     themeId: await newTheme(by, orgId),
     skillId: await newSkill(by, orgId),
+    ...(await newSandbox(by, orgId)),
     ...(await newIntegrations(by, orgId)),
     mintKeyId: await newRetiringMintKey(),
   };
@@ -527,6 +566,12 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   budgets: await rows(`select * from cabricode_org_budgets where org_id = '${orgId}' order by id`),
   themes: await rows(`select * from cabricode_org_themes where org_id = '${orgId}' order by id`),
   skills: await rows(`select * from cabricode_org_skills where org_id = '${orgId}' order by id`),
+  sandboxTemplates: await rows(
+    `select * from cabricode_sandbox_templates where org_id = '${orgId}' order by id`,
+  ),
+  sandboxes: await rows(
+    `select * from cabricode_sandbox_instances where org_id = '${orgId}' order by id`,
+  ),
   webhooks: await rows(`select * from cabricode_webhooks where org_id = '${orgId}' order by id`),
   deliveries: await rows("select * from cabricode_webhook_deliveries order by id"),
   tokens: await rows(`select * from cabricode_admin_tokens where org_id = '${orgId}' order by id`),
@@ -668,15 +713,17 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId|budgetId|themeId|skillId)/u.test(
+        /:orgId\/(.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId|budgetId|themeId|skillId)|sandbox-templates\/:templateId)/u.test(
           route,
         ),
       );
-      expect(byChildId).toHaveLength(31);
+      expect(byChildId).toHaveLength(34);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );
-      const inScope = byChildId.filter(([route]) => /:(labelId|templateId)/u.test(route));
+      const inScope = byChildId.filter(([route]) =>
+        /:scopeKey\/.*:(labelId|templateId)/u.test(route),
+      );
       expect(inScope).toHaveLength(4);
       const { labelId, templateId } = theirs;
       expect(await statusesOf(who.api, inScope, { ...ours, labelId, templateId })).toEqual(
@@ -687,7 +734,7 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its teams, issues, policy, MCP servers, budgets, themes, skills and integrations, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its teams, issues, policy, MCP servers, budgets, themes, skills, sandboxes and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
@@ -702,6 +749,7 @@ describe("the admin API", () => {
         budgetId: await newBudget(who, ours.orgId),
         themeId: await newTheme(who, ours.orgId),
         skillId: await newSkill(who, ours.orgId),
+        ...(await newSandbox(who, ours.orgId)),
         ...(await newIntegrations(who, ours.orgId, who === admin ? owner : who)),
       };
       const routes = {
@@ -712,6 +760,7 @@ describe("the admin API", () => {
         ...BUDGET_ROUTES,
         ...THEME_ROUTES,
         ...SKILL_ROUTES,
+        ...SANDBOX_ROUTES,
         ...INTEGRATION_ROUTES,
       };
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
@@ -742,6 +791,9 @@ describe("the admin API", () => {
       );
       await cloud.db.execute(
         `delete from cabricode_org_themes where org_id = '${ours.orgId}' and theme_id = 'mine'`,
+      );
+      await cloud.db.execute(
+        `delete from cabricode_sandbox_templates where org_id = '${ours.orgId}' and slug = 'mine'`,
       );
       await cloud.db.execute(
         `delete from cabricode_issue_scopes ${own} in ('MINE', '${target.scopeKey}')`,

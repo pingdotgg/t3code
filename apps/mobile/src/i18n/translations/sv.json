@@ -8247,5 +8247,10 @@
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
   "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
-  "c8145a1f7a638f34": ["På ", ["environments"], " kan de logga in igen via CabriCode Cloud, eftersom godkännande är avstängt."]
+  "c8145a1f7a638f34": ["På ", ["environments"], " kan de logga in igen via CabriCode Cloud, eftersom godkännande är avstängt."],
+  "1e52176319241b59": "Startar",
+  "feb80f06a9336470": "Körs",
+  "183208d50e503624": "Stoppas",
+  "229fa88e55c92e60": "Stoppad",
+  "9951ba29e246239b": "Misslyckades"
 }

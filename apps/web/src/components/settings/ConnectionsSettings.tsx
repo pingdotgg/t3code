@@ -142,6 +142,7 @@ import {
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
+import { CabriCodeSandboxesPanel, CLOUD_SANDBOXES_SECTION_ID } from "./CabriCodeSandboxesPanel";
 import { CabriCodeSharedSnapshots, SHARED_SNAPSHOTS_SECTION_ID } from "./CabriCodeSharedSnapshots";
 import {
   AccessClientsSettings,
@@ -235,6 +236,7 @@ function AccessSettings() {
     !everyClient &&
     target !== AUTHORIZED_CLIENTS_TARGET &&
     target !== ACCESS_SETTINGS_SECTION_ID &&
+    target !== CLOUD_SANDBOXES_SECTION_ID &&
     target !== SHARED_SNAPSHOTS_SECTION_ID;
   if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
     return (
@@ -291,6 +293,7 @@ function AccessSettings() {
           createsLink={target === CREATE_LINK_TARGET}
         />
       )}
+      <CabriCodeSandboxesPanel />
       <CabriCodeSharedSnapshots />
     </SettingsPageContainer>
   );

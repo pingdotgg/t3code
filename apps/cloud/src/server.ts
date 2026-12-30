@@ -50,6 +50,8 @@ import * as IssueStream from "./issues/IssueStream.ts";
 import * as Handoffs from "./multiplayer/Handoffs.ts";
 import * as PresenceHub from "./multiplayer/PresenceHub.ts";
 import { pruneRateLimits } from "./rateLimits.ts";
+import * as Sandboxes from "./sandboxes/Sandboxes.ts";
+import * as SandboxTemplates from "./sandboxes/SandboxTemplates.ts";
 import * as ScimService from "./scim/ScimService.ts";
 import * as SharedThreads from "./sharing/SharedThreads.ts";
 import * as OrgSkills from "./skills/OrgSkills.ts";
@@ -88,6 +90,8 @@ export const layerServices = Layer.mergeAll(
   OrgSkills.layer,
   Handoffs.layer,
   PresenceHub.layer,
+  Sandboxes.layer,
+  SandboxTemplates.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(
@@ -159,6 +163,11 @@ const deliverWebhooks = WebhookService.deliverPendingWebhooks.pipe(
   Effect.repeat(Schedule.spaced("5 seconds")),
 );
 
+const reapSandboxes = Sandboxes.reapExpiredSandboxes.pipe(
+  Effect.catchCause((cause) => Effect.logWarning("Reaping expired sandboxes failed", cause)),
+  Effect.repeat(Schedule.spaced("60 seconds")),
+);
+
 /** Listens until the scope closes. Resolves to the port, which the system picks when it is 0. */
 export const serve = Effect.gen(function* () {
   const config = yield* CloudConfig.CloudConfig;
@@ -212,6 +221,7 @@ export const serve = Effect.gen(function* () {
   yield* Effect.forkScoped(sweepGrants);
   yield* Effect.forkScoped(sweepPresence);
   yield* Effect.forkScoped(deliverWebhooks);
+  yield* Effect.forkScoped(reapSandboxes);
   const address = server.address();
   return typeof address === "object" && address ? address.port : config.port;
 });

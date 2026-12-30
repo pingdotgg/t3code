@@ -47,6 +47,11 @@ import {
   CabriCodeOrgSkillKind,
   CabriCodeOrgSkillModelPolicy,
   CabriCodeRateLimitError,
+  CabriCodeSandbox,
+  CabriCodeSandboxConfig,
+  CabriCodeSandboxDriver,
+  CabriCodeSandboxName,
+  CabriCodeSandboxStatus,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
   CabriCodeThemeDefinition,
@@ -958,6 +963,98 @@ export const CabriCodeAdminOrgSkillUpdateInput = Schema.Struct({
   ...orgSkillOptions,
 });
 export type CabriCodeAdminOrgSkillUpdateInput = typeof CabriCodeAdminOrgSkillUpdateInput.Type;
+
+// Sandboxes
+
+export const CabriCodeSandboxTemplateSlug = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,62}$/),
+);
+
+export const CabriCodeSandboxTemplate = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  name: Schema.String,
+  /** Unique in the org. */
+  slug: Schema.String,
+  description: Schema.String,
+  driver: CabriCodeSandboxDriver,
+  /** A compliance token sees its origin alone, because the rest may hold a token. */
+  provisionerUrl: Schema.String,
+  config: CabriCodeSandboxConfig,
+  /** How many a member may have active in the org when they launch from this template. */
+  maxConcurrentPerUser: PositiveInt,
+  /** The same for the whole org. */
+  maxConcurrentPerOrg: PositiveInt,
+  /** For whoever shares the sandbox. Nothing is granted by itself. */
+  defaultGrantAccessLevel: CabriCodeGrantAccessLevel,
+  /** Members launch from it only while it is on. */
+  enabled: Schema.Boolean,
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeSandboxTemplate = typeof CabriCodeSandboxTemplate.Type;
+
+/** The only answers that hold the signing secret: of a new template, and of a rotation. */
+export const CabriCodeSandboxTemplateSecret = Schema.Struct({
+  template: CabriCodeSandboxTemplate,
+  signingSecret: TrimmedNonEmptyString,
+});
+export type CabriCodeSandboxTemplateSecret = typeof CabriCodeSandboxTemplateSecret.Type;
+
+const SandboxTemplateOptions = {
+  description: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(500), Schema.isPattern(/^[^\0]*$/)),
+  ),
+  /** 2 when absent. */
+  maxConcurrentPerUser: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+  ),
+  /** 10 when absent. */
+  maxConcurrentPerOrg: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })),
+  ),
+  /** `operate` when absent. */
+  defaultGrantAccessLevel: Schema.optional(CabriCodeGrantAccessLevel),
+  /** On unless it is false. */
+  enabled: Schema.optional(Schema.Boolean),
+};
+const ProvisionerUrl = TrimmedNonEmptyString.check(Schema.isMaxLength(2_048));
+
+export const CabriCodeSandboxTemplateCreateInput = Schema.Struct({
+  name: CabriCodeSandboxName,
+  slug: CabriCodeSandboxTemplateSlug,
+  driver: CabriCodeSandboxDriver,
+  provisionerUrl: ProvisionerUrl,
+  config: CabriCodeSandboxConfig,
+  ...SandboxTemplateOptions,
+});
+export type CabriCodeSandboxTemplateCreateInput = typeof CabriCodeSandboxTemplateCreateInput.Type;
+
+/** What is left out stays as it is. A config is replaced as a whole. */
+export const CabriCodeSandboxTemplateUpdateInput = Schema.Struct({
+  name: Schema.optional(CabriCodeSandboxName),
+  slug: Schema.optional(CabriCodeSandboxTemplateSlug),
+  provisionerUrl: Schema.optional(ProvisionerUrl),
+  config: Schema.optional(CabriCodeSandboxConfig),
+  ...SandboxTemplateOptions,
+});
+export type CabriCodeSandboxTemplateUpdateInput = typeof CabriCodeSandboxTemplateUpdateInput.Type;
+
+export const CabriCodeAdminSandboxQuery = Schema.Struct({
+  orgId: Schema.optional(CabriCodeOrgId),
+  /** `active` is each that counts against the limits. */
+  status: Schema.optional(Schema.Literals(["active", ...CabriCodeSandboxStatus.literals])),
+  ...PageQuery,
+});
+export type CabriCodeAdminSandboxQuery = typeof CabriCodeAdminSandboxQuery.Type;
+
+export const CabriCodeAdminSandboxPage = Schema.Struct({
+  /** Newest first. */
+  items: Schema.Array(CabriCodeSandbox),
+  nextCursor: NextCursor,
+});
+export type CabriCodeAdminSandboxPage = typeof CabriCodeAdminSandboxPage.Type;
 
 // Environments and grants
 
@@ -2163,6 +2260,62 @@ const OrgThemesGroup = HttpApiGroup.make("orgThemesAdmin")
       .middleware(CabriCodeAdminReadAuth),
   );
 
+const SandboxTemplateParams = { ...OrgParams, templateId: TrimmedNonEmptyString };
+
+/** Conflicts are a suspended org, a taken slug, or a template whose sandboxes are active. */
+const SandboxesAdminGroup = HttpApiGroup.make("sandboxesAdmin")
+  .add(
+    HttpApiEndpoint.post("createTemplate", "/v1/admin/orgs/:orgId/sandbox-templates", {
+      params: OrgParams,
+      payload: CabriCodeSandboxTemplateCreateInput,
+      success: CabriCodeSandboxTemplateSecret,
+      error: GuardedErrors,
+      // A misspelled limit must not pass for one that was set.
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.patch("updateTemplate", "/v1/admin/orgs/:orgId/sandbox-templates/:templateId", {
+      params: SandboxTemplateParams,
+      payload: CabriCodeSandboxTemplateUpdateInput,
+      success: CabriCodeSandboxTemplate,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    // The old secret stops working at once.
+    HttpApiEndpoint.post(
+      "rotateSecret",
+      "/v1/admin/orgs/:orgId/sandbox-templates/:templateId/rotate-secret",
+      {
+        params: SandboxTemplateParams,
+        success: CabriCodeSandboxTemplateSecret,
+        error: GuardedErrors,
+      },
+    ),
+    HttpApiEndpoint.delete(
+      "deleteTemplate",
+      "/v1/admin/orgs/:orgId/sandbox-templates/:templateId",
+      { params: SandboxTemplateParams, success: Deleted, error: GuardedErrors },
+    ),
+    HttpApiEndpoint.get("list", "/v1/admin/sandboxes", {
+      query: CabriCodeAdminSandboxQuery,
+      success: CabriCodeAdminSandboxPage,
+      error: Errors,
+    }),
+    // Also while the org is suspended.
+    HttpApiEndpoint.post("stop", "/v1/admin/sandboxes/:instanceId/stop", {
+      params: { instanceId: TrimmedNonEmptyString },
+      success: CabriCodeSandbox,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("listTemplates", "/v1/admin/orgs/:orgId/sandbox-templates", {
+      params: OrgParams,
+      success: Schema.Struct({ templates: Schema.Array(CabriCodeSandboxTemplate) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 /** Conflicts are a suspended org or a taken slug. */
 const OrgSkillsAdminGroup = HttpApiGroup.make("orgSkillsAdmin")
   .add(
@@ -2230,5 +2383,6 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   ScimTokensGroup,
   InstanceKeysGroup,
   HandoffsAdminGroup,
+  SandboxesAdminGroup,
 );
 export type CabriCodeAdminApi = typeof CabriCodeAdminApi;
