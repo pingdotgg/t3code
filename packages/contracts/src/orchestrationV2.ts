@@ -1017,6 +1017,8 @@ export const OrchestrationV2Run = Schema.Struct({
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
+  /** A restart cut this continuation after its agent had acted, so the agent knows the lost work it was told of. */
+  restartNoteRead: Schema.optional(Schema.Literal(true)),
   sourcePlanRef: Schema.optional(
     Schema.Struct({
       threadId: ThreadId,
