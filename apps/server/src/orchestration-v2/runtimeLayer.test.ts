@@ -422,7 +422,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -3534,6 +3534,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           snoozedUntil: `2099-07-${day}T09:00:00.000Z`,
         });
       }
+      // So does a worker that a member launches, and its first message does not wake it.
+      const launchWorker = (id: string) =>
+        orchestrator
+          .dispatch({
+            ...create,
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`${id}-c`),
+            threadId: ThreadId.make(id),
+            launchedFrom: { threadId: ThreadId.make("lifecycle-sleeper-20") },
+            initialMessage: {
+              messageId: MessageId.make(`${id}-message`),
+              text: "Start the work.",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
+          })
+          .pipe(Effect.andThen(orchestrator.getThreadProjection(ThreadId.make(id))));
+      const worker = yield* launchWorker("lifecycle-sleeper-worker");
+      assert.lengthOf(worker.runs, 1);
+      assert.deepEqual(worker.thread.group, sleepers);
+      assert.equal(DateTime.formatIso(worker.thread.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       // A subagent saved while subagents still inherited their parent's group never wakes it.
       const sleeperParent = (yield* orchestrator.getThreadProjection(
         ThreadId.make("lifecycle-sleeper-20"),
@@ -3613,6 +3635,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(DateTime.formatIso(joiner.snoozedUntil!), "2099-07-25T09:00:00.000Z");
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
+      const workerWhileOff = yield* launchWorker("lifecycle-worker-while-off");
+      assert.isNull(workerWhileOff.thread.group ?? null);
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
@@ -4647,13 +4671,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const dispatcher = yield* queueTestThread(dispatcherId);
       const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
       yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("issue", "agent", false);
+      yield* dispatcher.send("/compact", "agent", false);
       yield* dispatcher.end("setup", "failed", "", {
         workspacePreparation: { type: "worktree", baseRef: "main" },
         startedAt: null,
       });
-      yield* dispatcher.awaitHeld("issue");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      yield* dispatcher.awaitHeld("/compact");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       yield* dispatcher.send("tick", "agent", true);
       assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
       yield* witness.send("active", "agent", true);
@@ -4676,7 +4700,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // means the tick's completion was handled too.
       yield* witness.end("active", "completed");
       assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       const resume = yield* orchestrator
         .dispatch({
           type: "queue.resume",
@@ -4685,7 +4709,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(String(resume.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      const sendNow = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(`${dispatcherId}:send-now`),
+          threadId: dispatcherId,
+          queuedRunId: (yield* dispatcher.runFor("/compact")).id,
+          targetRunId: (yield* dispatcher.runFor("tick")).id,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(sendNow.cause), "Retry worktree setup");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
     }),
   );
 
@@ -5342,6 +5376,99 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       );
       const { thread } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
       assert.deepEqual(thread.modelSelection, { instanceId, model: "shown" });
+    }),
+  );
+
+  it.effect("starts a step that names the default model with the options saved for it", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("workflow-named-default");
+      yield* projects.create({
+        commandId: CommandId.make(`${projectId}:project`),
+        projectId,
+        title: "Workflow named default",
+        workspaceRoot: `/tmp/${projectId}`,
+      });
+      const { instanceId } = modelSelection;
+      const high = [{ id: "reasoningEffort", value: "high" }];
+      const low = [{ id: "reasoningEffort", value: "low" }];
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          {
+            slug: "default",
+            name: "default",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium", isDefault: true },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      };
+      const turns = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* Effect.forEach([undefined, low, []], (options, index) =>
+          agents.start({
+            key: `workflow-named-default/step/${index}`,
+            origin: { runId: "workflow-named-default", workflow: "named", step: `step-${index}` },
+            title: "Step",
+            prompt: "Do the step.",
+            outputSchema: undefined,
+            model: { instanceId, model: "default", ...(options === undefined ? {} : { options }) },
+            project: projectId,
+            environment: undefined,
+            thread: undefined,
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          WorkflowAgentThreads.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                layerWorkflowAgentThreadsDependencies,
+                Layer.succeed(WorkflowForge, unavailableForge),
+                Layer.effect(
+                  ProviderRegistry.ProviderRegistry,
+                  Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+                    ...registry,
+                    getProviders: Effect.succeed([provider]),
+                  })),
+                ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+                ServerSettings.layerTest({
+                  defaultModelSelection: { instanceId, model: "default", options: high },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const options = yield* Effect.forEach(turns, (turn) =>
+        orchestrator
+          .getThreadProjection(ThreadId.make(turn.threadId))
+          .pipe(Effect.map(({ thread }) => thread.modelSelection.options ?? [])),
+      );
+      assert.deepEqual(options, [high, low, []]);
     }),
   );
 
@@ -6488,6 +6615,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each([
     "resume",
+    "failed-read",
     "archive",
     "stop",
     "manual-snooze",
@@ -6719,11 +6847,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
         });
       }
+      if (scenario === "failed-read") {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE projection_projects SET scripts_json = '{}' WHERE project_id = ${projectId}`;
+        yield* orchestrator.dispatch(resume!).pipe(Effect.flip);
+        yield* sql`UPDATE projection_projects SET scripts_json = '[]' WHERE project_id = ${projectId}`;
+      }
       const before = yield* orchestrator.getThreadProjection(threadId);
       yield* orchestrator.dispatch(resume!);
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const resumes = scenario === "resume" || scenario === "auto-settle";
+      const resumes =
+        scenario === "resume" || scenario === "failed-read" || scenario === "auto-settle";
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");

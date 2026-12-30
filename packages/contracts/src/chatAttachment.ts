@@ -242,17 +242,13 @@ export const ChatAttachment = Schema.Union([
 export type ChatAttachment = typeof ChatAttachment.Type;
 
 export function getProviderAttachmentLimitError(
-  attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "mimeType" | "sizeBytes">>,
+  attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "sizeBytes">>,
 ): string | undefined {
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message or question response.`;
   }
   const imageBytes = attachments.reduce(
-    (total, attachment) =>
-      total +
-      (attachment.type === "image" || isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
-        ? attachment.sizeBytes
-        : 0),
+    (total, attachment) => total + (attachment.type === "image" ? attachment.sizeBytes : 0),
     0,
   );
   if (imageBytes > PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES) {
@@ -266,7 +262,9 @@ export type UploadChatAttachment = typeof UploadChatAttachment.Type;
 export const PersistChatAttachmentsInput = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
-  attachments: Schema.Array(UploadChatAttachment),
+  attachments: Schema.Array(UploadChatAttachment).check(
+    Schema.makeFilter((attachments) => getProviderAttachmentLimitError(attachments) ?? true),
+  ),
 });
 export type PersistChatAttachmentsInput = typeof PersistChatAttachmentsInput.Type;
 
