@@ -107,6 +107,10 @@ export function useComposerAttachmentActions(props: {
     operation.startAttachmentImport();
     return true;
   };
+  const countAccepted =
+    (operation: ComposerDraftOperationHandle) =>
+    (prepared: ReadonlyArray<DraftComposerAttachment>) =>
+      selectDraftServerAttachments(operation.draftKey(), prepared, m).attachments.length;
   const report = (
     title: string,
     error: string | null | undefined,
@@ -133,6 +137,7 @@ export function useComposerAttachmentActions(props: {
     await withDraftOperation(key, async (operation) => {
       const result = await pickComposerMedia({
         acceptSelection: importOnSelection(operation),
+        countAccepted: countAccepted(operation),
         existingCount: countAfterSelection(key, insertion),
         source,
         // The draft may move to a server that takes more, so only a recording stops at this limit.
@@ -164,6 +169,7 @@ export function useComposerAttachmentActions(props: {
     await withDraftOperation(key, async (operation) => {
       const result = await pickComposerFiles({
         acceptSelection: importOnSelection(operation),
+        countAccepted: countAccepted(operation),
         existingCount: countAfterSelection(key, insertion),
         maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
         resizeImages: await loadResizeImageAttachments(),
