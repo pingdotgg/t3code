@@ -178,23 +178,30 @@ function visibleText(maxNodes, roles) {
     const w = right - left;
     // Test center first; fall back to near start/end if a small badge covers only the center.
     let hitX = midX;
+    let edgeHit = false;
     let ok = belongsTo(root.elementFromPoint(midX, midY), element, elementStyle);
     if (!ok && w > 12) {
       const inset = Math.min(8, w / 4);
       if (belongsTo(root.elementFromPoint(left + inset, midY), element, elementStyle)) {
         ok = true;
         hitX = left + inset;
+        edgeHit = true;
       } else if (belongsTo(root.elementFromPoint(right - inset, midY), element, elementStyle)) {
         ok = true;
         hitX = right - inset;
+        edgeHit = true;
       }
     }
     if (!ok) return null;
     if (clip.frames.length && !pointVisibleInFrames(hitX, midY, clip.frames)) return null;
+    // When only an edge point was uncovered, center the returned box on that point so
+    // center-based activation presses the uncovered area rather than the covering element.
+    const boxLeft = edgeHit ? hitX - Math.min(hitX - left, right - hitX) : left;
+    const boxWidth = edgeHit ? Math.min(hitX - left, right - hitX) * 2 : w;
     return [
-      left * clip.scaleX + clip.x,
+      boxLeft * clip.scaleX + clip.x,
       top * clip.scaleY + clip.y,
-      w * clip.scaleX,
+      boxWidth * clip.scaleX,
       (bottom - top) * clip.scaleY,
     ];
   }
@@ -536,7 +543,12 @@ function visibleText(maxNodes, roles) {
         node.scrollHeight <= node.clientHeight &&
         node.scrollWidth <= node.clientWidth;
       if (outside) visited -= 0.8;
-      if (outside && !node.childElementCount && !node.shadowRoot) return;
+      if (outside && !node.childElementCount && !node.shadowRoot) {
+        // Skipping an offscreen child inside an editable control means its AX value may contain
+        // uninspected masked text; keep visible lines only and omit the control's AX name/value.
+        if (owner?.editable) owner.partial = true;
+        return;
+      }
     }
     const style = getComputedStyle(node);
     const password = tag === "input" && node.type === "password";
@@ -629,7 +641,11 @@ function visibleText(maxNodes, roles) {
         const box = exposed(node, rect, clip, style);
         if (owner && (tag === "img" || roleAttr === "img")) return;
         if (owner) owner.nested = true;
-        if (items.length >= maxNodes) return;
+        if (items.length >= maxNodes) {
+          if (owner?.editable) owner.partial = true;
+          else mask(owner);
+          return;
+        }
         const parent = owner;
         owner = addSemantic(node, box, clip);
         if (parent) outer.set(owner, parent);

@@ -129,7 +129,9 @@ export function createPreviewAccessibility(
   const doc = canvas.ownerDocument;
   const idPrefix = `t3-a11y-${++instanceCounter}-`;
   const layer = doc.createElement("div");
-  layer.setAttribute("role", "document");
+  layer.setAttribute("role", "group");
+  layer.id = idPrefix + "layer";
+  input.setAttribute("aria-controls", layer.id);
   const label = canvas.getAttribute("aria-label") ?? input.getAttribute("aria-label");
   if (label) layer.setAttribute("aria-label", label);
   Object.assign(layer.style, {
@@ -320,6 +322,7 @@ export function createPreviewAccessibility(
     stop() {
       observer.disconnect();
       input.removeAttribute("aria-activedescendant");
+      input.removeAttribute("aria-controls");
       canvas.removeAttribute("aria-hidden");
       layer.remove();
       entries.clear();

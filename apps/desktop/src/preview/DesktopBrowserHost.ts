@@ -765,8 +765,10 @@ export const make = Effect.gen(function* () {
                 return result;
               },
               (cause: unknown) => {
-                if (tab.accessibilityEnabling === pending) tab.accessibilityEnabling = null;
-                tab.accessibility.delete(owner);
+                if (tab.accessibilityEnabling === pending) {
+                  tab.accessibilityEnabling = null;
+                  tab.accessibility.clear();
+                }
                 throw cause;
               },
             );
