@@ -697,6 +697,95 @@ describe("DesktopUpdates", () => {
     }),
   );
 
+  it.effect("ignores late download progress after a failed or interrupted download", () =>
+    Effect.gen(function* () {
+      const retryStarted = yield* Deferred.make<void>();
+      const finishRetry = yield* Deferred.make<void>();
+      const interruptStarted = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        downloadUpdate: Effect.suspend(() => {
+          const attempt = harness.downloadCount();
+          if (attempt === 1) {
+            return Effect.fail(
+              new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                channel: "latest",
+                cause: new Error("checksum mismatch"),
+              }),
+            );
+          }
+          if (attempt === 2) {
+            return Deferred.succeed(interruptStarted, undefined).pipe(Effect.andThen(Effect.never));
+          }
+          return Deferred.succeed(retryStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishRetry)),
+            Effect.andThen(
+              Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+            ),
+          );
+        }),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const failed = yield* updates.download;
+          assert.isTrue(failed.accepted);
+          assert.isFalse(failed.completed);
+          assert.equal(failed.state.status, "available");
+          assert.equal(failed.state.errorContext, "download");
+          const failedMessage = failed.state.message;
+          assert.isNotNull(failedMessage);
+          const sentAfterFailure = harness.sentStates.length;
+
+          // Late progress after failure must not overwrite the error or wedge the updater.
+          harness.emit("download-progress", { percent: 45 });
+          yield* flushCallbacks;
+
+          const stateAfterLateProgress = yield* updates.getState;
+          assert.equal(stateAfterLateProgress.status, "available");
+          assert.isNull(stateAfterLateProgress.downloadPercent);
+          assert.equal(stateAfterLateProgress.errorContext, "download");
+          assert.equal(stateAfterLateProgress.message, failedMessage);
+          assert.isTrue(stateAfterLateProgress.canRetry);
+          assert.equal(harness.sentStates.length, sentAfterFailure);
+
+          assert.isTrue((yield* updates.check("manual")).checked);
+
+          // Interrupt a download, then emit late progress after restoration to available.
+          const interruptedDownload = yield* updates.download.pipe(Effect.forkScoped);
+          yield* Deferred.await(interruptStarted);
+          yield* Fiber.interrupt(interruptedDownload);
+          assert.equal((yield* updates.getState).status, "available");
+
+          harness.emit("download-progress", { percent: 60 });
+          yield* flushCallbacks;
+          assert.equal((yield* updates.getState).status, "available");
+          assert.isNull((yield* updates.getState).downloadPercent);
+
+          // Active downloads still apply progress milestones normally and complete.
+          const retryFiber = yield* updates.download.pipe(Effect.forkScoped);
+          yield* Deferred.await(retryStarted);
+          const progressState = yield* nextPublishedState(() =>
+            harness.emit("download-progress", { percent: 50 }),
+          );
+          assert.equal(progressState.status, "downloading");
+          assert.equal(progressState.downloadPercent, 50);
+
+          yield* Deferred.succeed(finishRetry, undefined);
+          const retryResult = yield* Fiber.join(retryFiber);
+          yield* flushCallbacks;
+          assert.isTrue(retryResult.accepted);
+          assert.isTrue(retryResult.completed);
+          assert.equal((yield* updates.getState).status, "downloaded");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
   it.effect("marks the backend stop for an install as an update restart", () => {
     let markersAtStop: ReadonlyArray<string> = [];
     let inProgressAtStop: string | undefined;

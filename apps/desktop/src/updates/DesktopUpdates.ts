@@ -365,11 +365,8 @@ function shouldBroadcastDownloadProgress(
   currentState: DesktopUpdateState,
   nextPercent: number,
 ): boolean {
-  if (currentState.status === "downloaded") {
-    return false;
-  }
   if (currentState.status !== "downloading") {
-    return true;
+    return false;
   }
 
   const currentPercent = currentState.downloadPercent;
@@ -1556,7 +1553,7 @@ export const make = Effect.gen(function* () {
           const outcome = yield* stateMutex.withPermits(1)(
             Effect.gen(function* () {
               const state = yield* Ref.get(updateStateRef);
-              if (state.status === "downloaded") {
+              if (state.status !== "downloading") {
                 return "ignored" as const;
               }
               if (
