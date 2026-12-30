@@ -335,39 +335,42 @@ export function ChatMarkdownImage(props: {
     );
   }
   return (
-    <MediaActions source={props.actionsSource}>
-      <span
-        id={props.imageProps?.id}
-        data-markdown-copy={props.copyMarkdown}
-        className={cn(
-          CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
-          CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME,
-          "relative",
-        )}
-        style={props.frameStyle ?? props.style}
-        {...(failed
-          ? { role: "alert" as const }
-          : { role: "status" as const, "aria-label": gt`Loading image` })}
-      >
-        {failed ? (
-          <span className="flex size-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted-foreground">
-            <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
-            {openOriginal}
-          </span>
-        ) : src !== null ? (
-          <img
-            ref={markLoadedIfComplete}
-            src={src}
-            alt={props.alt}
-            decoding="async"
-            loading="lazy"
-            draggable={false}
-            className="invisible absolute inset-0 size-full"
-            {...imageEvents(src)}
-          />
-        ) : null}
-      </span>
-    </MediaActions>
+    <>
+      <MediaActions source={props.actionsSource}>
+        <span
+          id={props.imageProps?.id}
+          data-markdown-copy={props.copyMarkdown}
+          className={cn(
+            CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
+            CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME,
+            "relative",
+          )}
+          style={props.frameStyle ?? props.style}
+          {...(failed
+            ? { role: "alert" as const }
+            : { role: "status" as const, "aria-label": gt`Loading image` })}
+        >
+          {failed ? (
+            <span className="flex size-full flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted-foreground">
+              <ChatMarkdownMediaUnavailableLabel alt={props.alt} detail={props.unavailableDetail} />
+            </span>
+          ) : src !== null ? (
+            <img
+              ref={markLoadedIfComplete}
+              src={src}
+              alt={props.alt}
+              decoding="async"
+              loading="lazy"
+              draggable={false}
+              className="invisible absolute inset-0 size-full"
+              {...imageEvents(src)}
+            />
+          ) : null}
+        </span>
+      </MediaActions>
+      {/* Below the frame, which clips at the size the message gives the image. */}
+      {openOriginal ? <span className="mt-2 block">{openOriginal}</span> : null}
+    </>
   );
 }
 

@@ -154,8 +154,10 @@ function ForgeInlineImage(props: {
   const originalUrl = mediaWebUrl(props.url);
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const { uri } = media;
+  // The server measured it, so it is an image: only the others need a full decode to find out.
+  const measured = media.dimensions !== undefined;
   useEffect(() => {
-    if (uri === null) return;
+    if (uri === null || measured) return;
     let live = true;
     imageLoaderFor(uri)
       .loadImage()
@@ -165,7 +167,7 @@ function ForgeInlineImage(props: {
     return () => {
       live = false;
     };
-  }, [uri]);
+  }, [measured, uri]);
 
   const open = () => {
     if (props.location !== null && props.galleryIndex !== undefined) {

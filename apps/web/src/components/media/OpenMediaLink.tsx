@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { DownloadIcon, ExternalLinkIcon } from "lucide-react";
 
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { resolveProtocolRelativeMediaUrl } from "./mediaContent";
 
@@ -29,7 +30,8 @@ export function OpenMediaLink(props: {
     <Button
       size="sm"
       variant="secondary"
-      className={props.className}
+      // Keeps the action out of copied messages.
+      className={cn("select-none", props.className)}
       render={
         <a
           href={url}

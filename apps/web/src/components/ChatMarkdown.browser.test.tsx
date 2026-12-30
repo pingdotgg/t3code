@@ -1034,6 +1034,27 @@ describe("ChatMarkdown media previews", () => {
     );
   });
 
+  it("offers a failed image's original below its small frame and leaves it out of copied text", async () => {
+    setup();
+    await using screen = await renderText(
+      'Before\n\n<img src="https://t3.invalid/shot.png" alt="shot" width="40" height="30">',
+    );
+    const link = screen.getByRole("link", { name: "Open original" });
+    await expect.element(link).toBeVisible();
+    const { left, top, width, height } = link.element().getBoundingClientRect();
+    expect(
+      link.element().contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+    ).toBe(true);
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "Before\n\n![shot](https://t3.invalid/shot.png)",
+    );
+  });
+
   it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
     setup();
     // These URLs don't serve audio; a load error would swap each player for its failed chip.

@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   fetch: vi.fn<() => Promise<Response>>(),
-  imageCachePath: vi.fn<() => Promise<string | null>>(),
-  cachedImage: vi.fn<(uri: string) => string>(),
+  getSize: vi.fn<() => Promise<{ width: number; height: number }>>(),
+  loadImage: vi.fn<() => Promise<{ release: () => void }>>(),
   uuid: vi.fn(),
 }));
 
@@ -56,23 +56,21 @@ vi.mock("expo-file-system", () => {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
-    open() {
-      const bytes = Uint8Array.from(mocks.cachedImage(this.uri), (char) => char.charCodeAt(0));
-      return { readBytes: async () => bytes, close: () => {} };
-    }
-
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
     }
   }
 
-  return { Directory, File, FileMode: { ReadOnly: "r" }, Paths: { cache: "file:///cache" } };
+  return { Directory, File, Paths: { cache: "file:///cache" } };
 });
 
-vi.mock("expo-image", () => ({ Image: { getCachePathAsync: mocks.imageCachePath } }));
+vi.mock("expo-image", () => ({ Image: { loadAsync: mocks.loadImage } }));
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("react-native", () => ({
+  Image: { getSize: mocks.getSize },
+  Platform: { OS: "android" },
+}));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -191,24 +189,21 @@ describe("attachment preview files", () => {
 });
 
 it.each([
-  ["a forge's file page", "<!DOCTYPE html>", "text/html; charset=utf-8", 200, null, true],
-  ["a host that refuses the app", "Forbidden", "text/plain", 403, null, true],
-  ["an image", "\u0089PNG", "image/png", 200, null, false],
-  ["an image labelled as a page", "\u0089PNG", "text/html", 200, null, false],
-  ["a cached image whose signed URL expired", "<Error/>", "text/plain", 403, "\u0089PNG", false],
-  [
-    "a cached image that now needs a login",
-    "<!DOCTYPE html>",
-    "text/html",
-    200,
-    "\u0089PNG",
-    false,
-  ],
-  ["a page the viewer cached", "<!DOCTYPE html>", "text/html", 200, "\n<!doctype html>", true],
+  ["a forge's file page", "<!DOCTYPE html>", "text/html; charset=utf-8", 200, "neither", true],
+  ["a page without a doctype", "<head><title>", "text/html", 200, "neither", true],
+  ["a host that refuses the app", "Forbidden", "text/plain", 403, "neither", true],
+  ["an image", "\u0089PNG", "image/png", 200, "neither", false],
+  ["an image labelled as a page", "\u0089PNG", "text/html", 200, "neither", false],
+  ["an image React Native cached", "<Error/>", "text/plain", 403, "react-native", false],
+  ["an image expo-image cached", "<!DOCTYPE html>", "text/html", 200, "expo-image", false],
 ])("tells a web page from the image its link names: %s", async (...args) => {
-  const [, body, type, status, cached, page] = args;
-  mocks.imageCachePath.mockResolvedValue(cached === null ? null : "/cache/a.png");
-  mocks.cachedImage.mockReturnValue(cached ?? "");
+  const [, body, type, status, loader, page] = args;
+  const failure = new Error("Could not decode the image");
+  const release = vi.fn();
+  if (loader === "react-native") mocks.getSize.mockResolvedValue({ width: 1, height: 1 });
+  else mocks.getSize.mockRejectedValue(failure);
+  if (loader === "expo-image") mocks.loadImage.mockResolvedValue({ release });
+  else mocks.loadImage.mockRejectedValue(failure);
   mocks.fetch.mockResolvedValue(
     new Response(
       Uint8Array.from(body, (char) => char.charCodeAt(0)),
@@ -217,4 +212,5 @@ it.each([
   );
   const signal = new AbortController().signal;
   expect(await servesWebPage("https://example.test/a.png", signal)).toBe(page);
+  expect(release).toHaveBeenCalledTimes(loader === "expo-image" ? 1 : 0);
 });

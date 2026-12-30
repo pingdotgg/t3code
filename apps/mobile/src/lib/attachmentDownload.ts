@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
-import { Platform } from "react-native";
+import { Image, Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -225,23 +225,14 @@ const responseMimeType = (response: { readonly headers: Headers }) =>
 const startsLikeMarkup = (bytes: Uint8Array) =>
   /^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(String.fromCharCode(...bytes.subarray(0, 1024)));
 
-/** An image the message already shows. Android also caches a page it could not decode as one. */
-async function isImageCached(uri: string): Promise<boolean> {
-  const [{ Image }, { File, FileMode }] = await Promise.all([
-    import("expo-image"),
-    import("expo-file-system"),
+/** Whether the viewer can still show the image, such as a cached one: it draws with these two loaders. */
+async function canShowImage(uri: string): Promise<boolean> {
+  const { Image: ExpoImage } = await import("expo-image");
+  const loads = await Promise.allSettled([
+    Image.getSize(uri),
+    ExpoImage.loadAsync(uri).then((image) => image.release()),
   ]);
-  const path = await Image.getCachePathAsync(uri);
-  if (path === null) return false;
-  const handle = new File(path.startsWith("file:") ? path : `file://${path}`).open(
-    FileMode.ReadOnly,
-  );
-  try {
-    const start = String.fromCharCode(...(await handle.readBytes(1024)));
-    return !/^(?:\u00ef\u00bb\u00bf)?\s*<(?:!doctype\s+html|html)\b/i.test(start);
-  } finally {
-    handle.close();
-  }
+  return loads.some((load) => load.status === "fulfilled");
 }
 
 /** Whether a web link named like an image serves a page, or an error that a browser may get past. */
@@ -251,7 +242,7 @@ export async function servesWebPage(uri: string, signal: AbortSignal): Promise<b
   if (!response.ok) {
     await response.body?.cancel();
     // A cached image keeps opening after its signed URL expires.
-    return !(await isImageCached(uri));
+    return !(await canShowImage(uri));
   }
   if (!isWebPageType(responseMimeType(response))) {
     await response.body?.cancel();
@@ -260,7 +251,7 @@ export async function servesWebPage(uri: string, signal: AbortSignal): Promise<b
   const reader = response.body?.getReader();
   const start = await reader?.read();
   await reader?.cancel();
-  return startsLikeMarkup(start?.value ?? new Uint8Array()) && !(await isImageCached(uri));
+  return startsLikeMarkup(start?.value ?? new Uint8Array()) && !(await canShowImage(uri));
 }
 
 /** Saves the file a web link names, unless the server answers with an error or a web page. */
