@@ -1,12 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plays the clients outside the server.
 import * as NodeCrypto from "node:crypto";
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import * as Option from "effect/Option";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { deviceCode } from "../persistence/auth-schema.ts";
+import { deviceCode, member, organization } from "../persistence/auth-schema.ts";
 import { auditLogs, rateLimits } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, startCloud } from "../testkit/cloudServer.ts";
 import { pruneAuditLogs } from "./audit.ts";
@@ -98,7 +98,7 @@ describe("a new instance", () => {
     expect(unknown.status).toBe(403);
   });
 
-  it("signs up and joins an invitee, whose own org never shows its owner's secrets", async () => {
+  it("signs up an invitee, who joins the org they were invited to and no other", async () => {
     const invitation = await invite("Grace@example.com", "viewer");
     const preview = await cloud.client()("GET", `/v1/invitations/${invitation}/preview`);
     expect(preview.json).toEqual({
@@ -109,20 +109,28 @@ describe("a new instance", () => {
       expiresAt: expect.any(String),
     });
 
-    const grace = await cloud.signUp("Grace", { "x-cabricode-invitation-id": invitation });
+    const grace = await cloud.signUpAlone("Grace", { "x-cabricode-invitation-id": invitation });
     // The admin vouched for the address, so machines may be offered to it.
     const session = await grace.auth("GET", "/api/auth/get-session");
     expect(session.json.user).toMatchObject({ emailVerified: true, role: "user" });
-    expect(session.json.session.activeOrganizationId).toBe(grace.orgId);
-    const scopes = (await grace.api("GET", "/v1/issue-scopes")).json.scopes;
-    expect(scopes).toHaveLength(1);
-    expect(scopes[0].orgId).toBe(grace.orgId);
+    expect(session.json.session.activeOrganizationId).toBeNull();
+    expect((await grace.api("GET", "/v1/orgs")).json.orgs).toEqual([]);
+    expect(
+      await cloud.db
+        .select({ orgId: auditLogs.orgId })
+        .from(auditLogs)
+        .where(and(eq(auditLogs.action, "user.created"), eq(auditLogs.targetId, grace.id))),
+    ).toEqual([{ orgId: root.orgId }]);
 
     await grace.auth("POST", "/api/auth/organization/accept-invitation", {
       invitationId: invitation,
     });
-    const orgs = (await grace.api("GET", "/v1/orgs")).json.orgs as Array<{ role: string }>;
-    expect(orgs.map(({ role }) => role).toSorted()).toEqual(["owner", "viewer"]);
+    expect((await grace.api("GET", "/v1/orgs")).json.orgs).toMatchObject([
+      { id: root.orgId, role: "viewer" },
+    ]);
+    const joined = (await grace.auth("GET", "/api/auth/get-session")).json.session;
+    expect(joined.activeOrganizationId).toBe(root.orgId);
+    expect(await cloud.db.select({ id: organization.id }).from(organization)).toHaveLength(1);
     // Used up: neither a second sign-up nor its preview is possible.
     expect((await cloud.client()("GET", `/v1/invitations/${invitation}/preview`)).status).toBe(404);
     expect(await auditActions()).toEqual(
@@ -134,13 +142,22 @@ describe("a new instance", () => {
       ]),
     );
 
-    // Everyone owns an org and may invite to it, which must not open sign-up to outsiders.
+    // An org's owner may invite to it, which must not open sign-up to outsiders.
+    const { id: organizationId } = (await root.api("POST", "/v1/admin/orgs", { name: "Side" }))
+      .json;
+    await cloud.db.insert(member).values({
+      id: "grace-side",
+      organizationId,
+      userId: grace.id,
+      role: "owner",
+      createdAt: sql`now()`,
+    });
     const inviteAs = async (email: string) =>
       (
         await grace.auth("POST", "/api/auth/organization/invite-member", {
           email,
           role: "member",
-          organizationId: grace.orgId,
+          organizationId,
         })
       ).json.id as string;
     const outsider = await signUp("friend@example.com", {
@@ -148,10 +165,6 @@ describe("a new instance", () => {
     });
     expect(outsider).toMatchObject({ status: 403 });
     expect(outsider.json.code).toBe("INVITATION_REQUIRED");
-    const joined = await root.auth("POST", "/api/auth/organization/accept-invitation", {
-      invitationId: await inviteAs(root.email),
-    });
-    expect(joined.status).toBe(200);
 
     const banned = await root.api("POST", `/v1/admin/users/${grace.id}/ban`, {});
     expect(banned.status).toBe(204);

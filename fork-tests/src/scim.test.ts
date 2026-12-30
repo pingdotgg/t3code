@@ -99,7 +99,7 @@ const accountOf = async (userId: string) =>
   )[0];
 const audited = async (action: string, targetId: string) =>
   (await instance.audit(action)).filter((entry) => entry.targetId === targetId);
-/** Someone who signed up, so with an org of their own, and joined the owner's org. */
+/** Someone with an org of their own who joined the owner's. */
 const newColleague = async (name: string, role = "member") => {
   const who = await instance.cloud.signUp(name);
   await instance.cloud.join(owner, who, role);
@@ -252,11 +252,11 @@ describe("provisioning a user", () => {
     expectRefusal(await ours("POST", "/Users", { userName: "ADA@acme.test" }), 409, "uniqueness");
   });
 
-  it("through an instance-wide token gives them an org of their own", async () => {
+  it("through an instance-wide token puts them in no org, and makes none", async () => {
+    const before = await instance.rows("select id from organization");
     const id = await newUser(everywhere, "ines");
-    expect(await instance.rows(`select role from member where user_id = '${id}'`)).toEqual([
-      { role: "owner" },
-    ]);
+    expect(await instance.rows(`select role from member where user_id = '${id}'`)).toEqual([]);
+    expect(await instance.rows("select id from organization")).toHaveLength(before.length);
   });
 
   it("can leave them switched off", async () => {

@@ -47,7 +47,6 @@ const newMember = async (role: string) => {
       password: PASSWORD,
       orgId: instance.root.orgId,
       role,
-      createPersonalOrg: false,
     }),
   );
   return { id: json.id as string, email };

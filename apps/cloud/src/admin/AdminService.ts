@@ -271,10 +271,7 @@ export class AdminService extends Context.Service<
       caller: AdminCaller,
       query: CabriCodeAdminUserQuery,
     ) => Effect.Effect<CabriCodeAdminUserPage, PagedError>;
-    /**
-     * With a membership of `orgId` when that is given, and an org of their own unless
-     * `createPersonalOrg` is false.
-     */
+    /** With a membership of `orgId` when that is given, and of no org otherwise. */
     readonly createUser: (
       caller: AdminCaller,
       input: CabriCodeAdminUserCreateInput,
@@ -1104,12 +1101,7 @@ export const layer = Layer.effect(
       }),
       createUser: Effect.fn("AdminService.createUser")(function* (caller, input) {
         yield* requireSuperadmin(caller);
-        const { name, orgId, role = "member", createPersonalOrg = true } = input;
-        if (!createPersonalOrg && !orgId) {
-          return yield* invalid(
-            "Select an organization when skipping personal workspace creation.",
-          );
-        }
+        const { name, orgId, role = "member" } = input;
         const email = yield* parseAddress(input.email);
         const password = yield* Effect.promise(() => hashPassword(Redacted.value(input.password)));
         return yield* transaction("admin-create-user", async (tx) => {
@@ -1126,9 +1118,6 @@ export const layer = Layer.effect(
             .returning({ id: user.id });
           if (created.length === 0) return conflict("An account with this address exists already.");
           await tx.insert(account).values(passwordAccount(userId, password));
-          const personal = createPersonalOrg
-            ? await createOrganization(tx, { name, ownerUserId: userId })
-            : null;
           const entry = {
             actorUserId: caller.principal.userId,
             targetType: "user",
@@ -1138,7 +1127,7 @@ export const layer = Layer.effect(
           await recordAudit(tx, {
             ...entry,
             action: "user.created",
-            orgId: personal?.id ?? orgId ?? null,
+            orgId: orgId ?? null,
             metadata: { email, ...(orgId && { joinedOrgId: orgId, role }) },
           });
           if (orgId) {

@@ -57,7 +57,9 @@ Sign in to `https://admin.example.com` with the same email address and password.
 
 Only people you invite can create an account. In the dashboard, open **Organizations**, invite an email address, and send that person the link it shows. CabriCode sends no email itself.
 
-You can also create an account with a temporary password in **Users**. Pass the password on privately, and ask the person to change it. If you pick an organization for them, they belong to that one alone, unless you also create a personal workspace.
+You can also create an account with a temporary password in **Users**. Pass the password on privately, and ask the person to change it. Pick an organization for them, or invite them to one later.
+
+Only a superadmin can create organizations, under **Organizations**. Nobody gets one of their own: until someone is in an organization as a member, admin, or owner, they can't link machines.
 
 | Role in an organization | What it allows                                                      |
 | ----------------------- | ------------------------------------------------------------------- |

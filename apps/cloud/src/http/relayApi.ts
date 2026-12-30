@@ -144,16 +144,8 @@ const answerOrgPolicy = <A, E, R>(effect: Effect.Effect<A, E | OrgPolicyRefused,
         isPolicyRefusal(error)
           ? Effect.map(currentTraceId, (traceId) => {
               const refused = { policyCode: error.code, detail: error.message, traceId };
-              return error.code === "MFA_REQUIRED"
+              return error.code === "SESSION_EXPIRED_BY_ORG_POLICY"
                 ? HttpServerResponse.jsonUnsafe(
-                    {
-                      _tag: "RelayEnvironmentConnectNotAuthorizedError",
-                      code: "environment_connect_not_authorized",
-                      ...refused,
-                    },
-                    { status: 403 },
-                  )
-                : HttpServerResponse.jsonUnsafe(
                     {
                       _tag: "RelayAuthInvalidError",
                       code: "auth_invalid",
@@ -161,6 +153,14 @@ const answerOrgPolicy = <A, E, R>(effect: Effect.Effect<A, E | OrgPolicyRefused,
                       ...refused,
                     },
                     { status: 401 },
+                  )
+                : HttpServerResponse.jsonUnsafe(
+                    {
+                      _tag: "RelayEnvironmentConnectNotAuthorizedError",
+                      code: "environment_connect_not_authorized",
+                      ...refused,
+                    },
+                    { status: 403 },
                   );
             })
           : Effect.fail(error as Exclude<E, OrgPolicyRefused>),
@@ -515,7 +515,8 @@ const layerClient = HttpApiBuilder.group(
             const { userId } = yield* RelayClientPrincipal;
             const activeOrganizationId = yield* ActiveOrganizationId;
             const orgId = yield* links.findLinkingOrg({ userId, activeOrganizationId });
-            const environments = [...(yield* grants.listAccessibleEnvironments(userId, orgId))];
+            const environments =
+              orgId === null ? [] : [...(yield* grants.listAccessibleEnvironments(userId, orgId))];
             // Viewers link no machines to the active org, but may hold grants in it.
             if (activeOrganizationId !== null && activeOrganizationId !== orgId) {
               const listed = new Set(environments.map(({ link }) => link.environmentId));
@@ -572,22 +573,30 @@ const layerClient = HttpApiBuilder.group(
         )
         .handle(
           "createEnvironmentLinkChallenge",
-          Effect.fn("RelayApi.createEnvironmentLinkChallenge")(function* ({ payload }) {
-            yield* neverCache;
-            const { userId } = yield* RelayClientPrincipal;
-            const now = yield* DateTime.now;
-            const expiresAt = DateTime.add(now, { minutes: 5 });
-            const challenge = yield* relayTokens
-              .issueLinkChallenge({
-                userId,
-                request: payload,
-                jti: yield* random.uuidV4().pipe(Effect.orDie),
-                issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
-                expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
-              })
-              .pipe(Effect.orDie);
-            return { challenge, expiresAt: DateTime.formatIso(expiresAt) };
-          }),
+          Effect.fn("RelayApi.createEnvironmentLinkChallenge")(
+            function* ({ payload }) {
+              yield* neverCache;
+              const { userId } = yield* RelayClientPrincipal;
+              const activeOrganizationId = yield* ActiveOrganizationId;
+              if ((yield* links.findLinkingOrg({ userId, activeOrganizationId })) === null) {
+                return yield* new OrgPolicyRefused({ code: "LINKING_ORG_REQUIRED" });
+              }
+              const now = yield* DateTime.now;
+              const expiresAt = DateTime.add(now, { minutes: 5 });
+              const challenge = yield* relayTokens
+                .issueLinkChallenge({
+                  userId,
+                  request: payload,
+                  jti: yield* random.uuidV4().pipe(Effect.orDie),
+                  issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
+                  expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
+                })
+                .pipe(Effect.orDie);
+              return { challenge, expiresAt: DateTime.formatIso(expiresAt) };
+            },
+            answerOrgPolicy,
+            mapCommonErrors("not_authorized"),
+          ),
         )
         .handle(
           "unlinkEnvironment",

@@ -119,11 +119,14 @@ export const findSignIn = async (db: CloudDatabase, sessionId: string) => {
   return row ? signInOf(row) : null;
 };
 
-const DETAILS: Record<CabriCodeOrgPolicyCode, string> = {
+const DETAILS = {
   SESSION_EXPIRED_BY_ORG_POLICY:
     "This organization asks for a more recent sign-in. Sign out, then sign in again.",
   MFA_REQUIRED:
     "This organization requires two-factor authentication. Set it up in your account settings.",
+  /** Nothing links without an org, and nobody gets one of their own. */
+  LINKING_ORG_REQUIRED:
+    "You must belong to an active organization with permission to link machines.",
 };
 
 export const orgPolicyError = (code: CabriCodeOrgPolicyCode) =>
@@ -133,7 +136,7 @@ export const orgPolicyError = (code: CabriCodeOrgPolicyCode) =>
 
 /** For the relay, whose errors have a shape of their own. */
 export class OrgPolicyRefused extends Schema.TaggedError<OrgPolicyRefused>()("OrgPolicyRefused", {
-  code: Schema.Literals(["SESSION_EXPIRED_BY_ORG_POLICY", "MFA_REQUIRED"]),
+  code: Schema.Literals(["SESSION_EXPIRED_BY_ORG_POLICY", "MFA_REQUIRED", "LINKING_ORG_REQUIRED"]),
 }) {
   override get message(): string {
     return DETAILS[this.code];

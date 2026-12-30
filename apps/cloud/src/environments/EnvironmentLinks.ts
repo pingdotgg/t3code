@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { findRefusingOrgs, OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
-import { ensureDefaultOrg, findActiveOrg, isActiveUser } from "../auth/organizations.ts";
+import { findActiveOrg, findLinkingOrg, isActiveUser } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
@@ -185,11 +185,14 @@ export interface EnvironmentKey {
 export class EnvironmentLinks extends Context.Service<
   EnvironmentLinks,
   {
-    /** Where the user links machines: the org their session has active, or else their default org. */
+    /**
+     * Where the user links machines: the org their session has active, or else their oldest one.
+     * Null for someone who may link in none.
+     */
     readonly findLinkingOrg: (input: {
       readonly userId: string;
       readonly activeOrganizationId: string | null;
-    }) => Effect.Effect<string, CloudDb.CloudDbError>;
+    }) => Effect.Effect<string | null, CloudDb.CloudDbError>;
     readonly getForUser: (
       key: EnvironmentKey,
     ) => Effect.Effect<ActiveLink | null, CloudDb.CloudDbError>;
@@ -214,7 +217,7 @@ export class EnvironmentLinks extends Context.Service<
     /**
      * Links the machine and returns its new credential, plus a tunnel when `origin` is given. It
      * joins the org the session has active; without one it stays where it is linked, and a new
-     * machine joins the user's default org.
+     * machine joins the user's oldest org. Refused for someone who may link in none.
      */
     readonly link: (
       input: EnvironmentKey & {
@@ -296,15 +299,6 @@ export const layer = Layer.effect(
           ),
         )})`;
 
-    const readUser = async (tx: CloudDb.CloudDatabase, userId: string) => {
-      const [row] = await tx
-        .select({ id: user.id, name: user.name })
-        .from(user)
-        .where(eq(user.id, userId));
-      if (!row) throw new Error("The calling user no longer exists");
-      return row;
-    };
-
     /** False when nothing matched. Live connections end once the revocation is stored. */
     const revokeLinks = Effect.fnUntraced(function* (input: {
       readonly match: (tx: CloudDb.CloudDatabase) => Promise<SQL>;
@@ -361,7 +355,8 @@ export const layer = Layer.effect(
             "find-linking-org",
             async (tx) =>
               (await findActiveOrg(tx, userId, activeOrganizationId)) ??
-              (await ensureDefaultOrg(tx, await readUser(tx, userId))),
+              (await findLinkingOrg(tx, userId)) ??
+              null,
           ),
       ),
       getForUser: Effect.fn("EnvironmentLinks.getForUser")(({ userId, environmentId }) =>
@@ -400,7 +395,6 @@ export const layer = Layer.effect(
         const outcome = yield* db
           .transaction("link-environment", async (tx) => {
             await lockLinking(tx, environmentId);
-            const owner = await readUser(tx, userId);
             const [existing] = await tx
               .select()
               .from(environmentLinks)
@@ -470,10 +464,11 @@ export const layer = Layer.effect(
                   )
                   .limit(1)
               : [];
-            const orgId =
-              (await findActiveOrg(tx, userId, input.activeOrganizationId)) ??
-              current?.orgId ??
-              (await ensureDefaultOrg(tx, owner));
+            const active = await findActiveOrg(tx, userId, input.activeOrganizationId);
+            const linking = active ?? (await findLinkingOrg(tx, userId));
+            // Thrown, as below. Where it is linked now does not count for someone demoted to viewer.
+            if (!linking) throw new OrgPolicyRefused({ code: "LINKING_ORG_REQUIRED" });
+            const orgId = active ?? current?.orgId ?? linking;
             const [refusing] = await findRefusingOrgs(
               tx,
               userId,

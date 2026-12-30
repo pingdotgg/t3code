@@ -148,12 +148,6 @@ describe("a suspended org", () => {
 
 it("an org's slug is a name that can stand in an address", async () => {
   const owner = await cloud.signUp("Sluggo");
-  const create = (slug: string) =>
-    owner.auth("POST", "/api/auth/organization/create", {
-      name: "Second",
-      slug,
-      keepCurrentActiveOrganization: true,
-    });
   const update = (slug: string) =>
     owner.auth("POST", "/api/auth/organization/update", {
       organizationId: owner.orgId,
@@ -176,16 +170,34 @@ it("an org's slug is a name that can stand in an address", async () => {
     "%2e%2e",
     "a".repeat(101),
   ]) {
-    for (const reply of [await create(slug), await update(slug)]) {
-      expect(reply.status, JSON.stringify(slug)).toBe(400);
-      expect(reply.json.message).toBe("Invalid organization slug.");
-    }
+    const reply = await update(slug);
+    expect(reply.status, JSON.stringify(slug)).toBe(400);
+    expect(reply.json.message).toBe("Invalid organization slug.");
   }
   expect(await slugOf()).toBe(before);
-  await done(create("s"));
+  await done(update("s"));
   await done(update("a".repeat(100)));
   await done(update("sluggo-2"));
   expect(await slugOf()).toBe("sluggo-2");
+});
+
+it("only a superadmin makes an org, and only through the admin API", async () => {
+  const user = await cloud.signUp("Orla");
+  const orgs = async () => (await rows("select id from organization")).length;
+  const before = await orgs();
+  for (const who of [user, root]) {
+    for (const path of ["create", "create/"]) {
+      const reply = await who.auth("POST", `/api/auth/organization/${path}`, {
+        name: "Mine",
+        slug: `mine-${who.id.toLowerCase()}`,
+      });
+      expect(reply.status, reply.text).toBe(404);
+    }
+  }
+  expect((await user.api("POST", "/v1/admin/orgs", { name: "Mine" })).status).toBe(403);
+  expect(await orgs()).toBe(before);
+  await done(root.api("POST", "/v1/admin/orgs", { name: "Theirs" }));
+  expect(await orgs()).toBe(before + 1);
 });
 
 describe("leaving an org", () => {
@@ -333,9 +345,28 @@ describe("a superadmin", () => {
     const made = await instance.signIn("made@example.com");
     expect(made.id).toBe(id);
     const orgs = (await made.api("GET", "/v1/orgs")).json.orgs as Array<{ id: string }>;
-    expect(orgs).toHaveLength(2);
-    expect(orgs.map((org) => org.id)).toContain(root.orgId);
+    expect(orgs.map((org) => org.id)).toEqual([root.orgId]);
     expect((await made.api("GET", users)).status).toBe(403);
+  });
+
+  it("makes an account that is in no org until it is invited to one", async () => {
+    const before = await rows("select id from organization");
+    const input = { email: "loner@example.com", name: "Loner", password: PASSWORD };
+    expect((await done(root.api("POST", users, { ...input, orgId: null }))).json.orgCount).toBe(0);
+    expect(await rows("select id from organization")).toHaveLength(before.length);
+    const loner = await instance.signIn(input.email);
+    const read = async (path: string) => (await done(loner.api("GET", path))).json;
+    expect(await read("/v1/orgs")).toEqual({ orgs: [] });
+    expect(await read("/v1/issue-scopes")).toMatchObject({ scopes: [] });
+    expect(await read("/v1/account/active-org")).toEqual({
+      activeOrganizationId: null,
+      organizations: [],
+    });
+    await cloud.join(root, loner, "member");
+    expect(await read("/v1/account/active-org")).toMatchObject({
+      activeOrganizationId: root.orgId,
+      organizations: [{ id: root.orgId, role: "member" }],
+    });
   });
 
   it("gives someone else a new password, which signs them out of everything", async () => {

@@ -633,9 +633,13 @@ export const layer = Layer.effect(
         }
         const { userId, signIn } = input;
         // Where the machine will link. That asks again, as its owner may have moved by then.
+        const linkingOrgId = yield* links.findLinkingOrg({ userId, activeOrganizationId: null });
+        if (linkingOrgId === null) {
+          return yield* new OrgPolicyRefused({ code: "LINKING_ORG_REQUIRED" });
+        }
         const orgId =
           (yield* links.getForUser({ userId, environmentId: row.environmentId }))?.orgId ??
-          (yield* links.findLinkingOrg({ userId, activeOrganizationId: null }));
+          linkingOrgId;
         const [refusing] = yield* db.run("find-refusing-orgs", (tx) =>
           findRefusingOrgs(tx, userId, signIn, eq(organization.id, orgId)),
         );

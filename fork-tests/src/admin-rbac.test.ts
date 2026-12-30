@@ -1873,7 +1873,7 @@ describe("audit 8D", () => {
     expect(await setRole(nia, nia.orgId, nia, "admin")).toBe(204);
   });
 
-  it("L4: links a removed member's machine to an org of their own", async () => {
+  it("L4: links a removed member's machine to another org they are in, and never to a new one", async () => {
     const mover = await newMember("Moe");
     // The org they leave is the only one they are in.
     await cloud.db.execute(
@@ -1889,14 +1889,12 @@ describe("audit 8D", () => {
       ).map(({ org_id: orgId }) => orgId as string);
     expect(await linkedIn()).toEqual([owner.orgId]);
     const logged = (await audit(owner, `actorUserId=${mover.id}`)).length;
+    await expect(cloud.link(mover, machine)).rejects.toThrow("Linking failed");
+    expect(await rows(`select id from member where user_id = '${mover.id}'`)).toEqual([]);
+    const next = await cloud.signUp("Newt");
+    await cloud.join(next, mover, "member");
     await cloud.link(mover, machine);
-    const [orgId, ...others] = await linkedIn();
-    expect(others).toEqual([]);
-    expect(orgId).not.toBe(owner.orgId);
-    expect(
-      await rows(`select role from member
-      where organization_id = '${orgId}' and user_id = '${mover.id}'`),
-    ).toEqual([{ role: "owner" }]);
+    expect(await linkedIn()).toEqual([next.orgId]);
     // The org they left learns that its grantees lost the machine, and nothing about the new link.
     const [ended, ...before] = await audit(owner, `actorUserId=${mover.id}`);
     expect(before).toHaveLength(logged);

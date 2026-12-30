@@ -980,12 +980,11 @@ describe("a machine whose answers cannot be trusted with a grantee", () => {
 describe("a machine's own credential", () => {
   it("reads the org it was linked in, and no other of its owner's", async () => {
     const { linked, host: tunnel } = await cloud.onlineMachine(owner);
-    const created = await owner.auth("POST", "/api/auth/organization/create", {
-      name: "Second",
-      slug: "second",
-      keepCurrentActiveOrganization: true,
-    });
-    const orgIds = [owner.orgId, created.json.id as string];
+    const second = await cloud.signUp("Second");
+    await cloud.join(second, owner, "owner");
+    // Joining made that one active.
+    await owner.api("PUT", "/v1/account/active-org", { organizationId: owner.orgId });
+    const orgIds = [owner.orgId, second.orgId];
     for (const [index, orgId] of orgIds.entries()) {
       const scope = { key: `ORG${index}`, name: `Org ${index}` };
       const reply = await owner.api("POST", `/v1/orgs/${orgId}/issue-scopes`, scope);

@@ -234,14 +234,10 @@ describe("temporary access", () => {
   });
 });
 
-describe("an account without an org of its own", () => {
-  it("lives in the org it was made for", async () => {
+describe("an account made for an org", () => {
+  it("lives in that one alone", async () => {
     const email = "guest@example.com";
-    const input = { email, name: "Guest", password: PASSWORD, createPersonalOrg: false };
-    expect(await root.api("POST", "/v1/admin/users", input)).toMatchObject({
-      status: 400,
-      json: { detail: "Select an organization when skipping personal workspace creation." },
-    });
+    const input = { email, name: "Guest", password: PASSWORD };
     const issues = await newScope("GUEST");
     await done(root.api("POST", "/v1/admin/users", { ...input, orgId: owner.orgId }));
     const guest = await instance.signIn(email);

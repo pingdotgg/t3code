@@ -164,6 +164,10 @@ describe("a SAML sign-in", () => {
     expect((await signIn(inGroups("ada", ["eng"]))).userId).toBe(userId);
     expect(await roleOf(userId!)).toBe("member");
     expect(await roleOf((await signIn(inGroups("vic", []))).userId!)).toBe("viewer");
+    // The provider's org is the only one they are in.
+    expect(
+      await instance.rows(`select organization_id from member where user_id = '${userId}'`),
+    ).toEqual([{ organization_id: orgId }]);
     const linked = await instance.rows(
       `select provider_id, account_id from account where user_id = '${userId}'`,
     );
