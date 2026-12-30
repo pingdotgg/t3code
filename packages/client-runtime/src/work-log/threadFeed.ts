@@ -3790,8 +3790,7 @@ export function buildThreadFeed(
         type: "message",
         id: item.messageId,
         createdAt,
-        // An answer with files stays a message that shows them. Nitro's question row only names files.
-        ...(question && !item.attachments?.length
+        ...(question
           ? {
               answeredQuestion: {
                 type: "activity-group" as const,

@@ -1012,8 +1012,9 @@ describe("buildThreadFeed", () => {
           : row;
       });
       const fileFeed = buildThreadFeed(withFile);
-      expect(fileFeed.map((entry) => entry.id)).toEqual(feed.map((entry) => entry.id));
-      expect(fileFeed[2]).not.toHaveProperty("answeredQuestion");
+      expect(fileFeed).toHaveLength(feed.length + 1);
+      expect(fileFeed[3]).toMatchObject({ id: answerMessageId, message: { attachments: [file] } });
+      expect(fileFeed[3]).not.toHaveProperty("answeredQuestion");
     },
   );
 

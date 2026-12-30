@@ -111,10 +111,13 @@ export function questionAnswerEntries(
 
 export interface QuestionReply {
   readonly text: string;
-  readonly attachments: readonly { readonly id: string }[];
+  readonly attachments: readonly unknown[];
 }
 
-/** Whether a reply still holds what its question card shows. A queued reply can be edited before it is sent. */
+/**
+ * Whether a late reply says exactly what its question card shows, so the card can replace it.
+ * A queued reply can be edited before it is sent, and only the message shows files in full.
+ */
 export function isUneditedQuestionReply(
   reply: QuestionReply,
   answer: UserInputAttachmentAnswerPayload,
@@ -123,13 +126,11 @@ export function isUneditedQuestionReply(
   const entries = questionAnswerEntries(answer, questions);
   const answers = entries.flatMap((entry) => {
     const text = entry.noneSelected ? "None selected" : entry.text.trim();
-    if (text) return [`${entry.question}\n${text}`];
-    return entry.attachments.length > 0 ? [entry.question] : [];
+    return text ? [`${entry.question}\n${text}`] : [];
   });
-  const answered = new Set(entries.flatMap(({ attachments }) => attachments.map(({ id }) => id)));
   return (
-    composerContextProviderTextForDisplay(reply.text).trim() === answers.join("\n\n").trim() &&
-    reply.attachments.length === answered.size &&
-    reply.attachments.every(({ id }) => answered.has(id))
+    reply.attachments.length === 0 &&
+    entries.every(({ attachments }) => attachments.length === 0) &&
+    composerContextProviderTextForDisplay(reply.text).trim() === answers.join("\n\n").trim()
   );
 }
