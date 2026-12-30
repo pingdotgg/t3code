@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProjectId,
@@ -818,4 +819,83 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect("a turn start snapshots a shared repository only once a rewind of it is done", () =>
+  Effect.gen(function* () {
+    const events: Array<string> = [];
+    const restoreStarted = yield* Deferred.make<void>();
+    const turnStarting = yield* Deferred.make<void>();
+    const starting = scopeFor("starting", "/wrapper");
+    const rewinding = scopeFor("rewinding", "/wrapper/repo");
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          NodeServices.layer,
+          workspaceFoldersTestLayer({
+            forThread: () =>
+              Effect.succeed({
+                folders: [{ name: "repo", path: "/wrapper/repo", isGitRepository: true }],
+                extraRoots: [],
+              }),
+            submodules: () => Effect.succeed([]),
+          }),
+          checkpointStoreTestLayer({
+            isGitRepository: () => Deferred.succeed(turnStarting, undefined).pipe(Effect.as(false)),
+            hasCheckpointRef: () => Effect.succeed(true),
+            listCheckpointRefs: () => Effect.succeed([]),
+            saveIndex: () => Effect.succeed(Effect.void),
+            prepareRestore: () => Effect.undefined,
+            captureCheckpoint: () => Effect.succeed(null),
+            deleteCheckpointRefs: () => Effect.void,
+            restoreCheckpoint: () =>
+              Deferred.succeed(restoreStarted, undefined).pipe(
+                Effect.andThen(Effect.sleep("1 second")),
+                Effect.andThen(Effect.sync(() => events.push("rewound"))),
+                Effect.as(true),
+              ),
+            resolveCleanHead: () =>
+              Effect.sync(() => {
+                events.push("baseline");
+                return "head";
+              }),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const rewind = yield* checkpoints
+        .restore({
+          targets: [
+            {
+              scope: rewinding,
+              checkpoint: {
+                ordinalWithinScope: 0,
+                ref: CheckpointRef.make("refs/t3/checkpoints/rewinding/ordinal/0"),
+                status: "ready",
+              },
+            },
+          ],
+          scopes: [rewinding],
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(restoreStarted);
+      const start = yield* checkpoints
+        .captureBaseline({
+          scope: starting,
+          ordinalWithinScope: 0,
+          thread: { projectId: ProjectId.make("project:shared"), worktreePath: null },
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(turnStarting);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(rewind);
+      yield* Fiber.join(start);
+      assert.deepEqual(events, ["rewound", "baseline"]);
+    }).pipe(Effect.provide(layerTest));
+  }),
 );
