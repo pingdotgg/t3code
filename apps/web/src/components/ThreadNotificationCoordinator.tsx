@@ -24,14 +24,15 @@ import {
 } from "lucide-react";
 
 import {
-  ensureClientSettingsHydrated,
   getClientSettings,
+  isClientSettingsHydrated,
   subscribeClientSettings,
+  subscribeClientSettingsHydration,
 } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform, randomUUID } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
-import { environmentSummaries } from "../state/presentation";
+import { environmentSummaries, environmentUnreachableAtom } from "../state/presentation";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -140,8 +141,10 @@ export function startThreadNotifications(
     : undefined;
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
-  const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
-    scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  const inProjectScope = (
+    environmentId: EnvironmentId,
+    thread: Pick<EnvironmentThreadShell, "projectId">,
+  ) => scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
 
   const activeThread = () =>
     (router.state.matches.at(-1)?.params ?? {}) as {
@@ -266,12 +269,16 @@ export function startThreadNotifications(
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
     const shouldClose = (key: string) => {
+      if (hidden.has(key)) return true;
       const ref = parseThreadKey(key);
-      const state = watched.get(ref.environmentId)?.previous.get(ref.threadId);
+      const entry = watched.get(ref.environmentId);
+      // Restored Windows notifications can precede both discovery and the first live snapshot.
+      if (nativeNotifications && (!entry || entry.reconnecting)) return false;
+      const thread =
+        entry?.previous.get(ref.threadId)?.thread ?? entry?.restingSideChats.get(ref.threadId);
       return (
-        hidden.has(key) ||
         (live !== null && !live.has(key)) ||
-        (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
+        (scopedProjectKeys !== null && (!thread || !inProjectScope(ref.environmentId, thread)))
       );
     };
     closeMatchingNotifications(shouldClose);
@@ -345,17 +352,19 @@ export function startThreadNotifications(
   const stopNativeEvents = nativeNotifications?.onEvent((event) => {
     if (event.type === "failed") return fallback(event.notification);
     if (event.type === "restore") {
-      const enabled = hasDesktopNotifications(getClientSettings().notificationMode);
-      const environments = registry.get(environmentSummaries.environmentIdsAtom);
+      const hydrated = isClientSettingsHydrated();
+      const disabled = hydrated && !hasDesktopNotifications(getClientSettings().notificationMode);
       for (const input of event.notifications) {
         if (pending.has(input.tag)) continue;
         const notification = nativeHandle(input.id);
-        if (!enabled || (environments.length > 0 && !watched.has(input.environmentId))) {
+        if (disabled) {
           notification.close();
           continue;
         }
         trackNotification(input, notification, true);
       }
+      if (!hydrated) return;
+      pruneRemovedEnvironments();
       for (const [id, entry] of watched) {
         if (!entry.reconnecting) reconcileNativeNotifications(id, entry);
       }
@@ -490,6 +499,7 @@ export function startThreadNotifications(
       if (
         raw &&
         !raw.archivedAt &&
+        inProjectScope(environmentId, raw) &&
         (raw.lastVisitedAt?.epochMilliseconds ?? -Infinity) <= item.visitedAtMs
       )
         continue;
@@ -692,7 +702,15 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeMatchingNotifications((key) => !activeIds.has(parseThreadKey(key).environmentId));
+    closeMatchingNotifications((key) => {
+      const { environmentId } = parseThreadKey(key);
+      if (activeIds.has(environmentId)) return false;
+      return (
+        !nativeNotifications ||
+        watched.has(environmentId) ||
+        registry.get(environmentUnreachableAtom(environmentId))
+      );
+    });
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.
@@ -701,9 +719,10 @@ export function startThreadNotifications(
   const applyMode = () => {
     const nextMode = getClientSettings().notificationMode;
     if (nextMode === appliedMode) return;
-    appliedMode = nextMode;
     stopModeListeners();
-    clearPending();
+    if (appliedMode !== null || !hasDesktopNotifications(nextMode)) clearPending();
+    else setNotificationBadge(badged.size);
+    appliedMode = nextMode;
     const stops: Array<() => void> = [];
     if (hasDesktopNotifications(nextMode)) {
       const unsubscribeBadgeClear = window.desktopBridge?.onNotificationBadgeClear(clearOnFocus);
@@ -757,11 +776,15 @@ export function startThreadNotifications(
     registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
   ];
   const onSettings = () => {
+    // A failed read leaves the default mode off. Only saved settings can withdraw retained toasts.
+    if (nativeNotifications && !isClientSettingsHydrated()) return;
     syncProjectScope();
     applyMode();
+    if (nativeNotifications && pending.size > 0) pruneRemovedEnvironments();
     syncEnvironments();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
+  const unsubscribeHydration = nativeNotifications && subscribeClientSettingsHydration(onSettings);
   const unsubscribeEnvironmentIds = registry.subscribe(
     environmentSummaries.environmentIdsAtom,
     () => {
@@ -783,17 +806,9 @@ export function startThreadNotifications(
   });
   onSettings();
 
-  // The default mode is off until settings load. Applying it would withdraw every retained toast.
-  let stopped = false;
-  if (nativeNotifications) {
-    void ensureClientSettingsHydrated()
-      .catch(() => undefined)
-      .then(() => {
-        if (!stopped) void nativeNotifications.setReady(true).catch(() => undefined);
-      });
-  }
+  void nativeNotifications?.setReady(true).catch(() => undefined);
   return () => {
-    stopped = true;
+    unsubscribeHydration?.();
     stopNativeEvents?.();
     void nativeNotifications?.setReady(false).catch(() => undefined);
     unsubscribeSettings();

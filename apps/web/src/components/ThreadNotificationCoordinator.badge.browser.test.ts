@@ -87,7 +87,8 @@ vi.mock(import("../state/projects"), async (original) => {
 });
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
-  ensureClientSettingsHydrated: async () => undefined,
+  isClientSettingsHydrated: () => true,
+  subscribeClientSettingsHydration: () => () => undefined,
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
@@ -349,6 +350,7 @@ it("uses native Windows completion notifications without a persistent browser ba
   let emit: ((event: DesktopThreadNotificationEvent) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
+    getLocalEnvironmentEnabled: () => true,
     threadNotifications: {
       show,
       close,
@@ -389,7 +391,12 @@ it("uses native Windows completion notifications without a persistent browser ba
   expect(state.badge).toHaveBeenLastCalledWith(0);
 
   const retained = { ...shown, id: "36dd0c75-70bf-4123-a79f-53444c5b3ab7" };
+  // A saved remote can load before the primary environment and its threads.
+  app.setEnvironmentIds(["two"]);
   emit!({ type: "restore", notifications: [retained] });
+  state.shells.set("one", { status: "empty", snapshot: Option.none() });
+  app.setEnvironmentIds(["two", "one"]);
+  state.shells.set("one", shell());
   expect(close).not.toHaveBeenCalled();
   app.setEnvironmentIds(["two"]);
   expect(close).toHaveBeenCalledWith(retained.id);
