@@ -480,7 +480,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
   );
   const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
-  const offerToSecurePastedKeys = useSecurePastedKeys({
+  const securePastedKeys = useSecurePastedKeys({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
     draftKey: composerDraftKey,
@@ -1236,7 +1236,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
                     props.onChangeDraftMessage(text);
-                    offerToSecurePastedKeys(previous, text);
+                    securePastedKeys.onEdit(previous, text);
                   }}
                   onSelectionChange={(selection) => {
                     const accepted = acceptedSuggestionRef.current;
@@ -1254,8 +1254,24 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     void nativePasteSubmit.pasteImages(uris);
                   }}
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
-                  onPasteText={(paste) => {
+                  onPasteText={async (clipboard) => {
                     if (composerLocked || !ownsActiveDraft()) return;
+                    const finishCheck = nativePasteSubmit.beginContextPaste();
+                    const resolved = await securePastedKeys.beforePaste(clipboard).catch(() => {
+                      Dialog.alert(gt`Could not attach pasted text`, gt`Try again.`);
+                      return null;
+                    });
+                    if (!resolved || !ownsActiveDraft()) {
+                      finishCheck(false);
+                      return;
+                    }
+                    finishCheck(true);
+                    const paste = { ...resolved, eventCount: clipboard.eventCount };
+                    if (paste.value !== clipboard.value) {
+                      props.onChangeDraftMessage(paste.value);
+                      composerMenu.onSelectionChange(paste.selection);
+                      if (!paste.text) return;
+                    }
                     const insertPaste = () => {
                       const insertion = replaceTextSelection({
                         value: paste.value,
