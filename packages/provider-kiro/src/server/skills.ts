@@ -18,31 +18,49 @@ import { parse as parseYamlDocument } from "yaml";
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1_024;
-/** The first Kiro CLI that also loads `.agents/skills`. */
-const AGENTS_SKILLS_CLI_VERSION = "3.7.1";
+/** The first Kiro CLI that loads `.agents/skills` and repairs invalid front matter. */
+const NEW_SKILL_LOADER_CLI_VERSION = "3.7.1";
 
 const decodeSkillFrontmatter = Schema.decodeUnknownOption(
   Schema.Struct({ name: Schema.String, description: Schema.String }),
 );
 
+function parseYaml(source: string): unknown {
+  try {
+    return parseYamlDocument(source);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Reads SKILL.md as Kiro CLI 3.1.0 does: the file opens with `---`, the YAML
- * runs to the closing `---` or the end of the file, and a skill without a
- * valid `name` and a `description` is not loaded.
+ * Quotes each top-level `key: value` line that is invalid YAML by itself, such
+ * as `description: Use for: anything`. Like Kiro, it leaves nested lines and
+ * values that open with a quote or a YAML indicator alone.
+ */
+const quoteInvalidValues = (yaml: string): string =>
+  yaml.replace(/^([\w.-]+:[ \t]+)([^\s"'|>*!].*)$/gm, (line, key: string, value: string) =>
+    parseYaml(line) === undefined ? key + JSON.stringify(value) : line,
+  );
+
+/**
+ * Reads SKILL.md as Kiro does: the file opens with `---`, the YAML runs to the
+ * closing `---` or the end of the file, and a skill without a valid `name` and
+ * a `description` is not loaded. `repairsYaml` is Kiro's second try at invalid
+ * YAML, which it makes only when there is a closing `---`.
  */
 function parseKiroSkill(
   contents: string,
+  repairsYaml: boolean,
 ): { readonly name: string; readonly description: string } | undefined {
   const opening = /^---[ \t]*\r?\n/.exec(contents);
   if (opening === null) return undefined;
   const rest = contents.slice(opening[0].length);
   const closing = /^---[ \t]*\r?$/m.exec(rest);
-  let parsed: unknown;
-  try {
-    parsed = parseYamlDocument(closing === null ? rest : rest.slice(0, closing.index));
-  } catch {
-    return undefined;
-  }
+  const yaml = closing === null ? rest : rest.slice(0, closing.index);
+  const parsed =
+    parseYaml(yaml) ??
+    (repairsYaml && closing !== null ? parseYaml(quoteInvalidValues(yaml)) : undefined);
   const frontmatter = Option.getOrUndefined(decodeSkillFrontmatter(parsed));
   if (frontmatter === undefined) return undefined;
   const { name } = frontmatter;
@@ -59,6 +77,7 @@ function parseKiroSkill(
 const readSkillsRoot = Effect.fn("KiroSkills.readSkillsRoot")(function* (
   directory: string,
   scope: "user" | "project",
+  repairsYaml: boolean,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -70,7 +89,7 @@ const readSkillsRoot = Effect.fn("KiroSkills.readSkillsRoot")(function* (
   for (const folder of folders.toSorted()) {
     const skillPath = path.join(directory, folder, "SKILL.md");
     const contents = yield* Effect.option(fileSystem.readFileString(skillPath));
-    const skill = Option.isSome(contents) ? parseKiroSkill(contents.value) : undefined;
+    const skill = Option.isSome(contents) ? parseKiroSkill(contents.value, repairsYaml) : undefined;
     if (skill !== undefined) skills.push({ ...skill, path: skillPath, scope, enabled: true });
   }
   return skills;
@@ -96,19 +115,19 @@ export const discoverKiroSkills = Effect.fn("discoverKiroSkills")(function* (inp
       : input.environment.HOME
     )?.trim() || (yield* HostProcess.HomeDirectory);
   const kiroHome = input.environment.KIRO_HOME?.trim() || path.join(home, ".kiro");
-  const readsAgentsFolders =
+  const hasNewLoader =
     input.cliVersion === null ||
-    compareSemverVersions(input.cliVersion, AGENTS_SKILLS_CLI_VERSION) >= 0;
+    compareSemverVersions(input.cliVersion, NEW_SKILL_LOADER_CLI_VERSION) >= 0;
   const skills = new Map<string, ServerProviderSkill>();
   for (const [folder, scope] of [
     // Kiro's own copy of the account's cloud skills, synced when a session starts.
     [path.join(kiroHome, "cloud-cache", "resolved", "config", "user"), "user"],
-    ...(readsAgentsFolders ? ([[path.join(home, ".agents"), "user"]] as const) : []),
+    ...(hasNewLoader ? ([[path.join(home, ".agents"), "user"]] as const) : []),
     [kiroHome, "user"],
-    ...(readsAgentsFolders ? ([[path.join(input.cwd, ".agents"), "project"]] as const) : []),
+    ...(hasNewLoader ? ([[path.join(input.cwd, ".agents"), "project"]] as const) : []),
     [path.join(input.cwd, ".kiro"), "project"],
   ] as const) {
-    for (const skill of yield* readSkillsRoot(path.join(folder, "skills"), scope)) {
+    for (const skill of yield* readSkillsRoot(path.join(folder, "skills"), scope, hasNewLoader)) {
       skills.set(skill.name, skill);
     }
   }
