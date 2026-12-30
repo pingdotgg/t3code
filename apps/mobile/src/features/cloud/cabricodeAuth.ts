@@ -5,12 +5,15 @@ import {
   buildNativeSignInUrl,
   createNativeSignIn,
   parseNativeSignInCallbackUrl,
+  readMfaChallenge,
+  SIGN_IN_REFUSALS,
 } from "@t3tools/client-runtime/state/cabricodeAccount";
 import {
   CabriCodeAdminInvitationCreated,
   type CabriCodeAdminInvitationCreateInput,
 } from "@t3tools/contracts/cabricodeAdmin";
 import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
+import { CABRICODE_MFA_COMPLETE_PATH } from "@t3tools/contracts/cabricodeSignIn";
 import { createAuthClient } from "better-auth/client";
 import { jwtClient, organizationClient } from "better-auth/client/plugins";
 import * as Schema from "effect/Schema";
@@ -68,9 +71,10 @@ function cloudAuthError({ status = 0, code, message, detail }: AuthFailure) {
       ? msg("Could not reach the server. Check your connection and try again.")
       : code === "INVALID_EMAIL_OR_PASSWORD"
         ? msg("That email and password do not match an account.")
-        : status === 429
-          ? msg("Too many attempts. Wait a moment and try again.")
-          : message || detail || msg("The server could not complete this. Try again.");
+        : ((code && SIGN_IN_REFUSALS[code]) ??
+          (status === 429
+            ? msg("Too many attempts. Wait a moment and try again.")
+            : message || detail || msg("The server could not complete this. Try again.")));
   return new CloudAuthError({ ...translatableMessage(text), status, code });
 }
 
@@ -143,10 +147,24 @@ export function useUser() {
   return { user: useSyncExternalStore(subscribeToSession, readAuthState).user };
 }
 
-export const signIn = {
-  email: (input: { readonly email: string; readonly password: string }) =>
-    answered(configuredClient().signIn.email(input)),
-};
+/** Resolves with a challenge for `completeMfa` when the account also wants a code, or null. */
+async function signInWithPassword(input: { readonly email: string; readonly password: string }) {
+  return readMfaChallenge(await answered(configuredClient().signIn.email(input)));
+}
+export const signIn = { email: signInWithPassword };
+
+/** The answer sets the session cookie, which the Expo client stores. */
+export const completeMfa = (challengeToken: string, code: string) =>
+  answered(
+    configuredClient().$fetch<unknown>(`${relayUrl}${CABRICODE_MFA_COMPLETE_PATH}`, {
+      method: "POST",
+      body: { challengeToken, code },
+    }),
+  );
+
+/** Whether another code may be tried. Any other refusal needs the password once more. */
+export const isWrongMfaCode = (error: unknown) =>
+  isCloudAuthError(error) && error.code === "INVALID_MFA_CODE";
 
 export const signUp = {
   email: (input: {
@@ -227,7 +245,10 @@ export async function previewInvitation(id: string) {
   return decodeInvitationPreview(preview);
 }
 
-/** Creates the invited account, or signs in to it when that email already has one. */
+/**
+ * Creates the invited account, or signs in to it when that email already has one. Resolves with a
+ * challenge for `completeMfa` when that account also wants a code, or null.
+ */
 export async function authenticateInvitee(input: {
   readonly invitation: CabriCodeInvitationPreview;
   readonly name: string;
@@ -236,11 +257,12 @@ export async function authenticateInvitee(input: {
   const { invitation, name, password } = input;
   try {
     await signUp.email({ name, email: invitation.email, password, invitationId: invitation.id });
+    return null;
   } catch (error) {
     if (!(isCloudAuthError(error) && error.code?.startsWith("USER_ALREADY_EXISTS"))) {
       throw error;
     }
-    await signIn.email({ email: invitation.email, password });
+    return signIn.email({ email: invitation.email, password });
   }
 }
 

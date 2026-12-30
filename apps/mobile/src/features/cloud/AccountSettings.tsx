@@ -25,6 +25,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { cabricodeAccount, runAccountCommand, useRequest } from "./cabricodeAccount";
 import { inviteMember } from "./cabricodeAuth";
 import { configuredHostedAppUrl } from "./publicConfig";
+import { TwoFactorSettings } from "./TwoFactorSettings";
 
 const ROLES: ReadonlyArray<{
   readonly value: Exclude<CabriCodeOrgRole, "owner">;
@@ -130,6 +131,7 @@ export function AccountSecurityView(props: { readonly onBack: () => void }) {
   return (
     <SheetFormScrollView>
       <ChangePasswordForm />
+      <TwoFactorSettings />
       <ActiveSessions />
       <Button label={gt`Back`} tone="text" fullWidth onPress={props.onBack} />
     </SheetFormScrollView>

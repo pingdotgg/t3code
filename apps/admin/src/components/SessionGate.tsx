@@ -23,17 +23,31 @@ export function Loading({ label = "Loading…" }: { readonly label?: string }) {
   );
 }
 
-function AccessDenied({ email }: { readonly email: string }) {
+function AccessDenied({
+  email,
+  reason,
+}: {
+  readonly email: string;
+  /** What an organization still wants of this sign-in. Without it, there is nothing to administer. */
+  readonly reason: string | undefined;
+}) {
   return (
     <CenteredPage>
       <title>Access denied | CabriCode Admin</title>
       <div className="flex flex-col gap-2">
         <h1 className="text-xl leading-tight font-semibold">Access denied</h1>
-        <p className="text-muted-foreground">
-          <strong className="font-medium text-foreground">{email}</strong> does not administer
-          anything here. The dashboard is for superadmins and for the owners and admins of an
-          organization. Ask one of them for a role, or sign in with another account.
-        </p>
+        {reason === undefined ? (
+          <p className="text-muted-foreground">
+            <strong className="font-medium text-foreground">{email}</strong> does not administer
+            anything here. The dashboard is for superadmins and for the owners and admins of an
+            organization. Ask one of them for a role, or sign in with another account.
+          </p>
+        ) : (
+          <p className="text-muted-foreground">
+            You are signed in as <strong className="font-medium text-foreground">{email}</strong>.{" "}
+            {reason}
+          </p>
+        )}
       </div>
       <div>
         <SignOutButton />
@@ -51,7 +65,10 @@ export function AdminGate({
   readonly children: ReactNode;
 }) {
   const access = useQuery(overviewQuery());
-  if (isForbidden(access.error)) return <AccessDenied email={user.email} />;
+  if (isForbidden(access.error)) {
+    const { code, detail } = access.error;
+    return <AccessDenied email={user.email} reason={code && detail} />;
+  }
   if (access.data === undefined) {
     if (access.error === null) return <Loading />;
     return (
@@ -95,6 +112,8 @@ export function SessionView({
   readonly session: SessionState;
   readonly children: ReactNode;
 }) {
+  const [hasLoaded, setHasLoaded] = useState(false);
+  if (!session.isPending && !hasLoaded) setHasLoaded(true);
   if (session.data) {
     const { user } = session.data;
     // Keyed so that nothing one account loaded is ever shown to the next.
@@ -104,7 +123,9 @@ export function SessionView({
       </Queries>
     );
   }
-  if (session.isPending) return <Loading />;
+  // Better Auth asks again after a password and whenever the window gets the focus. The sign-in page
+  // stays meanwhile, or it would forget that it is waiting for a code.
+  if (session.isPending && !hasLoaded) return <Loading />;
   if (session.error && session.error.status !== 401) {
     return (
       <CenteredPage>

@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { cabricodeAccount } from "../../cloud/cabricodeAccount";
+import { cabricodeAccount, cloudRelayUrl } from "../../cloud/cabricodeAccount";
 import { CabriCodeAuthRequestError, loadCabriCodeAuthClient } from "../../cloud/cabricodeAuth";
 import type { MessageResolver } from "../../i18n/messages";
-import { readSignInReturnHref, signInPageHref, withoutProviderParams } from "../clerk/authRedirect";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import {
+  readSignInReturnHref,
+  samlSignInUrl,
+  signInPageHref,
+  withoutProviderParams,
+} from "../clerk/authRedirect";
 import { Button } from "../ui/button";
 import type { useAuthSubmit } from "./CloudAuthForm";
 
@@ -20,10 +28,20 @@ export function providerReturnHref(): string | null {
   return readSignInReturnHref(new URL(signInPageHref(stored), window.location.href));
 }
 
+const listProviders = () =>
+  Effect.runPromise(AtomRegistry.getResult(appAtomRegistry, cabricodeAccount.ssoProvidersAtom));
+
 /** Leaves for the provider, which sends the browser back to this page. */
 export async function signInWithProvider(providerId: string, returnHref?: string): Promise<void> {
-  const client = await loadCabriCodeAuthClient();
   const page = withoutProviderParams(new URL(window.location.href));
+  // The apps that name a provider in this page's URL do not say how it is reached.
+  const provider = (await listProviders()).find((listed) => listed.providerId === providerId);
+  if (provider?.protocol === "saml") {
+    if (returnHref !== undefined) window.sessionStorage.setItem(RETURN_STORAGE_KEY, returnHref);
+    window.location.assign(samlSignInUrl(cloudRelayUrl(), providerId, page));
+    return;
+  }
+  const client = await loadCabriCodeAuthClient();
   const { error } = await client.$fetch("/sign-in/social", {
     method: "POST",
     body: {

@@ -56,3 +56,26 @@ export function readDesktopSignInRequest(page: URL): DesktopSignInRequest | null
 
 export const desktopSignInCallbackUrl = (request: DesktopSignInRequest, code: string): string =>
   buildNativeSignInCallbackUrl({ scheme: request.scheme, code, state: request.query.state });
+
+/** The cloud's sign-in with a SAML provider, which sends the browser back to `page` of this app. */
+export function samlSignInUrl(relayUrl: string, providerId: string, page: URL): string {
+  const url = new URL(`/v1/auth/saml/${encodeURIComponent(providerId)}/login`, relayUrl);
+  url.search = new URLSearchParams({
+    returnTo: page.searchParams.has("sig") ? resumeOAuthUrl(relayUrl, page) : page.href,
+    errorReturnTo: page.href,
+  }).toString();
+  return url.href;
+}
+
+/** The OAuth request that opened this page, asked again now that there is a session. */
+function resumeOAuthUrl(relayUrl: string, page: URL): string {
+  const url = new URL("/api/auth/oauth2/authorize", relayUrl);
+  for (const [name, value] of page.searchParams) {
+    // What the cloud signed it with. It checks the request itself once more.
+    if (name === "sig" || name === "exp" || name.startsWith("ba_")) continue;
+    // Asking for a sign-in again would come back here forever.
+    const kept = name === "prompt" ? value.replace(/\blogin\b/, "").trim() : value;
+    if (kept || name !== "prompt") url.searchParams.append(name, kept);
+  }
+  return url.href;
+}

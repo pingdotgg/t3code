@@ -61,6 +61,7 @@ import {
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
   CabriCodeThemeDefinition,
+  type CabriCodeSignInFacts,
   CabriCodeUtcDay,
   CabriCodeUtcMonth,
   CabriCodeValidationError,
@@ -90,6 +91,8 @@ export class CabriCodeAdminPrincipal extends Context.Service<
       readonly orgId: CabriCodeOrgId;
       readonly role: CabriCodeOrgRole;
     }>;
+    /** Null for a compliance token. */
+    readonly signIn: CabriCodeSignInFacts | null;
   }
 >()("@t3tools/contracts/cabricodeAdmin/CabriCodeAdminPrincipal") {}
 
@@ -97,7 +100,8 @@ export class CabriCodeAdminAuth extends HttpApiMiddleware.Service<
   CabriCodeAdminAuth,
   { provides: CabriCodeAdminPrincipal }
 >()("CabriCodeAdminAuth", {
-  error: CabriCodeAuthError,
+  // Forbidden when an org's sign-in rules refuse the session.
+  error: [CabriCodeAuthError, CabriCodeForbiddenError],
   security: {
     bearer: HttpApiSecurity.http({ scheme: "bearer" }).pipe(
       HttpApiSecurity.annotate(
@@ -273,6 +277,10 @@ const OrgSettingsFields = {
   usageReportingEnabled: Schema.Boolean,
   mcpPolicyMode: CabriCodeMcpPolicyMode,
   ...CabriCodeGuestPolicy.fields,
+  /** Refuses the org to people who sign in with a password until they set up an authenticator. */
+  requireMfaForPasswordUsers: Schema.Boolean,
+  /** The oldest sign-in the org accepts, in days; null is no limit of its own. */
+  sessionMaxAgeDays: Schema.NullOr(PositiveInt.check(Schema.isLessThanOrEqualTo(90))),
 };
 
 export const CabriCodeOrgSettings = Schema.Struct({
@@ -294,6 +302,8 @@ export const CabriCodeOrgSettingsUpdateInput = Schema.Struct({
   maxGuestLinksPerEnv: Schema.optional(OrgSettingsFields.maxGuestLinksPerEnv),
   maxGuestLinkHours: Schema.optional(OrgSettingsFields.maxGuestLinkHours),
   maxGuestPermission: Schema.optional(OrgSettingsFields.maxGuestPermission),
+  requireMfaForPasswordUsers: Schema.optional(OrgSettingsFields.requireMfaForPasswordUsers),
+  sessionMaxAgeDays: Schema.optional(OrgSettingsFields.sessionMaxAgeDays),
 });
 export type CabriCodeOrgSettingsUpdateInput = typeof CabriCodeOrgSettingsUpdateInput.Type;
 
@@ -403,6 +413,8 @@ export const CabriCodeAdminUser = Schema.Struct({
   createdAt: IsoDateTime,
   activeSessionCount: NonNegativeInt,
   orgCount: NonNegativeInt,
+  /** Absent from a server older than the dashboard. */
+  mfaEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type CabriCodeAdminUser = typeof CabriCodeAdminUser.Type;
 
@@ -502,7 +514,7 @@ const SsoIssuer = Schema.String.check(
   ),
 );
 /** Lowercase, so that comparing one with an address needs no second rule. */
-const EmailDomain = Schema.String.check(
+export const CabriCodeSsoEmailDomain = Schema.String.check(
   Schema.isMaxLength(253),
   Schema.isPattern(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
 );
@@ -514,7 +526,10 @@ const SsoProviderSettings = {
   ),
   displayName: ShortName,
   /** Who may sign in with it. Never empty: that would let in every address the provider has. */
-  domains: Schema.Array(EmailDomain).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+  domains: Schema.Array(CabriCodeSsoEmailDomain).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(50),
+  ),
 };
 const SsoProviderOptions = {
   scopes: Schema.optional(

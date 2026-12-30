@@ -38,7 +38,7 @@ import { AuditLogsPage, exportAuditLogs } from "./AuditLogs";
 import { EnvironmentsPage } from "./Environments";
 import { Members, OrganizationsPage, suspendOrg, unsuspendOrg } from "./Organizations";
 import { revokeSharedThread, SharedThreadsPage } from "./SharedThreads";
-import { createUser, deleteUser, resetPassword, UsersPage } from "./Users";
+import { createUser, deleteUser, resetMfa, resetPassword, UsersPage } from "./Users";
 
 const orgId = CabriCodeOrgId.make("org_acme");
 const settings = {
@@ -52,6 +52,8 @@ const settings = {
   maxGuestLinksPerEnv: null,
   maxGuestLinkHours: null,
   maxGuestPermission: "prompt",
+  requireMfaForPasswordUsers: false,
+  sessionMaxAgeDays: null,
   updatedAt: null,
 };
 const member = (name: string, role: string, banned = false) => ({
@@ -438,7 +440,7 @@ describe("an organization's settings", () => {
     ));
     const checked = async () =>
       inputs(await page.html()).map((tag) => tag.includes('checked=""') || /value="8"/u.test(tag));
-    expect(await checked()).toEqual([true, false, true, false, true, false, false]);
+    expect(await checked()).toEqual([true, false, true, false, false, false, true, false, false]);
     expect(await page.html()).toContain("Guest sharing");
     expect(await page.html()).toContain("Save settings");
 
@@ -447,10 +449,12 @@ describe("an organization's settings", () => {
       defaultGrantMaxHours: 8,
       allowGuestLinks: false,
       maxGuestLinksPerEnv: 8,
+      requireMfaForPasswordUsers: true,
+      sessionMaxAgeDays: 8,
     };
     await page.mutate(() => updateOrgSettings(orgId, input));
     expect(cloud.to(`PATCH ${path}`)).toMatchObject([{ body: input }]);
-    expect(await checked()).toEqual([false, true, true, false, false, true, false]);
+    expect(await checked()).toEqual([false, true, true, true, true, false, false, true, false]);
   });
 
   it("are read-only while it is suspended", async () => {
@@ -603,6 +607,39 @@ describe("managing accounts", () => {
     await page.mutate(() => deleteUser("user_bob"));
     expect(await page.html()).not.toContain("bob@example.test");
   });
+});
+
+it("resets the second factor of whoever has one", async () => {
+  const user = (name: string, mfaEnabled: boolean) => ({
+    id: `user_${name}`,
+    email: `${name}@example.test`,
+    name,
+    instanceRole: "user",
+    banned: false,
+    banReason: null,
+    createdAt: AT,
+    activeSessionCount: 0,
+    orgCount: 0,
+    mfaEnabled,
+  });
+  let bobs = true;
+  const RESET = "POST /v1/admin/users/user_bob/reset-mfa";
+  const cloud = fakeCloud({
+    ...asSuperadmin,
+    "GET /v1/admin/users": () =>
+      Response.json({ items: [user("bob", bobs), user("eve", false)], nextCursor: null }),
+    [RESET]: () => {
+      bobs = false;
+      return new Response(null, { status: 204 });
+    },
+  });
+  const page = await openPage("/users", UsersPage);
+  const html = await page.html();
+  expect(buttonTag(html, "Reset 2FA of bob@example.test")).toBeDefined();
+  expect(buttonTag(html, "Reset 2FA of eve@example.test")).toBeUndefined();
+  await page.mutate(() => resetMfa("user_bob"));
+  expect(cloud.to(RESET)).toHaveLength(1);
+  expect(buttonTag(await page.html(), "Reset 2FA of bob@example.test")).toBeUndefined();
 });
 
 it("stops a superadmin from banning or demoting themselves only", async () => {

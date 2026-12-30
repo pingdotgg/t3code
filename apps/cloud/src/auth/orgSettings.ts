@@ -15,6 +15,8 @@ const DEFAULTS: CabriCodeOrgSettings = {
   usageReportingEnabled: false,
   mcpPolicyMode: "unrestricted",
   ...CABRICODE_DEFAULT_GUEST_POLICY,
+  requireMfaForPasswordUsers: false,
+  sessionMaxAgeDays: null,
   updatedAt: null,
 };
 
@@ -41,6 +43,8 @@ export const loadOrgSettings = async (
       maxGuestLinksPerEnv: orgSettings.maxGuestLinksPerEnv,
       maxGuestLinkHours: orgSettings.maxGuestLinkHours,
       maxGuestPermission: orgSettings.maxGuestPermission,
+      requireMfaForPasswordUsers: orgSettings.requireMfaForPasswordUsers,
+      sessionMaxAgeDays: orgSettings.sessionMaxAgeDays,
       updatedAt: orgSettings.updatedAt,
     })
     .from(orgSettings)

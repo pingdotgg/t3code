@@ -48,10 +48,20 @@ import {
   ThreadIssueLinkSource,
 } from "./issue.ts";
 
+/**
+ * An org's own sign-in rules: `SESSION_EXPIRED_BY_ORG_POLICY` (401) asks to sign in again,
+ * `MFA_REQUIRED` (403) to set up two-factor authentication.
+ */
+export const CabriCodeOrgPolicyCode = Schema.Literals([
+  "SESSION_EXPIRED_BY_ORG_POLICY",
+  "MFA_REQUIRED",
+]);
+export type CabriCodeOrgPolicyCode = typeof CabriCodeOrgPolicyCode.Type;
+
 /** No usable credential: missing, malformed, expired, or a wrong bootstrap secret. */
 export class CabriCodeAuthError extends Schema.TaggedError<CabriCodeAuthError>()(
   "CabriCodeAuthError",
-  { detail: TrimmedNonEmptyString },
+  { detail: TrimmedNonEmptyString, code: Schema.optionalKey(Schema.String) },
   { httpApiStatus: 401 },
 ) {
   override get message(): string {
@@ -62,7 +72,7 @@ export class CabriCodeAuthError extends Schema.TaggedError<CabriCodeAuthError>()
 /** A member whose role does not allow the operation. */
 export class CabriCodeForbiddenError extends Schema.TaggedError<CabriCodeForbiddenError>()(
   "CabriCodeForbiddenError",
-  { detail: TrimmedNonEmptyString },
+  { detail: TrimmedNonEmptyString, code: Schema.optionalKey(Schema.String) },
   { httpApiStatus: 403 },
 ) {
   override get message(): string {
@@ -112,6 +122,14 @@ export class CabriCodeRateLimitError extends Schema.TaggedError<CabriCodeRateLim
   }
 }
 
+/** How the person behind a credential signed in, which some orgs have rules for. */
+export interface CabriCodeSignInFacts {
+  /** Null for an API key, which no sign-in dates. */
+  readonly at: Date | null;
+  /** Null when it is not known: an API key, or a session older than the record of it. */
+  readonly method: "password" | "sso" | null;
+}
+
 /** Who a request acts as. Handlers still check current org membership and role. */
 export class CabriCodePrincipal extends Context.Service<
   CabriCodePrincipal,
@@ -121,6 +139,8 @@ export class CabriCodePrincipal extends Context.Service<
     readonly environment: { readonly environmentId: string; readonly orgId: string } | null;
     /** Orgs may refuse the API keys of their members and viewers. */
     readonly viaApiKey: boolean;
+    /** Null for a linked environment. */
+    readonly signIn: CabriCodeSignInFacts | null;
   }
 >()("@t3tools/contracts/cabricodeCloud/CabriCodePrincipal") {}
 
@@ -294,7 +314,10 @@ export type CabriCodeAccountSession = typeof CabriCodeAccountSession.Type;
 export const CabriCodeSsoProviderSummary = Schema.Struct({
   providerId: TrimmedNonEmptyString,
   displayName: TrimmedNonEmptyString,
+  /** Always this, or older clients would refuse the whole list. `protocol` tells them apart. */
   kind: Schema.Literal("oidc"),
+  /** A `saml` provider is opened at `/v1/auth/saml/:providerId/login`. */
+  protocol: Schema.optionalKey(Schema.Literals(["oidc", "saml"])),
 });
 export type CabriCodeSsoProviderSummary = typeof CabriCodeSsoProviderSummary.Type;
 
@@ -1194,14 +1217,17 @@ const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
 
 const ReadErrors = [CabriCodeNotFoundError, CabriCodeValidationError] as const;
-const WriteErrors = [...ReadErrors, CabriCodeForbiddenError] as const;
-/** Every role may read, but an org may refuse the API key they read with. */
-const ApiKeyReadErrors = WriteErrors;
+/** Unauthorized when the org wants a more recent sign-in. */
+const WriteErrors = [...ReadErrors, CabriCodeForbiddenError, CabriCodeAuthError] as const;
+/** Every role may read, but an org may refuse the credential they read with. */
+const OrgReadErrors = WriteErrors;
 
 const OrgsGroup = HttpApiGroup.make("orgs")
   .add(
     HttpApiEndpoint.get("list", "/v1/orgs", {
       success: Schema.Struct({ orgs: Schema.Array(CabriCodeOrg) }),
+      // Every org of theirs refuses the sign-in.
+      error: [CabriCodeForbiddenError, CabriCodeAuthError],
     }),
   )
   .middleware(CabriCodeCloudAuth);
@@ -1261,7 +1287,10 @@ const SsoDiscoveryGroup = HttpApiGroup.make("ssoDiscovery").add(
 
 const IssueScopesGroup = HttpApiGroup.make("issueScopes")
   .add(
-    HttpApiEndpoint.get("list", "/v1/issue-scopes", { success: CabriCodeIssueScopeList }),
+    HttpApiEndpoint.get("list", "/v1/issue-scopes", {
+      success: CabriCodeIssueScopeList,
+      error: [CabriCodeForbiddenError, CabriCodeAuthError],
+    }),
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/issue-scopes", {
       params: OrgParams,
       payload: CabriCodeIssueScopeCreateInput,
@@ -1271,7 +1300,7 @@ const IssueScopesGroup = HttpApiGroup.make("issueScopes")
     HttpApiEndpoint.get("listRepoBindings", "/v1/orgs/:orgId/repo-bindings", {
       params: OrgParams,
       success: Schema.Struct({ bindings: Schema.Array(CabriCodeRepoBinding) }),
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.put("setRepoBinding", "/v1/orgs/:orgId/repo-bindings", {
       params: OrgParams,
@@ -1294,7 +1323,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
       params: ScopeParams,
       query: CabriCodeIssueListQuery,
       success: CabriCodeIssuePage,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.post("create", "/v1/issue-scopes/:scopeKey/issues", {
       params: ScopeParams,
@@ -1310,17 +1339,17 @@ const IssuesGroup = HttpApiGroup.make("issues")
         ),
       },
       success: IssueCandidates,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.get("templates", "/v1/issue-scopes/:scopeKey/templates", {
       params: ScopeParams,
       success: IssueTemplateList,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.get("get", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
       params: IssueParams,
       success: CabriCodeIssueDetail,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.patch("update", "/v1/issue-scopes/:scopeKey/issues/:issueKey", {
       params: IssueParams,
@@ -1338,7 +1367,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
       params: IssueParams,
       query: IssueCommentsPageInput.mapFields(Struct.pick(["cursor"])),
       success: IssueCommentsPage,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.post("comment", "/v1/issue-scopes/:scopeKey/issues/:issueKey/comments", {
       params: IssueParams,
@@ -1355,7 +1384,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
     HttpApiEndpoint.get("threadLinks", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
       params: IssueParams,
       success: Schema.Struct({ links: Schema.Array(CabriCodeIssueThreadLink) }),
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.post("linkThread", "/v1/issue-scopes/:scopeKey/issues/:issueKey/thread-links", {
       params: IssueParams,
@@ -1390,7 +1419,7 @@ const IssuesGroup = HttpApiGroup.make("issues")
         // Reverse proxies commonly drop a response that is silent for 30 to 60 seconds.
         keepAlive: "25 seconds",
       }),
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
   )
   .middleware(CabriCodeCloudAuth);
@@ -1427,12 +1456,12 @@ const IssueDispatchClientGroup = HttpApiGroup.make("issueDispatchClient")
     HttpApiEndpoint.get("listQueued", "/v1/environments/:environmentId/dispatches", {
       params: EnvironmentParams,
       success: Schema.Struct({ dispatches: Schema.Array(CabriCodeIssueDispatch) }),
-      error: CabriCodeForbiddenError,
+      error: [CabriCodeForbiddenError, CabriCodeAuthError],
     }).middleware(CabriCodeCloudAuth),
     HttpApiEndpoint.post("claim", "/v1/environments/:environmentId/dispatches/:dispatchId/claim", {
       params: DispatchParams,
       success: CabriCodeClaimedDispatch,
-      error: [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeConflictError],
+      error: [...WriteErrors, CabriCodeConflictError],
     }).middleware(CabriCodeCloudAuth),
     HttpApiEndpoint.post(
       "complete",
@@ -1441,7 +1470,7 @@ const IssueDispatchClientGroup = HttpApiGroup.make("issueDispatchClient")
         params: DispatchParams,
         payload: CabriCodeDispatchCompleteInput,
         success: CabriCodeIssueDispatch,
-        error: [CabriCodeForbiddenError, CabriCodeNotFoundError, CabriCodeConflictError],
+        error: [...WriteErrors, CabriCodeConflictError],
       },
     ).middleware(CabriCodeCloudAuth),
   );
@@ -1463,7 +1492,7 @@ const BudgetsClientGroup = HttpApiGroup.make("budgetsClient")
     HttpApiEndpoint.get("status", "/v1/orgs/:orgId/budget-status", {
       params: OrgParams,
       success: CabriCodeBudgetStatus,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
   )
   .middleware(CabriCodeSessionAuth);
@@ -1474,7 +1503,7 @@ const OrgWorkspaceDefaultsGroup = HttpApiGroup.make("orgWorkspaceDefaults")
     HttpApiEndpoint.get("get", "/v1/orgs/:orgId/workspace-defaults", {
       params: OrgParams,
       success: CabriCodeOrgWorkspaceDefaults,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
   )
   .middleware(CabriCodeCloudAuth);
@@ -1485,7 +1514,7 @@ const OrgSkillsClientGroup = HttpApiGroup.make("orgSkillsClient")
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/skills", {
       params: OrgParams,
       success: CabriCodeOrgSkillList,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
   )
   .middleware(CabriCodeCloudAuth);
@@ -1502,7 +1531,7 @@ const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
       params: OrgParams,
       query: CabriCodeSharedThreadListQuery,
       success: CabriCodeSharedThreadListPage,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.delete("revoke", "/v1/orgs/:orgId/shared-threads/:snapshotId", {
       params: { ...OrgParams, snapshotId: TrimmedNonEmptyString },
@@ -1529,7 +1558,7 @@ const GuestPolicyGroup = HttpApiGroup.make("guestPolicy")
     HttpApiEndpoint.get("get", "/v1/orgs/:orgId/guest-policy", {
       params: OrgParams,
       success: CabriCodeGuestPolicy,
-      error: ApiKeyReadErrors,
+      error: OrgReadErrors,
     }),
   )
   .middleware(CabriCodeCloudAuth);
@@ -1543,24 +1572,24 @@ const HandoffsGroup = HttpApiGroup.make("handoffsClient")
       params: OrgParams,
       payload: CabriCodeHandoffCreateInput,
       success: CabriCodeHandoff,
-      error: [...ReadErrors, CabriCodeRateLimitError],
+      error: [...WriteErrors, CabriCodeRateLimitError],
     }),
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/handoffs", {
       params: OrgParams,
       query: CabriCodeHandoffListQuery,
       success: CabriCodeHandoffPage,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.get("recipients", "/v1/orgs/:orgId/handoff-recipients", {
       params: OrgParams,
       success: CabriCodeHandoffRecipients,
-      error: CabriCodeNotFoundError,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.patch("update", "/v1/orgs/:orgId/handoffs/:handoffId", {
       params: HandoffParams,
       payload: CabriCodeHandoffUpdateInput,
       success: CabriCodeHandoff,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.delete("delete", "/v1/orgs/:orgId/handoffs/:handoffId", {
       params: HandoffParams,
@@ -1576,19 +1605,19 @@ const PresenceGroup = HttpApiGroup.make("presenceClient")
     HttpApiEndpoint.get("locate", "/v1/environments/:environmentId/org", {
       params: { environmentId: EnvironmentId },
       success: Schema.Struct({ orgId: CabriCodeOrgId }),
-      error: CabriCodeNotFoundError,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.post("heartbeat", "/v1/orgs/:orgId/presence", {
       params: OrgParams,
       payload: CabriCodePresenceInput,
       success: CabriCodePresenceList,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/presence", {
       params: OrgParams,
       query: CabriCodePresenceThread,
       success: CabriCodePresenceList,
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     HttpApiEndpoint.delete("leave", "/v1/orgs/:orgId/presence", {
       params: OrgParams,
@@ -1607,7 +1636,7 @@ const SandboxesClientGroup = HttpApiGroup.make("sandboxesClient")
     HttpApiEndpoint.get("listTemplates", "/v1/orgs/:orgId/sandbox-templates", {
       params: OrgParams,
       success: Schema.Struct({ templates: Schema.Array(CabriCodeSandboxTemplateSummary) }),
-      error: ReadErrors,
+      error: OrgReadErrors,
     }),
     // The caller's own, active ones first. `all` is for the org's owners and admins.
     HttpApiEndpoint.get("list", "/v1/orgs/:orgId/sandboxes", {

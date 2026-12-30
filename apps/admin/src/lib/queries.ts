@@ -15,7 +15,7 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 
-import { callAdmin, listSignInProviders } from "./adminApi";
+import { callAdmin, callSignInAdmin, listSignInProviders } from "./adminApi";
 
 const PAGE_SIZE = 50;
 /** Tunnels come and go without anyone touching the dashboard. */
@@ -128,6 +128,12 @@ export const signInProvidersQuery = queryOptions({
 export const ssoProvidersQuery = queryOptions({
   queryKey: ["sso-providers"],
   queryFn: ({ signal }) => callAdmin((client) => client.ssoProviders.list(), signal),
+  select: ({ providers }) => providers,
+});
+
+export const samlProvidersQuery = queryOptions({
+  queryKey: ["saml-providers"],
+  queryFn: ({ signal }) => callSignInAdmin((client) => client.samlAdmin.list(), signal),
   select: ({ providers }) => providers,
 });
 

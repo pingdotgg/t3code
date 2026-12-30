@@ -473,7 +473,7 @@ describe("the event stream", () => {
     Effect.gen(function* () {
       const { open } = yield* IssueStream.IssueStream;
       const events = yield* open(
-        { userId: ada.id, environment: null, viaApiKey: false },
+        { userId: ada.id, environment: null, viaApiKey: false, signIn: null },
         ada.orgId,
         Effect.succeed(false),
       );

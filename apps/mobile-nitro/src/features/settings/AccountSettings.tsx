@@ -14,7 +14,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { HOSTED_APP_URL } from "../../cloud/config.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { copyText } from "../../platform/native.ts";
+import { copyText, openUrl } from "../../platform/native.ts";
 import {
   cabricodeAccount,
   changeConnectOrganization,
@@ -24,7 +24,14 @@ import {
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, confirmAlert, prompt, promptSecrets, showAlert } from "../../ui/uikit.ts";
+import {
+  chooseOption,
+  confirmAlert,
+  prompt,
+  promptSecret,
+  promptSecrets,
+  showAlert,
+} from "../../ui/uikit.ts";
 import { ProfileButtonRow, ProfileCell, ProfileRow, ProfileSectionHeader } from "./ProfileRows.tsx";
 
 type Organization = CabriCodeActiveOrgState["organizations"][number];
@@ -213,7 +220,138 @@ async function changePassword(): Promise<void> {
   );
 }
 
-/** The password, and every device signed in to this account. */
+const codePrompt = async (message: string, withPassword: boolean) => {
+  const password = mNow(msg("Current password"));
+  const code = mNow(msg("Authentication code"));
+  const values = await promptSecrets({
+    title: mNow(msg("Two-factor authentication")),
+    message,
+    fields: [
+      ...(withPassword ? [{ label: password, placeholder: password, secure: true }] : []),
+      { label: code, placeholder: code, secure: false },
+    ],
+    confirmText: mNow(msg("Continue")),
+  });
+  return values && { currentPassword: values[0] ?? "", code: values.at(-1) ?? "" };
+};
+
+async function showBackupCodes(backupCodes: ReadonlyArray<string>): Promise<void> {
+  const codes = backupCodes.join("\n");
+  const choice = await showAlert(
+    mNow(msg("Save your backup codes")),
+    `${mNow(
+      msg(
+        "Each one signs you in once if you lose your authenticator app. They are not shown again, so keep them somewhere safe, such as a password manager.",
+      ),
+    )}\n\n${codes}`,
+    [{ title: mNow(msg("Copy codes")) }, { title: mNow(msg("I saved them")), style: "cancel" }],
+  );
+  if (choice === 0) copyText(codes);
+}
+
+async function setupTwoFactor(): Promise<void> {
+  const password = await promptSecret({
+    title: mNow(msg("Two-factor authentication")),
+    message: mNow(msg("Enter your password to set up an authenticator app.")),
+    placeholder: mNow(msg("Current password")),
+    confirmText: mNow(msg("Continue")),
+  });
+  if (!password) return;
+  const { secret, otpauthUri } = await runAccountCommand(cabricodeAccount.setupMfa, password);
+  const choice = await showAlert(
+    mNow(msg("Two-factor authentication")),
+    `${mNow(msg("Add this account to your authenticator app, then type the six digits that the app shows."))}\n\n${secret}`,
+    [
+      { title: mNow(msg("Open in an authenticator app")) },
+      { title: mNow(msg("Copy setup key")) },
+      { title: mNow(msg("Cancel")), style: "cancel" },
+    ],
+  );
+  if (choice === 0) openUrl(otpauthUri);
+  else if (choice === 1) copyText(secret);
+  else return;
+  // Waits here while the person is in the other app.
+  const entered = await codePrompt(mNow(msg("Type the six digits that the app shows.")), false);
+  if (entered === undefined) return;
+  const { backupCodes } = await runAccountCommand(cabricodeAccount.verifyMfa, entered.code);
+  await showBackupCodes(backupCodes);
+}
+
+async function renewBackupCodes(): Promise<void> {
+  const entered = await codePrompt(mNow(msg("The backup codes you have now stop working.")), false);
+  if (entered === undefined) return;
+  const { backupCodes } = await runAccountCommand(
+    cabricodeAccount.regenerateBackupCodes,
+    entered.code,
+  );
+  await showBackupCodes(backupCodes);
+}
+
+async function disableTwoFactor(): Promise<void> {
+  const entered = await codePrompt(
+    mNow(msg("Enter your password, and a code from your authenticator app or a backup code.")),
+    true,
+  );
+  if (entered !== undefined) await runAccountCommand(cabricodeAccount.disableMfa, entered);
+}
+
+function TwoFactor() {
+  const m = useMessages();
+  const { pending, run } = useAccountRequest();
+  const result = useAtomValue(cabricodeAccount.mfaStatusAtom);
+  const refresh = useAtomRefresh(cabricodeAccount.mfaStatusAtom);
+  const status = Option.getOrNull(AsyncResult.value(result));
+  if (status === null) {
+    return AsyncResult.isFailure(result) && !result.waiting ? (
+      <Pressable onPress={refresh}>
+        <ProfileRow
+          title={m(msg("Try again"))}
+          subtitle={m(msg("Could not load your two-factor settings."))}
+        />
+      </Pressable>
+    ) : null;
+  }
+  const orgs = status.requiredByOrgs.join(", ");
+  const change = (request: () => Promise<void>) =>
+    void run(mNow(msg("Could not change two-factor authentication")), request);
+  return (
+    <View>
+      <ProfileRow
+        title={m(msg("Two-factor authentication"))}
+        subtitle={
+          status.enabled
+            ? m(msg`Unused backup codes: ${{ count: status.remainingBackupCodes }}`)
+            : orgs === ""
+              ? m(msg("Off"))
+              : m(msg`Required for people who sign in with a password by: ${{ orgs }}.`)
+        }
+      />
+      {status.enabled ? (
+        <>
+          <ProfileButtonRow
+            label={m(msg("New backup codes"))}
+            disabled={pending}
+            onPress={() => change(renewBackupCodes)}
+          />
+          <ProfileButtonRow
+            label={m(msg("Turn off two-factor authentication"))}
+            destructive
+            disabled={pending}
+            onPress={() => change(disableTwoFactor)}
+          />
+        </>
+      ) : (
+        <ProfileButtonRow
+          label={m(msg("Set up two-factor authentication"))}
+          disabled={pending}
+          onPress={() => change(setupTwoFactor)}
+        />
+      )}
+    </View>
+  );
+}
+
+/** The password, two-factor authentication, and every device signed in to this account. */
 export function AccountSecurity() {
   const theme = useTheme();
   const m = useMessages();
@@ -231,6 +369,7 @@ export function AccountSecurity() {
         disabled={pending}
         onPress={() => void run(mNow(msg("Could not change the password")), changePassword)}
       />
+      <TwoFactor />
       {loaded?.map((session) => (
         <SessionRow key={session.id} session={session} />
       ))}

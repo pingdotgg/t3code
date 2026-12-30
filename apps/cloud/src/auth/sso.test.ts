@@ -283,6 +283,7 @@ describe("a provider", () => {
       providerId,
       displayName: "Acme SSO",
       kind: "oidc",
+      protocol: "oidc",
     });
     expect(listed.json.authOrigin).toBe("http://cloud.test");
     const changed = await update({ clientSecret: "another-secret", displayName: "Acme" });

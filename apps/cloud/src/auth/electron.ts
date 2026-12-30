@@ -22,6 +22,8 @@ import { generateCodeChallenge } from "better-auth/oauth2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { sameSignIn } from "./orgAccessPolicy.ts";
+
 const CLIENT_ID = "electron";
 const CODE_LIFETIME_SECONDS = 300;
 // Readable by the sign-in page, which passes the code on to the app's URL scheme.
@@ -103,14 +105,18 @@ export const electron = () =>
           }
           // Signing out of the browser before the app redeems the code cancels it.
           const sessions = await internalAdapter.listSessions(code.userId);
-          const sourceActive = sessions.some(
+          const source = sessions.find(
             ({ token, expiresAt }) =>
               new Date(expiresAt).getTime() > Date.now() &&
               hashSessionToken(token) === code.sourceSessionTokenHash,
           );
           const user = await internalAdapter.findUserById(code.userId);
-          if (!sourceActive || !user) throw invalid();
-          const session = await internalAdapter.createSession(user.id);
+          if (!source || !user) throw invalid();
+          const session = await internalAdapter.createSession(
+            user.id,
+            undefined,
+            sameSignIn(source),
+          );
           await setSessionCookie(ctx, { session, user });
           return ctx.json({
             token: session.token,
@@ -143,7 +149,7 @@ export const electron = () =>
     hooks: {
       after: [
         {
-          matcher: ({ path }) => /^\/(sign-in|sign-up)\b/.test(path ?? ""),
+          matcher: ({ path }) => /^\/(sign-in|sign-up|mfa)\b/.test(path ?? ""),
           handler: createAuthMiddleware(async (ctx) => {
             // The cookie carries the request over a sign-in that takes more than one step.
             const cookie = ctx.context.createAuthCookie("transfer_token", {

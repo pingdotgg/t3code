@@ -117,6 +117,7 @@ describe("CabriCodeAdminApi", () => {
                 email: "root@example.com",
                 instanceRole: "superadmin",
                 orgMemberships: [],
+                signIn: null,
               }),
             )
           : Effect.fail(new CabriCodeAuthError({ detail: "Sign in to continue." })),

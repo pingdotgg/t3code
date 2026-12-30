@@ -101,7 +101,7 @@ export class OrgSkills extends Context.Service<
     readonly listVisible: (
       principal: IssueAccess.Principal,
       orgId: CabriCodeOrgId,
-    ) => Effect.Effect<CabriCodeOrgSkillList, ReadError>;
+    ) => Effect.Effect<CabriCodeOrgSkillList, IssueAccess.AccessError>;
   }
 >()("@cabricode/cloud/skills/OrgSkills") {}
 

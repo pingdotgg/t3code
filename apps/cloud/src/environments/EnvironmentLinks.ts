@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- hashes inside database transactions, which run outside Effect.
 import * as NodeCrypto from "node:crypto";
 
-import type { CabriCodeEnvironmentPostureInput } from "@t3tools/contracts/cabricodeCloud";
+import type {
+  CabriCodeEnvironmentPostureInput,
+  CabriCodeSignInFacts,
+} from "@t3tools/contracts/cabricodeCloud";
 import type {
   RelayManagedEndpoint,
   RelayManagedEndpointOrigin,
@@ -14,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { findRefusingOrgs, OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
 import { ensureDefaultOrg, findActiveOrg, isActiveUser } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -42,6 +46,8 @@ export class EnvironmentKeyMismatch extends Schema.TaggedError<EnvironmentKeyMis
     return `Environment '${this.environmentId}' is already linked under another key`;
   }
 }
+
+const isPolicyRefusal = Schema.is(OrgPolicyRefused);
 
 const hashCredential = (credential: string) =>
   NodeCrypto.createHash("sha256").update(credential).digest("base64url");
@@ -213,6 +219,7 @@ export class EnvironmentLinks extends Context.Service<
     readonly link: (
       input: EnvironmentKey & {
         readonly activeOrganizationId: string | null;
+        readonly signIn: CabriCodeSignInFacts;
         readonly headers: AuditHeaders;
         readonly label: string;
         readonly publicKey: string;
@@ -226,7 +233,7 @@ export class EnvironmentLinks extends Context.Service<
         readonly runtime: RelayManagedEndpointRuntimeConfig | null;
         readonly credential: string;
       },
-      EnvironmentKeyMismatch | CloudDb.CloudDbError
+      EnvironmentKeyMismatch | OrgPolicyRefused | CloudDb.CloudDbError
     >;
     /** False when nothing was linked. Live connections end once the revocation is stored. */
     readonly unlink: (
@@ -390,166 +397,179 @@ export const layer = Layer.effect(
 
       link: Effect.fn("EnvironmentLinks.link")(function* (input) {
         const { userId, environmentId, headers } = input;
-        const outcome = yield* db.transaction("link-environment", async (tx) => {
-          await lockLinking(tx, environmentId);
-          const owner = await readUser(tx, userId);
-          const [existing] = await tx
-            .select()
-            .from(environmentLinks)
-            .where(and(forOwner(userId, environmentId), isNull(environmentLinks.revokedAt)))
-            .for("update");
-          // The account alone must not move an active link, its tunnel and its trust to another key.
-          if (existing && existing.environmentPublicKey !== input.publicKey) return null;
-          // One that was handed over keeps the endpoint it had with its first owner.
-          const endpointKey = existing?.endpointKey ?? endpointKeyFor(userId, environmentId);
-          const [handedOver] = await tx
-            .select({ id: environmentLinks.id })
-            .from(environmentLinks)
-            .where(
-              and(
-                eq(environmentLinks.endpointKey, endpointKey),
-                ne(environmentLinks.ownerUserId, userId),
-                ne(environmentLinks.environmentPublicKey, input.publicKey),
-                isNull(environmentLinks.revokedAt),
-              ),
-            );
-          // Its first owner must not take that endpoint back with another machine.
-          if (handedOver) return null;
+        const outcome = yield* db
+          .transaction("link-environment", async (tx) => {
+            await lockLinking(tx, environmentId);
+            const owner = await readUser(tx, userId);
+            const [existing] = await tx
+              .select()
+              .from(environmentLinks)
+              .where(and(forOwner(userId, environmentId), isNull(environmentLinks.revokedAt)))
+              .for("update");
+            // The account alone must not move an active link, its tunnel and its trust to another key.
+            if (existing && existing.environmentPublicKey !== input.publicKey) return null;
+            // One that was handed over keeps the endpoint it had with its first owner.
+            const endpointKey = existing?.endpointKey ?? endpointKeyFor(userId, environmentId);
+            const [handedOver] = await tx
+              .select({ id: environmentLinks.id })
+              .from(environmentLinks)
+              .where(
+                and(
+                  eq(environmentLinks.endpointKey, endpointKey),
+                  ne(environmentLinks.ownerUserId, userId),
+                  ne(environmentLinks.environmentPublicKey, input.publicKey),
+                  isNull(environmentLinks.revokedAt),
+                ),
+              );
+            // Its first owner must not take that endpoint back with another machine.
+            if (handedOver) return null;
 
-          // The machine holds one credential, so signing in with another account moves its link.
-          const moved = await tx
-            .update(environmentLinks)
-            .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
-            .where(
-              and(
-                eq(environmentLinks.environmentId, environmentId),
-                eq(environmentLinks.environmentPublicKey, input.publicKey),
-                ne(environmentLinks.ownerUserId, userId),
-                isNull(environmentLinks.revokedAt),
-              ),
-            )
-            .returning({
-              ...EnvironmentSessions.sessionHostColumns,
-              managedTunnelsEnabled: environmentLinks.managedTunnelsEnabled,
-            });
-          for (const other of moved) {
-            await releaseTunnel(tx, other.endpointKey);
-            const ended = await revokeGrantsOn(tx, { orgId: other.orgId, environmentId });
+            // The machine holds one credential, so signing in with another account moves its link.
+            const moved = await tx
+              .update(environmentLinks)
+              .set({ revokedAt: sql`now()`, updatedAt: sql`now()` })
+              .where(
+                and(
+                  eq(environmentLinks.environmentId, environmentId),
+                  eq(environmentLinks.environmentPublicKey, input.publicKey),
+                  ne(environmentLinks.ownerUserId, userId),
+                  isNull(environmentLinks.revokedAt),
+                ),
+              )
+              .returning({
+                ...EnvironmentSessions.sessionHostColumns,
+                managedTunnelsEnabled: environmentLinks.managedTunnelsEnabled,
+              });
+            for (const other of moved) {
+              await releaseTunnel(tx, other.endpointKey);
+              const ended = await revokeGrantsOn(tx, { orgId: other.orgId, environmentId });
+              await recordAudit(tx, {
+                action: "environment.taken_over",
+                // In the log of the org that lost the machine.
+                orgId: other.orgId,
+                actorUserId: userId,
+                targetType: "environment",
+                targetId: environmentId,
+                metadata: { previousOwnerUserId: other.ownerUserId, ...ended },
+                headers,
+              });
+            }
+
+            // Where it is linked already, unless its owner has left that org or it is suspended.
+            const [current] = existing
+              ? await tx
+                  .select({ orgId: member.organizationId })
+                  .from(member)
+                  .innerJoin(organization, eq(organization.id, member.organizationId))
+                  .where(
+                    and(
+                      eq(member.organizationId, existing.orgId),
+                      eq(member.userId, userId),
+                      isNull(organization.suspendedAt),
+                    ),
+                  )
+                  .limit(1)
+              : [];
+            const orgId =
+              (await findActiveOrg(tx, userId, input.activeOrganizationId)) ??
+              current?.orgId ??
+              (await ensureDefaultOrg(tx, owner));
+            const [refusing] = await findRefusingOrgs(
+              tx,
+              userId,
+              input.signIn,
+              eq(organization.id, orgId),
+            );
+            // Thrown, so that what is written above is undone.
+            if (refusing) throw new OrgPolicyRefused({ code: refusing.code });
+            const left =
+              existing && existing.orgId !== orgId
+                ? {
+                    previousOrgId: existing.orgId,
+                    ...(await revokeGrantsOn(tx, { orgId: existing.orgId, environmentId })),
+                  }
+                : {};
+            const endpoint =
+              input.origin === null ? input.endpoint : managedEndpoint(config, endpointKey);
+            const row = {
+              orgId,
+              ownerUserId: userId,
+              // The machine is about to learn who links it now.
+              hostSubjectUserId: null,
+              ownershipMode: existing?.orgId === orgId ? existing.ownershipMode : "personal",
+              environmentId,
+              environmentLabel: input.label,
+              environmentPublicKey: input.publicKey,
+              endpointKey,
+              ...endpoint,
+              managedTunnelsEnabled: input.origin !== null,
+              updatedAt: sql`now()`,
+            };
+            const [link] = existing
+              ? await tx
+                  .update(environmentLinks)
+                  .set(row)
+                  .where(eq(environmentLinks.id, existing.id))
+                  .returning({ id: environmentLinks.id })
+              : await tx
+                  .insert(environmentLinks)
+                  .values(row)
+                  .returning({ id: environmentLinks.id });
+            const linkId = link!.id;
+
+            await tx
+              .update(environmentCredentials)
+              .set({ revokedAt: sql`now()` })
+              .where(
+                and(
+                  eq(environmentCredentials.linkId, linkId),
+                  isNull(environmentCredentials.revokedAt),
+                ),
+              );
+            const credential = `t3env_${NodeCrypto.randomBytes(16).toString("hex")}_${NodeCrypto.randomBytes(32).toString("hex")}`;
+            await tx
+              .insert(environmentCredentials)
+              .values({ linkId, credentialHash: hashCredential(credential) });
+
+            if (input.origin === null) await releaseTunnel(tx, endpointKey);
+            const runtime =
+              input.origin === null
+                ? null
+                : await provisionTunnel(tx, config, {
+                    orgId,
+                    environmentId,
+                    endpointKey,
+                    origin: input.origin,
+                  });
             await recordAudit(tx, {
-              action: "environment.taken_over",
-              // In the log of the org that lost the machine.
-              orgId: other.orgId,
+              action: "environment.linked",
+              orgId,
               actorUserId: userId,
               targetType: "environment",
               targetId: environmentId,
-              metadata: { previousOwnerUserId: other.ownerUserId, ...ended },
+              metadata: {
+                label: input.label,
+                managedTunnel: input.origin !== null,
+                ...left,
+              },
               headers,
             });
-          }
-
-          // Where it is linked already, unless its owner has left that org or it is suspended.
-          const [current] = existing
-            ? await tx
-                .select({ orgId: member.organizationId })
-                .from(member)
-                .innerJoin(organization, eq(organization.id, member.organizationId))
-                .where(
-                  and(
-                    eq(member.organizationId, existing.orgId),
-                    eq(member.userId, userId),
-                    isNull(organization.suspendedAt),
-                  ),
-                )
-                .limit(1)
-            : [];
-          const orgId =
-            (await findActiveOrg(tx, userId, input.activeOrganizationId)) ??
-            current?.orgId ??
-            (await ensureDefaultOrg(tx, owner));
-          const left =
-            existing && existing.orgId !== orgId
-              ? {
-                  previousOrgId: existing.orgId,
-                  ...(await revokeGrantsOn(tx, { orgId: existing.orgId, environmentId })),
-                }
-              : {};
-          const endpoint =
-            input.origin === null ? input.endpoint : managedEndpoint(config, endpointKey);
-          const row = {
-            orgId,
-            ownerUserId: userId,
-            // The machine is about to learn who links it now.
-            hostSubjectUserId: null,
-            ownershipMode: existing?.orgId === orgId ? existing.ownershipMode : "personal",
-            environmentId,
-            environmentLabel: input.label,
-            environmentPublicKey: input.publicKey,
-            endpointKey,
-            ...endpoint,
-            managedTunnelsEnabled: input.origin !== null,
-            updatedAt: sql`now()`,
-          };
-          const [link] = existing
-            ? await tx
-                .update(environmentLinks)
-                .set(row)
-                .where(eq(environmentLinks.id, existing.id))
-                .returning({ id: environmentLinks.id })
-            : await tx.insert(environmentLinks).values(row).returning({ id: environmentLinks.id });
-          const linkId = link!.id;
-
-          await tx
-            .update(environmentCredentials)
-            .set({ revokedAt: sql`now()` })
-            .where(
-              and(
-                eq(environmentCredentials.linkId, linkId),
-                isNull(environmentCredentials.revokedAt),
+            // Its grants ended with the org it left, or its tunnel ends below.
+            const reset =
+              existing && (existing.orgId !== orgId || runtime === null) ? [existing] : [];
+            const queued = await EnvironmentSessions.queueRevocations(tx, {
+              hosts: [...moved, ...reset].filter(
+                ({ managedTunnelsEnabled }) => managedTunnelsEnabled,
               ),
-            );
-          const credential = `t3env_${NodeCrypto.randomBytes(16).toString("hex")}_${NodeCrypto.randomBytes(32).toString("hex")}`;
-          await tx
-            .insert(environmentCredentials)
-            .values({ linkId, credentialHash: hashCredential(credential) });
-
-          if (input.origin === null) await releaseTunnel(tx, endpointKey);
-          const runtime =
-            input.origin === null
-              ? null
-              : await provisionTunnel(tx, config, {
-                  orgId,
-                  environmentId,
-                  endpointKey,
-                  origin: input.origin,
-                });
-          await recordAudit(tx, {
-            action: "environment.linked",
-            orgId,
-            actorUserId: userId,
-            targetType: "environment",
-            targetId: environmentId,
-            metadata: {
-              label: input.label,
-              managedTunnel: input.origin !== null,
-              ...left,
-            },
-            headers,
-          });
-          // Its grants ended with the org it left, or its tunnel ends below.
-          const reset =
-            existing && (existing.orgId !== orgId || runtime === null) ? [existing] : [];
-          const queued = await EnvironmentSessions.queueRevocations(tx, {
-            hosts: [...moved, ...reset].filter(
-              ({ managedTunnelsEnabled }) => managedTunnelsEnabled,
-            ),
-            reason: "environment.linked",
-          });
-          return {
-            linked: { endpoint, runtime, credential },
-            queued,
-            closing: runtime === null ? [...moved, { endpointKey }] : moved,
-          };
-        });
+              reason: "environment.linked",
+            });
+            return {
+              linked: { endpoint, runtime, credential },
+              queued,
+              closing: runtime === null ? [...moved, { endpointKey }] : moved,
+            };
+          })
+          .pipe(Effect.mapError((error) => (isPolicyRefusal(error.cause) ? error.cause : error)));
         if (outcome === null) return yield* new EnvironmentKeyMismatch({ environmentId });
         const { linked, ...ended } = outcome;
         yield* sessions.deliver({ ...ended, endedByUserId: userId, headers });

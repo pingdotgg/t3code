@@ -1,48 +1,54 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { CabriCodeAdminSsoProvider } from "@t3tools/contracts/cabricodeAdmin";
-import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import * as Redacted from "effect/Redacted";
 import { PlusIcon } from "lucide-react";
+import { useState } from "react";
 
-import { ConfirmButton } from "../components/ConfirmButton";
+import { CopyLink } from "../components/CopyLink";
 import { FormDialog } from "../components/FormDialog";
 import { Page } from "../components/Page";
-import { ErrorNotice, QueryState } from "../components/QueryState";
-import { GroupMappings, groupMappingsOf } from "../components/sso/GroupMappings";
+import { QueryState } from "../components/QueryState";
+import { GroupMappings } from "../components/sso/GroupMappings";
+import { OIDC_PRESETS, type OidcPreset } from "../components/sso/oidcPresets";
+import {
+  AvailabilityFields,
+  commonSettings,
+  DomainsField,
+  IdentityFields,
+  NewAccountFields,
+  NewAccountsOrg,
+  NO_ID,
+  ProviderName,
+  RowActions,
+  StatusBadges,
+  useAuthOrigin,
+} from "../components/sso/ProviderForm";
+import { SamlProviders } from "../components/sso/SamlProviders";
 import { ScimTokens } from "../components/sso/ScimTokens";
 import { Alert } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Checkbox, Field, Input, NameField } from "../components/ui/field";
-import { Select } from "../components/ui/select";
+import { Checkbox, Field, Input } from "../components/ui/field";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { Tab, TabList } from "../components/ui/tabs";
-import { toast } from "../components/ui/toast";
-import { ORG_ROLES } from "../lib/access";
 import { useAdmin } from "../lib/admin";
 import { callAdmin } from "../lib/adminApi";
 import { list, rawText, text } from "../lib/formFields";
-import { orgsQuery, ssoProvidersQuery } from "../lib/queries";
+import { ssoProvidersQuery } from "../lib/queries";
 
 const COLUMNS = ["Provider", "Issuer", "Domains", "New accounts", "Status", ""];
-const DEFAULT_ROLES = ORG_ROLES.filter(({ value }) => value === "member" || value === "admin");
 
 /** What a provider keeps editable. A blank secret stays out, which leaves the stored one alone. */
 const providerSettings = (fields: FormData) => {
-  const orgId = text(fields, "autoProvisionOrgId");
+  const { defaultRole, ...common } = commonSettings(fields);
   return {
-    displayName: text(fields, "displayName"),
+    ...common,
+    defaultRole: defaultRole === "admin" ? ("admin" as const) : ("member" as const),
     clientId: text(fields, "clientId"),
     scopes: list(fields, "scopes"),
-    domains: list(fields, "domains").map((domain) => domain.toLowerCase()),
     trustEmailClaim: fields.has("trustEmailClaim"),
-    autoProvisionOrgId: orgId === "" ? null : CabriCodeOrgId.make(orgId),
-    defaultRole: text(fields, "defaultRole") === "admin" ? ("admin" as const) : ("member" as const),
-    enabled: fields.has("enabled"),
-    enforceSso: fields.has("enforceSso"),
     groupClaim: text(fields, "groupClaim"),
-    groupMappings: groupMappingsOf(fields),
   };
 };
 
@@ -79,42 +85,81 @@ export const setProviderEnabled = (providerId: string, enabled: boolean) =>
 export const deleteProvider = (providerId: string) =>
   callAdmin((client) => client.ssoProviders.delete({ params: { providerId } }));
 
-/** The patterns say what the contract accepts, so that the browser can point at the field. */
+function PresetBar({
+  preset,
+  onPick,
+}: {
+  readonly preset: OidcPreset | undefined;
+  readonly onPick: (preset: OidcPreset) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div role="group" aria-label="Fill in for" className="flex flex-wrap gap-2">
+        {OIDC_PRESETS.map((offered) => (
+          <Button
+            key={offered.id}
+            size="sm"
+            aria-pressed={offered === preset}
+            data-pressed={offered === preset ? "" : undefined}
+            className="data-pressed:border-primary"
+            onClick={() => onPick(offered)}
+          >
+            {offered.name}
+          </Button>
+        ))}
+      </div>
+      {preset ? (
+        <ol className="flex list-decimal flex-col gap-1 pl-4 text-xs text-muted-foreground">
+          {preset.tips.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ol>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Pick yours to fill in what it needs, or type the values yourself.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ProviderFields({
   provider,
 }: {
   /** Absent while creating one. */
   readonly provider?: CabriCodeAdminSsoProvider;
 }) {
-  const orgs = useQuery(orgsQuery);
+  const authOrigin = useAuthOrigin();
+  const [providerId, setProviderId] = useState(provider?.providerId ?? "");
+  const [preset, setPreset] = useState<OidcPreset>();
+  const { issuer, scopes, groupClaim, trustEmailClaim } = preset ?? provider ?? {};
   return (
     <>
-      <NameField label="Display name" name="displayName" defaultValue={provider?.displayName} />
-      <Field label={provider ? "Provider ID (cannot change)" : "Provider ID (permanent)"}>
-        <Input
-          name="providerId"
-          className="font-mono"
-          defaultValue={provider?.providerId}
-          disabled={provider !== undefined}
-          required
-          maxLength={64}
-          pattern="(?!credential$)[a-z0-9][a-z0-9\-]*"
-          title="Lowercase letters, digits and dashes. “credential” is reserved."
-          placeholder="acme-entra"
-          autoComplete="off"
-        />
-      </Field>
+      {provider === undefined && <PresetBar preset={preset} onPick={setPreset} />}
+      <IdentityFields
+        provider={provider}
+        maxIdLength={64}
+        placeholder="acme-entra"
+        onIdChange={setProviderId}
+      />
+      <CopyLink
+        label="Redirect URI"
+        url={`${authOrigin}/api/auth/callback/${providerId || NO_ID}`}
+        hint="Register it with the provider exactly like this. It contains the provider ID."
+      />
       <Field label={provider ? "Issuer (cannot change)" : "Issuer (permanent)"}>
+        {/* Another preset starts these over; what was typed elsewhere stays. */}
         <Input
+          key={preset?.id}
           name="issuer"
           type="url"
           className="font-mono"
-          defaultValue={provider?.issuer}
+          defaultValue={issuer}
           disabled={provider !== undefined}
           required
           maxLength={2048}
-          pattern="\s*(https:\/\/[^\s\/?#@]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/[^\s?#]*)?\s*"
-          title="An https:// address without a query"
+          pattern="\s*(https:\/\/[^\s\/?#@{}]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)(\/[^\s?#{}]*)?\s*"
+          title="An https:// address without a query, with the parts in braces replaced"
           placeholder="https://login.example.com"
           autoComplete="off"
         />
@@ -145,51 +190,25 @@ export function ProviderFields({
       </Field>
       <Field label="Scopes, separated by commas">
         <Input
+          key={preset?.id}
           name="scopes"
           className="font-mono"
-          defaultValue={(provider?.scopes ?? ["openid", "email", "profile"]).join(", ")}
+          defaultValue={(scopes ?? ["openid", "email", "profile"]).join(", ")}
           required
           pattern="[\s,]*[\x21-\x2B\x2D-\x7E]+([\s,]+[\x21-\x2B\x2D-\x7E]+)*[\s,]*"
           title="For example openid, email, profile"
           autoComplete="off"
         />
       </Field>
-      <Field label="Email domains that may sign in, separated by commas">
-        <Input
-          name="domains"
-          className="font-mono"
-          defaultValue={provider?.domains.join(", ")}
-          required
-          pattern="[\s,]*[a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)+([\s,]+[a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)+)*[\s,]*"
-          title="For example example.com, example.org"
-          placeholder="example.com"
-          autoComplete="off"
-        />
-      </Field>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-        <Select
-          label="Add new accounts to"
-          name="autoProvisionOrgId"
-          defaultValue={provider?.autoProvisionOrgId ?? null}
-          options={[
-            { value: null, label: "No organization" },
-            ...(orgs.data ?? []).map(({ id, name }) => ({ value: id, label: name })),
-          ]}
-        />
-        <Select
-          label="Role in it"
-          name="defaultRole"
-          defaultValue={provider?.defaultRole ?? "member"}
-          options={DEFAULT_ROLES}
-        />
-      </div>
-      {orgs.isError && <ErrorNotice error={orgs.error} />}
+      <DomainsField provider={provider} />
+      <NewAccountFields provider={provider} roles={["admin", "member"]} />
       <div className="flex flex-col gap-1.5">
         <Field label="Group claim">
           <Input
+            key={preset?.id}
             name="groupClaim"
             className="font-mono"
-            defaultValue={provider?.groupClaim ?? "groups"}
+            defaultValue={groupClaim ?? "groups"}
             required
             maxLength={256}
             pattern=".*\S.*"
@@ -204,8 +223,9 @@ export function ProviderFields({
       <GroupMappings saved={provider?.groupMappings} />
       <div className="flex flex-col gap-1">
         <Checkbox
+          key={preset?.id}
           name="trustEmailClaim"
-          defaultChecked={provider?.trustEmailClaim}
+          defaultChecked={trustEmailClaim}
           label="Trust email addresses the provider does not mark as verified"
         />
         <p className="pl-6 text-xs text-muted-foreground">
@@ -214,78 +234,38 @@ export function ProviderFields({
           otherwise someone could sign in as another person.
         </p>
       </div>
-      <Checkbox
-        name="enabled"
-        defaultChecked={provider?.enabled ?? true}
-        label="Enabled: offer it on the sign-in page"
-      />
-      <div className="flex flex-col gap-1">
-        <Checkbox
-          name="enforceSso"
-          defaultChecked={provider?.enforceSso}
-          label="Enforce SSO for these domains"
-        />
-        <p className="pl-6 text-xs text-muted-foreground">
-          While the provider is enabled, nobody with an address in its domains can sign in or sign
-          up with a password, here or in the apps. Superadmins keep password access, to get back in
-          when the provider fails.
-        </p>
-      </div>
+      <AvailabilityFields provider={provider} />
     </>
   );
 }
 
 function ProviderActions({ provider }: { readonly provider: CabriCodeAdminSsoProvider }) {
-  const { providerId, displayName, enabled } = provider;
-  const toggle = useMutation({
-    mutationFn: () => setProviderEnabled(providerId, !enabled),
-    onSuccess: () => toast.success(`${displayName} ${enabled ? "disabled" : "enabled"}`),
-  });
+  const { providerId, displayName } = provider;
   return (
-    <>
-      <div className="flex justify-end gap-2">
-        <Button
-          size="sm"
-          aria-label={`${enabled ? "Disable" : "Enable"} ${displayName}`}
-          disabled={toggle.isPending}
-          onClick={() => toggle.mutate()}
-        >
-          {enabled ? "Disable" : "Enable"}
-        </Button>
-        <FormDialog
-          label="Edit"
-          accessibleLabel={`Edit ${displayName}`}
-          size="sm"
-          title={`Edit ${displayName}`}
-          description="Accounts are linked by the provider ID and issuer, so another issuer needs a new provider."
-          submitLabel="Save"
-          successMessage="SSO provider updated"
-          onSubmit={(fields) => updateProvider(providerId, fields)}
-        >
-          <ProviderFields provider={provider} />
-        </FormDialog>
-        <ConfirmButton
-          label="Delete"
-          accessibleLabel={`Delete ${displayName}`}
-          variant="danger"
-          title={`Delete ${displayName}?`}
-          description="Every account linked through it loses that link. Someone without a password can no longer sign in until you reset theirs. To pause it instead, disable it."
-          successMessage="SSO provider deleted"
-          onConfirm={() => deleteProvider(providerId)}
-        />
-      </div>
-      {toggle.isError && (
-        <div className="pt-2">
-          <ErrorNotice error={toggle.error} />
-        </div>
-      )}
-    </>
+    <RowActions
+      provider={provider}
+      setEnabled={(enabled) => setProviderEnabled(providerId, enabled)}
+      onDelete={() => deleteProvider(providerId)}
+      deletedMessage="SSO provider deleted"
+    >
+      <FormDialog
+        label="Edit"
+        accessibleLabel={`Edit ${displayName}`}
+        size="sm"
+        title={`Edit ${displayName}`}
+        description="Accounts are linked by the provider ID and issuer, so another issuer needs a new provider."
+        submitLabel="Save"
+        successMessage="SSO provider updated"
+        onSubmit={(fields) => updateProvider(providerId, fields)}
+      >
+        <ProviderFields provider={provider} />
+      </FormDialog>
+    </RowActions>
   );
 }
 
 function ProviderList() {
   const providers = useQuery(ssoProvidersQuery);
-  const orgs = useQuery(orgsQuery);
   return (
     <section aria-label="OIDC providers" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -297,7 +277,7 @@ function ProviderList() {
           icon={<PlusIcon aria-hidden />}
           variant="primary"
           title="Add an OpenID Connect provider"
-          description="Register CabriCode with the provider first: it gives you the client ID and secret."
+          description="Register CabriCode with the provider first, under the redirect URI below: it gives you the client ID and secret."
           successMessage="SSO provider added"
           onSubmit={createProvider}
         >
@@ -320,47 +300,22 @@ function ProviderList() {
             {rows.map((provider) => (
               <tr key={provider.providerId}>
                 <Cell>
-                  <div className="font-medium">{provider.displayName}</div>
-                  <div className="font-mono text-xs text-muted-foreground">
-                    {provider.providerId}
-                  </div>
+                  <ProviderName provider={provider} />
                 </Cell>
                 <Cell className="min-w-40 font-mono text-xs break-all">{provider.issuer}</Cell>
                 <Cell className="font-mono text-xs">{provider.domains.join(", ")}</Cell>
                 <Cell>
-                  {provider.autoProvisionOrgId === null ? (
-                    <span className="text-muted-foreground">No organization</span>
-                  ) : (
-                    <>
-                      <div>
-                        {orgs.data?.find(({ id }) => id === provider.autoProvisionOrgId)?.name ??
-                          provider.autoProvisionOrgId}
-                      </div>
-                      <div className="text-xs text-muted-foreground">as {provider.defaultRole}</div>
-                    </>
-                  )}
+                  <NewAccountsOrg provider={provider} />
                 </Cell>
                 <Cell>
-                  <div className="flex flex-wrap gap-1">
-                    <Badge tone={provider.enabled ? "success" : "neutral"}>
-                      {provider.enabled ? "Enabled" : "Disabled"}
-                    </Badge>
+                  <StatusBadges provider={provider}>
                     <Badge tone={provider.hasClientSecret ? "neutral" : "danger"}>
                       {provider.hasClientSecret ? "Secret set" : "No secret"}
                     </Badge>
-                    {provider.enforceSso && (
-                      <Badge tone={provider.enabled ? "warning" : "neutral"}>SSO enforced</Badge>
-                    )}
-                    {provider.groupMappings.length > 0 && (
-                      <Badge>
-                        {provider.groupMappings.length} group mapping
-                        {provider.groupMappings.length > 1 && "s"}
-                      </Badge>
-                    )}
                     {provider.trustEmailClaim && (
                       <Badge tone="warning">Trusts unverified email</Badge>
                     )}
-                  </div>
+                  </StatusBadges>
                 </Cell>
                 <Cell>
                   <ProviderActions provider={provider} />
@@ -389,10 +344,14 @@ export function SsoProvidersPage() {
         <Tabs.Root defaultValue="oidc">
           <TabList>
             <Tab value="oidc">OIDC providers</Tab>
+            <Tab value="saml">SAML 2.0</Tab>
             <Tab value="scim">SCIM provisioning</Tab>
           </TabList>
           <Tabs.Panel value="oidc" keepMounted>
             <ProviderList />
+          </Tabs.Panel>
+          <Tabs.Panel value="saml" keepMounted>
+            <SamlProviders />
           </Tabs.Panel>
           {/* Mounted throughout, so that a look at the other tab does not lose a new token. */}
           <Tabs.Panel value="scim" keepMounted>

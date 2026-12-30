@@ -1,6 +1,10 @@
+import { readMfaChallenge } from "@t3tools/client-runtime/state/cabricodeAccount";
+import { CABRICODE_MFA_COMPLETE_PATH } from "@t3tools/contracts/cabricodeSignIn";
+import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
+import { cloudRelayUrl } from "../../cloud/cabricodeAccount";
 import {
   CabriCodeAuthRequestError,
   loadCabriCodeAuthClient,
@@ -17,6 +21,7 @@ import {
 import { Button } from "../ui/button";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { AuthError, AuthField, AuthForm, useAuthSubmit } from "./CloudAuthForm";
+import { MfaCodeField } from "./MfaCodeField";
 import {
   ProviderSignInButtons,
   providerReturnHref,
@@ -30,23 +35,26 @@ interface SignInResult {
   readonly redirect?: boolean;
 }
 
+/** Answers with a challenge instead when the account also wants a code. */
 async function signIn(
-  credentials: { readonly email: string; readonly password: string },
+  path: "/sign-in/email" | typeof CABRICODE_MFA_COMPLETE_PATH,
+  proof: Readonly<Record<string, string>>,
   desktop: DesktopSignInRequest | null,
 ): Promise<SignInResult> {
   const client = await loadCabriCodeAuthClient();
   const query = withoutProviderParams(new URL(window.location.href)).search.slice(1);
-  const { data, error } = await client.$fetch<SignInResult>("/sign-in/email", {
+  const url = path === "/sign-in/email" ? path : `${cloudRelayUrl()}${path}`;
+  const { data, error } = await client.$fetch<SignInResult>(url, {
     method: "POST",
     // `oauth_query` lets the cloud resume the OAuth request that sent the browser here.
-    body: new URLSearchParams(query).has("sig")
-      ? { ...credentials, oauth_query: query }
-      : credentials,
+    body: new URLSearchParams(query).has("sig") ? { ...proof, oauth_query: query } : proof,
     ...(desktop ? { query: desktop.query } : {}),
   });
   if (error) throw CabriCodeAuthRequestError.from(error);
   return data;
 }
+
+const isRequestError = Schema.is(CabriCodeAuthRequestError);
 
 async function transferSession(desktop: DesktopSignInRequest): Promise<SignInResult> {
   const client = await loadCabriCodeAuthClient();
@@ -76,6 +84,8 @@ export function CloudSignInSurface() {
   const [setupRequired, setSetupRequired] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const submit = useAuthSubmit();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the cloud once whether it still needs its first account
@@ -119,6 +129,25 @@ export function CloudSignInSurface() {
       return;
     }
     window.location.assign(returnHref);
+  };
+
+  const enterPassword = async () => {
+    const answer = await signIn("/sign-in/email", { email, password }, desktop);
+    const challenge = readMfaChallenge(answer);
+    if (challenge === null) return finish(answer);
+    setCode("");
+    setChallengeToken(challenge);
+  };
+  const enterCode = async (challenge: string) => {
+    try {
+      const proof = { challengeToken: challenge, code };
+      finish(await signIn(CABRICODE_MFA_COMPLETE_PATH, proof, desktop));
+    } catch (error) {
+      setCode("");
+      // Only a wrong code can be tried again. Everything else needs the password once more.
+      if (!(isRequestError(error) && error.code === "INVALID_MFA_CODE")) setChallengeToken(null);
+      throw error;
+    }
   };
 
   if (appUrl !== null) {
@@ -201,6 +230,33 @@ export function CloudSignInSurface() {
     );
   }
 
+  if (challengeToken !== null) {
+    return (
+      <StandalonePage>
+        <StandalonePageHeader
+          title={gt`Two-factor verification`}
+          description={gt`Your account also asks for a code from your authenticator app.`}
+        />
+        <AuthForm
+          submit={submit}
+          submitLabel={submit.pending ? gt`Verifying…` : gt`Verify`}
+          onSubmit={() => enterCode(challengeToken)}
+          secondaryAction={
+            <Button
+              variant="outline"
+              disabled={submit.pending}
+              onClick={() => setChallengeToken(null)}
+            >
+              <T>Back</T>
+            </Button>
+          }
+        >
+          <MfaCodeField allowsBackupCode autoFocus value={code} onChange={setCode} />
+        </AuthForm>
+      </StandalonePage>
+    );
+  }
+
   return (
     <StandalonePage>
       <StandalonePageHeader
@@ -215,7 +271,7 @@ export function CloudSignInSurface() {
       <AuthForm
         submit={submit}
         submitLabel={submit.pending ? gt`Signing in…` : gt`Sign in`}
-        onSubmit={async () => finish(await signIn({ email, password }, desktop))}
+        onSubmit={enterPassword}
       >
         <AuthField
           label={gt`Email`}

@@ -17,6 +17,7 @@ import {
   fetchSsoProviders,
   leaveOrg,
   parseNativeSignInCallbackUrl,
+  readMfaChallenge,
   revokeAccountSession,
 } from "./cabricodeAccount.ts";
 
@@ -126,6 +127,47 @@ describe("createAccountAtoms", () => {
 
       yield* setActiveOrg.run(registry, orgId);
       expect(yield* read).toMatchObject({ activeOrganizationId: orgId });
+    }),
+  );
+});
+
+describe("two-factor authentication", () => {
+  it("tells a challenge from a session", () => {
+    expect(readMfaChallenge({ mfaRequired: true, challengeToken: "once" })).toBe("once");
+    for (const answer of [null, { token: "signed", user: {} }, { mfaRequired: true }]) {
+      expect(readMfaChallenge(answer)).toBeNull();
+    }
+  });
+
+  it.effect("reads the status again once it is on", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      const { client, requests } = fakeCloud({
+        "GET /v1/account/mfa": () => [
+          200,
+          { enabled, verifiedAt: null, remainingBackupCodes: enabled ? 10 : 0, requiredByOrgs: [] },
+        ],
+        "POST /v1/account/mfa/verify": () => {
+          enabled = true;
+          return [200, { backupCodes: ["ABCD-EFGH"] }];
+        },
+      });
+      const { mfaStatusAtom, verifyMfa } = createAccountAtoms(
+        Atom.runtime(Layer.succeed(HttpClient.HttpClient, client)),
+        { label: "test", relayUrl: () => relayUrl },
+      );
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.set(managedRelaySessionAtom, {
+        accountId: "user-1",
+        readClerkToken: () => Effect.succeed("jwt-1"),
+      });
+      registry.mount(mfaStatusAtom);
+      const read = AtomRegistry.getResult(registry, mfaStatusAtom, { suspendOnWaiting: true });
+      expect(yield* read).toMatchObject({ enabled: false });
+      yield* verifyMfa.run(registry, "123 456");
+      expect(requests.at(-1)?.body ?? requests.at(-2)?.body).toEqual({ code: "123 456" });
+      expect(yield* read).toMatchObject({ enabled: true, remainingBackupCodes: 10 });
     }),
   );
 });

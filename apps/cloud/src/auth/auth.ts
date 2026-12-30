@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { oauthDeviceAuthorization, oauthProvider } from "@better-auth/oauth-provider";
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import { betterAuth, type BetterAuthPlugin, type GenericEndpointContext } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, jwt, organization } from "better-auth/plugins";
@@ -35,6 +36,8 @@ import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from ".
 import { betterAuthSecrets, renewSignatures } from "./authDataCrypto.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
+import { isMfaEnabled, mfaSignIn, type SecondFactor, withholdSession } from "./mfa.ts";
+import { findRefusingOrgs, findSignIn, orgPolicyError } from "./orgAccessPolicy.ts";
 import {
   createDefaultScope,
   ensureDefaultOrg,
@@ -44,6 +47,7 @@ import {
   parseRoles,
 } from "./organizations.ts";
 import { API_KEYS_DISABLED } from "./orgSettings.ts";
+import { samlSso } from "./samlSso.ts";
 import {
   applyGroups,
   autoProvision,
@@ -165,6 +169,9 @@ const isInvitedByAdmin = async (db: CloudDatabase, email: string) => {
   return rows.length > 0;
 };
 
+/** Where a session is opened with a password. */
+const PASSWORD_PATHS = new Set(["/sign-in/email", "/sign-up/email", "/mfa/complete"]);
+
 /** Organization endpoints that name no org, or where the active one is not what they act on. */
 const IGNORES_ACTIVE_ORG = new Set([
   "/organization/create",
@@ -178,10 +185,15 @@ const IGNORES_ACTIVE_ORG = new Set([
   "/organization/get-invitation",
 ]);
 
-/** Whether any org the request names, by itself or through an invitation, is suspended. */
-const targetsSuspendedOrg = async (
+/**
+ * Why an org the request names, by itself or through an invitation, refuses it: it is suspended, or
+ * its sign-in rules want more of the caller. Those leave alone what somebody does to join an org or
+ * to pick one, which shows nothing of it.
+ */
+const findOrgRefusal = async (
   db: CloudDatabase,
   ctx: { readonly path: string; readonly body?: unknown; readonly query?: unknown },
+  caller: { readonly userId: string; readonly signIn: CabriCodeSignInFacts | null } | undefined,
   activeOrganizationId: string | null,
 ) => {
   const { invitation, organization: org } = authSchema;
@@ -210,13 +222,16 @@ const targetsSuspendedOrg = async (
             .where(eq(invitation.id, invitationId)),
         ),
   );
-  if (named === undefined) return false;
+  if (named === undefined) return undefined;
   const rows = await db
     .select({ id: org.id })
     .from(org)
     .where(and(named, isNotNull(org.suspendedAt)))
     .limit(1);
-  return rows.length > 0;
+  if (rows.length > 0) return "suspended";
+  if (caller === undefined || IGNORES_ACTIVE_ORG.has(ctx.path)) return undefined;
+  const [refusing] = await findRefusingOrgs(db, caller.userId, caller.signIn, named);
+  return refusing?.code;
 };
 
 /** Whether the org keeps API keys to those who manage it, and this person does not. */
@@ -289,11 +304,14 @@ const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly headers: Headers;
   readonly path: string;
   readonly actorUserId: string | undefined;
+  readonly sessionId: string | undefined;
   readonly activeOrganizationId: string | null;
   /** The instance admin invited this address, which vouches that it belongs to the invitee. */
   invitedByAdmin?: boolean;
   /** The provider that vouched for the person signing in, and what it says of them. */
   sso?: SsoSignIn;
+  /** What they gave besides their password. */
+  mfa?: SecondFactor;
 }>();
 
 export const makeAuth = (
@@ -357,7 +375,13 @@ export const makeAuth = (
         });
       },
     },
-    session: { expiresIn: 7 * 24 * 60 * 60, updateAge: 24 * 60 * 60 },
+    session: {
+      expiresIn: 7 * 24 * 60 * 60,
+      updateAge: 24 * 60 * 60,
+      additionalFields: {
+        authMethod: { type: "string", required: false, input: false, returned: false },
+      },
+    },
     advanced: {
       // Pages on tunnel hostnames can set cookies for a parent domain they share with the cloud.
       // Browsers refuse those under `__Host-`, but not under Better Auth's own `__Secure-`.
@@ -420,13 +444,28 @@ export const makeAuth = (
         if (typeof slug === "string" && !ORG_SLUG.test(slug)) {
           throw new APIError("BAD_REQUEST", { message: "Invalid organization slug." });
         }
-        if (
-          ctx.path?.startsWith("/organization/") &&
-          (await targetsSuspendedOrg(db, ctx, request?.activeOrganizationId ?? null))
-        ) {
+        const caller = request?.actorUserId
+          ? {
+              userId: request.actorUserId,
+              signIn: request.sessionId ? await findSignIn(db, request.sessionId) : null,
+            }
+          : undefined;
+        const refusal = ctx.path?.startsWith("/organization/")
+          ? await findOrgRefusal(db, ctx, caller, request?.activeOrganizationId ?? null)
+          : // A key reaches every org of theirs, and nobody can tell how its owner had signed in.
+            ctx.path === "/api-key/create" && caller
+            ? (await findRefusingOrgs(db, caller.userId, caller.signIn))[0]?.code
+            : undefined;
+        if (refusal === "suspended") {
           throw new APIError("FORBIDDEN", {
             code: "ORGANIZATION_SUSPENDED",
             message: "The organization is suspended.",
+          });
+        }
+        if (refusal) {
+          throw new APIError(refusal === "MFA_REQUIRED" ? "FORBIDDEN" : "UNAUTHORIZED", {
+            code: refusal,
+            message: orgPolicyError(refusal).detail,
           });
         }
         // Better Auth lets an org's admins do both to an invitation they could not have sent.
@@ -528,6 +567,17 @@ export const makeAuth = (
       },
       session: {
         create: {
+          before: async (session, ctx) => {
+            // Before there is a session: the right password alone must leave nothing to steal.
+            if (ctx?.path === "/sign-in/email" && (await isMfaEnabled(db, session.userId))) {
+              await withholdSession(db, session.userId);
+            }
+            // One made from another session brings its own.
+            if (session.authMethod !== undefined) return undefined;
+            const byPassword = PASSWORD_PATHS.has(ctx?.path ?? "");
+            const authMethod = auditedRequest.getStore()?.sso ? "sso" : byPassword && "password";
+            return { data: { authMethod: authMethod || null } };
+          },
           after: async (session, ctx) => {
             const request = auditedRequest.getStore();
             // Before the browser gets the session, so that it never has a role someone lost.
@@ -549,6 +599,7 @@ export const makeAuth = (
                 actorUserId: session.userId,
                 targetType: "session",
                 targetId: session.id,
+                ...(request?.mfa && { metadata: { mfa: request.mfa } }),
               },
               ctx,
             );
@@ -757,6 +808,11 @@ export const makeAuth = (
       linked(oauthDeviceAuthorization({ verificationUri: `${webApp}/device` })),
       sso(db, config),
       adminSso(config),
+      samlSso(db, config),
+      mfaSignIn(db, config, (factor) => {
+        const request = auditedRequest.getStore();
+        if (request) request.mfa = factor;
+      }),
       electron(),
       expo(),
     ],
@@ -775,6 +831,7 @@ export const makeAuth = (
         : null;
       const actor = {
         actorUserId: session?.user.id,
+        sessionId: session?.session.id,
         activeOrganizationId: session?.session.activeOrganizationId ?? null,
       };
       return auditedRequest.run({ headers, path, ...actor }, () => auth.handler(request));

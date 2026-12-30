@@ -37,6 +37,7 @@ import {
   within,
 } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { findRefusingOrgs, orgPolicyError } from "../auth/orgAccessPolicy.ts";
 import { highestOrgRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -66,8 +67,7 @@ const STOP_LEASE = sql`interval '60 seconds'`;
 /** For how long a stop is retried before the sandbox counts as failed. */
 const STOP_PATIENCE = sql`interval '24 hours'`;
 
-interface MemberCaller {
-  readonly userId: string;
+interface MemberCaller extends Pick<IssueAccess.Principal, "userId" | "signIn"> {
   readonly headers: AuditHeaders;
 }
 interface Target {
@@ -75,8 +75,9 @@ interface Target {
   readonly instanceId: string;
 }
 
-type ReadError = CabriCodeNotFoundError | CloudDb.CloudDbError;
-type WriteError = ReadError | CabriCodeForbiddenError | CabriCodeConflictError;
+type ReadError = CabriCodeForbiddenError | CabriCodeNotFoundError | CloudDb.CloudDbError;
+type WriteError = ReadError | CabriCodeConflictError;
+type MemberError = IssueAccess.AccessError | CabriCodeConflictError;
 
 /** Sandboxes from the request for one until the provisioner has taken it down. */
 export class Sandboxes extends Context.Service<
@@ -86,27 +87,27 @@ export class Sandboxes extends Context.Service<
     readonly listTemplates: (
       caller: MemberCaller,
       orgId: CabriCodeOrgId,
-    ) => Effect.Effect<ReadonlyArray<CabriCodeSandboxTemplateSummary>, ReadError>;
+    ) => Effect.Effect<ReadonlyArray<CabriCodeSandboxTemplateSummary>, IssueAccess.AccessError>;
     readonly list: (
       caller: MemberCaller,
       orgId: CabriCodeOrgId,
       all: boolean,
-    ) => Effect.Effect<ReadonlyArray<CabriCodeSandbox>, ReadError | CabriCodeForbiddenError>;
+    ) => Effect.Effect<ReadonlyArray<CabriCodeSandbox>, IssueAccess.AccessError>;
     /** Answers once the provisioner has. A refusal of its own makes a sandbox that failed. */
     readonly launch: (
       caller: MemberCaller,
       orgId: CabriCodeOrgId,
       input: CabriCodeSandboxLaunchInput,
-    ) => Effect.Effect<CabriCodeSandbox, WriteError | CabriCodeValidationError>;
+    ) => Effect.Effect<CabriCodeSandbox, MemberError | CabriCodeValidationError>;
     readonly heartbeat: (
       caller: MemberCaller,
       target: Target,
-    ) => Effect.Effect<CabriCodeSandbox, WriteError>;
+    ) => Effect.Effect<CabriCodeSandbox, MemberError>;
     /** Still `stopping` when the provisioner did not confirm. `reapExpired` then tries again. */
     readonly stop: (
       caller: MemberCaller,
       target: Target,
-    ) => Effect.Effect<CabriCodeSandbox, WriteError>;
+    ) => Effect.Effect<CabriCodeSandbox, MemberError>;
     /** What a provisioner reports. Every signature that does not fit is refused the same way. */
     readonly receiveCallback: (
       instanceId: string,
@@ -118,10 +119,7 @@ export class Sandboxes extends Context.Service<
     readonly adminList: (
       caller: AdminCaller,
       query: CabriCodeAdminSandboxQuery,
-    ) => Effect.Effect<
-      CabriCodeAdminSandboxPage,
-      ReadError | CabriCodeForbiddenError | CabriCodeValidationError
-    >;
+    ) => Effect.Effect<CabriCodeAdminSandboxPage, ReadError | CabriCodeValidationError>;
     /** Also works while the org is suspended. */
     readonly adminStop: (
       caller: AdminCaller,
@@ -276,7 +274,7 @@ type Stopping = Awaited<ReturnType<typeof beginStop>>;
  */
 const lockMembership = async (
   tx: CloudDb.CloudDatabase,
-  { userId }: MemberCaller,
+  { userId, signIn }: MemberCaller,
   orgId: string,
   alone = false,
 ) => {
@@ -299,6 +297,8 @@ const lockMembership = async (
   const role = held && highestOrgRole(held.role);
   if (!org || !role || !account) return notFound("Organization");
   if (org.suspendedAt !== null) return conflict("The organization is suspended.");
+  const [refusing] = await findRefusingOrgs(tx, userId, signIn, eq(organization.id, orgId));
+  if (refusing) return orgPolicyError(refusing.code);
   return { orgSlug: org.slug, role };
 };
 
@@ -329,10 +329,8 @@ export const layer = Layer.effect(
       return row ? toSandbox(row) : yield* notFound("Sandbox");
     });
 
-    const requireMember = (caller: MemberCaller, orgId: string) =>
-      access
-        .requireOrg({ userId: caller.userId, environment: null, viaApiKey: false }, orgId, "read")
-        .pipe(IssueAccess.neverForbidden);
+    const requireMember = ({ userId, signIn }: MemberCaller, orgId: string) =>
+      access.requireOrg({ userId, environment: null, viaApiKey: false, signIn }, orgId, "read");
 
     const askToStop = Effect.fnUntraced(function* ({ row, reason }: Stopping) {
       const [template] = yield* db.run("find-sandbox-template", (tx) =>

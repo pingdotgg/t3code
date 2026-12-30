@@ -1,3 +1,4 @@
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import { EnvironmentConnectHttpClientApi } from "@t3tools/contracts/environmentConnectHttp";
 import {
   type RelayCloudEnvironmentHealthProofPayload,
@@ -30,10 +31,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
+import { findRefusingOrgs, OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
-import { session, user } from "../persistence/auth-schema.ts";
+import { organization, session, user } from "../persistence/auth-schema.ts";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentGrants from "./EnvironmentGrants.ts";
 import type { ActiveLink, EnvironmentKey } from "./EnvironmentLinks.ts";
@@ -81,6 +83,7 @@ export class EnvironmentResponseInvalid extends Schema.TaggedError<EnvironmentRe
 }
 
 export type EnvironmentConnectorError =
+  | OrgPolicyRefused
   | EnvironmentConnectNotAuthorized
   | EnvironmentRequestFailed
   | EnvironmentRequestTimedOut
@@ -99,6 +102,7 @@ export class EnvironmentConnector extends Context.Service<
   {
     readonly connect: (input: {
       readonly userId: string;
+      readonly signIn: CabriCodeSignInFacts | null;
       /** The session behind the request; null for a credential that has none. */
       readonly sessionId: string | null;
       readonly environmentId: string;
@@ -108,6 +112,7 @@ export class EnvironmentConnector extends Context.Service<
     }) => Effect.Effect<RelayEnvironmentConnectResponse, EnvironmentConnectorError>;
     readonly status: (input: {
       readonly userId: string;
+      readonly signIn: CabriCodeSignInFacts | null;
       readonly environmentId: string;
     }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
   }
@@ -155,12 +160,18 @@ export const layer = Layer.effect(
     const mint = yield* CloudMintSigner.CloudMintSigner;
 
     /** The link, its endpoint, a client for it, and the claims every request to it carries. */
-    const prepare = Effect.fn("EnvironmentConnector.prepare")(function* (key: EnvironmentKey) {
+    const prepare = Effect.fn("EnvironmentConnector.prepare")(function* (
+      key: EnvironmentKey & { readonly signIn: CabriCodeSignInFacts | null },
+    ) {
       const refuse = (reason: RelayEnvironmentConnectNotAuthorizedReason) =>
         new EnvironmentConnectNotAuthorized({ reason });
       const access = yield* grants.authorizeEnvironmentAccess(key.userId, key.environmentId);
       if (access === null) return yield* refuse("environment_link_not_found");
       const { link } = access;
+      const [refusing] = yield* db.run("find-refusing-orgs", (tx) =>
+        findRefusingOrgs(tx, key.userId, key.signIn, eq(organization.id, link.orgId)),
+      );
+      if (refusing) return yield* new OrgPolicyRefused({ code: refusing.code });
       if (link.endpoint.providerKind !== "cabricode_tunnel") {
         return yield* refuse("endpoint_provider_not_managed");
       }
@@ -342,7 +353,7 @@ export const layer = Layer.effect(
         // Before the credential leaves. What ended while the machine answered must not hand one out:
         // whoever ended it has told the machine, or is about to. And no grantee gets one that is not
         // on record.
-        const released = yield* db.transaction("release-credential", async (tx) => {
+        const refused = yield* db.transaction("release-credential", async (tx) => {
           const now = await EnvironmentGrants.findEnvironmentAccess(
             tx,
             input.userId,
@@ -356,8 +367,15 @@ export const layer = Layer.effect(
             hostLevelOf(now, input.userId) !== accessLevel ||
             (input.sessionId !== null && !(await isLiveSession(tx, input.sessionId, input.userId)))
           ) {
-            return false;
+            return "gone";
           }
+          const [refusing] = await findRefusingOrgs(
+            tx,
+            input.userId,
+            input.signIn,
+            eq(organization.id, link.orgId),
+          );
+          if (refusing) return refusing.code;
           if (!now.isOwner) {
             await recordAudit(tx, {
               action: "environment.connect.granted",
@@ -369,9 +387,12 @@ export const layer = Layer.effect(
               headers: input.headers,
             });
           }
-          return true;
+          return null;
         });
-        if (!released) {
+        if (refused !== null && refused !== "gone") {
+          return yield* new OrgPolicyRefused({ code: refused });
+        }
+        if (refused === "gone") {
           return yield* new EnvironmentConnectNotAuthorized({
             reason: "environment_link_not_found",
           });

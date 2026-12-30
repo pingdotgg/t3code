@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { makeCabriCodeAuth, SESSION_STORAGE_KEY } from "./cabricodeAuth.ts";
+import { isWrongMfaCode, makeCabriCodeAuth, SESSION_STORAGE_KEY } from "./cabricodeAuth.ts";
 
 const user = { id: "user-1", email: "ada@example.com" };
 
@@ -98,6 +98,43 @@ it("joins with a new account, or the invited email's own, before anyone hears of
     assert.strictEqual(header(-1, "authorization"), "Bearer signed");
     assert.deepStrictEqual(heardAfter, [all.length]);
   }
+});
+
+it("asks for a code when the account wants one, and only then joins and signs in", async () => {
+  const { auth, items, requests, answerWith } = makeHarness();
+  let changes = 0;
+  auth.port.subscribe(() => {
+    changes += 1;
+  });
+  answerWith(() => Response.json({ mfaRequired: true, challengeToken: "challenge" }));
+  assert.strictEqual(await auth.signIn({ email: user.email, password: "right" }), "challenge");
+  assert.strictEqual(items.size + changes, 0);
+
+  answerWith(() => Response.json({ code: "INVALID_MFA_CODE" }, { status: 401 }));
+  const proof = { challengeToken: "challenge", code: "123456" };
+  assert.isTrue(isWrongMfaCode(await auth.completeMfa(proof).catch((e) => e)));
+  assert.strictEqual(items.size + changes, 0);
+
+  answerWith(() => Response.json({ token: "raw", user }, { headers: { "set-auth-token": "s" } }));
+  await auth.completeMfa({
+    ...proof,
+    invitation: {
+      id: "AbC123xyz",
+      organizationName: "Analytical Engines",
+      email: user.email,
+      role: "member",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    },
+  });
+  assert.deepStrictEqual(
+    requests.slice(-2).map(({ path, init }) => [path, JSON.parse(String(init.body))]),
+    [
+      ["/v1/auth/mfa/complete", proof],
+      ["/api/auth/organization/accept-invitation", { invitationId: "AbC123xyz" }],
+    ],
+  );
+  assert.strictEqual(changes, 1);
+  assert.isTrue(items.has(SESSION_STORAGE_KEY));
 });
 
 it("redeems a provider's one-time code, and stores nothing for a refused one", async () => {

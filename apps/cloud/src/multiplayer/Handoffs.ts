@@ -10,7 +10,6 @@ import {
   type CabriCodeHandoffPage,
   type CabriCodeHandoffRecipients,
   type CabriCodeHandoffStatus,
-  CabriCodeNotFoundError,
   type CabriCodeOrgId,
   type CabriCodeRateLimitError,
   type CabriCodeValidationError,
@@ -46,15 +45,15 @@ import { displayNameOf } from "./displayName.ts";
 const DEFAULT_PAGE_SIZE = 50;
 const encodeInstantCursor = encodeCursor(InstantCursor);
 
-interface HandoffCaller {
-  readonly userId: string;
+type HandoffReader = Pick<IssueAccess.Principal, "userId" | "signIn">;
+interface HandoffCaller extends HandoffReader {
   readonly headers: AuditHeaders;
 }
 interface HandoffTarget {
   readonly orgId: CabriCodeOrgId;
   readonly handoffId: string;
 }
-type OrgError = CabriCodeNotFoundError | CloudDb.CloudDbError;
+type OrgError = IssueAccess.AccessError;
 
 /**
  * Requests of one member to another, or to a team, to look at a conversation. Opening the machine
@@ -72,12 +71,12 @@ export class Handoffs extends Context.Service<
       OrgError | CabriCodeValidationError | CabriCodeRateLimitError
     >;
     readonly list: (
-      caller: Pick<HandoffCaller, "userId">,
+      caller: HandoffReader,
       orgId: CabriCodeOrgId,
       query: CabriCodeHandoffListQuery,
     ) => Effect.Effect<CabriCodeHandoffPage, OrgError | CabriCodeValidationError>;
     readonly recipients: (
-      caller: Pick<HandoffCaller, "userId">,
+      caller: HandoffReader,
       orgId: CabriCodeOrgId,
     ) => Effect.Effect<CabriCodeHandoffRecipients, OrgError>;
     /** For both sides, and whoever manages the org. For anyone else it does not exist. */
@@ -90,7 +89,7 @@ export class Handoffs extends Context.Service<
     readonly delete: (
       caller: HandoffCaller,
       target: HandoffTarget,
-    ) => Effect.Effect<void, OrgError | CabriCodeForbiddenError>;
+    ) => Effect.Effect<void, OrgError>;
     /** Every handoff of the org, without the notes. */
     readonly listForAdmin: (
       caller: AdminCaller,
@@ -222,10 +221,8 @@ export const layer = Layer.effect(
     const access = yield* IssueAccess.IssueAccess;
     const transaction = makeTransaction(db);
     const requireManagedOrg = makeRequireOrg(db);
-    const requireMember = (userId: string, orgId: string) =>
-      access
-        .requireOrg({ userId, environment: null, viaApiKey: false }, orgId, "read")
-        .pipe(IssueAccess.neverForbidden);
+    const requireMember = ({ userId, signIn }: HandoffReader, orgId: string) =>
+      access.requireOrg({ userId, environment: null, viaApiKey: false, signIn }, orgId, "read");
 
     const listPage = Effect.fnUntraced(function* (
       match: (tx: CloudDb.CloudDatabase) => SQL | undefined,
@@ -287,7 +284,7 @@ export const layer = Layer.effect(
     return Handoffs.of({
       send: Effect.fn("Handoffs.send")(function* (caller, orgId, input) {
         const { userId, headers } = caller;
-        yield* requireMember(userId, orgId);
+        yield* requireMember(caller, orgId);
         const { environmentId, threadId, title, note = "" } = input;
         const toUserId = input.toUserId ?? null;
         const toTeamId = input.toTeamId ?? null;
@@ -337,8 +334,9 @@ export const layer = Layer.effect(
         });
       }),
 
-      list: Effect.fn("Handoffs.list")(function* ({ userId }, orgId, { box = "inbox", ...query }) {
-        yield* requireMember(userId, orgId);
+      list: Effect.fn("Handoffs.list")(function* (caller, orgId, { box = "inbox", ...query }) {
+        yield* requireMember(caller, orgId);
+        const { userId } = caller;
         const sent = eq(threadHandoffs.fromUserId, userId);
         return yield* listPage(
           (tx) =>
@@ -350,8 +348,9 @@ export const layer = Layer.effect(
         );
       }),
 
-      recipients: Effect.fn("Handoffs.recipients")(function* ({ userId }, orgId) {
-        yield* requireMember(userId, orgId);
+      recipients: Effect.fn("Handoffs.recipients")(function* (caller, orgId) {
+        yield* requireMember(caller, orgId);
+        const { userId } = caller;
         return yield* db.run("list-handoff-recipients", async (tx) => {
           const members = await tx
             .select({ userId: user.id, name: user.name })
@@ -374,7 +373,7 @@ export const layer = Layer.effect(
       }),
 
       setStatus: Effect.fn("Handoffs.setStatus")(function* (caller, target, status) {
-        yield* requireMember(caller.userId, target.orgId);
+        yield* requireMember(caller, target.orgId);
         return yield* transaction("update-handoff", async (tx) => {
           const locked = await lockHandoff(tx, caller, target);
           if (isRefusal(locked)) return locked;
@@ -406,7 +405,7 @@ export const layer = Layer.effect(
       }),
 
       delete: Effect.fn("Handoffs.delete")(function* (caller, target) {
-        yield* requireMember(caller.userId, target.orgId);
+        yield* requireMember(caller, target.orgId);
         yield* transaction("delete-handoff", async (tx) => {
           const locked = await lockHandoff(tx, caller, target);
           if (isRefusal(locked)) return locked;

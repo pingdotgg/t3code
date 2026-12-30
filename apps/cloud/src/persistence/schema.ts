@@ -274,6 +274,9 @@ export const orgSettings = pgTable(
     hiddenModelsJson: text("hidden_models_json").notNull().default("[]"),
     defaultProvider: text("default_provider"),
     defaultModel: text("default_model"),
+    requireMfaForPasswordUsers: boolean("require_mfa_for_password_users").notNull().default(false),
+    /** Null leaves sessions as long as the instance allows. */
+    sessionMaxAgeDays: integer("session_max_age_days"),
     updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
     updatedAt: updatedAt(),
   },
@@ -289,6 +292,10 @@ export const orgSettings = pgTable(
     check(
       "cabricode_org_settings_max_guest_permission",
       sql`${table.maxGuestPermission} in ('read', 'prompt')`,
+    ),
+    check(
+      "cabricode_org_settings_session_max_age_days",
+      sql`${table.sessionMaxAgeDays} is null or (${table.sessionMaxAgeDays} >= 1 and ${table.sessionMaxAgeDays} <= 90)`,
     ),
     check(
       "cabricode_org_settings_mcp_policy_mode",
@@ -708,6 +715,134 @@ export const ssoGroupMappings = pgTable(
       table.orgId,
     ),
     check("cabricode_sso_group_mappings_role", sql`${table.role} in ('admin', 'member', 'viewer')`),
+  ],
+);
+
+/** Browsers post answers of these to the cloud, signed with the certificate pinned here. */
+export const samlProviders = pgTable(
+  "cabricode_saml_providers",
+  {
+    providerId: text("provider_id").primaryKey(),
+    displayName: text("display_name").notNull(),
+    /** Of the identity provider. */
+    entityId: text("entity_id").notNull(),
+    ssoUrl: text("sso_url").notNull(),
+    certificatePem: text("certificate_pem").notNull(),
+    domains: jsonb("domains").notNull().$type<ReadonlyArray<string>>(),
+    groupAttribute: text("group_attribute"),
+    autoProvisionOrgId: text("auto_provision_org_id").references(() => organization.id, {
+      onDelete: "set null",
+    }),
+    defaultRole: text("default_role").notNull().default("member").$type<CabriCodeSsoMappedRole>(),
+    /** Refuses passwords for its domains, except those of superadmins. */
+    enforceSso: boolean("enforce_sso").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check("cabricode_saml_providers_id", sql`${table.providerId} ~ '^[a-z0-9][a-z0-9-]{1,47}$'`),
+    check(
+      "cabricode_saml_providers_role",
+      sql`${table.defaultRole} in ('admin', 'member', 'viewer')`,
+    ),
+    check("cabricode_saml_providers_domains", sql`jsonb_array_length(${table.domains}) > 0`),
+  ],
+);
+
+export const samlGroupMappings = pgTable(
+  "cabricode_saml_group_mappings",
+  {
+    id: id(),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => samlProviders.providerId, { onDelete: "cascade" }),
+    groupName: text("group_name").notNull(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    role: text("role").notNull().$type<CabriCodeSsoMappedRole>(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_saml_group_mappings_once").on(
+      table.providerId,
+      table.groupName,
+      table.orgId,
+    ),
+    check(
+      "cabricode_saml_group_mappings_role",
+      sql`${table.role} in ('admin', 'member', 'viewer')`,
+    ),
+  ],
+);
+
+/** Assertions already used, until they would be refused for their age anyway. */
+export const samlAssertions = pgTable(
+  "cabricode_saml_assertions",
+  {
+    /** A hash of the provider's id and the assertion's: two providers may pick the same one. */
+    assertionId: text("assertion_id").primaryKey(),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => samlProviders.providerId, { onDelete: "cascade" }),
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_saml_assertions_expires").on(table.expiresAt)],
+);
+
+/** The authenticator app of someone who signs in with a password. */
+export const userMfa = pgTable("cabricode_user_mfa", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  /** Encrypted with `BETTER_AUTH_SECRET`. */
+  secretEncrypted: text("secret_encrypted").notNull(),
+  /** False from the setup until a first code proves that the app has the secret. */
+  enabled: boolean("enabled").notNull().default(false),
+  /** The time step of the last code taken. That code and older ones no longer work. */
+  lastUsedStep: bigint("last_used_step", { mode: "number" }),
+  verifiedAt: instant("verified_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const userMfaBackupCodes = pgTable(
+  "cabricode_user_mfa_backup_codes",
+  {
+    id: id(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    usedAt: instant("used_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("cabricode_user_mfa_backup_codes_user").on(table.userId, table.usedAt)],
+);
+
+/** A sign-in whose password was right and that still needs a code. */
+export const mfaChallenges = pgTable(
+  "cabricode_mfa_challenges",
+  {
+    /** The hash of the token that the browser holds. */
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    purpose: text("purpose").notNull().$type<"sign_in">(),
+    attempts: integer("attempts").notNull().default(0),
+    expiresAt: instant("expires_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("cabricode_mfa_challenges_user").on(table.userId),
+    index("cabricode_mfa_challenges_expires").on(table.expiresAt),
+    check("cabricode_mfa_challenges_purpose", sql`${table.purpose} = 'sign_in'`),
   ],
 );
 

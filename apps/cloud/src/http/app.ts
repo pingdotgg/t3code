@@ -18,6 +18,7 @@ import * as ChatOpsRoute from "./chatOps.ts";
 import * as CloudApi from "./cloudApi.ts";
 import * as PolicyJwt from "./policyJwt.ts";
 import * as RelayApi from "./relayApi.ts";
+import * as SignInApi from "./signInApi.ts";
 
 const layerAuthRoutes = HttpRouter.use(
   Effect.fnUntraced(function* (router) {
@@ -83,7 +84,9 @@ const layerCors = HttpRouter.middleware(
     });
     return (httpEffect) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-        (request.url.startsWith("/api/auth/") ? authCors : apiCors)(httpEffect),
+        (request.url.startsWith("/api/auth/") || SignInApi.isCookieRoute(request.url)
+          ? authCors
+          : apiCors)(httpEffect),
       );
   }),
   { global: true },
@@ -101,6 +104,7 @@ export const layer = Layer.mergeAll(
   RelayApi.layer,
   CloudApi.layer,
   AdminApi.layer,
+  SignInApi.layer,
   PolicyJwt.layer,
   ChatOpsRoute.layer,
   ScimRouter.layer,

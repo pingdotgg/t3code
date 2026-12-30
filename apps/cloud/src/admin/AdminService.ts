@@ -129,6 +129,7 @@ import {
   teamMembers,
   teams,
   tunnelAllocations,
+  userMfa,
 } from "../persistence/schema.ts";
 import { enforceRateLimit } from "../rateLimits.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
@@ -479,6 +480,10 @@ const selectUsers = async (
       .where(inArray(member.userId, ids))
       .groupBy(member.userId),
   );
+  const enrolled = await db
+    .select({ userId: userMfa.userId })
+    .from(userMfa)
+    .where(and(inArray(userMfa.userId, ids), eq(userMfa.enabled, true)));
   return rows.map((row) => ({
     id: row.id,
     email: row.email,
@@ -489,6 +494,7 @@ const selectUsers = async (
     createdAt: instant(row.createdAt),
     activeSessionCount: sessions(row.id),
     orgCount: orgs(row.id),
+    mfaEnabled: enrolled.some(({ userId }) => userId === row.id),
   }));
 };
 /** The column keeps microseconds, which a cursor made from a JavaScript date loses. */
@@ -1573,7 +1579,7 @@ export const layer = Layer.effect(
           environmentId,
           actorUserId: principal.userId,
           managedOrgIds: async (tx) => {
-            const now = await loadAdminPrincipal(tx, principal.userId);
+            const now = await loadAdminPrincipal(tx, principal.userId, principal.signIn);
             if (now === null) return [];
             return isSuperadmin(now) ? null : managedOrgIds(now);
           },

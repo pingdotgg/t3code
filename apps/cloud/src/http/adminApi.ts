@@ -35,7 +35,7 @@ const DELETED = { deleted: true } as const;
 type Use<A, E> = (caller: AdminCaller) => Effect.Effect<A, E>;
 
 /** Runs `use` as the caller, once they are known to administer something. */
-const asAdmin = <A, E>(use: Use<A, E>) =>
+export const asAdmin = <A, E>(use: Use<A, E>) =>
   Effect.all({ principal: AdminAuth.requireAdmin, headers: requestHeaders }).pipe(
     Effect.flatMap(use),
     CloudDb.dieOnDatabaseError,

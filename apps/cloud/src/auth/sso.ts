@@ -1,3 +1,4 @@
+import type { CabriCodeSsoMappedRole } from "@t3tools/contracts/cabricodeAdmin";
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
@@ -9,7 +10,12 @@ import type * as CloudConfig from "../config.ts";
 import type { CloudDatabase } from "../db.ts";
 import { placeOf } from "../outboundAddress.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
-import { ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
+import {
+  samlGroupMappings,
+  samlProviders,
+  ssoGroupMappings,
+  ssoProviders,
+} from "../persistence/schema.ts";
 import { ADMIN_SSO_START_PATH } from "./adminSso.ts";
 import type { AuditHeaders } from "./audit.ts";
 import { addMember, changeRoles } from "./memberships.ts";
@@ -159,16 +165,35 @@ const findEnabledProvider = async (
   return row;
 };
 
-export const listEnabledProviders = (db: CloudDatabase) =>
-  db
-    .select({
-      providerId: ssoProviders.providerId,
-      displayName: ssoProviders.displayName,
-      kind: ssoProviders.kind,
-    })
-    .from(ssoProviders)
-    .where(eq(ssoProviders.enabled, true))
-    .orderBy(asc(ssoProviders.displayName), asc(ssoProviders.providerId));
+export const listEnabledProviders = async (db: CloudDatabase) => {
+  const list = (table: typeof ssoProviders | typeof samlProviders) =>
+    db
+      .select({ providerId: table.providerId, displayName: table.displayName })
+      .from(table)
+      .where(eq(table.enabled, true))
+      .orderBy(asc(table.displayName), asc(table.providerId));
+  // `kind` stays the same for clients that know no other.
+  const oidc = (await list(ssoProviders)).map((row) => ({ ...row, protocol: "oidc" as const }));
+  const saml = (await list(samlProviders)).map((row) => ({ ...row, protocol: "saml" as const }));
+  return [...oidc, ...saml].map((row) => ({ ...row, kind: "oidc" as const }));
+};
+
+/** How `account` names a SAML provider, apart from any OpenID Connect provider. */
+export const samlAccountProvider = (providerId: string) => `saml:${providerId}`;
+const samlProviderOf = (accountProvider: string) =>
+  accountProvider.startsWith("saml:") ? accountProvider.slice("saml:".length) : undefined;
+
+/** What decides whom an enabled provider lets in. */
+const findVouching = async (db: CloudDatabase, accountProvider: string) => {
+  const samlProviderId = samlProviderOf(accountProvider);
+  if (samlProviderId === undefined) return findEnabledProvider(db, accountProvider);
+  const [row] = await db
+    .select()
+    .from(samlProviders)
+    .where(and(eq(samlProviders.providerId, samlProviderId), eq(samlProviders.enabled, true)));
+  // The provider signs the address, and nothing in SAML says whether it verified it.
+  return row && { ...row, trustEmailClaim: true };
+};
 
 const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1);
 
@@ -177,16 +202,24 @@ const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1
  * enabled one claims it, and whether one of those brings people into this org.
  */
 export const domainClaim = async (db: CloudDatabase, address: string, orgId: string) => {
-  const providers = await db
-    .select({
-      domains: ssoProviders.domains,
-      servesOrg: sql<boolean>`(${ssoProviders.autoProvisionOrgId} = ${orgId} or exists (
-        select 1 from ${ssoGroupMappings}
-        where ${ssoGroupMappings.providerId} = ${ssoProviders.providerId}
-          and ${ssoGroupMappings.orgId} = ${orgId})) is true`,
-    })
-    .from(ssoProviders)
-    .where(eq(ssoProviders.enabled, true));
+  const list = (
+    table: typeof ssoProviders | typeof samlProviders,
+    mappings: typeof ssoGroupMappings | typeof samlGroupMappings,
+  ) =>
+    db
+      .select({
+        domains: table.domains,
+        servesOrg: sql<boolean>`(${table.autoProvisionOrgId} = ${orgId} or exists (
+          select 1 from ${mappings}
+          where ${mappings.providerId} = ${table.providerId}
+            and ${mappings.orgId} = ${orgId})) is true`,
+      })
+      .from(table)
+      .where(eq(table.enabled, true));
+  const providers = [
+    ...(await list(ssoProviders, ssoGroupMappings)),
+    ...(await list(samlProviders, samlGroupMappings)),
+  ];
   const claiming = providers.filter(({ domains }) => domains.includes(domainOf(address)));
   return {
     claimed: claiming.length > 0,
@@ -205,10 +238,12 @@ export const requiresSso = async (
 ) => {
   const address = email.trim().toLowerCase();
   const domain = domainOf(address);
-  const enforcing = await db
-    .select({ domains: ssoProviders.domains })
-    .from(ssoProviders)
-    .where(and(eq(ssoProviders.enabled, true), eq(ssoProviders.enforceSso, true)));
+  const enforcingOf = (table: typeof ssoProviders | typeof samlProviders) =>
+    db
+      .select({ domains: table.domains })
+      .from(table)
+      .where(and(eq(table.enabled, true), eq(table.enforceSso, true)));
+  const enforcing = [...(await enforcingOf(ssoProviders)), ...(await enforcingOf(samlProviders))];
   if (!enforcing.some(({ domains }) => domains.includes(domain))) return false;
   if (!exceptSuperadmins) return true;
   const superadmins = await db
@@ -218,8 +253,8 @@ export const requiresSso = async (
   return superadmins.length === 0;
 };
 
-/** Where `getUserInfo` leaves the groups for `checkSsoUser`. */
-const GROUPS = "cabricodeGroups";
+/** Where the profile of a sign-in holds the groups for `checkSsoUser`. */
+export const GROUPS = "cabricodeGroups";
 /** Entra ID stops listing them at 200 as well. */
 const MAX_GROUPS = 200;
 
@@ -380,10 +415,11 @@ export const sso = (db: CloudDatabase, config: Config) => {
 /** What a new account gets from the provider it was created through. */
 interface AutoProvision {
   readonly orgId: string;
-  readonly role: ProviderRow["defaultRole"];
+  readonly role: CabriCodeSsoMappedRole;
 }
 /** A sign-in that a provider vouched for, until its session exists. */
 export interface SsoSignIn {
+  /** As `account` has it. */
   readonly providerId: string;
   readonly groups: ReadonlyArray<string>;
   readonly autoProvision?: AutoProvision;
@@ -400,15 +436,15 @@ const rolesFromGroups = async (
   { providerId, groups }: Pick<SsoSignIn, "providerId" | "groups">,
 ) => {
   if (groups.length === 0) return [];
+  const samlProviderId = samlProviderOf(providerId);
+  const table = samlProviderId === undefined ? ssoGroupMappings : samlGroupMappings;
   const mappings = await db
-    .select({
-      groupName: ssoGroupMappings.groupName,
-      orgId: ssoGroupMappings.orgId,
-      role: ssoGroupMappings.role,
-    })
-    .from(ssoGroupMappings)
-    .innerJoin(organization, eq(organization.id, ssoGroupMappings.orgId))
-    .where(and(eq(ssoGroupMappings.providerId, providerId), isNull(organization.suspendedAt)));
+    .select({ groupName: table.groupName, orgId: table.orgId, role: table.role })
+    .from(table)
+    .innerJoin(organization, eq(organization.id, table.orgId))
+    .where(
+      and(eq(table.providerId, samlProviderId ?? providerId), isNull(organization.suspendedAt)),
+    );
   // Compared here: a claim may hold characters that PostgreSQL refuses.
   const held = Map.groupBy(
     mappings.filter(({ groupName }) => groups.includes(groupName)),
@@ -434,7 +470,8 @@ export const checkSsoUser = async (
   },
 ) => {
   if (source.method !== "oauth") return undefined;
-  const row = await findEnabledProvider(db, source.oauth?.providerId ?? "");
+  const providerId = source.oauth?.providerId ?? "";
+  const row = await findVouching(db, providerId);
   if (!row) return refuse("sso_provider_disabled", "This sign-in provider is not available.");
   const email = (info.email ?? "").trim().toLowerCase();
   if (info.emailVerified !== true && !row.trustEmailClaim) {
@@ -443,7 +480,6 @@ export const checkSsoUser = async (
   if (!row.domains.includes(domainOf(email))) {
     return refuse("email_domain_not_allowed", "Your email address may not use this provider.");
   }
-  const { providerId } = row;
   const groups = groupsIn(source.oauth?.profile, GROUPS);
   if (source.action !== "create-user") {
     const [active] = await db

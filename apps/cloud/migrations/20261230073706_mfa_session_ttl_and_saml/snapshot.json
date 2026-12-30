@@ -1,0 +1,1563 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "e34486da-4591-4a36-ae51-5468335d279f",
+  "prevIds": ["f75e9bae-f093-4994-aa63-6dc395954c2a"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_mfa_challenges"],
+      "writes": [
+        "s|tbl|public.cabricode_mfa_challenges",
+        "n|tbl|public.cabricode_mfa_challenges",
+        "e|tbl|public.cabricode_mfa_challenges",
+        "n|rel|public.cabricode_mfa_challenges",
+        "n|type|public.cabricode_mfa_challenges",
+        "n|rel|public.cabricode_mfa_challenges_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_saml_assertions"],
+      "writes": [
+        "s|tbl|public.cabricode_saml_assertions",
+        "n|tbl|public.cabricode_saml_assertions",
+        "e|tbl|public.cabricode_saml_assertions",
+        "n|rel|public.cabricode_saml_assertions",
+        "n|type|public.cabricode_saml_assertions",
+        "n|rel|public.cabricode_saml_assertions_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_saml_group_mappings"],
+      "writes": [
+        "s|tbl|public.cabricode_saml_group_mappings",
+        "n|tbl|public.cabricode_saml_group_mappings",
+        "e|tbl|public.cabricode_saml_group_mappings",
+        "n|rel|public.cabricode_saml_group_mappings",
+        "n|type|public.cabricode_saml_group_mappings",
+        "n|rel|public.cabricode_saml_group_mappings_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_saml_providers"],
+      "writes": [
+        "s|tbl|public.cabricode_saml_providers",
+        "n|tbl|public.cabricode_saml_providers",
+        "e|tbl|public.cabricode_saml_providers",
+        "n|rel|public.cabricode_saml_providers",
+        "n|type|public.cabricode_saml_providers",
+        "n|rel|public.cabricode_saml_providers_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_user_mfa"],
+      "writes": [
+        "s|tbl|public.cabricode_user_mfa",
+        "n|tbl|public.cabricode_user_mfa",
+        "e|tbl|public.cabricode_user_mfa",
+        "n|rel|public.cabricode_user_mfa",
+        "n|type|public.cabricode_user_mfa",
+        "n|rel|public.cabricode_user_mfa_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_user_mfa_backup_codes"],
+      "writes": [
+        "s|tbl|public.cabricode_user_mfa_backup_codes",
+        "n|tbl|public.cabricode_user_mfa_backup_codes",
+        "e|tbl|public.cabricode_user_mfa_backup_codes",
+        "n|rel|public.cabricode_user_mfa_backup_codes",
+        "n|type|public.cabricode_user_mfa_backup_codes",
+        "n|rel|public.cabricode_user_mfa_backup_codes_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "session", "auth_method"],
+      "writes": [
+        "s|col|public.session.auth_method",
+        "n|col|public.session.auth_method",
+        "e|col|public.session.auth_method"
+      ],
+      "reads": ["n|tbl|public.session", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_org_settings",
+        "require_mfa_for_password_users"
+      ],
+      "writes": [
+        "s|col|public.cabricode_org_settings.require_mfa_for_password_users",
+        "n|col|public.cabricode_org_settings.require_mfa_for_password_users",
+        "e|col|public.cabricode_org_settings.require_mfa_for_password_users"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "cabricode_org_settings", "session_max_age_days"],
+      "writes": [
+        "s|col|public.cabricode_org_settings.session_max_age_days",
+        "n|col|public.cabricode_org_settings.session_max_age_days",
+        "e|col|public.cabricode_org_settings.session_max_age_days"
+      ],
+      "reads": ["n|tbl|public.cabricode_org_settings", "n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_mfa_challenges",
+        "cabricode_mfa_challenges_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_mfa_challenges_user",
+        "n|idx|public.cabricode_mfa_challenges_user",
+        "e|idx|public.cabricode_mfa_challenges_user",
+        "n|rel|public.cabricode_mfa_challenges_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_mfa_challenges",
+        "n|sch|public",
+        "n|col|public.cabricode_mfa_challenges.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_mfa_challenges",
+        "cabricode_mfa_challenges_expires"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_mfa_challenges_expires",
+        "n|idx|public.cabricode_mfa_challenges_expires",
+        "e|idx|public.cabricode_mfa_challenges_expires",
+        "n|rel|public.cabricode_mfa_challenges_expires"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_mfa_challenges",
+        "n|sch|public",
+        "n|col|public.cabricode_mfa_challenges.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_saml_assertions",
+        "cabricode_saml_assertions_expires"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_saml_assertions_expires",
+        "n|idx|public.cabricode_saml_assertions_expires",
+        "e|idx|public.cabricode_saml_assertions_expires",
+        "n|rel|public.cabricode_saml_assertions_expires"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_assertions",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_assertions.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_saml_group_mappings",
+        "cabricode_saml_group_mappings_once"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_saml_group_mappings_once",
+        "n|idx|public.cabricode_saml_group_mappings_once",
+        "e|idx|public.cabricode_saml_group_mappings_once",
+        "n|rel|public.cabricode_saml_group_mappings_once"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_group_mappings",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_group_mappings.provider_id",
+        "n|col|public.cabricode_saml_group_mappings.group_name",
+        "n|col|public.cabricode_saml_group_mappings.org_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_user_mfa_backup_codes",
+        "cabricode_user_mfa_backup_codes_user"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_user_mfa_backup_codes_user",
+        "n|idx|public.cabricode_user_mfa_backup_codes_user",
+        "e|idx|public.cabricode_user_mfa_backup_codes_user",
+        "n|rel|public.cabricode_user_mfa_backup_codes_user"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_user_mfa_backup_codes",
+        "n|sch|public",
+        "n|col|public.cabricode_user_mfa_backup_codes.user_id",
+        "n|col|public.cabricode_user_mfa_backup_codes.used_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_mfa_challenges"],
+      "writes": [
+        "s|fk|public.cabricode_mfa_challenges.cabricode_mfa_challenges_user_id_user_id_fkey",
+        "n|fk|public.cabricode_mfa_challenges.cabricode_mfa_challenges_user_id_user_id_fkey",
+        "e|fk|public.cabricode_mfa_challenges.cabricode_mfa_challenges_user_id_user_id_fkey",
+        "n|con|public.cabricode_mfa_challenges.cabricode_mfa_challenges_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_mfa_challenges",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_mfa_challenges.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_saml_assertions"],
+      "writes": [
+        "s|fk|public.cabricode_saml_assertions.cabricode_saml_assertions_sN9cLJoFKYkY_fkey",
+        "n|fk|public.cabricode_saml_assertions.cabricode_saml_assertions_sN9cLJoFKYkY_fkey",
+        "e|fk|public.cabricode_saml_assertions.cabricode_saml_assertions_sN9cLJoFKYkY_fkey",
+        "n|con|public.cabricode_saml_assertions.cabricode_saml_assertions_sN9cLJoFKYkY_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_assertions",
+        "n|sch|public",
+        "n|tbl|public.cabricode_saml_providers",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_assertions.provider_id",
+        "n|col|public.cabricode_saml_providers.provider_id",
+        "e|uniqueness|public.cabricode_saml_providers.provider_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_saml_group_mappings"],
+      "writes": [
+        "s|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_xh5VpktRfM1u_fkey",
+        "n|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_xh5VpktRfM1u_fkey",
+        "e|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_xh5VpktRfM1u_fkey",
+        "n|con|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_xh5VpktRfM1u_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_group_mappings",
+        "n|sch|public",
+        "n|tbl|public.cabricode_saml_providers",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_group_mappings.provider_id",
+        "n|col|public.cabricode_saml_providers.provider_id",
+        "e|uniqueness|public.cabricode_saml_providers.provider_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_saml_group_mappings"],
+      "writes": [
+        "s|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_org_id_organization_id_fkey",
+        "n|con|public.cabricode_saml_group_mappings.cabricode_saml_group_mappings_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_group_mappings",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_group_mappings.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_saml_providers"],
+      "writes": [
+        "s|fk|public.cabricode_saml_providers.cabricode_saml_providers_PN5HUVgL1oq6_fkey",
+        "n|fk|public.cabricode_saml_providers.cabricode_saml_providers_PN5HUVgL1oq6_fkey",
+        "e|fk|public.cabricode_saml_providers.cabricode_saml_providers_PN5HUVgL1oq6_fkey",
+        "n|con|public.cabricode_saml_providers.cabricode_saml_providers_PN5HUVgL1oq6_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_providers",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_providers.auto_provision_org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_saml_providers"],
+      "writes": [
+        "s|fk|public.cabricode_saml_providers.cabricode_saml_providers_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_saml_providers.cabricode_saml_providers_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_saml_providers.cabricode_saml_providers_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_saml_providers.cabricode_saml_providers_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_saml_providers",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_saml_providers.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_user_mfa"],
+      "writes": [
+        "s|fk|public.cabricode_user_mfa.cabricode_user_mfa_user_id_user_id_fkey",
+        "n|fk|public.cabricode_user_mfa.cabricode_user_mfa_user_id_user_id_fkey",
+        "e|fk|public.cabricode_user_mfa.cabricode_user_mfa_user_id_user_id_fkey",
+        "n|con|public.cabricode_user_mfa.cabricode_user_mfa_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_user_mfa",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_user_mfa.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_user_mfa_backup_codes"],
+      "writes": [
+        "s|fk|public.cabricode_user_mfa_backup_codes.cabricode_user_mfa_backup_codes_user_id_user_id_fkey",
+        "n|fk|public.cabricode_user_mfa_backup_codes.cabricode_user_mfa_backup_codes_user_id_user_id_fkey",
+        "e|fk|public.cabricode_user_mfa_backup_codes.cabricode_user_mfa_backup_codes_user_id_user_id_fkey",
+        "n|con|public.cabricode_user_mfa_backup_codes.cabricode_user_mfa_backup_codes_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_user_mfa_backup_codes",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_user_mfa_backup_codes.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "cabricode_org_settings"],
+      "writes": [
+        "s|ck|public.cabricode_org_settings.cabricode_org_settings_session_max_age_days",
+        "n|ck|public.cabricode_org_settings.cabricode_org_settings_session_max_age_days",
+        "e|ck|public.cabricode_org_settings.cabricode_org_settings_session_max_age_days",
+        "n|con|public.cabricode_org_settings.cabricode_org_settings_session_max_age_days"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_settings",
+        "n|sch|public",
+        "n|col|public.cabricode_org_settings.session_max_age_days"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_mfa_challenges",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_saml_assertions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_saml_group_mappings",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_saml_providers",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_user_mfa",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_user_mfa_backup_codes",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "session",
+        "name": "auth_method",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "purpose",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "attempts",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "expires_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "require_mfa_for_password_users",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "session_max_age_days",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "assertion_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "provider_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "expires_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "provider_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "group_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "provider_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "display_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "entity_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "sso_url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "certificate_pem",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "domains",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "group_attribute",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "auto_provision_org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "default_role",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'member'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "enforce_sso",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "last_used_step",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "verified_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "code_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "used_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "cabricode_mfa_challenges_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "cabricode_mfa_challenges_expires",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "cabricode_saml_assertions_expires",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "cabricode_saml_group_mappings_once",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "group_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "cabricode_user_mfa_backup_codes_user",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "used_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "cabricode_mfa_challenges_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "cabricode_saml_assertions_sN9cLJoFKYkY_fkey",
+        "nameExplicit": false,
+        "columns": ["provider_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_saml_providers",
+        "columnsTo": ["provider_id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "cabricode_saml_group_mappings_xh5VpktRfM1u_fkey",
+        "nameExplicit": false,
+        "columns": ["provider_id"],
+        "schemaTo": "public",
+        "tableTo": "cabricode_saml_providers",
+        "columnsTo": ["provider_id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "cabricode_saml_group_mappings_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_PN5HUVgL1oq6_fkey",
+        "nameExplicit": false,
+        "columns": ["auto_provision_org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "cabricode_user_mfa_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "cabricode_user_mfa_backup_codes_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "cabricode_mfa_challenges_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_assertions",
+        "name": "cabricode_saml_assertions_pkey",
+        "columns": ["assertion_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "cabricode_saml_group_mappings_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_pkey",
+        "columns": ["provider_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa",
+        "name": "cabricode_user_mfa_pkey",
+        "columns": ["user_id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_user_mfa_backup_codes",
+        "name": "cabricode_user_mfa_backup_codes_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_mfa_challenges",
+        "name": "cabricode_mfa_challenges_purpose",
+        "value": "\"purpose\" = 'sign_in'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_settings",
+        "name": "cabricode_org_settings_session_max_age_days",
+        "value": "\"session_max_age_days\" is null or (\"session_max_age_days\" >= 1 and \"session_max_age_days\" <= 90)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_group_mappings",
+        "name": "cabricode_saml_group_mappings_role",
+        "value": "\"role\" in ('admin', 'member', 'viewer')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_id",
+        "value": "\"provider_id\" ~ '^[a-z0-9][a-z0-9-]{1,47}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_role",
+        "value": "\"default_role\" in ('admin', 'member', 'viewer')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_saml_providers",
+        "name": "cabricode_saml_providers_domains",
+        "value": "jsonb_array_length(\"domains\") > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

@@ -49,11 +49,7 @@ import * as IssueStream from "./IssueStream.ts";
 import { lockWritableScope } from "./scopes.ts";
 
 type Principal = IssueAccess.Principal;
-type MachineError =
-  | CabriCodeForbiddenError
-  | CabriCodeNotFoundError
-  | CabriCodeConflictError
-  | CloudDb.CloudDbError;
+type MachineError = IssueAccess.AccessError | CabriCodeConflictError;
 
 interface DispatchTarget {
   readonly environmentId: EnvironmentId;
@@ -76,7 +72,7 @@ export class IssueDispatchService extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<
       ReadonlyArray<CabriCodeIssueDispatch>,
-      CabriCodeForbiddenError | CloudDb.CloudDbError
+      Exclude<IssueAccess.AccessError, CabriCodeNotFoundError>
     >;
     /** Of any number of requests at once, one gets the work and the others a conflict. */
     readonly claim: (

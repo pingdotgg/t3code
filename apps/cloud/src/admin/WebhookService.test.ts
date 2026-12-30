@@ -26,6 +26,7 @@ const callerOf = (userId: string, superadmin = false): AdminCaller => ({
     userId,
     email: `${userId}@example.com`,
     instanceRole: superadmin ? "superadmin" : "user",
+    signIn: null,
     orgMemberships: superadmin ? [] : [{ orgId: ACME, role: "admin" }],
   },
   headers: null,

@@ -23,7 +23,7 @@ import { encryptClientSecret } from "../auth/ssoCrypto.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { account } from "../persistence/auth-schema.ts";
-import { ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
+import { samlProviders, ssoGroupMappings, ssoProviders } from "../persistence/schema.ts";
 import {
   type AdminCaller,
   conflict,
@@ -118,15 +118,15 @@ const loadMappings = async (
     }));
 };
 
-const mapsTwice = (mappings: ReadonlyArray<CabriCodeSsoGroupMapping>) =>
+export const mapsTwice = (mappings: ReadonlyArray<CabriCodeSsoGroupMapping>) =>
   new Set(mappings.map(({ orgId, groupName }) => `${orgId} ${groupName}`)).size < mappings.length;
-const MAPPED_TWICE = "A group can be mapped to an organization only once.";
+export const MAPPED_TWICE = "A group can be mapped to an organization only once.";
 
 /**
  * Take it first, for the lock order in TRD.md. The answer refuses an org that does not exist or is
  * suspended, unless the provider named it before.
  */
-const lockNamedOrgs = async (
+export const lockNamedOrgs = async (
   tx: CloudDb.CloudDatabase,
   orgIds: ReadonlyArray<string | null | undefined>,
 ) => {
@@ -213,6 +213,11 @@ export const layer = Layer.effect(
           if (isForbidden(allowed)) return allowed;
           const refused = refusalOf();
           if (refused) return refused;
+          const taken = await tx
+            .select({ providerId: samlProviders.providerId })
+            .from(samlProviders)
+            .where(eq(samlProviders.providerId, providerId));
+          if (taken.length > 0) return conflict("A SAML provider with this id exists already.");
           const [created] = await tx
             .insert(ssoProviders)
             .values({

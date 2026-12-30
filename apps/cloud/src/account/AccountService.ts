@@ -12,7 +12,7 @@ import {
   type CabriCodeOrgId,
   type CabriCodeRateLimitError,
 } from "@t3tools/contracts/cabricodeCloud";
-import { hashPassword, verifyPassword } from "better-auth/crypto";
+import { hashPassword } from "better-auth/crypto";
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,14 +27,14 @@ import {
   notFound,
 } from "../admin/guards.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
-import { deleteCredentials, deleteSession, PASSWORD_PROVIDER } from "../auth/credentials.ts";
+import { deleteCredentials, deleteSession } from "../auth/credentials.ts";
 import { endMembership, isLastOwner, lockHandOver, lockMembers } from "../auth/memberships.ts";
 import { highestOrgRole } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import { account, member, organization, session } from "../persistence/auth-schema.ts";
-import { enforceRateLimit } from "../rateLimits.ts";
+import { checkCurrentPassword } from "./currentPassword.ts";
 
 /** A person signed in with a session, and the request it goes into the audit log with. */
 export interface AccountCaller {
@@ -192,34 +192,12 @@ export const layer = Layer.effect(
 
       changePassword: Effect.fn("AccountService.changePassword")(function* (caller, input) {
         const { userId, headers } = caller;
-        yield* enforceRateLimit(
-          db,
-          { bucket: "change-password", subject: userId, max: 5, windowSeconds: 60 },
-          "Too many attempts. Try again in a minute.",
-        );
-        const [stored] = yield* db.run("find-password", (tx) =>
-          tx
-            .select({ id: account.id, hash: account.password })
-            .from(account)
-            .where(and(eq(account.userId, userId), eq(account.providerId, PASSWORD_PROVIDER))),
-        );
-        if (!stored?.hash) {
+        const stored = yield* checkCurrentPassword(db, caller, input.currentPassword);
+        if (stored === null) {
           return yield* conflict("This account signs in through a provider and has no password.");
         }
         const { id, hash } = stored;
         const audited = { actorUserId: userId, targetType: "user", targetId: userId, headers };
-        // Outside a transaction: hashing takes a while, and must not hold a connection.
-        const correct = yield* Effect.promise(() =>
-          verifyPassword({ hash, password: Redacted.value(input.currentPassword) }),
-        );
-        if (!correct) {
-          yield* db.run("audit-rejected-password", (tx) =>
-            recordAudit(tx, { ...audited, action: "account.password_rejected" }),
-          );
-          return yield* new CabriCodeForbiddenError({
-            detail: "The current password is not correct.",
-          });
-        }
         const next = yield* Effect.promise(() => hashPassword(Redacted.value(input.newPassword)));
         const { queued, ended } = yield* transaction("account-change-password", async (tx) => {
           const changed = await tx

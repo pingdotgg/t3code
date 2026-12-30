@@ -19,6 +19,7 @@ import {
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { TwoFactorSection } from "./TwoFactorSection";
 import {
   ClerkUserProfilePage,
   ClerkUserProfileRefreshButton,
@@ -33,10 +34,11 @@ export function AccountSecurityPage() {
   return (
     <ClerkUserProfilePage
       title={gt`Security`}
-      description={gt`Your password, and where you are signed in.`}
+      description={gt`Your password, two-factor authentication, and where you are signed in.`}
       action={<ClerkUserProfileRefreshButton isPending={sessions.waiting} onClick={refresh} />}
     >
       <ChangePassword />
+      <TwoFactorSection />
       <section className="border-t py-4">
         <h3 className="text-sm leading-4.5 font-medium">
           <T>Active sessions</T>

@@ -4,7 +4,9 @@ import {
   CabriCodeAdminInvitationCreated,
   type CabriCodeAdminInvitationCreateInput,
 } from "@t3tools/contracts/cabricodeAdmin";
+import { readMfaChallenge, SIGN_IN_REFUSALS } from "@t3tools/client-runtime/state/cabricodeAccount";
 import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
+import { CABRICODE_MFA_COMPLETE_PATH } from "@t3tools/contracts/cabricodeSignIn";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -46,11 +48,16 @@ function refused(status: number, body: unknown) {
   const text =
     code === "INVALID_EMAIL_OR_PASSWORD"
       ? msg("That email and password do not match an account.")
-      : status === 429
-        ? msg("Too many attempts. Wait a moment and try again.")
-        : message || detail || msg("The server could not complete this. Try again.");
+      : ((code && SIGN_IN_REFUSALS[code]) ??
+        (status === 429
+          ? msg("Too many attempts. Wait a moment and try again.")
+          : message || detail || msg("The server could not complete this. Try again.")));
   return new CloudAuthError({ ...translatableMessage(text), status, code });
 }
+
+/** Whether another code may be tried. Any other refusal needs the password once more. */
+export const isWrongMfaCode = (error: unknown) =>
+  isCloudAuthError(error) && error.code === "INVALID_MFA_CODE";
 
 export interface AuthStorage {
   getSecureItem(key: string): string | undefined;
@@ -160,12 +167,7 @@ export function makeCabriCodeAuth(input: {
   } satisfies CabriCodeSessionPort;
 
   /** Stores the session a sign-in or sign-up answered with. The caller tells the listeners. */
-  const openSession = async (
-    path: string,
-    account: object,
-    headers?: Readonly<Record<string, string>>,
-  ): Promise<StoredSession> => {
-    const response = await request(path, null, account, headers);
+  const storeSession = (response: Awaited<ReturnType<typeof request>>): StoredSession => {
     const { body } = response;
     const token = response.headers.get("set-auth-token") ?? (isTokenBody(body) ? body.token : null);
     if (!response.ok || !token || !isAccountBody(body)) throw refused(response.status, body);
@@ -173,12 +175,55 @@ export function makeCabriCodeAuth(input: {
     input.storage().setSecureItem(SESSION_STORAGE_KEY, encodeStoredSession(session));
     return session;
   };
+  const openSession = async (
+    path: string,
+    account: object,
+    headers?: Readonly<Record<string, string>>,
+  ) => storeSession(await request(path, null, account, headers));
+
+  /** The session, or the challenge token when the account also wants a code. */
+  const signInWithPassword = async (credentials: {
+    readonly email: string;
+    readonly password: string;
+  }) => {
+    const response = await request("/api/auth/sign-in/email", null, credentials);
+    return readMfaChallenge(response.body) ?? storeSession(response);
+  };
+
+  const acceptInvitation = async (
+    session: StoredSession,
+    { id: invitationId }: CabriCodeInvitationPreview,
+  ) => {
+    try {
+      const accepted = await request("/api/auth/organization/accept-invitation", session.token, {
+        invitationId,
+      });
+      if (!accepted.ok) throw refused(accepted.status, accepted.body);
+    } finally {
+      // Not before: the relay tokens listeners ask for belong to the organization joined here.
+      notify();
+    }
+  };
 
   return {
     port,
+    /** Resolves with a challenge for `completeMfa` when the account also wants a code, or null. */
     signIn: async (credentials: { readonly email: string; readonly password: string }) => {
-      await openSession("/api/auth/sign-in/email", credentials);
+      const session = await signInWithPassword(credentials);
+      if (typeof session === "string") return session;
       notify();
+      return null;
+    },
+    /** Finishes a sign-in, and joins the organization it was for. */
+    completeMfa: async (proof: {
+      readonly challengeToken: string;
+      readonly code: string;
+      readonly invitation?: CabriCodeInvitationPreview | undefined;
+    }) => {
+      const { invitation, ...body } = proof;
+      const session = await openSession(CABRICODE_MFA_COMPLETE_PATH, body);
+      if (invitation === undefined) notify();
+      else await acceptInvitation(session, invitation);
     },
     /** Redeems the one-time code the web app's sign-in page handed back. */
     signInWithCode: async (code: {
@@ -210,7 +255,10 @@ export function makeCabriCodeAuth(input: {
         status,
       });
     },
-    /** Creates the invited account, or signs in to it when that email already has one, and joins. */
+    /**
+     * Creates the invited account, or signs in to it when that email already has one, and joins.
+     * Resolves with a challenge for `completeMfa` when that account also wants a code, or null.
+     */
     joinOrganization: async (join: {
       readonly invitation: CabriCodeInvitationPreview;
       readonly name: string;
@@ -226,17 +274,11 @@ export function makeCabriCodeAuth(input: {
         if (!(isCloudAuthError(error) && error.code?.startsWith("USER_ALREADY_EXISTS"))) {
           throw error;
         }
-        return openSession("/api/auth/sign-in/email", credentials);
+        return signInWithPassword(credentials);
       });
-      try {
-        const accepted = await request("/api/auth/organization/accept-invitation", session.token, {
-          invitationId: invitation.id,
-        });
-        if (!accepted.ok) throw refused(accepted.status, accepted.body);
-      } finally {
-        // Not before: the relay tokens listeners ask for belong to the organization joined here.
-        notify();
-      }
+      if (typeof session === "string") return session;
+      await acceptInvitation(session, invitation);
+      return null;
     },
     /** Signs this device out even when the server cannot be told. */
     signOut: async () => {
