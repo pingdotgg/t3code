@@ -64,7 +64,8 @@ const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
 const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
 
-const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+export const INLINE_CODE_POSITION_PATTERN =
+  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
 
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
@@ -725,7 +726,7 @@ function tableColumnCount(row: string): number {
   return columns;
 }
 
-function isTableDelimiter(header: string, line: string): boolean {
+export function isTableDelimiter(header: string, line: string): boolean {
   const first = line[0];
   if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
@@ -1139,22 +1140,19 @@ function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number
 export function markdownLinkDestinationScanner(markdown: string) {
   const whitespaceEnd = markdownRunEndFinder(markdown, /[^ \t\r\n\f\v]|\n[ \t\r]*\n/g);
   const angleEnd = markdownRunEndFinder(markdown, /\\[\\<>]|[<>\r\n]/g);
-  // Separate caches keep scans moving forward when angle destinations fall back to bare ones.
-  const angleTail = markdownLinkTailScanner(markdown);
-  const bareTail = markdownLinkTailScanner(markdown);
+  const tail = markdownLinkTailScanner(markdown);
   return (start: number) => {
     if (markdown[start] !== "(") return null;
     const hrefStart = whitespaceEnd(start + 1);
     if (markdown[hrefStart] === "<") {
       const hrefEnd = angleEnd(hrefStart + 1);
-      if (hrefEnd > hrefStart + 1 && markdown[hrefEnd] === ">") {
-        const end = angleTail(hrefEnd + 1);
-        if (end !== null) return { hrefStart: hrefStart + 1, hrefEnd, end };
-      }
+      if (markdown[hrefEnd] !== ">") return null;
+      const end = tail(hrefEnd + 1);
+      return end === null ? null : { hrefStart: hrefStart + 1, hrefEnd, end };
     }
     const hrefEnd = bareMarkdownLinkDestinationEnd(markdown, hrefStart);
     if (hrefEnd === null) return null;
-    const end = bareTail(hrefEnd);
+    const end = tail(hrefEnd);
     return end === null ? null : { hrefStart, hrefEnd, end };
   };
 }
@@ -1293,12 +1291,74 @@ export function blankMarkdownCode(text: string): string {
   return blanked + source.markdown.slice(cursor);
 }
 
+// A bracket that does not open an image, a `<` or a table's `|` may keep the link from forming.
+const MAYBE_BROKEN_LINK_LABEL = /(?:^|[^!]|\\!)\[|[<|]/;
+// A preceding GFM bare URL (`http://…`, `https://…`, `www.…`) can continue into `[` until whitespace or `<`.
+const PRECEDING_BARE_URL_START = /^(?:https?:\/\/[^\p{P}]|www\.)/iu;
+const PRECEDING_BARE_URL = /[^A-Za-z]https?:\/\/[^\p{P}]|[\s(*_[\]~]www\./iu;
+const PRECEDING_BARE_URL_OVERLAP = 12;
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
+  let urlScanned = 0;
+  let urlRunBoundary = -1;
+  let urlRunMatches = false;
+  const closedImages: Array<{ start: number; to: number }> = [];
+  let closedImageIndex = 0;
+  const matchesBareUrl = (from: number, end: number) =>
+    (from === 0 && PRECEDING_BARE_URL_START.test(markdown.slice(0, end))) ||
+    PRECEDING_BARE_URL.test(markdown.slice(from, end));
+  const scanUrlTo = (end: number): boolean => {
+    if (end <= urlScanned) return urlRunMatches;
+    let sep = end - 1;
+    while (sep >= urlScanned && !/[\s<]/.test(markdown[sep]!)) sep--;
+    if (sep >= urlScanned) {
+      urlRunBoundary = sep;
+      urlRunMatches = sep + 1 < end && matchesBareUrl(sep, end);
+    } else if (!urlRunMatches) {
+      const from = Math.max(
+        urlRunBoundary === -1 ? 0 : urlRunBoundary,
+        urlScanned - PRECEDING_BARE_URL_OVERLAP,
+      );
+      urlRunMatches = matchesBareUrl(from, end);
+    }
+    urlScanned = end;
+    return urlRunMatches;
+  };
+  const hasPrecedingBareUrl = (start: number): boolean => {
+    while (closedImageIndex < closedImages.length && closedImages[closedImageIndex]!.to <= start) {
+      const { start: imageStart, to: imageTo } = closedImages[closedImageIndex++]!;
+      if (imageTo <= urlScanned) continue;
+      if (!scanUrlTo(imageStart)) {
+        urlScanned = imageTo;
+        urlRunBoundary = imageTo - 1;
+        urlRunMatches = false;
+      }
+    }
+    return scanUrlTo(start);
+  };
+  visitLinkTails(markdown, (href, from, to, start, image) => {
     if (image) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+      if (!/[<|]/.test(markdown.slice(start + 2, from - 1))) {
+        while (closedImages.length > closedImageIndex && closedImages.at(-1)!.start >= start) {
+          closedImages.pop();
+        }
+        closedImages.push({ start, to });
+      }
+    } else {
+      const forms =
+        !hasPrecedingBareUrl(start) &&
+        !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1));
+      // Images in a link's label show as text, so they are not links of their own.
+      if (forms) {
+        while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+        urlScanned = to;
+        urlRunBoundary = to - 1;
+        urlRunMatches = false;
+      }
     }
     if (href) hrefs.push({ href, offset: from });
   });
