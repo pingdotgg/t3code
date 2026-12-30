@@ -30,7 +30,7 @@ export function resolveTrackedFolderInput(input: {
   if (query.length === 0) return null;
   if (
     hasUnrepresentableProjectPathWhitespace(
-      input.exactEntryPath ?? query,
+      input.exactEntryPath ?? input.query.trimStart(),
       input.platform,
       input.workspaceRoot,
     )

@@ -28,6 +28,21 @@ describe("resolveTrackedFolderInput", () => {
       { query: "../demo /./", listedDirectoryPath: "/srv/demo ", exactEntryPath: null },
       "ends-in-whitespace",
     ],
+    [
+      "an absolute path ending in a space as an error, not its sibling",
+      { query: "/srv/demo ", listedDirectoryPath: null, exactEntryPath: null },
+      "ends-in-whitespace",
+    ],
+    [
+      "an absolute path with leading whitespace before parent traversal",
+      { query: " /srv/..", listedDirectoryPath: null, exactEntryPath: null },
+      { path: "/", name: "/" },
+    ],
+    [
+      "pure whitespace as empty input",
+      { query: "   ", listedDirectoryPath: null, exactEntryPath: null },
+      null,
+    ],
   ])("resolves %s", (_label, input, expected) => {
     expect(
       resolveTrackedFolderInput({ platform: "linux", workspaceRoot: "/srv/current", ...input }),
