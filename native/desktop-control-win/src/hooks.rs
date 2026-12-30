@@ -71,6 +71,9 @@ unsafe fn control_key(key: u32, message: u32) {
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let key = &*(lparam as *const KBDLLHOOKSTRUCT);
+        if key.dwExtraInfo != TAG {
+            state::note_input();
+        }
         if key.dwExtraInfo != TAG && key.vkCode == VK_ESCAPE as u32 {
             match wparam as u32 {
                 // A key held down repeats its key-down; only the first press counts.
@@ -94,6 +97,9 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code >= 0 {
         let event = &*(lparam as *const MSLLHOOKSTRUCT);
         if event.dwExtraInfo != TAG {
+            if wparam as u32 != WM_MOUSEMOVE || !state::put_there(event.pt.x, event.pt.y) {
+                state::note_input();
+            }
             match wparam as u32 {
                 WM_MOUSEMOVE => {
                     if state::moved_away(event.pt.x, event.pt.y) {

@@ -82,6 +82,13 @@ export const HomeDirectory = Context.Reference<string>(
   },
 );
 
+export const TemporaryDirectory = Context.Reference<string>(
+  "@t3tools/shared/HostProcess/TemporaryDirectory",
+  {
+    defaultValue: () => NodeOS.tmpdir(),
+  },
+);
+
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
   "@t3tools/shared/HostProcess/Environment",
   {

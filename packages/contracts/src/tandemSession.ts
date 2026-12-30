@@ -96,11 +96,25 @@ export type TandemSessionLogEntry = typeof TandemSessionLogEntry.Type;
 /** The bubble's `status` while it works, for the pill, which has room for about 15 characters. */
 const TandemStatusLabel = Schema.optionalKey(Schema.String);
 
+const TandemIrreversibleStep = Schema.Struct({
+  action: TandemIrreversibleAction,
+  what: Schema.String,
+  to: Schema.String,
+});
+
+const TandemClearStep = Schema.Struct({
+  ...TandemIrreversibleStep.fields,
+  /** The user's own words that asked for it. Words from before Stop, or already acted on, ask for none. */
+  words: Schema.optionalKey(Schema.String),
+});
+
 /** A bubble starts as soon as both are filled. */
 export const TandemIntentSlip = Schema.Struct({
   action: Schema.NullOr(Schema.String),
   target: Schema.NullOr(Schema.String),
   status: TandemStatusLabel,
+  /** As on `start`. */
+  clear: Schema.optionalKey(TandemClearStep),
 });
 export type TandemIntentSlip = typeof TandemIntentSlip.Type;
 
@@ -113,6 +127,8 @@ export const TandemAction = Schema.Union([
     kind: Schema.Literal("start"),
     goal: Schema.String,
     status: TandemStatusLabel,
+    /** The step that can't be undone which the instruction clearly and completely asked for. */
+    clear: Schema.optionalKey(TandemClearStep),
   }),
   /** Reaches the bubble at its next safe step. */
   Schema.Struct({
@@ -134,18 +150,21 @@ export const TandemAction = Schema.Union([
     bubbleId: Schema.String,
     why: Schema.optionalKey(Schema.String),
   }),
+  /** Makes the bubble a normal thread the user keeps. One way. */
+  Schema.Struct({ kind: Schema.Literal("promote"), bubbleId: Schema.String }),
   /** Shows or updates the approval bubble, for when it is unsure the user wants the step. */
   Schema.Struct({
     kind: Schema.Literal("approve"),
     bubbleId: Schema.String,
-    action: TandemIrreversibleAction,
-    what: Schema.String,
-    to: Schema.String,
+    ...TandemIrreversibleStep.fields,
   }),
+  /** After `approve` in the same decision, a clear instruction for a bubble that already works. */
   Schema.Struct({
     kind: Schema.Literal("approved"),
     bubbleId: Schema.String,
     via: TandemApprovalVia,
+    /** The words that asked for it or said yes, which also tell what was on screen at that moment. */
+    words: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("reply"),

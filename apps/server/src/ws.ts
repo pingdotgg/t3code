@@ -77,6 +77,7 @@ import {
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
+  isBubbleThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
 import {
@@ -1335,6 +1336,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.desktopTandemTasksUpdate,
   WS_METHODS.desktopTandemBoardSubscribe,
   WS_METHODS.desktopTandemBubblePop,
+  WS_METHODS.desktopTandemBubblePromote,
   WS_METHODS.desktopTandemSessionStop,
   WS_METHODS.desktopTandemVoiceAvailability,
   WS_METHODS.desktopTandemVoiceState,
@@ -1953,6 +1955,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         readThreads: (threadIds) =>
           threadManagement.readShellSnapshot({
             location: "active",
+            omitBubbles: true,
             ...(threadIds === undefined ? {} : { threadIds }),
           }),
         listProjects: projects.listShells(),
@@ -2038,17 +2041,28 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           shellReads.set(key, read);
         }
       }
-      return yield* Effect.forEach(
+      const read = yield* Effect.forEach(
         coalesced,
         (stored) =>
           Effect.gen(function* () {
             if ("aggregateKind" in stored) {
-              return yield* projectItem(stored);
+              return { item: yield* projectItem(stored), shell: null };
             }
             const shell = yield* shellReads.get(stored.event)!;
-            return shellStreamItemFromThreadShell({ stored, shell });
+            return { item: shellStreamItemFromThreadShell({ stored, shell }), shell };
           }),
         { concurrency: 8 },
+      );
+      // A bubble's subagents name it only as their root, which their own shell cannot tell apart.
+      const bubbleIds = new Set(
+        read.some(({ shell }) => shell?.lineage.relationshipToParent === "subagent")
+          ? yield* threadManagement.listBubbleThreadIds()
+          : [],
+      );
+      return read.flatMap(({ item, shell }) =>
+        shell !== null && (isBubbleThread(shell) || bubbleIds.has(shell.lineage.rootThreadId))
+          ? []
+          : [item],
       );
     });
 
@@ -2659,6 +2673,10 @@ export const layerServerConfigWsRpc = (options: {
           ),
         [WS_METHODS.desktopTandemBubblePop]: ({ bubbleId }) =>
           TandemSession.fromOption(tandemSession, ({ pop }) => Effect.as(pop(bubbleId), {})),
+        [WS_METHODS.desktopTandemBubblePromote]: ({ threadId }) =>
+          TandemSession.fromOption(tandemSession, ({ promote }) =>
+            Effect.as(promote({ threadId }), {}),
+          ),
         [WS_METHODS.desktopTandemSessionStop]: () =>
           TandemSession.fromOption(tandemSession, ({ stop }) => Effect.as(stop, {})),
         [WS_METHODS.desktopTandemVoiceAvailability]: (input) =>
@@ -3251,7 +3269,13 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         }).pipe(
           Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
         );
-        return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
+        return {
+          snapshotSequence,
+          // Its transcript lists its subagents, but clients merge these rows into their thread lists.
+          threads: [...threads.threads, ...threads.archivedThreads].filter(
+            (thread) => !isBubbleThread(thread),
+          ),
+        };
       },
     );
     return OrchestrationReadWsRpcGroup.of({
@@ -3865,7 +3889,10 @@ const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
+              readThreads: threadManagement.readShellSnapshot({
+                location: "archive",
+                omitBubbles: true,
+              }),
               listProjects: projectStore.listShells(),
               latestSequence: applicationEvents.latestApplicationSequence,
             });

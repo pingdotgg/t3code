@@ -132,6 +132,8 @@ func requestStop(_ why: String) {
   guard session.active else { return }
   stopSignal.set(why)
   launcher.speak("")
+  // If the call drops now, the Mac doesn't hear what was called off again.
+  launcher.call.audio.forget()
   confirmPill.cancel()
   reply(["event": "stop", "reason": why])
   session.finish("Stopped")
@@ -349,7 +351,7 @@ func status(for step: [String: Any]) -> String {
 func info() -> [String: Any] {
   let front = NSWorkspace.shared.frontmostApplication
   let p = pointer.isHeld ? pointer.agentLocation : pointerLocation()
-  return [
+  let answer: [String: Any] = [
     "displays": displays().map {
       [
         "id": $0.id, "x": $0.bounds.minX, "y": $0.bounds.minY,
@@ -364,6 +366,7 @@ func info() -> [String: Any] {
     "heldModifiers": held.modifierNames,
     "monotonicSeconds": ProcessInfo.processInfo.systemUptime,
   ]
+  return userInputMonitor.idleMs().map { answer.merging(["userIdleMs": $0]) { a, _ in a } } ?? answer
 }
 
 func run(step: [String: Any]) throws -> [String: Any] {
@@ -568,6 +571,9 @@ func handle(_ line: RequestLines.Line) async {
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
     answer(act(steps, generation: request["generation"] as? Int ?? 0, line: line.number))
+  case "pointer-home":
+    pointer.release()
+    answer([:])
   case "launcher":
     onMain { launcher.summon() }
     answer([:])

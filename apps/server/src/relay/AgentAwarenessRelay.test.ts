@@ -747,6 +747,19 @@ describe("AgentAwarenessRelay", () => {
       }),
   );
 
+  it.effect("tells the relay nothing about a bubble, running or put away", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const bubble = { ...shell(), kind: "bubble" as const };
+      yield* Ref.set(currentShell, bubble);
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, { ...bubble, archivedAt: yield* DateTime.now });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.drain;
+      assert.equal(publications.length, 0);
+    }),
+  );
+
   it.effect("publishes a tombstone when a completed thread is settled through a domain event", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();

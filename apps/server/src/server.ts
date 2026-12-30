@@ -1728,7 +1728,9 @@ export const layerApplication = Layer.unwrap(
           TruSphereVoiceClient.layer,
         ),
       ),
-      Layer.provideMerge(Layer.merge(layerTruSphereSignedHttp, KevBinding.layerLive)),
+      Layer.provideMerge(
+        Layer.mergeAll(layerTruSphereSignedHttp, KevBinding.layerLive, layerTeamRelay),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),

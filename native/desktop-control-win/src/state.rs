@@ -33,6 +33,22 @@ pub fn cursor() -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// When the person last used their mouse or keyboard, in ms since boot; 0 before the first time.
+static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
+
+/// From the hooks: an event this helper did not send.
+pub fn note_input() {
+    LAST_INPUT.store(unsafe { GetTickCount64() }, Ordering::SeqCst);
+}
+
+/// How long the person's mouse and keyboard have been quiet; None before their first input.
+pub fn idle_ms() -> Option<u64> {
+    match LAST_INPUT.load(Ordering::SeqCst) {
+        0 => None,
+        last => Some(unsafe { GetTickCount64() }.saturating_sub(last)),
+    }
+}
+
 static STOP: Mutex<Option<&'static str>> = Mutex::new(None);
 
 pub fn stop_reason() -> Option<&'static str> {
@@ -145,11 +161,14 @@ struct Pointer {
     parked: Option<(i32, i32)>,
     /// Where the agent last put it.
     agent: Option<(i32, i32)>,
+    /// Where this helper last put it, which may be back where the person left it.
+    put: Option<(i32, i32)>,
 }
 
 static POINTER: Mutex<Pointer> = Mutex::new(Pointer {
     parked: None,
     agent: None,
+    put: None,
 });
 
 /// Borrows the pointer for the turn; a no-op while already borrowed.
@@ -168,7 +187,9 @@ pub fn agent_location() -> (i32, i32) {
 }
 
 pub fn set_agent(p: (i32, i32)) {
-    POINTER.lock().unwrap_or_else(|e| e.into_inner()).agent = Some(p);
+    let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
+    pointer.agent = Some(p);
+    pointer.put = Some(p);
 }
 
 pub fn is_held() -> bool {
@@ -177,6 +198,14 @@ pub fn is_held() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .parked
         .is_some()
+}
+
+/// From the mouse hook: SetCursorPos carries no tag, so a move to where this helper just put the
+/// cursor is its own. Never blocks, as below.
+pub fn put_there(x: i32, y: i32) -> bool {
+    POINTER
+        .try_lock()
+        .is_ok_and(|pointer| pointer.put == Some((x, y)))
 }
 
 /// From the mouse hook: the person moved more than a pixel away from where the agent put the
@@ -209,6 +238,9 @@ pub fn release_pointer() {
     let parked = {
         let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
         pointer.agent = None;
+        if pointer.parked.is_some() {
+            pointer.put = pointer.parked;
+        }
         pointer.parked.take()
     };
     if let Some((x, y)) = parked {

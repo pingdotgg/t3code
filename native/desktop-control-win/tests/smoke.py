@@ -254,6 +254,12 @@ def main(exe):
     check("a cancelled batch holds no key", user32.GetAsyncKeyState(0x10) & 0x8000 == 0)
     after = helper.call("act", steps=[{"kind": "wait", "seconds": 0.1}], generation=0)
     check("the batch after a cancel runs", "stopped" not in after, str(after))
+    user32.SetCursorPos(700, 500)
+    helper.call("act", steps=[{"kind": "move", "at": {"x": 150, "y": 150}, "preset": "fast"}], generation=0)
+    helper.call("pointer-home")
+    home = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(home))
+    check("pointer-home gives the cursor back", (home.x, home.y) == (700, 500), str((home.x, home.y)))
 
     # The Control key alone, only for the live session.
     def control(*moves):
@@ -319,6 +325,18 @@ def main(exe):
     took = helper.reply(request_id, seconds=5)
     check("moving the mouse hands it back", took.get("stopped") == "user-input", str(took))
     check("no stop event for a takeover", helper.events.empty())
+
+    # Typing, unlike the mouse, stops no batch, so the server asks how long ago it was.
+    send_inputs(key(0x10), key(0x10, True))
+    time.sleep(0.1)
+    idle = helper.call("info").get("userIdleMs")
+    check("info tells the person just typed", idle is not None and idle < 1000, str(idle))
+    time.sleep(1.2)
+    helper.call("act", steps=[{"kind": "move", "at": {"x": 300, "y": 300}, "preset": "fast"}, {"kind": "hold", "flags": 0x20000}, {"kind": "release"}], generation=0)
+    helper.call("pointer-home")
+    time.sleep(0.1)
+    idle = helper.call("info").get("userIdleMs")
+    check("the agent's own keys and moves are not the person's", idle is not None and idle >= 1200, str(idle))
 
     # The turn ends: the cursor goes back where the person left it.
     point = wintypes.POINT()

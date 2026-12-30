@@ -86,6 +86,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.desktopTandemTasksUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemBoardSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopTandemBubblePop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopTandemBubblePromote]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemSessionStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.desktopTandemVoiceAvailability]: AuthOrchestrationReadScope,
   [WS_METHODS.desktopTandemVoiceState]: AuthOrchestrationReadScope,
