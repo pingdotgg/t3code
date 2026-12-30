@@ -59,11 +59,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     select: (location) => (location.pathname === pathname ? location.hash : ""),
   });
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const requiredCapability = searchTarget?.agentFeedbackOnly
-    ? "agentFeedback"
-    : searchTarget?.deleteOldToolCallsOnly
-      ? "deleteOldToolCalls"
-      : null;
+  const requiredCapability = searchTarget?.requiredCapability;
   const capabilityAvailability = requiredCapability
     ? {
         eligibleEnvironmentIds: environments

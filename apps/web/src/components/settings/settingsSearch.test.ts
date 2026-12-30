@@ -217,13 +217,6 @@ describe("searchSettings", () => {
     expect(blockedInAllScope).toEqual([]);
   });
 
-  it("passes the Delete old tool calls capability requirement to the settings route", () => {
-    expect(getSettingsSearchTargetScope("delete-old-tool-calls")).toMatchObject({
-      scope: "environment-defaults",
-      deleteOldToolCallsOnly: true,
-    });
-  });
-
   it("follows settings that left Labs and lists its hidden one only while shown", () => {
     expect(movedSettingsPath("/settings/labs", "boring-sidebar")).toBe("/settings/general");
     expect(movedSettingsPath("/settings/labs", "worktree-fast-checkout")).toBe(

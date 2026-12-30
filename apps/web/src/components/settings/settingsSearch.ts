@@ -2138,10 +2138,19 @@ export function getSettingsSearchTargetScope(targetId: string) {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
-        ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
-        ...(item.deleteOldToolCallsOnly ? { deleteOldToolCallsOnly: true } : {}),
+        requiredCapability: requiredSearchCapability(item),
       }
     : null;
+}
+
+/** The capability every environment in scope must offer before the item's row shows. */
+function requiredSearchCapability(
+  item: SettingsSearchItem,
+): "agentFeedback" | "deleteOldToolCalls" | "fastWorktreeCheckout" | null {
+  if (item.agentFeedbackOnly) return "agentFeedback";
+  if (item.deleteOldToolCallsOnly) return "deleteOldToolCalls";
+  if (item.fastWorktreeCheckoutOnly) return "fastWorktreeCheckout";
+  return null;
 }
 
 interface AutoSettlementSearchEnvironment {
