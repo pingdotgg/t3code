@@ -42,6 +42,11 @@ function isLoopback(url: URL) {
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
+// Codex also reports a failure when its account check fails after it saved the account. Texts
+// that start like these come from the steps before the save.
+const mayHaveSaved = ({ success, error }: LoginCompleted) =>
+  success || !/^(Login|device) /.test(error ?? "");
+
 /**
  * Sign-in for a Codex instance that uses the user's own Codex CLI login. Each flow starts its own
  * short-lived `codex app-server` and drives `account/login/*`, so the CLI keeps owning auth.json.
@@ -185,7 +190,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
             // its report shows that nothing was saved.
             Effect.flatMap(({ status }) =>
               status === "canceled"
-                ? Effect.map(awaitCompletion, ({ success }) => success)
+                ? Effect.map(awaitCompletion, mayHaveSaved)
                 : Effect.succeed(true),
             ),
             Effect.timeout("5 seconds"),
@@ -221,7 +226,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
 
     // `pending` stays set until the release is done, so a cancel in between still releases.
     const completed = yield* Effect.raceFirst(awaitCompletion, stopped(client)).pipe(
-      Effect.tap(({ success }) => (success ? context.credentialsChanged : Effect.void)),
+      Effect.tap((login) => (mayHaveSaved(login) ? context.credentialsChanged : Effect.void)),
     );
     pending = false;
     if (!completed.success) return yield* loginFailure(completed.error, completed.error);
