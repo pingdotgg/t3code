@@ -35,6 +35,7 @@ export interface SideChatParentPanel {
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
   readonly renderTurnFooter?: (summary: TurnDiffSummary) => ReactNode;
+  readonly renderWorkingFooter?: () => ReactNode;
 }
 
 /**

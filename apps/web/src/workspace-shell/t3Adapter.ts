@@ -26,6 +26,10 @@ import {
 import { hasUnseenRunFailure, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   repositoryFilePath,
@@ -52,7 +56,12 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ProjectScript, ProjectScriptIcon } from "@t3tools/contracts/project";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
 import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
-import type { ReviewDiffChangeType, ReviewDiffPreviewSourceKind } from "@t3tools/contracts/review";
+import type {
+  ReviewDiffChangeType,
+  ReviewDiffFileStat,
+  ReviewDiffPreviewSource,
+  ReviewDiffPreviewSourceKind,
+} from "@t3tools/contracts/review";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
 import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
@@ -155,6 +164,8 @@ import { environmentAtomList, environmentIdsKey } from "../state/environmentAtom
 import { environmentHostPressureAtom } from "../state/presentation";
 import { useIssueList } from "../state/issues";
 import { useCheckpointDiff, useDebouncedValue, usePaginatedBranches } from "../state/queries";
+import { useEnvironmentQuery } from "../state/query";
+import { useWorkspaceMutationId } from "../hooks/useWorkspaceRevision";
 import { previewEnvironment } from "../state/preview";
 import { reviewEnvironment } from "../state/review";
 import { useEnvironmentsWithScope } from "../state/session";
@@ -279,6 +290,8 @@ export type {
   ProjectScriptIcon,
   ProjectScriptSubmit,
   ResolvedKeybindingsConfig,
+  ReviewDiffFileStat,
+  ReviewDiffPreviewSource,
   RightPanelSurface,
   RunId,
   ScopedProjectRef,
@@ -295,6 +308,10 @@ export function selectTurnInDiffPanel(
   filePath?: string,
 ): void {
   useDiffPanelStore.getState().selectTurn(threadRef, runId, filePath);
+}
+
+export function selectWorkingTreeInDiffPanel(threadRef: ScopedThreadRef): void {
+  useDiffPanelStore.getState().selectGitScope(threadRef, "unstaged");
 }
 
 export async function openWorkspacePreviewTab(threadRef: ScopedThreadRef): Promise<string | null> {
@@ -988,6 +1005,127 @@ export async function loadSingleFileDiffContents(input: {
     };
   }
   return null;
+}
+
+export function useWorkspaceWorkingTreePreview(input: {
+  readonly threadRef: ScopedThreadRef;
+  readonly cwd: string | null;
+  readonly enabled: boolean;
+}): {
+  readonly source: ReviewDiffPreviewSource | null;
+  readonly workspaceMutationId: string | null;
+  readonly isPending: boolean;
+} {
+  const { threadRef, cwd, enabled } = input;
+  const workspaceMutationId = useWorkspaceMutationId(enabled ? threadRef : null);
+  const gitStatusQuery = useEnvironmentQuery(
+    enabled && cwd
+      ? vcsEnvironment.status({
+          environmentId: threadRef.environmentId,
+          input: { cwd: NonBlankString.make(cwd) },
+        })
+      : null,
+  );
+  const statusRevision = workingTreeStatusRevision(gitStatusQuery.data);
+
+  const previewAtom = useMemo(() => {
+    if (!enabled || !cwd) return null;
+    return revisionedQuery(
+      reviewEnvironment.diffPreview({
+        environmentId: threadRef.environmentId,
+        input: {
+          cwd: NonBlankString.make(cwd),
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        },
+      }),
+      workspaceMutationId ?? undefined,
+      statusRevision === undefined ? {} : { detail: statusRevision },
+    );
+  }, [enabled, cwd, threadRef.environmentId, workspaceMutationId, statusRevision]);
+
+  const previewQuery = useEnvironmentQuery(previewAtom);
+  const liveSource = useMemo(
+    () => previewQuery.data?.sources.find((s) => s.kind === "working-tree") ?? null,
+    [previewQuery.data],
+  );
+
+  const scopeKey = `${threadRef.environmentId}:${threadRef.threadId}:${cwd ?? ""}`;
+  const [retained, setRetained] = useState<{
+    readonly scopeKey: string;
+    readonly source: ReviewDiffPreviewSource | null;
+  }>({ scopeKey, source: liveSource });
+
+  useEffect(() => {
+    if (retained.scopeKey !== scopeKey) {
+      setRetained({ scopeKey, source: liveSource });
+      return;
+    }
+    if (previewQuery.data !== null && previewQuery.error === null) {
+      setRetained({ scopeKey, source: liveSource });
+    }
+  }, [scopeKey, liveSource, previewQuery.data, previewQuery.error, retained.scopeKey]);
+
+  const source =
+    previewQuery.data !== null && previewQuery.error === null
+      ? liveSource
+      : retained.scopeKey === scopeKey
+        ? retained.source
+        : null;
+
+  return {
+    source,
+    workspaceMutationId,
+    isPending: previewQuery.isPending,
+  };
+}
+
+export async function loadWorkingTreeFileDiffContents(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly file: ReviewDiffFileStat;
+  readonly baseRef: ReviewDiffPreviewSource["baseRef"];
+  readonly headRef: ReviewDiffPreviewSource["headRef"];
+}): Promise<SingleFileDiffData | null> {
+  const cwdNonBlank = NonBlankString.make(input.cwd);
+  const changeType: ReviewDiffChangeType = input.file.changeType ?? "change";
+  const oldPath = input.file.previousPath ?? input.file.path;
+  const newPath = input.file.path;
+
+  const res = await runAtomCommand(
+    appAtomRegistry,
+    reviewEnvironment.diffFileContents,
+    {
+      environmentId: input.environmentId,
+      input: {
+        cwd: cwdNonBlank,
+        sourceKind: "working-tree",
+        changeType,
+        baseRef: input.baseRef,
+        headRef: input.headRef,
+        oldPath,
+        newPath,
+      },
+    },
+    { reportFailure: false },
+  );
+
+  if (res._tag === "Success") {
+    return {
+      oldContents: res.value.oldContents,
+      newContents: res.value.newContents,
+      oldPath,
+      newPath,
+      changeType,
+      sourceKind: "working-tree",
+    };
+  }
+
+  return loadSingleFileDiffContents({
+    environmentId: input.environmentId,
+    cwd: input.cwd,
+    relativePath: input.file.path,
+  });
 }
 
 export async function runTerminalCommandInTab(input: {

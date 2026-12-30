@@ -3998,9 +3998,12 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
+  const workingFooter =
+    isWorking && parentPanel?.renderWorkingFooter ? parentPanel.renderWorkingFooter() : null;
   const timelineFooter =
     !mergeBackPending &&
     !hasThreadNow &&
+    workingFooter === null &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
@@ -4012,6 +4015,11 @@ export default function ChatView(props: ChatViewProps) {
         {mergeBackPending ? (
           <div className="chat-content-lane">
             <PendingMergeBackRow />
+          </div>
+        ) : null}
+        {workingFooter ? (
+          <div className="messages-timeline-row-frame">
+            <div className="chat-content-lane px-1 pb-2">{workingFooter}</div>
           </div>
         ) : null}
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />

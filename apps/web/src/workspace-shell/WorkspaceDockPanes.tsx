@@ -47,7 +47,10 @@ import {
   useWorkspaceActiveAgentStore,
 } from "./workspaceActiveAgent";
 import { useWorkspaceRegistryStore, type PersistedSubWorkspace } from "./workspaceRegistryStore";
-import { WorkspaceTurnChangedFiles } from "./WorkspaceTurnChangedFiles";
+import {
+  WorkspaceTurnChangedFiles,
+  WorkspaceWorkingChangedFiles,
+} from "./WorkspaceTurnChangedFiles";
 import {
   BackgroundThreadContext,
   closeWorkspacePreviewTab,
@@ -376,6 +379,8 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
   const onOpenTerminalRef = useRef(params.onOpenTerminal);
   onOpenTerminalRef.current = params.onOpenTerminal;
 
+  const effectiveCwd = params.worktreePath ?? params.cwd;
+
   const renderTurnFooter = useCallback(
     (summary: TurnDiffSummary) => (
       <WorkspaceTurnChangedFiles
@@ -388,14 +393,27 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
     [effectiveThreadRef],
   );
 
+  const renderWorkingFooter = useCallback(
+    () => (
+      <WorkspaceWorkingChangedFiles
+        threadRef={effectiveThreadRef}
+        cwd={effectiveCwd}
+        onOpenDiff={() => onOpenDiffRef.current?.()}
+        onOpenFileDiff={(relativePath) => onOpenFileDiffRef.current?.(relativePath)}
+      />
+    ),
+    [effectiveThreadRef, effectiveCwd],
+  );
+
   const embeddedParentPanel = useMemo(
     () => ({
       hostRef: effectiveThreadRef,
       openToolDiff: () => onOpenDiffRef.current?.(),
       runShellCommand: (command: string) => onOpenTerminalRef.current?.(command),
       renderTurnFooter,
+      renderWorkingFooter,
     }),
-    [effectiveThreadRef, renderTurnFooter],
+    [effectiveThreadRef, renderTurnFooter, renderWorkingFooter],
   );
 
   return (
@@ -726,7 +744,7 @@ export function FileDiffDockPane({ params }: IDockviewPanelProps<DockPaneParams>
       </div>
 
       {/* Diff body */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {loading ? (
           <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2Icon className="size-4 animate-spin" />
@@ -747,6 +765,7 @@ export function FileDiffDockPane({ params }: IDockviewPanelProps<DockPaneParams>
           </div>
         ) : (
           <T3StyledDiffCodeView
+            className="h-full min-h-0 overflow-auto"
             items={items}
             options={{
               theme: diffThemeName,
