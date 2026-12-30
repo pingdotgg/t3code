@@ -208,17 +208,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     if (!activeQuestion || shortcutOptionCount === 0) return;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (ownerDocument.querySelector(ESCAPE_LAYER_SELECTOR) !== null) return;
       const target = event.target;
       if (isInSideChatPane(target)) return;
-      if (
-        isElementOfAnyWindow(target) &&
-        target.closest(
-          '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-        )
-      ) {
-        return;
-      }
       // Focus starts in the answer box, where a bare digit types, so a modifier selects there.
       let digit: number;
       if (isComposerEditorElement(target)) {
@@ -226,6 +217,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       } else {
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         if (isEditableFocused(target)) return;
+        if (
+          isElementOfAnyWindow(target) &&
+          target.closest(
+            '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+          )
+        ) {
+          return;
+        }
         digit = Number.parseInt(event.key, 10);
       }
       if (Number.isNaN(digit) || digit < 1 || digit > 9) return;
@@ -233,6 +232,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       if (optionIndex >= activeQuestion.options.length) return;
       const option = activeQuestion.options[optionIndex];
       if (!option) return;
+      if (ownerDocument.querySelector(ESCAPE_LAYER_SELECTOR) !== null) return;
       event.preventDefault();
       if (event.repeat) return;
       selectOptionFromShortcut(activeQuestion.id, option.value ?? option.label);

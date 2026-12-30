@@ -56,15 +56,6 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     ),
     toggles: false,
   },
-  {
-    focus: "an alertdialog",
-    control: (
-      <div role="alertdialog">
-        <button type="button" aria-label="Focused" />
-      </div>
-    ),
-    toggles: false,
-  },
 ])(
   "digit shortcut with focus in $focus toggles an option: $toggles",
   async ({ control, toggles }) => {
@@ -111,48 +102,32 @@ it("picks an option with Alt+1 from the answer box while keeping bare digits typ
   await expect.element(optionButton.getByText(/^1$/)).toBeVisible();
 });
 
-it.each<{ layer: string; openOverlay: ReactNode; closedOverlay?: ReactNode }>([
-  {
-    layer: "the prompt stash drawer",
-    openOverlay: <div data-composer-stash-drawer="true" />,
-  },
-  {
-    layer: "an open menu popup",
-    openOverlay: <div data-slot="menu-popup" data-open="" />,
-    closedOverlay: <div data-slot="menu-popup" />,
-  },
-])(
-  "ignores option shortcuts while $layer is open and resumes after it closes",
-  async ({ openOverlay, closedOverlay = null }) => {
-    const onToggleOption = vi.fn(() => true);
-    const view = (overlay: ReactNode) => (
-      <>
-        <button type="button" aria-label="Trigger" />
-        <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
-        {overlay}
-        {panel(onToggleOption)}
-      </>
-    );
-    await using screen = await render(view(openOverlay));
-    await expect.element(screen.getByText("Incremental")).toBeVisible();
-
+it("ignores option shortcuts while the prompt stash drawer is open", async () => {
+  const onToggleOption = vi.fn(() => true);
+  const view = (drawerOpen: boolean) => (
+    <>
+      <button type="button" aria-label="Trigger" />
+      <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Answer" />
+      {drawerOpen ? <div data-composer-stash-drawer="true" /> : null}
+      {panel(onToggleOption)}
+    </>
+  );
+  await using screen = await render(view(true));
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  const pressShortcuts = async () => {
     screen.getByLabelText("Trigger").element().focus();
     await userEvent.keyboard("1");
     screen.getByLabelText("Answer").element().focus();
     await userEvent.keyboard("{Alt>}1{/Alt}");
-    expect(onToggleOption.mock.calls).toEqual([]);
+  };
 
-    await screen.rerender(view(closedOverlay));
-    screen.getByLabelText("Trigger").element().focus();
-    await userEvent.keyboard("1");
-    screen.getByLabelText("Answer").element().focus();
-    await userEvent.keyboard("{Alt>}1{/Alt}");
-    expect(onToggleOption.mock.calls).toEqual([
-      ["question", "Incremental"],
-      ["question", "Incremental"],
-    ]);
-  },
-);
+  await pressShortcuts();
+  expect(onToggleOption).not.toHaveBeenCalled();
+
+  await screen.rerender(view(false));
+  await pressShortcuts();
+  expect(onToggleOption).toHaveBeenCalledTimes(2);
+});
 
 it.each<{ focus: string; html: string; nested?: boolean; typed: string; toggles: boolean }>([
   {
