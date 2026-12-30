@@ -49,10 +49,10 @@ export const make = Effect.gen(function* () {
   return ElectronMenu.of({
     pasteAndMatchStyle: Effect.sync(() => {
       const focused = Electron.webContents.getFocusedWebContents();
-      if (!focused || focused.isDestroyed()) return;
       // A mounted guest can report focus while the host owns the focused frame.
-      const target = focused.focusedFrame ? focused : (focused.hostWebContents ?? focused);
-      if (!target.isDestroyed()) {
+      // Chromium forwards the host's paste to the guest that has the keyboard, if any.
+      const target = focused?.hostWebContents ?? focused;
+      if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();
       }
     }),
