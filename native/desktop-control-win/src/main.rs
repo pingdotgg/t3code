@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod gesture;
+#[cfg(windows)]
 mod helper;
 #[cfg(windows)]
 mod hooks;

@@ -7,6 +7,7 @@ import {
   type TandemPillPlace,
   type TandemPillState,
 } from "@t3tools/client-runtime/tandem-pill";
+import { TandemMicrophone } from "@t3tools/client-runtime/tandem-microphone";
 import type { TandemCard } from "@t3tools/contracts/tandemSession";
 import type {
   TandemSurfaceEvent,
@@ -17,8 +18,11 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import { m } from "../i18n/messages.ts";
+import { openTandemCallSocket } from "./TandemCallSocket.ts";
 import { TandemCardsWindow } from "./TandemCardsWindow.ts";
 import { TandemKeyboard } from "./TandemKeyboard.ts";
+import type { TandemVoiceFailure } from "./TandemVoiceMessages.ts";
+import { TandemVoiceWindow } from "./TandemVoiceWindow.ts";
 import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
 import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
@@ -30,6 +34,9 @@ const DOUBLE_CLICK_MS = 500;
 const OFF: TandemPillState = {
   listening: false,
   sleeping: false,
+  connecting: false,
+  hearing: false,
+  onCall: false,
   working: false,
   asking: false,
   status: "",
@@ -38,10 +45,18 @@ const OFF: TandemPillState = {
 type Answer = Omit<TandemSurfaceReply, "id">;
 const DONE: Answer = { ok: true };
 
+const VOICE_FAILURES = {
+  blocked: msg(
+    "Windows is blocking the microphone. Let desktop apps use it in Settings > Privacy & security > Microphone.",
+  ),
+  missing: msg("Tandem found no microphone. Connect one, or type to it instead."),
+  failed: msg("The microphone could not start. Try again, or type to Tandem instead."),
+} satisfies Record<TandemVoiceFailure, unknown>;
+
 const now = () => performance.now();
 
 /**
- * Tandem's pill, composer, cards and reader, drawn for a server whose desktop helper can't. A window
+ * Tandem's pill, composer, cards, reader and voice, for a server whose desktop helper has none. A window
  * that was closed or crashed is made again when there is something to show in it.
  */
 export class TandemWindows {
@@ -66,6 +81,8 @@ export class TandemWindows {
   private keysAreAgents = false;
   /** What gets the keyboard back when the agent is done with it. */
   private typing: TandemWindow | undefined;
+  private readonly voice: TandemVoiceWindow;
+  private readonly microphone: TandemMicrophone;
   private readonly onDisplays = () => {
     this.movePill();
     this.cards?.settle();
@@ -79,13 +96,40 @@ export class TandemWindows {
   constructor(
     platform: NodeJS.Platform,
     create: CreateTandemWindow,
-    preload: string,
+    preloads: { readonly view: string; readonly voice: string },
     emit: (event: TandemSurfaceEvent) => void,
   ) {
     this.platform = platform;
     this.create = create;
-    this.preload = preload;
+    this.preload = preloads.view;
     this.emit = emit;
+    this.voice = new TandemVoiceWindow(
+      create,
+      preloads.voice,
+      (turn, pcm) => this.microphone.hears(turn, pcm),
+      (turn, why) => this.microphone.captureFailed(turn, m(VOICE_FAILURES[why])),
+    );
+    this.microphone = new TandemMicrophone({
+      capture: (turn) => this.voice.capture(turn),
+      openSocket: openTandemCallSocket,
+      emit,
+      chime: (which) => this.voice.chime(which),
+      hush: () => this.voice.hush(),
+      problem: (text) =>
+        this.cards?.show({
+          id: "problem",
+          kind: "notice",
+          text:
+            text ??
+            m(
+              msg("Tandem can't hear you right now, so its microphone is off. Type to it instead."),
+            ),
+          anchor: { kind: "cursor" },
+        }),
+      changed: (face) => {
+        if (this.on) this.update(face);
+      },
+    });
   }
 
   /** Always answers, as the server waits for it. */
@@ -115,8 +159,13 @@ export class TandemWindows {
       return { ok: false, error: m(msg("Tandem's live session is off.")) };
     }
     switch (op.op) {
+      case "helper-gone":
+        this.cards.clearAll();
+        this.microphone.helperGone();
+        return DONE;
       case "session-pill":
-        this.update({ sleeping: op.sleeping, asking: op.asking });
+        if (op.sleeping !== undefined) this.microphone.sleep(op.sleeping);
+        if (op.asking !== undefined) this.update({ asking: op.asking });
         return DONE;
       case "status":
         this.update({ working: op.working, status: op.text });
@@ -129,10 +178,17 @@ export class TandemWindows {
         this.cards.clear(op.cardId);
         return DONE;
       case "listening":
-        this.emit({ event: "listening", state: "off" });
-        return op.on
-          ? { ok: false, error: m(msg("Tandem can't listen on Windows yet. Type to it instead.")) }
-          : { ok: true, listening: false };
+        this.microphone.listen(op.on);
+        return { ok: true, listening: this.microphone.isOn };
+      case "control-key":
+        this.microphone.controlKey(op.action);
+        return DONE;
+      case "call":
+        this.microphone.line(op.line);
+        return DONE;
+      case "play":
+        this.voice.play(op.pcm, op.rate, op.first);
+        return DONE;
       case "launcher":
         this.compose();
         return DONE;
@@ -169,6 +225,7 @@ export class TandemWindows {
       () => this.ownFrames(),
       (card) => this.shown(card),
     );
+    this.voice.open();
     this.on = true;
     Electron.screen.on("display-added", this.onDisplays);
     Electron.screen.on("display-removed", this.onDisplays);
@@ -179,6 +236,8 @@ export class TandemWindows {
   private end() {
     if (!this.on && this.pill === undefined) return;
     this.on = false;
+    this.microphone.end();
+    this.voice.destroy();
     Electron.screen.removeListener("display-added", this.onDisplays);
     Electron.screen.removeListener("display-removed", this.onDisplays);
     Electron.screen.removeListener("display-metrics-changed", this.onDisplays);
@@ -246,11 +305,8 @@ export class TandemWindows {
 
   // The pill.
 
-  private update(change: {
-    readonly [K in keyof TandemPillState]?: TandemPillState[K] | undefined;
-  }) {
-    const known = Object.entries(change).filter(([, value]) => value !== undefined);
-    this.state = { ...this.state, ...Object.fromEntries(known) };
+  private update(change: Partial<TandemPillState>) {
+    this.state = { ...this.state, ...change };
     if (this.composing) this.drawPill();
     else this.showPill();
   }
@@ -320,14 +376,9 @@ export class TandemWindows {
       case "open":
         return this.compose();
       case "mic":
-        this.cards?.show({
-          id: "problem",
-          kind: "notice",
-          text: m(msg("Tandem can't listen on Windows yet. Click the pill and type instead.")),
-          anchor: { kind: "cursor" },
-        });
-        return;
+        return this.microphone.toggle();
       case "stop":
+        this.voice.hush();
         return this.emit({ event: "stop" });
       case "drag":
         return this.dragPill(message.phase);
@@ -428,6 +479,7 @@ export class TandemWindows {
       case "submit":
         // It stays open for the server until the work is over, so a follow-up joins it.
         this.stopComposing();
+        this.voice.hush();
         return this.emit({
           event: "prompt",
           text: message.text,

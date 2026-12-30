@@ -12,6 +12,12 @@ export interface TandemPillState {
   readonly listening: boolean;
   /** The microphone is open, but only to hear the user call Tandem back. */
   readonly sleeping: boolean;
+  /** The microphone is open, and what will hear it isn't there yet. */
+  readonly connecting: boolean;
+  /** The user is being heard right now. */
+  readonly hearing: boolean;
+  /** Our cluster hears and decides, not the user's own subscription. */
+  readonly onCall: boolean;
   readonly working: boolean;
   /** An approval is waiting for the user's yes. */
   readonly asking: boolean;
@@ -25,6 +31,8 @@ export interface TandemPillFace {
   readonly words: string | Msg;
   readonly dimmed: boolean;
   readonly asking: boolean;
+  readonly hearing: boolean;
+  readonly onCall: boolean;
 }
 
 /** The pill is one size in every state, so each part has a fixed place. */
@@ -41,10 +49,14 @@ export function tandemPillFace(state: TandemPillState): TandemPillFace {
         : sleeping
           ? msg("Sleeping")
           : listening
-            ? msg("Listening")
+            ? state.connecting
+              ? msg("Connecting")
+              : msg("Listening")
             : msg({ context: "the microphone is off" })`Off`,
     dimmed: !busy && !listening,
     asking,
+    hearing: listening && !sleeping && state.hearing,
+    onCall: listening && state.onCall,
   };
 }
 

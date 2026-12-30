@@ -164,6 +164,7 @@ v2); displays left of or above the main one have negative origins.
 | `launcher`, `notice`, `reply`, `answer`, `speak`, `reader`, `listening`, `ack`, `live-session`, `live-unavailable`, `live-result` | see `MacHelper`                                                                                                                    | `listening` may add `listening`                                                                                                                                                                                                                      | fail, or the desktop app (live session)           |
 | `card`, `card-clear`                                                                                                              | `TandemSessionHelperOp`; events `card-shown`, `card-target`                                                                        | —                                                                                                                                                                                                                                                    | the desktop app draws them                        |
 | `session-pill`                                                                                                                    | optional `sleeping`, `asking`; one left out stays as it is                                                                         | —                                                                                                                                                                                                                                                    | the desktop app draws it                          |
+| `call`                                                                                                                            | one line of the cluster call: `connect`, `callId` with `hello`, `stay`, `frame` or `close`, or `microphone`; event `call`          | —                                                                                                                                                                                                                                                    | the desktop app; `refused` only there             |
 | `read_screen`, `act_element`, `list_windows`, `manage_window`, `list_tabs`, `manage_tab`                                          | [23_tandem-core-tools.md](23_tandem-core-tools.md)                                                                                 |                                                                                                                                                                                                                                                      | fail                                              |
 
 `act` steps: `click {at?, button, count}`, `move {at, ms?, preset?, speed?, relativeX?, relativeY?}`,
@@ -266,7 +267,9 @@ cursor) and puts it back where the person left it when the agent's turn ends.
   stream. `TandemReplyVoice` hands each synthesized sentence to the speaker as it arrives; on a Mac
   that is the helper's `play` op, whose player `Launcher.hush()` stops wherever the microphone
   opens, and on Windows, whose Rust helper has no audio, a per-reply PowerShell `SoundPlayer`
-  process the server runs itself (`WindowsVoicePlayer`).
+  process the server runs itself (`WindowsVoicePlayer`). The live session on Windows is the
+  exception: its replies go to the desktop app, because Chromium's echo cancellation removes only
+  sound the same app plays.
 - **Rules and memory are sent once per context.** Every copy in a tool result stays in the thread
   and is read again on each later model call. They are resent only when their text changes or
   `ContextEpoch` does (a finished compaction or a new provider session). `desktop_step` hides the
@@ -295,7 +298,8 @@ cursor) and puts it back where the person left it when the agent's turn ends.
   answers `info`, captures a display at the requested size, moves the cursor and reads it back, and
   stops on a synthetic Escape pair and mouse move from another process. The same run opens
   the live session's windows (`apps/desktop/scripts/tandem-windows-smoke.mjs`), checks who has the
-  keyboard and what clicks land on, and uploads screenshots.
+  keyboard and what clicks land on, runs the microphone on a recorded voice against a stand-in
+  relay, and uploads screenshots.
 - With the flag unset no tool is registered, so `AgentContextBudget.test.ts` is unchanged.
 - A real pass on a Mac with both permissions: click, double-click, drag, type and scroll in
   TextEdit while the person's pointer ends where it started, and ink visible in the next

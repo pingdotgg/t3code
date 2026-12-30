@@ -64,8 +64,12 @@ def send_inputs(*inputs):
     assert sent == len(inputs), f"SendInput sent {sent} of {len(inputs)}"
 
 
-def key(vk, up=False):
-    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0)))
+# How the helper marks its own input (state.rs), which its hooks leave alone.
+TAG = 0x54444357
+
+
+def key(vk, up=False, extra=0):
+    return INPUT(type=1, u=_INPUTUNION(ki=KEYBDINPUT(wVk=vk, dwFlags=2 if up else 0, dwExtraInfo=extra)))
 
 
 def nudge_mouse(dx, dy):
@@ -256,6 +260,63 @@ def main(exe):
     home = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(home))
     check("pointer-home gives the cursor back", (home.x, home.y) == (700, 500), str((home.x, home.y)))
+
+    # The Control key alone, only for the live session.
+    def control(*moves):
+        for up, seconds in moves:
+            send_inputs(key(0xA2, up))
+            time.sleep(seconds)
+
+    def said():
+        time.sleep(0.3)
+        events = []
+        while not helper.events.empty():
+            events.append(helper.events.get().get("action"))
+        return events
+
+    double = [(False, 0.05), (True, 0.05), (False, 0.05), (True, 0.05)]
+    held = [(False, 0.05), (True, 0.05), (False, 1.3), (True, 0)]
+    control(*double)
+    check("Control is nobody's without the live session", said() == [])
+    helper.call("voice", careful=False, realtime=True, provider="apple", session=True)
+    control(*double)
+    events = said()
+    check("Control twice is a double press", events == ["pressed", "double-press"], str(events))
+    request_id = helper.send("act", steps=[{"kind": "wait", "seconds": 3}], generation=0)
+    control(*held)
+    events = said()
+    check("Control held is push-to-talk, also during a batch", events == ["pressed", "hold", "hold-ended"], str(events))
+    helper.reply(request_id)
+    control((False, 0.05), (True, 0.05), (False, 0.6), (True, 0))
+    events = said()
+    check("a slow press is neither", events == ["pressed", "abandoned"], str(events))
+    control((False, 0.05), (True, 0.05), (False, 0.05))
+    send_inputs(key(0x7E), key(0x7E, True))  # F15
+    control((True, 0))
+    events = said()
+    check("another key makes it a shortcut", events == ["pressed", "abandoned"], str(events))
+    for _ in range(2):
+        helper.call("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
+    events = said()
+    check("the agent's Control is not the person's", events == [], str(events))
+    # A release no hook sees, as when an administrator's window takes the keyboard.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    send_inputs(key(0xA2, True, TAG))
+    time.sleep(1)
+    events = said()
+    check("a release nobody reported still ends push-to-talk", events == ["pressed", "hold", "hold-ended"], str(events))
+    # Held on, the key repeats, also when the agent's own Control goes up meanwhile.
+    control((False, 0.05), (True, 0.05), (False, 1.3))
+    request_id = helper.send("act", steps=[{"kind": "hold", "flags": 0x40000}, {"kind": "wait", "seconds": 0.05}], generation=0)
+    control(*[(False, 0.1)] * 12)
+    helper.reply(request_id)
+    events = said()
+    check("the agent's Control doesn't end push-to-talk", events == ["pressed", "hold"], str(events))
+    control((True, 0))
+    check("letting go then does", said() == ["hold-ended"])
+    helper.call("voice", careful=False, realtime=False, provider="apple")
+    control(*double)
+    check("the live session's end ends the gestures", said() == [])
 
     # A person's mouse move while the agent holds the pointer ends the batch and keeps their cursor.
     request_id = helper.send("act", steps=[{"kind": "move", "at": {"x": 400, "y": 400}, "preset": "fast"}, {"kind": "wait", "seconds": 8}], generation=0)

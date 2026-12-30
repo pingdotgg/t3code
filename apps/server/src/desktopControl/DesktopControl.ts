@@ -39,6 +39,7 @@ import {
   TandemListeningState,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
+import { TandemControlKey } from "@t3tools/contracts/tandemSurface";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -429,6 +430,8 @@ export class MacHelper extends Context.Service<
     readonly exits: Stream.Stream<void>;
     /** The helper is gone, by itself or ended by the server. */
     readonly gone?: Stream.Stream<void>;
+    /** The server ended the helper because it answered wrongly or not at all. */
+    readonly lost?: Stream.Stream<void>;
     /** What the helper sends the click finder while the mic is on. */
     readonly frames: Stream.Stream<StreamEvent>;
     /** Frames a second to stream while listening; 0 streams none. */
@@ -496,6 +499,13 @@ export class MacHelper extends Context.Service<
     readonly sessionPill?: (
       mood: TandemSessionPill.PillMood,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Control-key gestures, from a helper whose pill is drawn elsewhere. */
+    readonly controlKeys?: Stream.Stream<TandemControlKey>;
+    /**
+     * Closes the live session's pill and microphone at once, where they aren't the helper's and so
+     * needn't wait for its batch.
+     */
+    readonly endSession?: Effect.Effect<void>;
     /** For the cluster call, whose connection the helper holds; absent where it can't. */
     readonly call?: (
       line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine,
@@ -1344,18 +1354,35 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Stream.runForEach(() => keep),
     Effect.forkScoped,
   );
+  if (helper.endSession !== undefined) {
+    // `keep` can be waiting for a batch, and off has to turn the microphone off now.
+    const { endSession } = helper;
+    yield* settings.streamChanges.pipe(
+      Stream.map((current) => current.enableDesktopControl && current.tandemLiveSession),
+      Stream.filter((on) => !on),
+      Stream.runForEach(() => endSession),
+      Effect.forkScoped,
+    );
+  }
+  const restart = resetGenerations.pipe(
+    Effect.andThen(placed?.reset ?? Effect.void),
+    Effect.andThen(live?.reset ?? Effect.void),
+    Effect.andThen(finder.endStream),
+    Effect.andThen(Effect.sleep(HELPER_RESTART)),
+    Effect.andThen(keep),
+  );
   yield* helper.exits.pipe(
-    Stream.runForEach(() =>
-      resetGenerations.pipe(
-        Effect.andThen(placed?.reset ?? Effect.void),
-        Effect.andThen(live?.reset ?? Effect.void),
-        Effect.andThen(finder.endStream),
-        Effect.andThen(Effect.sleep(HELPER_RESTART)),
-        Effect.andThen(keep),
-      ),
-    ),
+    Stream.runForEach(() => restart),
     Effect.forkScoped,
   );
+  if (helper.lost !== undefined && Option.isSome(liveSession)) {
+    // Without the session, the next request starts a helper, as it always has.
+    const { on } = liveSession.value;
+    yield* helper.lost.pipe(
+      Stream.runForEach(() => Effect.flatMap(on, (session) => (session ? restart : Effect.void))),
+      Effect.forkScoped,
+    );
+  }
 
   // Forked so a slow upload holds back neither later tiles nor the wipe when the mic goes off;
   // started at once so they reach the click finder's bookkeeping in order.
@@ -2948,6 +2975,9 @@ const isLiveHandoff = Schema.is(LiveVoiceBridge.HelperLiveHandoff);
 const isLiveUsage = Schema.is(LiveVoiceBridge.HelperLiveUsage);
 const isHelperFrame = Schema.is(HelperFrame);
 const isHelperStreamStopped = Schema.is(HelperStreamStopped);
+const isHelperControlKey = Schema.is(
+  Schema.Struct({ event: Schema.Literal("control-key"), action: TandemControlKey }),
+);
 const isCardEvent = Schema.is(TandemSessionHelperEvent);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -2985,10 +3015,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
   const exits = yield* PubSub.unbounded<void>();
+  const lostHelpers = yield* PubSub.unbounded<void>();
   const gone = yield* PubSub.unbounded<void>();
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
   const cardEvents = yield* PubSub.unbounded<TandemSessionHelperEvent>();
+  const controlKeys = yield* PubSub.unbounded<TandemControlKey>();
   let nextId = 1;
 
   // An override, the path the desktop app passes, then a build in this checkout (dev servers).
@@ -3151,7 +3183,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                   )
                                 : isCardEvent(value)
                                   ? PubSub.publish(cardEvents, value)
-                                  : Queue.offer(replies, Option.some(value)),
+                                  : isHelperControlKey(value)
+                                    ? PubSub.publish(controlKeys, value.action)
+                                    : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -3211,7 +3245,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
         const id = nextId++;
         const lost = (reason: string) =>
-          end(running).pipe(Effect.andThen(Effect.fail(unavailable(reason))));
+          end(running).pipe(
+            Effect.andThen(PubSub.publish(lostHelpers, undefined)),
+            Effect.andThen(Effect.fail(unavailable(reason))),
+          );
         const line = yield* encodeRequest({ ...body, id }).pipe(
           Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
@@ -3421,6 +3458,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     prompts: Stream.fromPubSub(prompts),
     exits: Stream.fromPubSub(exits),
     gone: Stream.fromPubSub(gone),
+    lost: Stream.fromPubSub(lostHelpers),
     frames: Stream.fromPubSub(frames),
     stream,
     openLauncher,
@@ -3440,6 +3478,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     cursor,
     ack,
     ...(platform === "darwin" ? { cards, sessionPill, call } : {}),
+    ...(windows ? { controlKeys: Stream.fromPubSub(controlKeys) } : {}),
   });
   const surface = windows ? yield* TandemSurface.attached : undefined;
   return surface === undefined ? helper : yield* TandemSurface.drawnBy(helper, surface);

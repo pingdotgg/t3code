@@ -199,7 +199,7 @@ function LiveSessionRow({
             {gt`Tandem works while you talk: it starts before you finish, takes additions and corrections as you say them, and runs several things at once. What you say to the pill goes to a fast model on a subscription you're signed in to. Press Control twice to start or stop listening, or tap Control and then hold it to talk. The voice options above for listening don't apply while this is on.`}
             {onWindows ? (
               <span className="mt-1 block">
-                {gt`On Windows, click its pill at the top of the screen to type to it. Talking to it there isn't available yet.`}
+                {gt`On Windows, it can hear you only while it's connected through TruSphere. Otherwise, click its pill at the top of the screen to type to it.`}
               </span>
             ) : null}
           </>

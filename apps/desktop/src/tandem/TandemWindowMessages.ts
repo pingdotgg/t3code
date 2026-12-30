@@ -23,6 +23,8 @@ export type TandemWindowUpdate =
       readonly words: string;
       readonly dimmed: boolean;
       readonly asking: boolean;
+      readonly hearing: boolean;
+      readonly onCall: boolean;
       readonly stopLabel: string;
       readonly micLabel: string;
     }

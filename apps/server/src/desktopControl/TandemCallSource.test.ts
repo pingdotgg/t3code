@@ -22,7 +22,7 @@ import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
-import type { Answer } from "./TandemDecisionSource.ts";
+import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemSession from "./TandemSession.ts";
@@ -51,6 +51,7 @@ const makeSession = Effect.gen(function* () {
   const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
   const verdict = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const approvals = yield* TandemApprovals.TandemApprovals;
+  const fallbackSays = yield* Queue.unbounded<SourceEvent>();
   const accountIs = yield* Deferred.make<(bound: boolean) => Effect.Effect<void>>();
   const session = yield* TandemSession.make.pipe(
     Effect.provide(
@@ -84,7 +85,7 @@ const makeSession = Effect.gen(function* () {
                     Effect.asVoid,
                   ),
                 stop: Effect.void,
-                events: Stream.never,
+                events: Stream.fromQueue(fallbackSays),
               }),
             ),
         }),
@@ -145,6 +146,7 @@ const makeSession = Effect.gen(function* () {
     line,
     frame,
     fallback: yield* Deferred.await(decider),
+    fallbackSays,
     accountIs: (bound: boolean) =>
       Effect.flatMap(Deferred.await(accountIs), (change) => change(bound)),
     /** The call hears `text` as one utterance. */
@@ -211,6 +213,32 @@ it.effect("gives the call the microphone only once the fallback has decided on w
     yield* call.take({ callId: "c1", state: "live" });
     assert.strictEqual((yield* session.board).path, "call");
   }).pipe(Effect.scoped),
+);
+
+it.effect("offers the call the microphone again when the fallback will decide nothing", () =>
+  Effect.gen(function* () {
+    const ways = {
+      stopped: ({ session }) => session.stop,
+      failed: ({ fallbackSays }) => Queue.offer(fallbackSays, { kind: "failed", reason: "slow" }),
+      unreadable: ({ fallbackSays }) => Queue.offer(fallbackSays, { kind: "undecided" }),
+    } satisfies Record<
+      string,
+      (made: Effect.Success<typeof makeSession>) => Effect.Effect<unknown>
+    >;
+    for (const [callId, happens] of Object.entries(ways)) {
+      yield* Effect.gen(function* () {
+        const made = yield* makeSession;
+        yield* made.session.hear({ id: "typed:1", text: "open Mail", final: true, typed: true });
+        yield* Queue.offer(made.grants, granted(callId));
+        yield* made.call.take({ state: "wanted" });
+        yield* made.line("connect");
+        yield* made.call.take({ callId, state: "idle" });
+        yield* made.line("stay");
+        yield* happens(made);
+        yield* made.line("hello");
+      }).pipe(Effect.scoped);
+    }
+  }),
 );
 
 it.effect("keeps every word, and acts on none twice, when the call drops in mid-sentence", () =>
@@ -427,6 +455,20 @@ it.effect("ends the call as the account changes, and uses no grant from before",
     const connect = yield* line("connect");
     assert.strictEqual("connect" in connect ? connect.connect.callId : undefined, "new");
     yield* call.take({ callId: "new", state: "idle" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("has the helper forget what it heard under another account, also between two calls", () =>
+  Effect.gen(function* () {
+    const { call, grantsAsked, line, accountIs } = yield* makeSession;
+    yield* accountIs(true);
+    yield* line("accountChanged");
+    yield* call.take({ state: "wanted" });
+    yield* Queue.take(grantsAsked);
+    yield* accountIs(false);
+    yield* line("accountChanged");
+    yield* accountIs(true);
+    yield* line("accountChanged");
   }).pipe(Effect.scoped),
 );
 

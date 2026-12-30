@@ -101,8 +101,13 @@ fn dispatch(op: &str, request: &Value, number: u64) -> Result<Map<String, Value>
             state::track(request.get("working").and_then(Value::as_bool) == Some(true));
             Ok(Map::new())
         }
-        // Settings for the drawn cursor and the pill's voice, neither of which Windows has yet.
-        "cursor" | "voice" => Ok(Map::new()),
+        // The pill and its voice are the desktop app's here. Only the Control key is this helper's.
+        "voice" => {
+            hooks::watch_control(request.get("session").and_then(Value::as_bool) == Some(true));
+            Ok(Map::new())
+        }
+        // Windows draws no cursor for the agent yet.
+        "cursor" => Ok(Map::new()),
         "stream" => match request.get("fps").and_then(Value::as_i64) {
             Some(0) | None => Ok(Map::new()),
             _ => Err("Streaming the screen works only on a Mac for now".into()),

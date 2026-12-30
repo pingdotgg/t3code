@@ -31,11 +31,13 @@
     "koffi": "3.3.6",
     "playwright-core": "1.64.1",
     "react-grab": "^0.1.32",
-    "tldts": "catalog:"
+    "tldts": "catalog:",
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "acorn": "8.16.0",
     "cross-env": "^10.1.0",
     "electron-builder": "26.16.1",

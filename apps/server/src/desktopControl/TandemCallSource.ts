@@ -85,6 +85,10 @@ export type CallLine =
         "callId" | "endpoint" | "token"
       >;
     }
+  /** Sound heard so far, and any call, were another account's. The Mac's helper keeps none. */
+  | { readonly accountChanged: true }
+  /** For a helper that can't hear without a call; the Mac's leaves it. */
+  | { readonly refused: TandemCallRefusal }
   | { readonly callId: string; readonly hello: TandemCallClientFrame }
   | { readonly callId: string; readonly stay: true }
   | { readonly callId: string; readonly frame: TandemCallClientFrame }
@@ -133,7 +137,7 @@ export interface CallSource extends Pick<DecisionSource, "path" | "stop"> {
   readonly listening: (on: boolean) => Effect.Effect<void>;
   /** The session has this version of the call's words. `worth`: they need a decision. */
   readonly heard: (rev: number, worth: boolean) => Effect.Effect<void>;
-  /** The fallback has decided on everything it heard. */
+  /** The fallback has nothing left to decide on. */
   readonly settled: Effect.Effect<void>;
   /** The helper that held the connection is gone. */
   readonly gone: Effect.Effect<void>;
@@ -292,6 +296,7 @@ export const make = Effect.gen(function* () {
         account.bound = bound;
         if (same) return;
         account.changes += 1;
+        yield* say({ accountChanged: true });
         if (bound) {
           if ((yield* SubscriptionRef.get(wanted)).on) yield* Queue.offer(nudge, undefined);
           return;
@@ -316,6 +321,7 @@ export const make = Effect.gen(function* () {
       if (helpersGone !== goneBefore && !(yield* SubscriptionRef.get(wanted)).on) return RELEASED;
       if (!grant.granted) {
         yield* Queue.clear(nudge);
+        yield* say({ refused: grant.reason });
         return grant.reason;
       }
       const { callId, endpoint, token } = grant;

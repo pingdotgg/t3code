@@ -707,6 +707,14 @@ export const make = Effect.gen(function* () {
       yield* PubSub.publish(outputs, { kind: "listen", state: "listening" });
       return;
     }
+    if (event.kind === "undecided") {
+      const last = (yield* Ref.get(asked))?.heard;
+      if (last === undefined || last.rev < (yield* Ref.get(worth)).rev) return;
+      // Nobody is deciding on these words now, so a call may, which is told them as it joins.
+      yield* Ref.set(unread, undefined);
+      yield* call.settled;
+      return;
+    }
     if ((yield* call.live) === undefined) {
       yield* edit((now) => TandemBoardLogic.withPath(now, "thread")).pipe(
         Effect.andThen(settleHeld),
@@ -714,6 +722,7 @@ export const make = Effect.gen(function* () {
       );
     }
     const words = yield* Ref.getAndSet(unread, undefined);
+    yield* call.settled;
     // Words still being said reach the thread whole, as its own draft or finished request.
     if (words?.final === true) {
       yield* PubSub.publish(outputs, { kind: "last-resort", text: words.text });
@@ -927,6 +936,7 @@ export const make = Effect.gen(function* () {
         at: yield* Clock.currentTimeMillis,
         words: TandemTranscript.wordCount(yield* Ref.get(transcript)),
       });
+      yield* call.settled;
       const working = yield* workingBubbles;
       yield* edit((now) =>
         working.reduce(

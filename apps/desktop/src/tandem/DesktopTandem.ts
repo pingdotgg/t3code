@@ -1,4 +1,4 @@
-/** Draws Tandem's pill and cards for a server whose desktop helper can't (docs/internals/26_tandem-turns-redesign.md). */
+/** Tandem's pill, cards and microphone for a server whose desktop helper has none (docs/internals/26_tandem-turns-redesign.md). */
 import {
   type TandemSurfaceEvent,
   TandemSurfaceLine,
@@ -48,7 +48,10 @@ const make = Effect.gen(function* () {
       window.once("closed", () => own.delete(window));
       return window;
     },
-    path.join(environment.dirname, "tandem-preload.cjs"),
+    {
+      view: path.join(environment.dirname, "tandem-preload.cjs"),
+      voice: path.join(environment.dirname, "tandem-voice-preload.cjs"),
+    },
     (event: TandemSurfaceEvent) => void runSync(publish(event)),
   );
   // The app quits when its last window closes, and Tandem's are never the user's last.

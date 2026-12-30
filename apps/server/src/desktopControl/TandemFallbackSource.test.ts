@@ -2,7 +2,9 @@ import { assert, it } from "@effect/vitest";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import type { Answer, Situation } from "./TandemDecisionSource.ts";
@@ -77,6 +79,23 @@ it.effect("asks nothing more about words that Stop came after", () =>
     assert.strictEqual(yield* Queue.size(questions), 0);
     yield* source.changed(false);
     yield* Queue.take(questions);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("says so when an answer can't be read", () =>
+  Effect.gen(function* () {
+    const { source, questions } = yield* openSource;
+    const said = yield* source.events.pipe(
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* source.changed(false);
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, "Sure, opening it.");
+    assert.deepStrictEqual(
+      (yield* Fiber.join(said)).map(({ kind }) => kind),
+      ["asked", "undecided"],
+    );
   }).pipe(Effect.scoped),
 );
 
