@@ -104,6 +104,14 @@ describe("fallbackTextGenerationModelSelection", () => {
     expect(withoutCodex(["custom-a"], hidden)).toEqual({ instanceId: claude, model: "custom-b" });
     // Another provider serves before a hidden model is sent to the gateway.
     expect(withoutCodex(["custom-a", "custom-b"], hidden)?.instanceId).toBe("cursor");
+    // A hidden default on an instance without custom models still goes first.
+    expect(
+      fallbackTextGenerationModelSelection(
+        { [claude]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} } },
+        (instanceId) => instanceId !== "codex",
+        { providerModelPreferences: { [claude]: { hiddenModels: hidden, modelOrder: [] } } },
+      ),
+    ).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
     expect(withoutCodex([], [])).toEqual({ instanceId: claude, model: "claude-haiku-5-5" });
   });
   // Cursor retired Composer 2; its runs now fail with "Composer 2 is retired".

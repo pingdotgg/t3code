@@ -81,8 +81,8 @@ export function fallbackTextGenerationModelSelection(
 ): ModelSelection | null {
   const threadDefault = options?.defaultModelSelection;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
-  // A driver default hidden from the picker waits until nothing else qualifies: hiding it is how a
-  // gateway that does not serve it is set up, yet on a standard instance it still works.
+  // Beside custom models, a driver default hidden from the picker waits until nothing else
+  // qualifies: that is how a gateway that does not serve it is set up, yet elsewhere it still works.
   const selectionsFor = (
     instanceId: ProviderInstanceId,
     driver: ProviderDriverKind,
@@ -91,18 +91,16 @@ export function fallbackTextGenerationModelSelection(
     if (instance && instance.driver !== driver) return { first: [] };
     const config = instance?.config as { customModels?: unknown } | undefined;
     const driverDefault = { instanceId, model: defaultTextGenerationModel(driver) };
+    // Without custom models, hiding the default says nothing about what the instance serves.
+    if (!Array.isArray(config?.customModels) || config.customModels.length === 0) {
+      return { first: [driverDefault] };
+    }
     const defaultHidden =
       options?.providerModelPreferences?.[instanceId]?.hiddenModels?.includes(
         driverDefault.model,
       ) === true;
     const onThreadDefault = threadDefault?.instanceId === instanceId;
-    if (
-      (!onThreadDefault && !defaultHidden) ||
-      !Array.isArray(config?.customModels) ||
-      config.customModels.length === 0
-    ) {
-      return defaultHidden ? { first: [], lastResort: driverDefault } : { first: [driverDefault] };
-    }
+    if (!onThreadDefault && !defaultHidden) return { first: [driverDefault] };
     const customModels = readCustomModelEntries(config.customModels).map((entry) => entry.slug);
     const preferred =
       onThreadDefault && customModels.includes(threadDefault.model) ? [threadDefault] : [];
