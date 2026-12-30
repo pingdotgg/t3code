@@ -224,7 +224,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (
           history !== null &&
           history.familyByProvider !== 1 &&
-          (session === null ? connection.phase === "connecting" : result.waiting)
+          (session === null
+            ? connection.phase === "connecting" && serverConfig?.environment.alwaysOn !== false
+            : result.waiting)
         ) {
           return "loading";
         }

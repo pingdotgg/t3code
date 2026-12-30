@@ -30,11 +30,12 @@ const session = AsyncResult.success({
 function view(
   phase: EnvironmentPresentation["connection"]["phase"],
   result: AsyncResult.AsyncResult<WrappedHistory, unknown>,
+  alwaysOn = true,
 ) {
   const presentation = {
     entry: { target: { label: "Machine" } },
     connection: { phase, error: null, traceId: null },
-    serverConfig: null,
+    serverConfig: { environment: { alwaysOn, platform: {} } },
     refusedRouteIds: [],
   } as unknown as EnvironmentPresentation;
   const options = {
@@ -67,5 +68,12 @@ describe("createWrappedViewAtom", () => {
     ["sorted by provider, at once", "connected", AsyncResult.success(byProvider, waiting)],
   ] as const)("shows a saved year %s", (_, phase, result) => {
     expect(view(phase, result)).toEqual({ status: "ready", hasReport: true });
+  });
+
+  it("does not wait for a machine that is often off to connect", () => {
+    expect(view("connecting", AsyncResult.success(byModel), false)).toEqual({
+      status: "ready",
+      hasReport: true,
+    });
   });
 });

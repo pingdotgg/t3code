@@ -165,10 +165,13 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
       const driver = driverOf(run.providerInstanceId);
       const m = indexOf(driver, run.modelSelection.model);
+      const f = familyOf(driver, run.modelSelection.model);
+      const p = wrappedProviderFamily(driver);
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedProviderFamily(driver) ?? familyOf(driver, run.modelSelection.model),
+        f,
+        ...(p === undefined || p === f ? {} : { p }),
         ...(m === undefined ? {} : { m }),
       });
     }

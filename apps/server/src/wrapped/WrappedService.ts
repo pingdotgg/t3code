@@ -294,6 +294,11 @@ const make = Effect.gen(function* () {
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
+        const f =
+          named === undefined
+            ? wrappedFamilyOf(row.driver, row.model ?? "")
+            : models[named]!.family;
+        const p = wrappedProviderFamily(drivers.get(row.driver ?? "") ?? row.driver);
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
@@ -301,11 +306,8 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f:
-            wrappedProviderFamily(drivers.get(row.driver ?? "") ?? row.driver) ??
-            (named === undefined
-              ? wrappedFamilyOf(row.driver, row.model ?? "")
-              : models[named]!.family),
+          f,
+          ...(p === undefined || p === f ? {} : { p }),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),

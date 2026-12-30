@@ -260,6 +260,8 @@ interface Sent {
   /** False for answers to agents and for slash commands, which buttons also send. */
   readonly typed: boolean;
   readonly family: WrappedFamily;
+  /** What to compare with the family of spend. */
+  readonly comparedFamily: WrappedFamily;
   readonly model: WrappedModel | undefined;
 }
 
@@ -278,8 +280,8 @@ interface Task {
 interface SpendItem {
   readonly threadId: string;
   readonly model: WrappedModel | undefined;
-  /** What to compare with a prompt's family. */
-  readonly family: WrappedFamily | undefined;
+  /** What to compare with a prompt's `comparedFamily`. */
+  readonly comparedFamily: WrappedFamily | undefined;
   readonly usd: number;
 }
 
@@ -668,6 +670,8 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
+  // Prompts and spend are only compared by provider when every machine knows it, else by model.
+  const byProvider = histories.every(({ familyByProvider }) => familyByProvider === 1);
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = dedupe ? new Set<string>() : null;
   for (const history of histories) {
@@ -685,12 +689,13 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       family,
     }));
     const model = (index: number | undefined) => (index === undefined ? undefined : models[index]);
-    for (const { t, at, f, m, phone, untyped } of history.prompts) {
+    for (const { t, at, f, p = f, m, phone, untyped } of history.prompts) {
       if (!isNew("prompt", thread(t), at)) continue;
       prompts.push({
         threadId: thread(t),
         sentAt: at,
-        family: f,
+        family: p,
+        comparedFamily: byProvider ? p : f,
         model: model(m),
         fromPhone: phone === 1,
         typed: untyped !== 1,
@@ -719,11 +724,9 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
         const existing = spendByKey.get(key);
         if (!existing || item.usd > existing.usd) {
-          // An older server sorts prompts by model, and both sides of the comparison have to match.
-          const family =
-            (history.familyByProvider === 1 ? wrappedProviderFamily(item.d) : undefined) ??
-            named?.family;
-          spendByKey.set(key, { threadId, model: named, family, usd: item.usd });
+          const comparedFamily =
+            (byProvider ? wrappedProviderFamily(item.d) : undefined) ?? named?.family;
+          spendByKey.set(key, { threadId, model: named, comparedFamily, usd: item.usd });
         }
       }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
@@ -766,14 +769,14 @@ function spendReport(
   const byFamily = new Map<WrappedFamily, number>();
   for (const item of items) {
     totalUsd += item.usd;
-    if (!item.model || !item.family) {
+    if (!item.model || !item.comparedFamily) {
       unlistedUsd += item.usd;
       continue;
     }
     const existing = byModel.get(item.model.name);
     if (existing) existing.usd += item.usd;
     else byModel.set(item.model.name, { model: item.model, usd: item.usd });
-    byFamily.set(item.family, (byFamily.get(item.family) ?? 0) + item.usd);
+    byFamily.set(item.comparedFamily, (byFamily.get(item.comparedFamily) ?? 0) + item.usd);
   }
   if (totalUsd < MIN_SPEND_USD) return undefined;
   const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);
@@ -783,7 +786,7 @@ function spendReport(
   // Only compare prompt leader vs spend leader inside the priced window.
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
-    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    Map.groupBy(windowPrompts, (prompt) => prompt.comparedFamily),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(
