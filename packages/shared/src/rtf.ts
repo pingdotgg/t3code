@@ -72,27 +72,38 @@ export function rtfSymbolField(source: string, instruction: number) {
 
 const MAC_CYRILLIC = "x-mac-cyrillic";
 
+// RTF 1.9.1 \fcharset values mapped to their corresponding code page numbers.
 const FONT_CODE_PAGES = new Map([
-  [0, "windows-1252"],
-  [77, "macintosh"],
-  [78, "shift_jis"],
-  [89, MAC_CYRILLIC],
+  [0, 1252],
+  [77, 10000],
+  [78, 10001],
+  [79, 10003],
+  [80, 10008],
+  [81, 10002],
+  [83, 10005],
+  [84, 10004],
+  [85, 10006],
+  [86, 10081],
+  [87, 10021],
+  [88, 10029],
+  [89, 10007],
   // TextEdit's number for Simplified Chinese.
-  [102, "gbk"],
-  [128, "shift_jis"],
-  [129, "euc-kr"],
-  [134, "gbk"],
-  [136, "big5"],
-  [161, "windows-1253"],
-  [162, "windows-1254"],
-  [163, "windows-1258"],
-  [177, "windows-1255"],
-  [178, "windows-1256"],
-  [186, "windows-1257"],
-  [204, "windows-1251"],
-  [222, "windows-874"],
-  [238, "windows-1250"],
-  [255, "ibm866"],
+  [102, 10008],
+  [128, 932],
+  [129, 949],
+  [134, 936],
+  [136, 950],
+  [161, 1253],
+  [162, 1254],
+  [163, 1258],
+  [177, 1255],
+  [178, 1256],
+  [186, 1257],
+  [204, 1251],
+  [222, 874],
+  [238, 1250],
+  [254, 437],
+  [255, 866],
 ]);
 
 const RTF_CODE_PAGES = new Map([
@@ -128,8 +139,9 @@ const RTF_CODE_PAGES = new Map([
 
 export type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
 
-// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
-// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
+// TextDecoder has no labels for IBM437, IBM850, or the non-Roman/Cyrillic legacy Mac code pages.
+// Bytes below 0x80 are ASCII in each; upper halves come from unicode.org/Public/MAPPINGS/VENDORS/
+// (MICSFT/PC/ for DOS, APPLE/ for Mac with Apple's transcoding hints stripped).
 const DOS_US =
   "ÇüéâäàåçêëèïîìÄÅ" +
   "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
@@ -148,19 +160,90 @@ const DOS_MULTILINGUAL =
   "ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
   "ÓßÔÒõÕµþÞÚÛÙýÝ¯´" +
   "\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
+const MAC_ARABIC =
+  "Ä\u00a0ÇÉÑÖÜáàâäں«çéè" +
+  "êëí…îïñó»ôö÷úùûü" +
+  "\u0020!\u0022#$٪&'()*+،-./" +
+  "٠١٢٣٤٥٦٧٨٩:؛<=>؟" +
+  "❊ءآأؤإئابةتثجحخد" +
+  "ذرزسشصضطظعغ[\u005c]^_" +
+  "ـفقكلمنهوىي\u064b\u064c\u064d\u064e\u064f" +
+  "\u0650\u0651\u0652پٹچەڤگڈڑ{|}ژے";
+const MAC_HEBREW =
+  "Ä\ufffdÇÉÑÖÜáàâäãåçéè" +
+  "êëíìîïñóòôöõúùûü" +
+  "\u0020!\u0022#$%₪')(*+,-./" +
+  "0123456789:;<=>?" +
+  "\ufffd„\uf89b\uf89c\uf89d\uf89e\u05bcוֹוּ…\u00a0\u05b8\u05b7\u05b5\u05b6\u05b4" +
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+  "–\u2014“”‘’שׁשׂ\u05bf\u05b0\u05b2\u05b1\u05bb\u05b9\u05b8\u05b3" +
+  "אבגדהוזחטיךכלםמן" +
+  "נסעףפץצקרשת}]{[|";
+const MAC_GREEK =
+  "Ä¹²É³ÖÜ΅àâä΄¨çéè" +
+  "êë£™îï•½‰ôö¦€ùûü" +
+  "†ΓΔΘΛΞΠß®©ΣΪ§≠°·" +
+  "Α±≤≥¥ΒΕΖΗΙΚΜΦΫΨΩ" +
+  "άΝ¬ΟΡ≈Τ«»…\u00a0ΥΧΆΈœ" +
+  "–―“”‘’÷ΉΊΌΎέήίόΏ" +
+  "ύαβψδεφγηιξκλμνο" +
+  "πώρστθωςχυζϊϋΐΰ\u00ad";
+const MAC_THAI =
+  "«»…\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e48\u0e49\u0e4a\u0e4b\u0e4c“”\u0e4d" +
+  "\ufffd•\u0e31\u0e47\u0e34\u0e35\u0e36\u0e37\u0e48\u0e49\u0e4a\u0e4b\u0e4c‘’\ufffd" +
+  "\u00a0กขฃคฅฆงจฉชซฌญฎฏ" +
+  "ฐฑฒณดตถทธนบปผฝพฟ" +
+  "ภมยรฤลฦวศษสหฬอฮฯ" +
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+  "ะ\u0e31\u0e32\u0e33\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a\u2060\u200b–\u2014฿" +
+  "เแโใไๅๆ\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d™๏" +
+  "๐๑๒๓๔๕๖๗๘๙®©\ufffd\ufffd\ufffd\ufffd";
+const MAC_CENTRAL_EUROPE =
+  "ÄĀāÉĄÖÜáąČäčĆćéŹ" +
+  "źĎíďĒēĖóėôöõúĚěü" +
+  "†°Ę£§•¶ß®©™ę¨≠ģĮ" +
+  "įĪ≤≥īĶ∂∑łĻļĽľĹĺŅ" +
+  "ņŃ¬√ńŇ∆«»…\u00a0ňŐÕőŌ" +
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+  "–\u2014“”‘’÷◊ōŔŕŘ‹›řŖ" +
+  "ŗŠ‚„šŚśÁŤťÍŽžŪÓÔ" +
+  "ūŮÚůŰűŲųÝýķŻŁżĢˇ";
+const MAC_TURKISH =
+  "ÄÅÇÉÑÖÜáàâäãåçéè" +
+  "êëíìîïñóòôöõúùûü" +
+  "†°¢£§•¶ß®©™´¨≠ÆØ" +
+  "∞±≤≥¥µ∂∑∏π∫ªºΩæø" +
+  "¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ" +
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
+  "–\u2014“”‘’÷◊ÿŸĞğİıŞş" +
+  "‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ" +
+  "\uf8ffÒÚÛÙ\uf8a0ˆ˜¯˘˙˚¸˝˛ˇ";
 
-function dosRtfDecoder(high: string): RtfDecoder {
+function singleByteRtfDecoder(
+  high: string,
+  overrides?: Readonly<Record<number, string>>,
+): RtfDecoder {
   return {
     decode: (bytes) => {
       let text = "";
       for (const byte of bytes)
-        text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
+        text +=
+          byte < 0x80 ? String.fromCharCode(byte) : (overrides?.[byte] ?? high.charAt(byte - 0x80));
       return text;
     },
   };
 }
-const dosUsDecoder = dosRtfDecoder(DOS_US);
-const dosMultilingualDecoder = dosRtfDecoder(DOS_MULTILINGUAL);
+
+const SINGLE_BYTE_CODE_PAGES: ReadonlyMap<number, RtfDecoder> = new Map([
+  [437, singleByteRtfDecoder(DOS_US)],
+  [850, singleByteRtfDecoder(DOS_MULTILINGUAL)],
+  [10004, singleByteRtfDecoder(MAC_ARABIC)],
+  [10005, singleByteRtfDecoder(MAC_HEBREW, { 0x81: "\u05f2\u05b7", 0xc0: "\u05dc\u05b9" })],
+  [10006, singleByteRtfDecoder(MAC_GREEK)],
+  [10021, singleByteRtfDecoder(MAC_THAI)],
+  [10029, singleByteRtfDecoder(MAC_CENTRAL_EUROPE)],
+  [10081, singleByteRtfDecoder(MAC_TURKISH)],
+]);
 
 function rtfDecoder(label: string): RtfDecoder {
   // Each decode reads a text fragment that can begin with a literal U+FEFF.
@@ -173,12 +256,14 @@ function rtfDecoder(label: string): RtfDecoder {
   };
 }
 
-// Mac Japanese and Mac Simplified Chinese use a lone A0 as a no-break space. TextDecoder has no Mac
-// variant of either: it rejects A0 or pairs it with the next letter.
+// Mac Japanese, Simplified Chinese, and Traditional Chinese use a lone A0 as a no-break space.
+// TextDecoder has no Mac variant of any of them: it rejects A0 or pairs it with the next letter.
 function macAsianRtfDecoder(label: string): RtfDecoder {
   const decoder = rtfDecoder(label);
   const startsPair = (byte: number) =>
-    byte > 0x80 && byte < 0xfd && (label === "gbk" || byte < 0xa0 || byte > 0xdf);
+    label === "shift_jis"
+      ? byte > 0x80 && byte < 0xfd && (byte < 0xa0 || byte > 0xdf)
+      : byte > 0x80 && byte < 0xff;
   return {
     decode: (bytes) => {
       let text = "";
@@ -195,19 +280,20 @@ function macAsianRtfDecoder(label: string): RtfDecoder {
   };
 }
 
-export function rtfFontDecoder(charset: number) {
-  const label = FONT_CODE_PAGES.get(charset);
-  if (!label) return;
-  return charset === 78 || charset === 102 ? macAsianRtfDecoder(label) : rtfDecoder(label);
+export function rtfFontDecoder(charset: number): RtfDecoder | undefined {
+  const codePage = FONT_CODE_PAGES.get(charset);
+  return codePage === undefined ? undefined : rtfCodePageDecoder(codePage);
 }
 
 export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
-  if (value === 437) return dosUsDecoder;
-  if (value === 850) return dosMultilingualDecoder;
+  const singleByte = SINGLE_BYTE_CODE_PAGES.get(value);
+  if (singleByte) return singleByte;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
   if (!label) return;
-  return value === 10001 || value === 10008 ? macAsianRtfDecoder(label) : rtfDecoder(label);
+  return value === 10001 || value === 10002 || value === 10008
+    ? macAsianRtfDecoder(label)
+    : rtfDecoder(label);
 }
 
 export interface RtfCharacterStyle {

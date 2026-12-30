@@ -532,6 +532,39 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\ansi\ansicpg28595 \'bf\'e0\'d8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg28592 I;}}\f0 \'e8}`, "č"],
       [String.raw`{\rtf1\mac\ansicpg10001 \'93\'fa\'96\'7b\'a0ABC}`, "日本\u00a0ABC"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset79 K;}}\f0 \'c7\'d1\'b1\'db}`, "한글"],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset80 S;}}\f0 \'d6\'d0\'ce\'c4\'a0OK}`,
+        "中文\u00a0OK",
+      ],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset81 T;}}\f0 \'a4\'a4\'a4\'e5\'a0OK}`,
+        "中文\u00a0OK",
+      ],
+      [String.raw`{\rtf1\mac\ansicpg10002 \'a4\'a4\'a4\'e5\'a0OK}`, "中文\u00a0OK"],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset83 H;}}\f0 \'f9\'ec\'e5\'ed \'81\'c0}`,
+        "שלום \u05f2\u05b7\u05dc\u05b9",
+      ],
+      [String.raw`{\rtf1\mac\ansicpg10005 \'f9\'ec\'e5\'ed}`, "שלום"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg10005 H;}}\f0 \'e1}`, "ב"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset84 A;}}\f0 \'d3\'e4\'c7\'e5}`, "سلام"],
+      [String.raw`{\rtf1\mac\ansicpg10004 \'d3\'e4\'c7\'e5}`, "سلام"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset85 G;}}\f0 \'e1\'ec\'e6\'e1}`, "αλφα"],
+      [String.raw`{\rtf1\mac\ansicpg10006 \'e1\'ec\'e6\'e1}`, "αλφα"],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset86 R;}}\f0 \'dcstanbul \'de\'df}`,
+        "İstanbul Şş",
+      ],
+      [String.raw`{\rtf1\mac\ansicpg10081 \'dcstanbul \'de\'df}`, "İstanbul Şş"],
+      [
+        String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset87 H;}}\f0 \'ca\'c7\'d1\'ca\'b4\'d5\'92\'ff}`,
+        "สวัสดี\u0e31\ufffd",
+      ],
+      [String.raw`{\rtf1\mac\ansicpg10021 \'ca\'c7\'d1\'ca\'b4\'d5}`, "สวัสดี"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset88 E;}}\f0 \'89esk\'f9 \'e1\'8b}`, "Český Šč"],
+      [String.raw`{\rtf1\mac\ansicpg10029 \'89esk\'f9 \'e1\'8b}`, "Český Šč"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset254 D;}}\f0 R\'82sum\'82 10\'9b}`, "Résumé 10¢"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
