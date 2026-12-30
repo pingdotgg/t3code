@@ -53,12 +53,15 @@ import {
 } from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { McpServerName } from "@t3tools/contracts/agentTools";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
+import { antigravityT3McpServerName } from "../acp/AntigravityAcpSupport.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import { makeProviderInstanceRegistry } from "../ProviderInstanceRegistry.ts";
@@ -1377,42 +1380,50 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
+  const openMcpThread = (h: Effect.Success<ReturnType<typeof makeHarness>>) =>
+    Effect.fnUntraced(function* (
+      thread: string,
+      token: string,
+      servers: McpProviderSessionTools["servers"] = [],
+    ) {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const threadId = ThreadId.make(`thread-mcp-name-${thread}`);
+      const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: h.profileDirectory,
+      });
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-mcp-name"),
+        threadId,
+        providerSessionId: `mcp-${token}`,
+        providerInstanceId: h.instance.instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: `Bearer ${token}`,
+        browserToolsAvailable: false,
+        tools: { servers, disabledSkills: [], fingerprint: "" },
+      });
+      const session = yield* h.instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`provider-session-${token}`),
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+    });
+
   it.effect.skipIf(windowsHost)(
     "keeps the name of T3's MCP server across credentials unless its process has seen it",
     () =>
       Effect.gen(function* () {
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const namesWith = Effect.fnUntraced(function* (version: string) {
           const h = yield* makeHarness();
           h.controls.selected = {
             ...(yield* h.makeExecutable("runtime mcp-name", { agentVersion: version })),
             version,
           };
-          const open = Effect.fnUntraced(function* (thread: string, token: string) {
-            const threadId = ThreadId.make(`thread-mcp-name-${thread}`);
-            const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
-            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              cwd: h.profileDirectory,
-            });
-            yield* mcpSessions.set({
-              environmentId: EnvironmentId.make("env-mcp-name"),
-              threadId,
-              providerSessionId: `mcp-${token}`,
-              providerInstanceId: h.instance.instanceId,
-              endpoint: "http://127.0.0.1:3773/mcp",
-              authorizationHeader: `Bearer ${token}`,
-              browserToolsAvailable: false,
-            });
-            const session = yield* h.instance.orchestrationAdapter.openSession({
-              threadId,
-              providerSessionId: ProviderSessionId.make(`provider-session-${token}`),
-              modelSelection,
-              runtimePolicy,
-            });
-            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-          });
+          const open = openMcpThread(h);
           yield* Effect.scoped(open("a", "a1"));
           // The process ended with its last thread, as it does when T3 restarts.
           yield* Effect.scoped(
@@ -1442,6 +1453,49 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(new Set([a1, b1, a3]).size).toBe(3);
         // A runtime too old to share a process keeps the plain name.
         expect(yield* namesWith("1.5.30")).toEqual(Array(4).fill("t3-code"));
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps T3's MCP server when the user has one with its generated name",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ usageVersion: "1.6.6" });
+        const open = openMcpThread(h);
+        const userServer = (thread: string) =>
+          McpServerName.make(antigravityT3McpServerName(`thread-mcp-name-${thread}`));
+        yield* h.fs.makeDirectory(`${h.profileDirectory}/config`, { recursive: true });
+        yield* h.fs.writeFileString(
+          `${h.profileDirectory}/config/mcp_config.json`,
+          JSON.stringify({ mcpServers: { [userServer("profile")]: { command: "profile-mcp" } } }),
+        );
+        yield* Effect.scoped(open("profile", "p1"));
+        yield* Effect.scoped(
+          open("project", "q1", [
+            {
+              name: userServer("project"),
+              transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+            },
+          ]),
+        );
+        const [profile, project] = (yield* h.readRequests)
+          .filter((request) => request.method === "session/new")
+          .map(
+            ({ params }) =>
+              params as {
+                readonly mcpServers: ReadonlyArray<{ readonly name: string }>;
+              },
+          );
+        expect(profile?.mcpServers).toHaveLength(1);
+        expect(profile?.mcpServers[0]?.name).toMatch(/^t3-code-[0-9a-f]{8}$/);
+        expect(profile?.mcpServers[0]?.name).not.toBe(userServer("profile"));
+        expect(project?.mcpServers).toHaveLength(2);
+        expect(project?.mcpServers[0]?.name).toMatch(/^t3-code-[0-9a-f]{8}$/);
+        expect(project?.mcpServers[0]?.name).not.toBe(userServer("project"));
+        expect(project?.mcpServers[1]).toMatchObject({
+          name: userServer("project"),
+          url: "https://docs.example/mcp",
+        });
       }),
   );
 

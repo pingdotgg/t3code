@@ -90,8 +90,11 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly sessionSystemPromptAppend?: string;
   /** T3's server in the MCP lists. The model sees its tools directly, not via `call_mcp_tool`. */
   readonly t3McpServerName?: string | undefined;
-  /** Renames T3's server for each session that is set up. */
-  readonly nameT3McpServer?: (server: EffectAcpSchema.McpServer) => string;
+  /** Renames T3's server for each session that is set up, to a name no other server has there. */
+  readonly nameT3McpServer?: (
+    server: EffectAcpSchema.McpServer,
+    isTaken: (name: string) => boolean,
+  ) => string;
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
@@ -175,19 +178,31 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const withSessionMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
-    const t3Server = options.httpMcpServers?.find(({ name }) => name === input.t3McpServerName);
-    if (t3Server !== undefined && input.nameT3McpServer !== undefined) {
-      t3McpServerName = input.nameT3McpServer(t3Server);
+    // T3's server leads every list; a server of the user's can have the same name.
+    const t3Server = options.httpMcpServers?.[0];
+    if (
+      t3Server !== undefined &&
+      t3Server.name === input.t3McpServerName &&
+      input.nameT3McpServer !== undefined
+    ) {
+      t3McpServerName = input.nameT3McpServer(
+        t3Server,
+        (name) =>
+          profileMcpNames.has(name) ||
+          options.httpMcpServers?.some((server) => server !== t3Server && server.name === name) ===
+            true,
+      );
     }
-    const named = (server: EffectAcpSchema.McpServer): EffectAcpSchema.McpServer =>
+    const named = (server: EffectAcpSchema.McpServer, index: number): EffectAcpSchema.McpServer =>
+      index === 0 &&
       t3McpServerName !== undefined &&
       server.name === input.t3McpServerName &&
       server.name !== t3McpServerName
         ? { ...server, name: t3McpServerName }
         : server;
     const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
-      servers?.flatMap((listed): ReadonlyArray<EffectAcpSchema.McpServer> => {
-        const server = named(listed);
+      servers?.flatMap((listed, index): ReadonlyArray<EffectAcpSchema.McpServer> => {
+        const server = named(listed, index);
         if (profileMcpNames.has(String(server.name))) return [];
         return "command" in server && Array.isArray(server.env)
           ? [{ ...server, env: [...threadEnvironment, ...server.env] }]

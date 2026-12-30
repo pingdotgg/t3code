@@ -878,11 +878,13 @@ export const AntigravityDriver: ProviderDriver<
         shared === undefined ? undefined : sharedProcessKey(executable, shared, mcpServers);
       let t3McpNames = sharedKey === undefined ? undefined : runningT3McpNames.get(sharedKey);
       let named: { readonly name: string; readonly credentialName: string } | undefined;
-      const nameT3McpServer = (server: McpServer) => {
+      const nameT3McpServer = (server: McpServer, isTaken: (name: string) => boolean) => {
         // Nothing else in a private process has the plain name, and older history uses it.
         if (sharedKey === undefined) return "t3-code";
-        const name = String(server.name);
-        const credentialName = antigravityT3McpServerName(JSON.stringify(server));
+        const free = (name: string): string =>
+          isTaken(name) ? free(antigravityT3McpServerName(name)) : name;
+        const name = free(String(server.name));
+        const credentialName = free(antigravityT3McpServerName(JSON.stringify(server)));
         const first = t3McpNames?.get(name) ?? credentialName;
         if (first !== credentialName) return credentialName;
         t3McpNames?.set(name, credentialName);
