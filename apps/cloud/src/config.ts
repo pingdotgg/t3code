@@ -2,6 +2,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 const Origin = Schema.String.check(
@@ -15,6 +16,8 @@ const Hostname = Schema.String.check(
   ),
 );
 
+const PreviousAuthSecret = Schema.RedactedFromValue(Schema.Trim.check(Schema.isMinLength(32)));
+
 const cloudConfig = Config.all({
   databaseUrl: Config.Redacted("DATABASE_URL"),
   host: Config.String("HOST").pipe(Config.withDefault("0.0.0.0")),
@@ -27,6 +30,10 @@ const cloudConfig = Config.all({
   authSecret: Config.schema(
     Schema.RedactedFromValue(Schema.String.check(Schema.isMinLength(32))),
     "BETTER_AUTH_SECRET",
+  ),
+  /** Only ever read with, for what `reencrypt-secrets` has not moved to `authSecret` yet. */
+  previousAuthSecrets: Config.Array(PreviousAuthSecret, "BETTER_AUTH_PREVIOUS_SECRETS").pipe(
+    Config.withDefault<ReadonlyArray<Redacted.Redacted<string>>>([]),
   ),
   bootstrapSecret: Config.option(
     Config.schema(
@@ -49,5 +56,8 @@ const cloudConfig = Config.all({
 export class CloudConfig extends Context.Service<CloudConfig, Config.Success<typeof cloudConfig>>()(
   "@cabricode/cloud/config/CloudConfig",
 ) {}
+
+/** What stored secrets are read with. */
+export type AuthSecrets = Pick<CloudConfig["Service"], "authSecret" | "previousAuthSecrets">;
 
 export const layer = Layer.effect(CloudConfig, Effect.map(cloudConfig, CloudConfig.of));

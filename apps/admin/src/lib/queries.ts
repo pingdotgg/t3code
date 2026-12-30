@@ -1,6 +1,7 @@
 import type {
   CabriCodeAdminEnvironmentQuery,
   CabriCodeAnalyticsQuery,
+  CabriCodeAnalyticsSeatsQuery,
   CabriCodeAuditLogQuery,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -55,6 +56,20 @@ export const budgetsQuery = (orgId: CabriCodeOrgId) =>
       callAdmin((client) => client.budgetsAdmin.list({ params: { orgId } }), signal),
     // Most used up first.
     select: ({ budgets }) => budgets.toSorted((a, b) => b.percentUsed - a.percentUsed),
+  });
+
+export const seatsQuery = (filters: Omit<CabriCodeAnalyticsSeatsQuery, "limit" | "cursor">) =>
+  infiniteQueryOptions({
+    queryKey: ["analytics-seats", filters],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.analytics.seats({ query: { ...filters, limit: PAGE_SIZE, cursor: pageParam } }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+    placeholderData: keepPreviousData,
   });
 
 export const orgsQuery = queryOptions({
@@ -239,6 +254,12 @@ export const webhookDeliveriesQuery = (webhookId: string) =>
         ? DELIVERY_REFRESH_MS
         : false,
   });
+
+export const mintKeysQuery = queryOptions({
+  queryKey: ["mint-keys"],
+  queryFn: ({ signal }) => callAdmin((client) => client.instanceKeysAdmin.listMintKeys(), signal),
+  select: ({ keys }) => keys,
+});
 
 export const adminTokensQuery = (orgId: CabriCodeOrgId | undefined) =>
   queryOptions({

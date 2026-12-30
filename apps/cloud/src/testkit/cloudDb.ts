@@ -17,6 +17,7 @@ export const TEST_CONFIG = CloudConfig.CloudConfig.of({
   webOrigins: ["http://app.test"],
   tunnelBaseDomain: "tunnels.test",
   authSecret: Redacted.make("test-secret-test-secret-test-secret"),
+  previousAuthSecrets: [],
   bootstrapSecret: Option.some(Redacted.make("bootstrap-secret-1")),
   allowPublicSignup: false,
   auditRetentionDays: 365,

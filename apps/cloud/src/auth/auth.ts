@@ -32,6 +32,7 @@ import { orgSettings } from "../persistence/schema.ts";
 import { consumeRateLimit, hashSubject } from "../rateLimits.ts";
 import { adminSso } from "./adminSso.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, invitationRef, recordAudit } from "./audit.ts";
+import { betterAuthSecrets, renewSignatures } from "./authDataCrypto.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
 import {
@@ -299,8 +300,9 @@ export const makeAuth = (
   db: CloudDatabase,
   config: Pick<
     CloudConfig.CloudConfig["Service"],
-    "publicOrigin" | "webOrigins" | "authSecret" | "allowPublicSignup"
+    "publicOrigin" | "webOrigins" | "authSecret" | "previousAuthSecrets" | "allowPublicSignup"
   >,
+  legacySecret?: Redacted.Redacted<string>,
 ) => {
   const webApp = config.webOrigins[0] ?? config.publicOrigin;
   const audit = (event: AuditEvent, ctx?: GenericEndpointContext | null) => {
@@ -334,7 +336,7 @@ export const makeAuth = (
   const auth = betterAuth({
     appName: "CabriCode",
     baseURL: config.publicOrigin,
-    secret: Redacted.value(config.authSecret),
+    ...betterAuthSecrets(config, legacySecret),
     trustedOrigins: [...trustedOrigins(config)],
     telemetry: { enabled: false },
     database: drizzleAdapter(adapterDb, { provider: "pg", schema: authSchema, transaction: true }),
@@ -762,8 +764,9 @@ export const makeAuth = (
   routeOf = matchRoutes(Object.values(auth.api));
   return {
     ...auth,
-    handler: async (request: Request) => {
-      const { headers } = request;
+    handler: async (received: Request) => {
+      const headers = renewSignatures(config, received.headers);
+      const request = headers === received.headers ? received : new Request(received, { headers });
       const path = new URL(request.url).pathname;
       if (REPLACED_PATH.test(path)) return new Response(null, { status: 404 });
       // Asked here because our own hooks run before the plugin that reads bearer tokens.

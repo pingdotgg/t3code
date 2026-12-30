@@ -143,7 +143,8 @@ export const discover = async (issuer: string, fetch: typeof globalThis.fetch) =
   return discovery;
 };
 
-type Config = Pick<CloudConfig.CloudConfig["Service"], "authSecret" | "allowPublicSignup">;
+type Config = CloudConfig.AuthSecrets &
+  Pick<CloudConfig.CloudConfig["Service"], "allowPublicSignup">;
 type ProviderRow = typeof ssoProviders.$inferSelect;
 type SocialProvider = AuthContext["socialProviders"][number];
 
@@ -288,11 +289,7 @@ const buildProvider = async (
           };
         },
         clientId: row.clientId,
-        clientSecret: decryptClientSecret(
-          config.authSecret,
-          row.providerId,
-          row.clientSecretEncrypted,
-        ),
+        clientSecret: decryptClientSecret(config, row.providerId, row.clientSecretEncrypted),
         scopes: [...new Set(["openid", ...row.scopes])],
         pkce: true,
         // Better Auth links to an existing account only when the address counts as verified.

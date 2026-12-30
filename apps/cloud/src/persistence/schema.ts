@@ -193,13 +193,38 @@ export const hostRequests = pgTable(
   ],
 );
 
-export const mintKeys = pgTable("cabricode_mint_keys", {
-  keyId: text("key_id").primaryKey(),
-  publicKey: text("public_key").notNull(),
-  /** Encrypted with `BETTER_AUTH_SECRET`. */
-  privateKeyEncrypted: text("private_key_encrypted").notNull(),
+/** The active key is the one that is not retired. A retired one is trusted until it is revoked. */
+export const mintKeys = pgTable(
+  "cabricode_mint_keys",
+  {
+    keyId: text("key_id").primaryKey(),
+    publicKey: text("public_key").notNull(),
+    /** Encrypted with `BETTER_AUTH_SECRET`. */
+    privateKeyEncrypted: text("private_key_encrypted").notNull(),
+    createdAt: createdAt(),
+    retiredAt: instant("retired_at"),
+    revokedAt: instant("revoked_at"),
+  },
+  (table) => [
+    uniqueIndex("cabricode_mint_keys_active")
+      .on(sql`(${table.retiredAt} is null)`)
+      .where(sql`${table.retiredAt} is null`),
+    check(
+      "cabricode_mint_keys_revoked",
+      sql`${table.revokedAt} is null or ${table.retiredAt} is not null`,
+    ),
+  ],
+);
+
+/**
+ * What machines follow from the key they pinned to the keys of today: each names every trusted key
+ * and is signed by one that the manifest before it named. Without one of them, machines that were
+ * offline since could not catch up, so they are never deleted.
+ */
+export const mintKeyManifests = pgTable("cabricode_mint_key_manifests", {
+  generation: integer("generation").primaryKey(),
+  manifest: text("manifest").notNull(),
   createdAt: createdAt(),
-  retiredAt: instant("retired_at"),
 });
 
 /** What an org's managers decided. An org without a row has the defaults of `orgSettings.ts`. */

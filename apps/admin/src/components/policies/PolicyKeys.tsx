@@ -1,24 +1,11 @@
-import type {
-  CabriCodeOrgPolicyKeyStatus,
-  CabriCodeOrgPolicyState,
-} from "@t3tools/contracts/cabricodeAdmin";
+import type { CabriCodeOrgPolicyState } from "@t3tools/contracts/cabricodeAdmin";
 import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 
 import { callAdmin } from "../../lib/adminApi";
 import { ConfirmButton } from "../ConfirmButton";
 import { CopyLink } from "../CopyLink";
-import { Timestamp } from "../Timestamp";
-import { Badge, type Tone } from "../ui/badge";
-import { Cell, EmptyRow, Table } from "../ui/table";
+import { KeyTable } from "../KeyTable";
 import { BootstrapPanel } from "./BootstrapPanel";
-
-const COLUMNS = ["Key fingerprint", "Status", "Created", "Retired", "Revoked", ""];
-const STATUS: Record<CabriCodeOrgPolicyKeyStatus, { readonly label: string; readonly tone: Tone }> =
-  {
-    active: { label: "Active", tone: "success" },
-    retiring: { label: "Retiring", tone: "warning" },
-    revoked: { label: "Revoked", tone: "neutral" },
-  };
 
 export const rotateKey = (orgId: CabriCodeOrgId) =>
   callAdmin((client) => client.orgPolicy.rotateKey({ params: { orgId } }));
@@ -77,44 +64,21 @@ export function PolicyKeys({
             />
           )}
         </div>
-        <Table label="Signing keys" columns={COLUMNS}>
-          {keys.length === 0 && (
-            <EmptyRow columns={COLUMNS.length}>
-              No signing key yet. Publishing the first policy makes one.
-            </EmptyRow>
-          )}
-          {keys.map((key) => {
-            const { label, tone } = STATUS[key.status];
-            return (
-              <tr key={key.id}>
-                <Cell className="font-mono text-xs">{key.keyFingerprint}</Cell>
-                <Cell>
-                  <Badge tone={tone} dot>
-                    {label}
-                  </Badge>
-                </Cell>
-                {[key.createdAt, key.retiredAt, key.revokedAt].map((at, index) => (
-                  <Cell key={COLUMNS[index + 2]} className="text-muted-foreground">
-                    {at === null ? "–" : <Timestamp value={at} />}
-                  </Cell>
-                ))}
-                <Cell className="text-right">
-                  {key.status === "retiring" && !readOnly && (
-                    <ConfirmButton
-                      label="Revoke"
-                      accessibleLabel={`Revoke key ${key.keyFingerprint}`}
-                      variant="danger"
-                      title={`Revoke key ${key.keyFingerprint}?`}
-                      description="New bootstrap files leave this key out. A machine trusts it until it has one of those, and one that trusts only this key takes no new policy. This cannot be undone."
-                      successMessage="Signing key revoked"
-                      onConfirm={() => revokeKey(orgId, key.id)}
-                    />
-                  )}
-                </Cell>
-              </tr>
-            );
-          })}
-        </Table>
+        <KeyTable
+          label="Signing keys"
+          keys={keys}
+          empty="No signing key yet. Publishing the first policy makes one."
+          revoke={
+            readOnly
+              ? undefined
+              : {
+                  description:
+                    "New bootstrap files leave this key out. A machine trusts it until it has one of those, and one that trusts only this key takes no new policy. This cannot be undone.",
+                  successMessage: "Signing key revoked",
+                  onConfirm: ({ id }) => revokeKey(orgId, id),
+                }
+          }
+        />
       </section>
       {hasKey && <BootstrapPanel orgId={orgId} />}
     </div>

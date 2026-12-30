@@ -1,8 +1,11 @@
 import type { CabriCodeAuditLog } from "@t3tools/contracts/cabricodeAdmin";
+import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 
+import { useAdmin } from "../lib/admin";
 import { cn } from "../lib/utils";
+import { TEXT_LINK, UserLink } from "./links";
 import { Timestamp } from "./Timestamp";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -14,7 +17,14 @@ const TAKES_AWAY = /(revoked|removed|unlinked|banned|deleted|rejected|taken_over
 function Details({ log }: { readonly log: CabriCodeAuditLog }) {
   const fields = [
     ["Event ID", log.id],
-    ["Organization ID", log.orgId],
+    [
+      "Organization ID",
+      log.orgId && (
+        <Link to="/audit-logs" search={{ org: log.orgId }} className={TEXT_LINK}>
+          {log.orgId}
+        </Link>
+      ),
+    ],
     ["Actor ID", log.actorUserId],
     ["User agent", log.userAgent],
   ] as const;
@@ -35,6 +45,24 @@ function Details({ log }: { readonly log: CabriCodeAuditLog }) {
         {JSON.stringify(log.metadata, null, 2)}
       </pre>
     </div>
+  );
+}
+
+/** To the account where the reader may open it and it still exists, or else to what they did. */
+function Actor({ log: { actorEmail, actorUserId } }: { readonly log: CabriCodeAuditLog }) {
+  const { isSuperadmin } = useAdmin();
+  if (isSuperadmin && actorEmail !== null) return <UserLink email={actorEmail} />;
+  if (actorUserId === null) {
+    return actorEmail ?? <span className="text-muted-foreground">Server</span>;
+  }
+  return (
+    <Link
+      to="/audit-logs"
+      search={{ actorUserId }}
+      className={cn(TEXT_LINK, actorEmail === null && "font-mono text-xs")}
+    >
+      {actorEmail ?? actorUserId}
+    </Link>
   );
 }
 
@@ -66,12 +94,7 @@ function Row({ log }: { readonly log: CabriCodeAuditLog }) {
           </Badge>
         </Cell>
         <Cell className="max-w-56 truncate">
-          {log.actorEmail ??
-            (log.actorUserId === null ? (
-              <span className="text-muted-foreground">Server</span>
-            ) : (
-              <span className="font-mono text-xs">{log.actorUserId}</span>
-            ))}
+          <Actor log={log} />
         </Cell>
         <Cell className="max-w-72 truncate font-mono text-xs">
           {log.targetType === null ? "None" : `${log.targetType}:${log.targetId ?? ""}`}

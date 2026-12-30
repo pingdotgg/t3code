@@ -9,6 +9,7 @@ import { useState } from "react";
 import { ConfirmButton } from "../components/ConfirmButton";
 import { CopyLink } from "../components/CopyLink";
 import { FormDialog } from "../components/FormDialog";
+import { TEXT_LINK } from "../components/links";
 import { OrgSettingsPanel } from "../components/OrgSettingsPanel";
 import { Page } from "../components/Page";
 import { ErrorNotice, QueryState } from "../components/QueryState";
@@ -30,6 +31,12 @@ import { inviteLink } from "../lib/inviteLink";
 import { invitationsQuery, membersQuery, orgsQuery } from "../lib/queries";
 
 const MEMBER_COLUMNS = ["Member", "Role", "Joined", ""];
+const ORG_PAGES = [
+  { to: "/environments", label: "Environments" },
+  { to: "/policies", label: "Policies" },
+  { to: "/analytics", label: "Analytics" },
+  { to: "/audit-logs", label: "Audit logs" },
+] as const;
 const INVITATION_COLUMNS = ["Email", "Role", "Invited by", "Expires", ""];
 
 function CreateOrganization() {
@@ -336,6 +343,13 @@ function OrganizationDetail({ org }: { readonly org: CabriCodeAdminOrg }) {
         </div>
         {isSuperadmin && <SuspensionButton org={org} />}
       </div>
+      <nav aria-label={`More about ${org.name}`} className="flex flex-wrap gap-x-4 gap-y-2">
+        {ORG_PAGES.map(({ to, label }) => (
+          <Link key={to} to={to} search={{ org: org.id }} className={TEXT_LINK}>
+            {label}
+          </Link>
+        ))}
+      </nav>
       {org.suspendedAt !== null && (
         <Alert role="note" tone="error">
           Suspended since <Timestamp value={org.suspendedAt} />.{" "}

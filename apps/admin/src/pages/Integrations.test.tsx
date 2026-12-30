@@ -13,6 +13,7 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createToken, revokeToken, TokenFields } from "../components/integrations/ComplianceTokens";
+import { MintKeys, revokeMintKey, rotateMintKey } from "../components/integrations/MintKeys";
 import { SecretNotice } from "../components/integrations/SecretNotice";
 import { Deliveries, replayDelivery } from "../components/integrations/WebhookDeliveries";
 import {
@@ -231,4 +232,64 @@ it("shows a new secret to copy, and says it is the only time", () => {
   expect(html).toContain('role="alert"');
   expect(html).toContain('value="whsec_once"');
   expect(html).toContain("not shown again");
+});
+
+describe("mint keys", () => {
+  const PATH = "/v1/admin/instance/mint-keys";
+  const key = (keyId: string, status: string) => ({
+    keyId,
+    status,
+    publicKeyPem: "-----BEGIN PUBLIC KEY-----",
+    keyFingerprint: `print-${keyId}`,
+    createdAt: AT,
+    retiredAt: status === "active" ? null : AT,
+    revokedAt: status === "revoked" ? AT : null,
+  });
+
+  it("have a tab for superadmins alone", async () => {
+    const tabs = async (admin: typeof asOrgAdmin) => {
+      fakeCloud({ ...admin, ...nothing });
+      return (await openPage("/integrations", IntegrationsPage)).html();
+    };
+    expect(await tabs(asSuperadmin)).toMatch(/role="tab"[^>]*>Mint keys</u);
+    expect(await tabs(asOrgAdmin)).not.toContain("Mint keys");
+  });
+
+  it("are rotated, and revoked only while they retire", async () => {
+    let keys = [key("old", "active")];
+    const list = () => Response.json({ keys });
+    const cloud = fakeCloud({
+      ...asSuperadmin,
+      [`GET ${PATH}`]: list,
+      [`POST ${PATH}/rotate`]: () => {
+        keys = [key("new", "active"), key("old", "retiring")];
+        return list();
+      },
+      [`DELETE ${PATH}/old`]: () => {
+        keys = [key("new", "active"), key("old", "revoked")];
+        return list();
+      },
+      [`DELETE ${PATH}/new`]: () =>
+        refusal("CabriCodeConflictError", 409, "This key signs for the cloud."),
+    });
+    const page = await openPage("/integrations", MintKeys);
+    const before = await page.html();
+    expect(before).toContain("print-old");
+    expect(buttonTag(before, "Rotate mint key")).toBeDefined();
+    expect(before).not.toContain("Revoke key");
+
+    await page.mutate(rotateMintKey);
+    const rotated = await page.html();
+    for (const shown of ["Active", "Retiring"]) expect(rotated).toContain(shown);
+    expect(rotated.match(/aria-label="Revoke key [^"]*"/gu)).toEqual([
+      'aria-label="Revoke key print-old"',
+    ]);
+
+    await page.mutate(() => revokeMintKey("old"));
+    const revoked = await page.html();
+    expect(revoked).toContain("Revoked");
+    expect(revoked).not.toContain("Revoke key");
+    expect(cloud.to(`DELETE ${PATH}/old`)).toHaveLength(1);
+    await expect(revokeMintKey("new")).rejects.toThrow("This key signs for the cloud.");
+  });
 });

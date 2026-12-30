@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as CloudConfig from "./config.ts";
 import * as CloudDb from "./db.ts";
 import { migrate } from "./persistence/migrate.ts";
+import { reencryptSecrets } from "./reencryptSecrets.ts";
 import * as Server from "./server.ts";
 
 const layerDatabase = CloudDb.layer.pipe(Layer.provideMerge(CloudConfig.layer));
@@ -27,10 +28,19 @@ const runServer = Effect.gen(function* () {
   ]),
 );
 
+const runReencryption = Effect.gen(function* () {
+  const counts = yield* reencryptSecrets;
+  const lines = Object.entries(counts).map(
+    ([table, { total, reencrypted }]) => `${table}: re-encrypted ${reencrypted} of ${total}\n`,
+  );
+  yield* Effect.sync(() => process.stdout.write(lines.join("")));
+}).pipe(Effect.provide(layerDatabase));
+
 const command = process.argv[2];
 if (command === "migrate") NodeRuntime.runMain(runMigrations);
 else if (command === "serve") NodeRuntime.runMain(runServer);
+else if (command === "reencrypt-secrets") NodeRuntime.runMain(runReencryption);
 else {
-  process.stderr.write("Usage: node src/main.ts <migrate|serve>\n");
+  process.stderr.write("Usage: node src/main.ts <migrate|serve|reencrypt-secrets>\n");
   process.exitCode = 1;
 }

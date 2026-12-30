@@ -24,7 +24,7 @@ const notFound = HttpServerResponse.empty({
 export const layer = HttpRouter.use(
   Effect.fnUntraced(function* (router) {
     const db = yield* CloudDb.CloudDb;
-    const { authSecret, publicOrigin } = yield* CloudConfig.CloudConfig;
+    const config = yield* CloudConfig.CloudConfig;
     const answer = Effect.fn("policyJwt.answer")(function* (orgSlug: string) {
       const [found] = yield* db.run("find-signed-policy", (tx) =>
         tx
@@ -44,8 +44,8 @@ export const layer = HttpRouter.use(
       if (!found) return notFound;
       const token = yield* signRemotePolicy({
         document: found.document,
-        url: policyUrlOf(publicOrigin, orgSlug),
-        privateKey: decryptPolicyKey(authSecret, found),
+        url: policyUrlOf(config.publicOrigin, orgSlug),
+        privateKey: decryptPolicyKey(config, found),
       }).pipe(Effect.orDie);
       return HttpServerResponse.text(Redacted.value(token), {
         contentType: "application/jwt",

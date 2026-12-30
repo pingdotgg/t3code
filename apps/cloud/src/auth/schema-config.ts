@@ -8,5 +8,6 @@ export const auth = makeAuth(drizzle.mock(), {
   publicOrigin: "https://cloud.example.com",
   webOrigins: ["https://app.example.com"],
   authSecret: Redacted.make("schema-generation-only-schema-generation-only"),
+  previousAuthSecrets: [],
   allowPublicSignup: false,
 });
