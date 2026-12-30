@@ -31,6 +31,7 @@ import {
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
+import { RequireExactModel } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -589,9 +590,11 @@ describe("ACP Registry probe", () => {
   });
 
   it.live.each([
-    { model: "default", writes: 0 },
-    { model: "composer-2", writes: 1 },
-  ])("generates text and deletes its session with $model", ({ model, writes }) =>
+    { model: "default", exact: false, retained: false, writes: 0 },
+    { model: "composer-2", exact: false, retained: false, writes: 1 },
+    { model: "default", exact: true, retained: false, writes: 1 },
+    { model: "composer-2", exact: true, retained: true, writes: 1 },
+  ])("selects $model (exact $exact, retained $retained)", ({ model, writes, exact, retained }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-title-" });
@@ -604,17 +607,21 @@ describe("ACP Registry probe", () => {
           T3_ACP_SESSION_LIFECYCLE: "1",
           T3_ACP_V2_MANAGEMENT: "1",
           T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+          T3_ACP_RETAIN_MODEL: retained ? "1" : "0",
           T3_ACP_PROMPT_RESPONSE_TEXT: '{"title":"Migrate Sessions to Postgres"}',
         },
       });
 
-      const result = yield* textGeneration.generateThreadTitle({
-        cwd: process.cwd(),
-        message: "Move session storage from Redis to Postgres",
-        modelSelection: { instanceId, model },
-      });
+      const result = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Move session storage from Redis to Postgres",
+          modelSelection: { instanceId, model },
+        })
+        .pipe(Effect.provideService(RequireExactModel, exact), Effect.result);
 
-      expect(result.title).toBe("Migrate Sessions to Postgres");
+      if (retained) expect(result._tag).toBe("Failure");
+      else expect(result).toMatchObject({ success: { title: "Migrate Sessions to Postgres" } });
       const brokenTextGeneration = yield* makeAcpRegistryTextGeneration({
         instanceId,
         settings: decodeSettings({ source: "local", commandPath: "/nonexistent/acp-mock-agent" }),
@@ -638,6 +645,9 @@ describe("ACP Registry probe", () => {
       expect(
         requests.filter((request) => request.method === "session/set_config_option"),
       ).toHaveLength(writes);
+      expect(requests.filter((request) => request.method === "session/prompt")).toHaveLength(
+        retained ? 0 : 1,
+      );
       expect(requests.filter((request) => request.method === "session/set_model")).toHaveLength(0);
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
