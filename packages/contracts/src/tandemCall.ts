@@ -98,7 +98,7 @@ export const TandemCallClientFrame = Schema.Union([
     state: Schema.Literals(["open", "closed"]),
     pushToTalk: Schema.Boolean,
   }),
-  /** What Tandem just said aloud, so the call can tell its own voice from the user's. */
+  /** What Tandem is about to say, sent as it starts, so the call knows its own voice from the first word. */
   Schema.Struct({ type: Schema.Literal("spoke"), text: Schema.String }),
 ]);
 export type TandemCallClientFrame = typeof TandemCallClientFrame.Type;

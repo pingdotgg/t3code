@@ -168,7 +168,10 @@ export const TandemHeard = Schema.Struct({
   settled: Schema.Int,
   /** It also used words that can still change, so nothing irreversible may rest on it. */
   tentative: Schema.Boolean,
-  /** Where in the call's audio the last word ends, for matching a yes to what was on screen. */
+  /**
+   * Where in the call's audio the last word it rests on ends, for matching a yes to what was on
+   * screen: in "yes, and also check Stripe", the end of the yes.
+   */
   audioMs: Schema.Int,
 });
 export type TandemHeard = typeof TandemHeard.Type;
