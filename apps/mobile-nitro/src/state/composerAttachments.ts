@@ -688,7 +688,9 @@ async function saveVoiceRecording(
     input.selectableModels,
   );
   const m4a = name ? await copyM4aRecording(input.path, name, limit) : null;
-  const recordings = m4a ? [m4a] : await saveWavRecordings(await input.decode(), limit);
+  const recordings = m4a
+    ? [m4a]
+    : await saveWavRecordings(await input.decode(), limit, input.signal);
   if (input.signal.aborted) {
     await Promise.all(recordings.map(({ path }) => t3Platform().removeCacheFiles(path)));
     return;
@@ -724,7 +726,11 @@ async function copyM4aRecording(
   return { ...file, id: randomUUID(), kind: "file", name, mimeType: "audio/mp4" };
 }
 
-async function saveWavRecordings(buffer: ArrayBuffer, limit: number): Promise<DraftAttachment[]> {
+async function saveWavRecordings(
+  buffer: ArrayBuffer,
+  limit: number,
+  signal: AbortSignal,
+): Promise<DraftAttachment[]> {
   const pcm = new Uint8Array(buffer);
   if (!pcm.length || pcm.length % 2) {
     throw new VoiceTranscriptionError({
@@ -751,6 +757,7 @@ async function saveWavRecordings(buffer: ArrayBuffer, limit: number): Promise<Dr
         height: 0,
         thumbnailPath: "",
       });
+      if (signal.aborted) break;
     }
   } catch (error) {
     await Promise.all(recordings.map(({ path }) => t3Platform().removeCacheFiles(path)));
