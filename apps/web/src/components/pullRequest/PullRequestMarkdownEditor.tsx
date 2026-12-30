@@ -7,6 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { cn } from "~/lib/utils";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
+import { isCommentCancelShortcut, isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
@@ -62,12 +63,7 @@ export function PullRequestMarkdownEditor({
       className={cn("space-y-2", className)}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (
-          event.key === "Enter" &&
-          (event.metaKey || event.ctrlKey) &&
-          !event.shiftKey &&
-          !event.altKey
-        ) {
+        if (isCommentSubmitShortcut(event)) {
           event.preventDefault();
           event.stopPropagation();
           if (
@@ -81,7 +77,7 @@ export function PullRequestMarkdownEditor({
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        if (isCommentCancelShortcut(event)) onCancel();
       }}
     >
       <ToggleGroup
