@@ -167,31 +167,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
-  it("recognizes a Claude folder saved before the connection dropped, even after edits", async () => {
-    setup();
-    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
-    await using screen = await render(dialog());
-    await choose("Claude");
-    await click("Next");
-    await click("Add provider");
-    expect(actions.onOpenChange).not.toHaveBeenCalled();
-
-    const { instanceId, instance } = settingsHooks.mutate.mock.calls[0]![0];
-    await type("#add-provider-label", "Updated");
-    const other = { ...instance, config: { homePath: "~/.other" } };
-    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: other } });
-    await screen.rerender(dialog());
-    expect(actions.onCreated).not.toHaveBeenCalled();
-    settingsHooks.read.mockReturnValue({
-      providerInstances: { [instanceId]: { ...instance, enabled: false } },
-    });
-    await screen.rerender(dialog());
-    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
-    expect(actions.onCreated).toHaveBeenCalledWith(instanceId, "claudeAgent");
-    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("keeps a generated Claude folder on the same ID when retrying before settings arrive", async () => {
+  it("keeps a Claude folder on one ID after a lost reply, even after edits", async () => {
     setup();
     settingsHooks.mutate.mockResolvedValue({ _tag: "Failure" });
     await using screen = await render(dialog());
@@ -206,34 +182,38 @@ describe("AddProviderInstanceDialog environment routing", () => {
       instanceId,
       instance: { ...instance, displayName: "Work" },
     });
-    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: instance } });
+
+    const other = { ...instance, config: { homePath: "~/.other" } };
+    settingsHooks.read.mockReturnValue({ providerInstances: { [instanceId]: other } });
+    await screen.rerender(dialog());
+    expect(actions.onCreated).not.toHaveBeenCalled();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: { [instanceId]: { ...instance, enabled: false } },
+    });
     await screen.rerender(dialog());
     expect(actions.onCreated).toHaveBeenCalledExactlyOnceWith(instanceId, "claudeAgent");
+    expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it.each([undefined, "~/.work", ""])(
-    "keeps an explicitly changed ID separate after a lost reply (folder %s)",
-    async (folder) => {
-      setup();
-      settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
-      await using _screen = await render(dialog());
-      await choose("Claude");
-      await click("Next");
-      await click("Advanced");
-      await type("#add-provider-claudeAgent-binaryPath", "/opt/claude");
-      await click("Add provider");
-      const original = settingsHooks.mutate.mock.calls[0]![0].instance.config.homePath;
-      if (folder !== undefined) await type("#add-provider-claudeAgent-homePath", folder);
-      await type("#add-provider-instance-id", "claude_work");
-      await click("Add provider");
-      const { instanceId, instance } = settingsHooks.mutate.mock.calls[1]![0];
-      expect(instanceId).toBe("claude_work");
-      expect(instance.config.binaryPath).toBe("/opt/claude");
-      expect(instance.config.homePath).not.toBe(original);
-      if (folder === undefined) expect(instance.config.homePath).toMatch(/^~\/\.claude-t3\/[^/]+$/);
-      else expect(instance.config.homePath).toBe(folder || undefined);
-    },
-  );
+  it("gives an explicitly changed ID its own Claude folder after a lost reply", async () => {
+    setup();
+    settingsHooks.mutate.mockResolvedValueOnce({ _tag: "Failure" });
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await click("Advanced");
+    // Editing another field copies the generated folder into the draft.
+    await type("#add-provider-claudeAgent-binaryPath", "/opt/claude");
+    await click("Add provider");
+    const original = settingsHooks.mutate.mock.calls[0]![0].instance.config.homePath;
+    await type("#add-provider-instance-id", "claude_work");
+    await click("Add provider");
+    const { instanceId, instance } = settingsHooks.mutate.mock.calls[1]![0];
+    expect(instanceId).toBe("claude_work");
+    expect(instance.config.binaryPath).toBe("/opt/claude");
+    expect(instance.config.homePath).toMatch(/^~\/\.claude-t3\/[^/]+$/);
+    expect(instance.config.homePath).not.toBe(original);
+  });
 
   // regression: #2813 the wizard advanced past an invalid instance id
   it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {

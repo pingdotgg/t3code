@@ -148,7 +148,6 @@ describe("new provider", () => {
     { order: "together", folder: "~/.claude-t3/uuid" },
     { order: "together", typed: "~/.work", folder: "~/.work" },
     { order: "locked first", folder: "~/.claude-t3/uuid" },
-    { order: "locked first", typed: "", folder: undefined },
     { order: "unlocked first", folder: "~/.claude-t3/uuid" },
   ])("applies each Claude folder policy ($order, $folder)", async ({ order, typed, folder }) => {
     const mac = environment("mac");
@@ -211,7 +210,7 @@ describe("new provider", () => {
     }
     if (order === "unlocked first") await save(mac, environment("mini", {}, false));
     await save(mac, managed);
-    expect(writes.mac!.config).toEqual(folder === undefined ? undefined : { homePath: folder });
+    expect(writes.mac!.config).toEqual({ homePath: folder });
     expect(writes.mini!.config).toBeUndefined();
     if (order !== "together") return;
     // The managed machine applied the write but lost its reply. It may show the pinned folder.

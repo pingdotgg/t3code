@@ -31,7 +31,7 @@ If detection fails add `--chrome` to **Launch arguments**. To disable, replace i
 
 ## OpenRouter and local routers
 
-Create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:
+Add a separate Claude instance and keep its suggested **Config folder**, which has no cached Anthropic login. Then set **Environment variables**:
 
 | Variable               | Value                                    |
 | ---------------------- | ---------------------------------------- |
