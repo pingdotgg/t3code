@@ -37,6 +37,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { resolveBoundEndpoints } from "../environment/DirectEndpoints.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -57,6 +58,7 @@ import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invo
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
+const DIRECT_PROBE_TIMEOUT = Duration.millis(1_000);
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS = 5;
 const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
@@ -220,16 +222,6 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   }
 }
 
-const resolveDirectPairingBaseUrl = (
-  state: PersistedServerRuntimeState,
-  platform: NodeJS.Platform,
-): string =>
-  state.devUrl ??
-  resolveHeadlessConnectionString(state.host, state.port, {
-    privateNetworkOnly: state.privateNetworkOnly,
-    platform,
-  });
-
 export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotProxiableError>()(
   "DevServerNotProxiableError",
   { devUrl: Schema.String },
@@ -335,6 +327,49 @@ interface DiscoveredPairTarget {
   readonly state: PersistedServerRuntimeState;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
+
+const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl")(function* (
+  target: DiscoveredPairTarget,
+) {
+  const { state } = target;
+  if (state.devUrl) return { baseUrl: state.devUrl };
+  const platform = yield* HostProcess.Platform;
+  const direct = resolveHeadlessConnectionString(state.host, state.port, {
+    privateNetworkOnly: state.privateNetworkOnly,
+    platform,
+  });
+  if (!isLoopbackHost(new URL(direct).hostname) || target.variant === "dev") {
+    return { baseUrl: direct };
+  }
+
+  // T3 Connect opens the port on private addresses while the recorded host stays loopback.
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+  const candidates = resolveBoundEndpoints({
+    platform,
+    host: "0.0.0.0",
+    port: state.port,
+    interfaces: networkInterfaces(),
+  }).toSorted((left, right) => Number(left.kind === "tailnet") - Number(right.kind === "tailnet"));
+  const matches = yield* Effect.filter(
+    candidates,
+    ({ httpBaseUrl }) =>
+      probeEnvironmentDescriptor(httpBaseUrl).pipe(
+        Effect.map(
+          (probed) =>
+            probed._tag === "descriptor" &&
+            probed.descriptor.environmentId === target.descriptor.environmentId,
+        ),
+        // Bounds the body too, so a stalled address cannot hold up one that answers.
+        Effect.timeoutOrElse({
+          duration: DIRECT_PROBE_TIMEOUT,
+          orElse: () => Effect.succeed(false),
+        }),
+      ),
+    { concurrency: "unbounded" },
+  );
+  const match = matches[0];
+  return match ? { baseUrl: match.httpBaseUrl, sameMachineBaseUrl: direct } : { baseUrl: direct };
+});
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
@@ -645,6 +680,7 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
+      let sameMachineBaseUrl: string | undefined;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
@@ -661,7 +697,9 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+        const resolved = yield* resolveDirectPairingBaseUrl(target);
+        pairingBaseUrl = resolved.baseUrl;
+        sameMachineBaseUrl = resolved.sameMachineBaseUrl;
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
@@ -690,6 +728,12 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      // Browsers limit plain-HTTP LAN origins, and a LAN address changes with the network.
+      if (sameMachineBaseUrl !== undefined) {
+        notes.push(
+          `To pair a browser or app on this machine, use ${buildPairingUrl(sameMachineBaseUrl, issued.credential)} instead.`,
+        );
+      }
 
       yield* Console.log(
         formatPairOutput({

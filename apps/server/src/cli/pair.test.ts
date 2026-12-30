@@ -431,6 +431,57 @@ describe("t3 pair", () => {
     ),
   );
 
+  it.effect("pairs over the LAN address that answers as the loopback server's environment", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-lan-test-"));
+        const port = Number(new URL(origin).port);
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port,
+          }),
+        });
+        const ipv4Interface = (address: string): NodeOS.NetworkInterfaceInfo => ({
+          address,
+          netmask: "255.255.255.0",
+          family: "IPv4",
+          mac: "00:00:00:00:00:00",
+          internal: false,
+          cidr: `${address}/24`,
+        });
+        const environmentIdByHost: Record<string, string> = {
+          "127.0.0.1": testDescriptor.environmentId,
+          "100.64.0.5": testDescriptor.environmentId,
+          "192.168.1.50": "another-environment",
+          "192.168.1.51": testDescriptor.environmentId,
+        };
+
+        const output = yield* captureStdout(
+          runCli(["pair", "--base-dir", baseDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.NetworkInterfaces, () => ({
+              tailscale0: [ipv4Interface("100.64.0.5")],
+              eth0: [ipv4Interface("192.168.1.50")],
+              eth1: [ipv4Interface("192.168.1.51")],
+            })),
+            Effect.provideService(FetchHttpClient.Fetch, async (input) =>
+              Response.json({
+                ...testDescriptor,
+                environmentId: environmentIdByHost[new URL(String(input)).hostname],
+              }),
+            ),
+          ),
+        );
+
+        assert.include(output, `Pairing URL: http://192.168.1.51:${port}/pair#token=`);
+        assert.include(output, `on this machine, use ${origin}/pair#token=`);
+        assert.notInclude(output, "only reachable from this machine");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
