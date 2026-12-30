@@ -56,10 +56,15 @@ function normalizeDecibels(decibels: number): number {
   return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
 }
 
-/** The first of the user's languages Apple's on-device model supports. */
+/**
+ * The first of the user's languages Apple's on-device model supports. Android has only the first
+ * language, as in apps/mobile: a model for another one writes the wrong words.
+ */
 async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
+  const android = Platform.OS === "android";
+  const locales = voice.preferredLocales();
+  for (const locale of android ? locales.slice(0, 1) : locales) {
     let supported: string | undefined;
     try {
       supported = await voice.prepareAppleSpeech(locale);
@@ -73,6 +78,14 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
     }
     throwIfVoiceTranscriptionAborted(signal);
     if (supported !== undefined) return supported;
+  }
+  if (android) {
+    throw new VoiceTranscriptionError({
+      code: "unavailable",
+      ...translatableMessage(
+        msg("On-device voice transcription is not available for this device language."),
+      ),
+    });
   }
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",

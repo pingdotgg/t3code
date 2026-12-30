@@ -328,7 +328,10 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
       return@async null
     }
-    val requested = locale.trim().ifEmpty { Locale.getDefault().toLanguageTag() }
+    // Regional preferences (en-US-u-mu-celsius) are not part of a model's language.
+    val requested = Locale.forLanguageTag(locale.trim().ifEmpty { Locale.getDefault().toLanguageTag() })
+      .stripExtensions()
+      .toLanguageTag()
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE, requested)
@@ -355,21 +358,18 @@ class HybridT3Voice : HybridT3VoiceSpec() {
           speechExecutor,
           object : RecognitionSupportCallback {
             override fun onSupportResult(support: RecognitionSupport) {
-              val installed = support.installedOnDeviceLanguages
-              val matchedInstalled = matchLocale(requested, installed)
-              if (matchedInstalled != null) {
-                finish(matchedInstalled)
-                return
-              }
-              val supported = support.supportedOnDeviceLanguages
-              val matchedSupported = matchLocale(requested, supported)
-              if (matchedSupported == null) {
-                finish(installed.firstOrNull())
+              val model = findSpeechModel(
+                requested,
+                installed = support.installedOnDeviceLanguages,
+                downloadable = support.supportedOnDeviceLanguages + support.pendingOnDeviceLanguages,
+              )
+              if (model == null || model.installed) {
+                finish(model?.language)
                 return
               }
               val downloadIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, matchedSupported)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, model.language)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
               }
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -378,14 +378,14 @@ class HybridT3Voice : HybridT3VoiceSpec() {
                   speechExecutor,
                   object : ModelDownloadListener {
                     override fun onProgress(completedPercent: Int) = Unit
-                    override fun onSuccess() = finish(matchedSupported)
+                    override fun onSuccess() = finish(model.language)
                     override fun onScheduled() = finish(null)
                     override fun onError(error: Int) = finish(null)
                   },
                 )
               } else {
                 recognizer.triggerModelDownload(downloadIntent)
-                finish(matchedSupported)
+                finish(model.language)
               }
             }
 
@@ -492,11 +492,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
             val best = segmentResults
               .getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
               ?.firstOrNull()
-              ?.trim()
-            if (!best.isNullOrEmpty()) {
-              if (segments.isNotEmpty()) segments.append(' ')
-              segments.append(best)
-            }
+            if (!best.isNullOrEmpty()) segments.appendUtterance(best)
           }
 
           override fun onEndOfSegmentedSession() {
@@ -509,11 +505,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
             val best = results
               ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
               ?.firstOrNull()
-              ?.trim()
-            if (!best.isNullOrEmpty()) {
-              if (segments.isNotEmpty()) segments.append(' ')
-              segments.append(best)
-            }
+            if (!best.isNullOrEmpty()) segments.appendUtterance(best)
             succeed(segments.toString())
           }
 
@@ -550,16 +542,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
           fail(err)
         }
       }
-    }
-  }
-
-  private fun matchLocale(requested: String, candidates: List<String>): String? {
-    if (candidates.isEmpty()) return null
-    val normalized = requested.replace('_', '-').lowercase(Locale.ROOT)
-    candidates.firstOrNull { it.replace('_', '-').lowercase(Locale.ROOT) == normalized }?.let { return it }
-    val primary = normalized.substringBefore('-')
-    return candidates.firstOrNull {
-      it.replace('_', '-').lowercase(Locale.ROOT).substringBefore('-') == primary
     }
   }
 
