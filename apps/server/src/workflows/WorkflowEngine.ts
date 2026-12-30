@@ -1278,15 +1278,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const valueJson = WorkflowStore.jsonText(value);
     const woke = { expired: false, value };
     // Who sent it and when it came, said once here and by no one else, however it is delivered.
-    // A retry of a signal that is still kept is that signal: its first arrival says both.
-    const arrived: WorkflowStore.SignalSender = {
+    const sender: WorkflowStore.SignalSender = {
       answeredBy: options.answeredBy,
       answeredBySession: options.answeredBySession,
       answeredAt: DateTime.formatIso(yield* DateTime.now),
     };
-    let sender = (yield* store.mailSender(options.id)) ?? arrived;
+    let kept = yield* store.mailForSignal(options.id, address);
     // One signal per wait: a wait another signal took first sends this one to the next.
-    while (true) {
+    while (kept === undefined) {
       const wait = yield* store.waitAt(address);
       // An answer belongs to one asking. If it closed, never keep the answer for another.
       if (typeof source === "object" && wait?.token !== source.questionToken) {
@@ -1315,31 +1314,39 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }
       // Refused for its id: the same signal, sent again at once, woke a wait.
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
+      kept = yield* store.mailForSignal(options.id, address);
     }
-    const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
-    const now = yield* DateTime.now;
-    // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
-    const expiresAt = Duration.isFinite(ttl)
-      ? DateTime.formatIso(DateTime.addDuration(now, ttl))
-      : Duration.isNegative(ttl)
-        ? DateTime.formatIso(now)
-        : "9999-12-31T23:59:59.999Z";
-    if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-    yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
-    // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
-    sender = (yield* store.mailSender(options.id)) ?? sender;
+    if (kept === undefined) {
+      const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
+      const now = yield* DateTime.now;
+      // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
+      const expiresAt = Duration.isFinite(ttl)
+        ? DateTime.formatIso(DateTime.addDuration(now, ttl))
+        : Duration.isNegative(ttl)
+          ? DateTime.formatIso(now)
+          : "9999-12-31T23:59:59.999Z";
+      if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
+      yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
+      kept = yield* store.mailForSignal(options.id, address);
+    }
+    // The first copy kept for an id determines where it can go and what it delivers.
+    if (kept === "elsewhere") return "buffered" as const;
     // The wait may have opened and looked for mail between the look above and this write.
-    while (true) {
+    while (kept !== undefined) {
       const late = yield* store.waitAt(address);
       if (late === undefined) return "buffered" as const;
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
-      if (yield* store.queuesForPlace(late.run_id, late.name)) {
+      if (source !== "grant" && (yield* store.queuesForPlace(late.run_id, late.name))) {
         yield* store.mailDelete(options.id);
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-      const answered = stamped(late, value, sender) ?? woke;
+      const sent = WorkflowStore.jsonValue(kept.valueJson);
+      const answered = stamped(late, sent, kept.sender ?? sender) ?? {
+        expired: false,
+        value: sent,
+      };
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
       }
@@ -1348,11 +1355,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* wake(late, answered);
         return "delivered" as const;
       }
-      if (outcome === "claimed") continue;
-      // Not called a repeat: the opening wait may have taken this call's own kept copy.
-      if (yield* store.signalSeen(options.id)) return "delivered" as const;
-      return yield* new WorkflowInputError({ problem: "Buffered signal expired or was removed." });
+      if (outcome === "gone") break;
     }
+    // Not called a repeat: the opening wait may have taken this call's own kept copy.
+    if (yield* store.signalSeen(options.id)) return "delivered" as const;
+    return yield* new WorkflowInputError({ problem: "Buffered signal expired or was removed." });
   });
   const signal: Workflows["Service"]["signal"] = Effect.fn("Workflows.signal")(
     function* (address, value, options) {

@@ -496,8 +496,15 @@ export class WorkflowStore extends Context.Service<
         }
       | undefined
     >;
-    /** Who sent the kept signal and when it came. Undefined when none is kept, or it kept neither. */
-    readonly mailSender: (signalId: string) => Effect.Effect<SignalSender | undefined>;
+    /** A retry can deliver the kept signal only at its original address. */
+    readonly mailForSignal: (
+      signalId: string,
+      address: SignalAddress,
+    ) => Effect.Effect<
+      | { readonly valueJson: string; readonly sender: SignalSender | undefined }
+      | "elsewhere"
+      | undefined
+    >;
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
@@ -1251,13 +1258,12 @@ export const make = Effect.gen(function* () {
         if (taken !== undefined && signalId !== undefined) {
           const receipt = yield* sql`
             INSERT INTO workflow_signals (signal_id, kept_until)
-            VALUES (${signalId}, MAX(${yield* idsKeptUntil}, COALESCE(
-              (SELECT expires_at FROM workflow_mail WHERE signal_id = ${signalId}), ''
-            )))
+            SELECT ${signalId}, ${yield* idsKeptUntil}
+            WHERE NOT EXISTS (SELECT 1 FROM workflow_mail WHERE signal_id = ${signalId})
             ON CONFLICT (signal_id) DO NOTHING
             RETURNING signal_id
           `;
-          // The id already woke a wait, so this one is not claimed: the transaction undoes it.
+          // Another send delivered or buffered this id first. Undo the claim in either case.
           if (receipt.length === 0) return yield* Effect.fail("seen" as const);
         }
         return taken;
@@ -1796,12 +1802,20 @@ export const make = Effect.gen(function* () {
         sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
       };
     }),
-    mailSender: Effect.fn("WorkflowStore.mailSender")(function* (signalId) {
-      const rows = yield* sql<{ sender_json: string | null }>`
-        SELECT sender_json FROM workflow_mail WHERE signal_id = ${signalId}
+    mailForSignal: Effect.fn("WorkflowStore.mailForSignal")(function* (signalId, address) {
+      const [mail] = yield* sql<{
+        address: string;
+        value_json: string;
+        sender_json: string | null;
+      }>`
+        SELECT address, value_json, sender_json FROM workflow_mail WHERE signal_id = ${signalId}
       `.pipe(Effect.orDie);
-      const kept = rows[0]?.sender_json;
-      return kept === undefined || kept === null ? undefined : senderOf(kept);
+      if (mail === undefined) return undefined;
+      if (mail.address !== mailAddress(address)) return "elsewhere" as const;
+      return {
+        valueJson: mail.value_json,
+        sender: mail.sender_json === null ? undefined : senderOf(mail.sender_json),
+      };
     }),
     mailDelete: Effect.fn("WorkflowStore.mailDelete")(function* (signalId) {
       yield* sql`DELETE FROM workflow_mail WHERE signal_id = ${signalId}`.pipe(Effect.orDie);

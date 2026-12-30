@@ -438,7 +438,7 @@ it.effect.each([999, 1000])("buffered mail with a 1s TTL claimed after %i ms", (
           }),
           waitOpen: (yield* store.waitAt({ runId: "r1", wait: "go" })) !== undefined,
           receipt: yield* store.signalSeen("first"),
-          rowPresent: (yield* store.mailSender("first")) !== undefined,
+          rowPresent: (yield* store.mailForSignal("first", address)) !== undefined,
         },
         live
           ? { next: "first", claim: "delivered", waitOpen: false, receipt: true, rowPresent: false }

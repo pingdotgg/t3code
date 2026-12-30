@@ -1364,7 +1364,7 @@ it.effect("a wait survives a restart, checks what it is signalled with, and step
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a signal sent before its wait opens is delivered when it does", () =>
+it.effect("a buffered signal stays on its original channel when retried on another", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
     yield* boot(
@@ -1378,13 +1378,24 @@ it.effect("a signal sent before its wait opens is delivered when it does", () =>
           ),
           "buffered",
         );
+        const other = yield* workflows.start(
+          "review",
+          { change: "other" },
+          { idempotencyKey: "other" },
+        );
+        yield* workflows.waitFor(other.runId, atVerdict);
+        const address = { workflow: "review", channel: "other" };
+        assert.equal(yield* workflows.signal(address, { merge: false }, { id: "s2" }), "buffered");
+        assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
+        const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
+        assert.equal(otherDone.result, "2 checks, merge: true");
         const { runId } = yield* workflows.start(
           "review",
           { change: "c2" },
           { idempotencyKey: "c2" },
         );
         const done = yield* workflows.waitFor(runId, status("completed"));
-        assert.equal(done.result, "2 checks, merge: false");
+        assert.equal(done.result, "4 checks, merge: false");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1420,7 +1431,9 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
               ),
             mailDeliver: (id, runId, name, woke) =>
               Effect.andThen(
-                Effect.andThen(Deferred.succeed(claiming, undefined), Deferred.await(claim)),
+                Effect.flatMap(Deferred.succeed(claiming, undefined), (firstClaim) =>
+                  firstClaim ? Deferred.await(claim) : Effect.void,
+                ),
                 real.mailDeliver(id, runId, name, woke),
               ),
           });
@@ -1450,7 +1463,13 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
           yield* Deferred.succeed(opened, undefined);
           yield* Deferred.await(claiming);
           if (how === "expires") yield* TestClock.adjust("1 millis");
-          if (how === "is delivered concurrently") assert.equal(yield* send, "delivered");
+          if (how === "is delivered concurrently") {
+            // A retry can finish the delivery, but the first copy decides the verdict.
+            assert.equal(
+              yield* workflows.signal(address, { merge: false }, { id: "s9" }),
+              "delivered",
+            );
+          }
           yield* Deferred.succeed(claim, undefined);
           assert.equal(
             yield* Fiber.join(sent),
