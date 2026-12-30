@@ -267,14 +267,36 @@ describe("DesktopApplicationMenu", () => {
       assert.equal(host.pasteAndMatchStyle.mock.calls.length, 1);
 
       // Electron reports a mounted preview guest as focused while the host's composer has focus.
-      const guest = {
+      const unfocusedGuest = {
         isDestroyed: () => false,
         pasteAndMatchStyle: vi.fn(),
         hostWebContents: host,
+        focusedFrame: null,
       };
-      press(guest);
+      press(unfocusedGuest);
       assert.equal(host.pasteAndMatchStyle.mock.calls.length, 2);
-      assert.equal(guest.pasteAndMatchStyle.mock.calls.length, 0);
+      assert.equal(unfocusedGuest.pasteAndMatchStyle.mock.calls.length, 0);
+
+      // A preview guest holding keyboard focus pastes into itself rather than redirecting to host.
+      const focusedGuest = {
+        isDestroyed: () => false,
+        pasteAndMatchStyle: vi.fn(),
+        hostWebContents: host,
+        focusedFrame: {},
+      };
+      press(focusedGuest);
+      assert.equal(host.pasteAndMatchStyle.mock.calls.length, 2);
+      assert.equal(focusedGuest.pasteAndMatchStyle.mock.calls.length, 1);
+
+      const destroyedGuest = {
+        isDestroyed: () => true,
+        pasteAndMatchStyle: vi.fn(),
+        hostWebContents: host,
+        focusedFrame: {},
+      };
+      press(destroyedGuest);
+      assert.equal(host.pasteAndMatchStyle.mock.calls.length, 2);
+      assert.equal(destroyedGuest.pasteAndMatchStyle.mock.calls.length, 0);
       assert.isFalse(yield* Deferred.isDone(selectedAction));
     }),
   );
