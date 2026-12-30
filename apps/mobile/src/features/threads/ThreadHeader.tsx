@@ -164,7 +164,7 @@ export function ThreadHeader(props: {
       "mark-unread": {
         title: gt`Mark unread`,
         icon: "envelope.badge",
-        onPress: () => void triage.markThreadsUnread([thread]),
+        onPress: () => void triage.markThreadUnread(thread),
       },
       "regenerate-title": {
         title: regenerating ? gt`Regenerating…` : gt`Regenerate title`,

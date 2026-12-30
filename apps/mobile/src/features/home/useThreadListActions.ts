@@ -314,6 +314,7 @@ export function useThreadListActions(): {
   readonly regenerateThreadTitles: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
   ) => Promise<number>;
+  readonly markThreadUnread: (thread: EnvironmentThreadShell) => Promise<void>;
   readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly confirmDeleteThreads: (
@@ -1532,8 +1533,7 @@ export function useThreadListActions(): {
         });
         if (result._tag === "Failure") {
           failures.push(
-            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-              m(msg("The thread could not be marked unread.")),
+            causeErrorText(result.cause, m(msg("The thread could not be marked unread.")), m),
           );
           return;
         }
@@ -1787,6 +1787,20 @@ export function useThreadListActions(): {
     pinThreads: useStableCallback(pinThreads),
     unpinThreads: useStableCallback(unpinThreads),
     regenerateThreadTitles: useStableCallback(regenerateThreadTitles),
+    markThreadUnread: useStableCallback(async (thread: EnvironmentThreadShell) => {
+      const title = m(msg("Could not mark thread unread"));
+      if (!checkThreadOperationPermission(m, thread, title)) return;
+      const result = await markUnreadMutation({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id },
+      });
+      if (result._tag === "Failure")
+        Dialog.alert(
+          title,
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("The thread could not be marked unread.")),
+        );
+    }),
     markThreadsUnread: useStableCallback(markThreadsUnread),
     archiveThreads: useStableCallback(archiveThreads),
     confirmDeleteThreads: useStableCallback(confirmDeleteThreads),

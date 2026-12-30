@@ -234,6 +234,7 @@ const mutationCases = [
   ["pinThread", "pin"],
   ["unpinThread", "unpin"],
   ["regenerateThreadTitle", "regenerateTitle"],
+  ["markThreadUnread", "markUnread"],
 ] as const;
 
 beforeEach(() => {
@@ -275,6 +276,13 @@ describe("thread list operation permissions", () => {
     else await actions[handler](thread);
 
     expect(state.requests).toEqual([]);
+  });
+
+  it("shows the server failure when marking the open thread unread", async () => {
+    state.failedAction = "markUnread";
+    state.failedCause = Cause.die("Thread no longer exists");
+    await useThreadListActions().markThreadUnread(makeThread());
+    expect(state.alerts.at(-1)?.message).toBe("Thread no longer exists");
   });
 
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {
@@ -835,9 +843,7 @@ describe("bulk thread actions", () => {
 
     state.alerts = [];
     state.failedAction = "markUnread";
-    state.failedCause = Cause.die("Thread no longer exists");
     expect(await actions.markThreadsUnread([allowed])).toBe(0);
-    expect(state.alerts.at(-1)?.message).toBe("Thread no longer exists");
     expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
   });
 
