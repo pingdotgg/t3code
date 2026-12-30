@@ -221,7 +221,10 @@ const IPV4 = /^[\d.]+$/u;
 // A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
 // replaces it. `ssh -G` prints the configuration it would use and opens no connection.
 export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
-  function* (remoteUrl: string) {
+  function* (
+    remoteUrl: string,
+    isPublicForge = (host: string) => sourceControlDefinitions.findByPublicHost(host) !== undefined,
+  ) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
     if (!match) return remoteUrl;
     const [, scheme = "", user = "", host = "", rest = ""] = match;
@@ -249,7 +252,7 @@ export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshRes
       !SSH_HOST_NAME.test(hostName) ||
       IPV4.test(hostName) ||
       hostName === host.toLowerCase() ||
-      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
+      (host.includes(".") && !isPublicForge(hostName))
     ) {
       return remoteUrl;
     }

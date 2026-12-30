@@ -69,6 +69,7 @@ import {
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
+import { httpsHostForSshHost } from "@t3tools/shared/cloneUrl";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
   type ChangeRequestTerminology,
@@ -472,9 +473,9 @@ function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteIn
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
 }
 
-// Both names `resolvePullRequestWorktreeLocalBranchName` gives a fork pull request's branch.
+// Every name `resolvePullRequestWorktreeLocalBranchName` makes up for a pull request's branch.
 function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
-  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
+  return /^t3code[/-](?:parent-)?pr-\d+[/-]/u.test(branch);
 }
 
 const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -486,7 +487,6 @@ const featureBranchNameFromSubject = (subject: string) =>
 function resolvePullRequestWorktreeLocalBranchName(
   pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
   localBranches: ReadonlySet<string> | null,
-  occupied: ReadonlySet<string>,
 ): string {
   if (localBranches === null) {
     return pullRequest.headBranch;
@@ -496,17 +496,18 @@ function resolvePullRequestWorktreeLocalBranchName(
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
   // Git cannot create a ref whose path is a parent or child of an existing one (`t3code` blocks `t3code/...`).
   const isCreatable = (name: string) =>
-    !occupied.has(name) &&
     !name
       .split("/")
       .slice(0, -1)
       .some((_, index, segments) => localBranches.has(segments.slice(0, index + 1).join("/"))) &&
     ![...localBranches].some((branch) => branch.startsWith(`${name}/`));
-  const preferred = `t3code/pr-${pullRequest.number}/${suffix}`;
+  // A fork and its parent can both have a PR with this number and head name.
+  const kind = pullRequest.isCrossRepository ? "pr" : "parent-pr";
+  const preferred = `t3code/${kind}-${pullRequest.number}/${suffix}`;
   if (isCreatable(preferred)) {
     return preferred;
   }
-  const flat = `t3code-pr-${pullRequest.number}-${suffix.replaceAll("/", "-")}`;
+  const flat = `t3code-${kind}-${pullRequest.number}-${suffix.replaceAll("/", "-")}`;
   for (let attempt = 1; ; attempt++) {
     const candidate = attempt === 1 ? flat : `${flat}-${attempt}`;
     if (isCreatable(candidate)) {
@@ -1392,18 +1393,23 @@ export const make = Effect.gen(function* () {
       const { host } = pullRequestHostOptions(pullRequest.url);
       const prKey = key && sourceControlDefinitions.canonicalRepositoryKey(key);
       if (remoteUrl && prKey) {
+        // GitHub also serves SSH from `ssh.github.com`.
+        const repositoryKey = (url: string) =>
+          sourceControlDefinitions
+            .repositoryKeyFromRemote(url)
+            .replace(/^[^/]+/u, httpsHostForSshHost);
         const isPullRequestRepository = (url: string) =>
-          sourceControlDefinitions.canonicalRepositoryKey(
-            sourceControlDefinitions.repositoryKeyFromRemote(url),
-          ) === prKey;
+          sourceControlDefinitions.canonicalRepositoryKey(repositoryKey(url)) === prKey;
         if (isPullRequestRepository(remoteUrl)) return false;
-        const resolvedUrl = yield* sshResolvedRemoteUrl(remoteUrl).pipe(
-          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        );
+        const resolvedUrl = yield* sshResolvedRemoteUrl(
+          remoteUrl,
+          (name: string) =>
+            sourceControlDefinitions.findByPublicHost(httpsHostForSshHost(name)) !== undefined,
+        ).pipe(Effect.provideService(ProcessRunner.ProcessRunner, processRunner));
         if (isPullRequestRepository(resolvedUrl)) return false;
 
         if (sourceControlDefinitions.recognizeRemote(resolvedUrl)) {
-          const remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(resolvedUrl);
+          const remoteKey = repositoryKey(resolvedUrl);
           // A transfer or rename can leave the old repository name in the clone's remote.
           if (!host || !remoteKey.startsWith(`${host}/`)) return true;
           const provider = yield* changeRequestProvider(cwd, pullRequest.url);
@@ -4613,33 +4619,10 @@ export const make = Effect.gen(function* () {
               .filter((name) => name.length > 0),
           )
         : null;
-      const occupied = new Set<string>();
-      let previousBranch: string | undefined;
-      // A fork PR's branch goes by name alone; its URL changes when the base repository is renamed.
-      const candidates = pullRequestWithRemoteInfo.isCrossRepository ? [] : (localBranches ?? []);
-      for (const branch of candidates) {
-        if (
-          !branch.startsWith(`t3code/pr-${pullRequest.number}/`) &&
-          !branch.startsWith(`t3code-pr-${pullRequest.number}-`)
-        )
-          continue;
-        const recorded = yield* gitCore.readConfigValue(
-          input.cwd,
-          checkedOutPullRequestKey(branch),
-        );
-        if (recorded === pullRequest.url) {
-          previousBranch = branch;
-          break;
-        }
-        occupied.add(branch);
-      }
-      const localPullRequestBranch =
-        previousBranch ??
-        resolvePullRequestWorktreeLocalBranchName(
-          pullRequestWithRemoteInfo,
-          localBranches,
-          occupied,
-        );
+      const localPullRequestBranch = resolvePullRequestWorktreeLocalBranchName(
+        pullRequestWithRemoteInfo,
+        localBranches,
+      );
 
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
