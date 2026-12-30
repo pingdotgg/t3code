@@ -82,6 +82,12 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
   if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  // SCP paths start in the login's home, so HTTPS would resolve `..` to another repository.
+  if (parsed.scp && /(^|\/)\.\.?(\/|$)/.test(parsed.path)) return null;
+  // `~/repo` and `~user/repo.git` are in a home folder on the SSH host. SourceHut and Launchpad
+  // use `~owner/repo` on both transports, without `.git`. Only ssh:// paths decode `%7E`.
+  const home = parsed.scp ? parsed.path : parsed.path.replace(/^%7e/i, "~");
+  if (parsed.protocol === "ssh" && /^~(\/|.*\.git\/*$)/.test(home)) return null;
   // SCP treats a raw URL query or fragment as part of the host or repository path.
   if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
   // Azure's transports use different hosts and put the repository marker in
