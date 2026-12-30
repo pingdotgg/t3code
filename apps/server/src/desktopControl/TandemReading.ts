@@ -14,6 +14,8 @@ export interface Words {
   /** All of it so far. */
   readonly text: string;
   readonly final: boolean;
+  /** An early part of the request, for the pill's thread; the session hears it as it is said. */
+  readonly draft?: boolean;
   /** Typed words are finished and never change. */
   readonly typed: boolean;
   /** How long ago the microphone last heard a voice, as speech recognition runs behind. */

@@ -601,9 +601,12 @@ export class Turns extends Context.Service<
   Turns,
   {
     /** The thread's active run, else its latest; null when the thread is gone or unreadable. */
-    readonly current: (
-      threadId: ThreadId,
-    ) => Effect.Effect<{ readonly run: RunId | null; readonly running: boolean } | null>;
+    readonly current: (threadId: ThreadId) => Effect.Effect<{
+      readonly run: RunId | null;
+      readonly running: boolean;
+      /** It has a turn that waits to start, or a question or approval that is open. */
+      readonly waits?: boolean;
+    } | null>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Asks an agent that waited for the rest of a pill request, which never came, to ask for it. */
     readonly nudge: (threadId: ThreadId) => Effect.Effect<void>;
@@ -750,7 +753,11 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       const shell = yield* shellOf(threadId);
       return shell === null
         ? null
-        : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
+        : {
+            run: shell.activeRunId ?? shell.latestRunId,
+            running: shell.activeRunId !== null,
+            waits: shell.status === "queued" || shell.pendingRuntimeRequest !== null,
+          };
     }),
     titleOf: Effect.fn("Turns.titleOf")(function* (threadId) {
       const shell = yield* shellOf(threadId);
@@ -2201,6 +2208,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ),
       ),
     );
+  /** Words on their way to the pill's thread, which can be one that is still being made. */
+  const handing = yield* Ref.make(0);
   const sessionPill = yield* TandemSessionPill.make({
     show,
     screen: helper.info.pipe(
@@ -2223,7 +2232,18 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ),
       ),
     toThread: Effect.fnUntraced(function* (text) {
-      yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) });
+      yield* Ref.update(handing, (count) => count + 1);
+      yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) }).pipe(
+        Effect.ensuring(Ref.update(handing, (count) => count - 1)),
+      );
+    }),
+    threadIsFree: Effect.gen(function* () {
+      if ((yield* Ref.get(handing)) > 0) return false;
+      const target = yield* Ref.get(session);
+      if (target === undefined) return true;
+      if ((yield* Ref.get(waiting)).has(target)) return false;
+      const current = yield* turns.current(target);
+      return current === null || !(current.running || current.waits === true);
     }),
     call: helper.call && { send: helper.call, gone: helper.gone ?? helper.exits },
   });

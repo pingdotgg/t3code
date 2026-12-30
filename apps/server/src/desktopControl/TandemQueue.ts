@@ -32,11 +32,17 @@ export interface QueueView {
 /** Why a thread's desktop work was called off. */
 export type DropReason = "corrected" | "popped" | "stopped";
 
+interface Favour {
+  readonly kind: Exclude<TandemQueueKind, "other">;
+  /** What a correction leaves the thread as. */
+  readonly next?: "approved" | undefined;
+}
+
 interface State {
   readonly nextId: number;
   readonly holder: Lease | null;
   readonly waiting: ReadonlyArray<Waiting>;
-  readonly kinds: ReadonlyMap<ThreadId, Exclude<TandemQueueKind, "other">>;
+  readonly kinds: ReadonlyMap<ThreadId, Favour>;
   readonly drops: ReadonlyMap<ThreadId, number>;
   readonly refused: ReadonlyMap<ThreadId, DropReason>;
 }
@@ -44,7 +50,7 @@ interface State {
 const RANK: Readonly<Record<TandemQueueKind, number>> = { correction: 0, approved: 1, other: 2 };
 
 const kindOf = (state: State, threadId: ThreadId): TandemQueueKind =>
-  state.kinds.get(threadId) ?? "other";
+  state.kinds.get(threadId)?.kind ?? "other";
 
 /** Corrections, then approved actions, then the rest, each first come first served. */
 const inOrder = (state: State) =>
@@ -85,10 +91,11 @@ export class TandemQueue extends Context.Service<
     ) => Effect.Effect<Lease | undefined>;
     readonly release: (lease: Lease) => Effect.Effect<void>;
     readonly othersWait: Effect.Effect<boolean>;
-    /** Puts the thread's next turns ahead; a correction only until it has had one. */
+    /** Puts the thread's next turns ahead; a correction only until it has had one, and `next` from then on. */
     readonly favour: (
       threadId: ThreadId,
-      kind: Exclude<TandemQueueKind, "other">,
+      kind: Favour["kind"],
+      next?: Favour["next"],
     ) => Effect.Effect<void>;
     readonly unfavour: (threadId: ThreadId) => Effect.Effect<void>;
     /**
@@ -134,6 +141,14 @@ const make = Effect.gen(function* () {
     if (!sameView(yield* SubscriptionRef.get(view), seen)) yield* SubscriptionRef.set(view, seen);
   }).pipe(Effect.uninterruptible);
 
+  const afterTurn = (kinds: State["kinds"], threadId: ThreadId): State["kinds"] => {
+    const favour = kinds.get(threadId);
+    if (favour?.kind !== "correction") return kinds;
+    return favour.next === undefined
+      ? without(kinds, threadId)
+      : new Map(kinds).set(threadId, { kind: favour.next });
+  };
+
   const release = Effect.fn("TandemQueue.release")(function* (lease: Lease) {
     yield* Ref.update(state, (now) =>
       now.holder?.id !== lease.id
@@ -141,10 +156,7 @@ const make = Effect.gen(function* () {
         : {
             ...now,
             holder: null,
-            kinds:
-              now.kinds.get(lease.threadId) === "correction"
-                ? without(now.kinds, lease.threadId)
-                : now.kinds,
+            kinds: afterTurn(now.kinds, lease.threadId),
           },
     );
     yield* settle;
@@ -179,10 +191,10 @@ const make = Effect.gen(function* () {
     ),
     release,
     othersWait: Effect.map(Ref.get(state), ({ waiting }) => waiting.length > 0),
-    favour: Effect.fn("TandemQueue.favour")(function* (threadId, kind) {
+    favour: Effect.fn("TandemQueue.favour")(function* (threadId, kind, next) {
       yield* Ref.update(state, (now) => ({
         ...now,
-        kinds: new Map(now.kinds).set(threadId, kind),
+        kinds: new Map(now.kinds).set(threadId, { kind, next }),
       }));
       yield* settle;
     }),

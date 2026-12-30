@@ -39,8 +39,10 @@ import * as TandemReading from "./TandemReading.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import { CALLED_BACK, leftBoard, STOPPED, wantsApproval, withApprovals } from "./TandemRules.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
+import * as TandemScreenLine from "./TandemScreenLine.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
+import * as TandemThreadPath from "./TandemThreadPath.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
 import * as TandemUnread from "./TandemUnread.ts";
 
@@ -71,8 +73,10 @@ export class TandemSession extends Context.Service<
     readonly hear: (words: TandemReading.Words) => Effect.Effect<boolean>;
     /** The pill opened: gets a source ready, trying again after a failure. */
     readonly opened: Effect.Effect<void>;
-    /** One line about the screen, for the next decision. */
-    readonly screen: (summary: string) => Effect.Effect<void>;
+    /** One line about the screen, for the next decision, and the utterance it was read for. */
+    readonly screen: (summary: string, utterance?: string) => Effect.Effect<void>;
+    /** The pill's thread, which has to be free before the pill's words come here again. */
+    readonly joined?: (threadIsFree: Effect.Effect<boolean>) => Effect.Effect<void>;
     /** A bubble told the user something. */
     readonly reported: (threadId: ThreadId, text: string) => Effect.Effect<void>;
     /** Tandem told the user this. Said aloud, the microphone may hear it too. */
@@ -116,7 +120,8 @@ export const make = Effect.gen(function* () {
   const state = yield* SubscriptionRef.make(TandemBoardLogic.emptyState("fallback"));
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
-  const screenLine = yield* Ref.make<string | undefined>(undefined);
+  const screenLine = yield* TandemScreenLine.make;
+  const thread = yield* TandemThreadPath.make;
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
   /** The words that no decision has read. */
   const unread = yield* Ref.make(TandemUnread.NOTHING_UNREAD);
@@ -211,7 +216,7 @@ export const make = Effect.gen(function* () {
             (index < decided && !source.startsWith("typed:")) ||
             (callId !== undefined && source.startsWith(`${callId}:`)),
         ),
-        screen: yield* Ref.get(screenLine),
+        screen: yield* screenLine.summary,
         changed: yield* Ref.getAndSet(news, []),
       },
     };
@@ -244,7 +249,7 @@ export const make = Effect.gen(function* () {
         yield* bubbles
           .launch({
             goal: effect.goal,
-            screen: yield* Ref.get(screenLine),
+            screen: yield* screenLine.readFor((yield* Ref.get(speech)).id),
             finished: finished || effect.approved !== undefined,
             ...(effect.approved === undefined ? {} : { approved: effect.approved }),
           })
@@ -289,7 +294,8 @@ export const make = Effect.gen(function* () {
         // Its hands stop now; its run is replaced by the message that follows.
         if (effect.restart) {
           yield* queue.drop(effect.threadId, "corrected");
-          yield* queue.favour(effect.threadId, "correction");
+          const next = effect.approved === true ? "approved" : undefined;
+          yield* queue.favour(effect.threadId, "correction", next);
         } else if (effect.approved === true) {
           yield* queue.favour(effect.threadId, "approved");
         }
@@ -502,6 +508,8 @@ export const make = Effect.gen(function* () {
     start: Effect.gen(function* () {
       const open = yield* Ref.get(unread);
       if (open.mac !== undefined) return Option.none();
+      const { path } = (yield* SubscriptionRef.get(state)).board;
+      if (path === "thread" && !(yield* thread.isFree)) return Option.none();
       // It reads what was lost as it begins.
       yield* Ref.set(unread, { ...open, lost: undefined });
       const words = TandemTranscript.recentWords(
@@ -514,7 +522,7 @@ export const make = Effect.gen(function* () {
         },
       );
       return Option.some({
-        screen: yield* Ref.get(screenLine),
+        screen: yield* screenLine.summary,
         recent: `${words.settled} ${words.tentative}`.trim(),
       });
     }),
@@ -526,12 +534,16 @@ export const make = Effect.gen(function* () {
   const isOld = (words: TandemReading.Words, path: TandemBoard["path"]) =>
     Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
-  const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
-    const { path } = (yield* SubscriptionRef.get(state)).board;
-    // Only with a new request: the thread may already work on the start of this one.
-    const isNew = (yield* Ref.get(speech)).id !== words.id;
-    if (path === "thread" && isNew && (yield* source.recovered))
+  const leaveThread = Effect.gen(function* () {
+    if (yield* thread.leaves(source.recovered))
       yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+  });
+
+  const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
+    if (yield* thread.has(words.id)) return false;
+    const { path } = (yield* SubscriptionRef.get(state)).board;
+    if (path !== "thread" && words.draft === true) return true;
+    if (path === "thread") yield* leaveThread;
     const { board } = yield* SubscriptionRef.get(state);
     if (yield* isOld(words, board.path)) return true;
     // Asleep, nothing said goes any further, not even into memory.
@@ -548,7 +560,10 @@ export const make = Effect.gen(function* () {
     };
     const lastTold = yield* Ref.get(told);
     if (board.path === "thread") {
-      return !words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance });
+      if (!words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance }))
+        return true;
+      if (words.final || words.draft === true) yield* thread.give(words.id);
+      return false;
     }
     // A call that has ended can still have words on their way: they are the fallback's.
     const byCall =
@@ -841,12 +856,13 @@ export const make = Effect.gen(function* () {
       if (!(yield* on)) return;
       yield* Effect.forkIn(bubbles.warm, scope);
       if ((yield* call.live) !== undefined) return;
-      yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+      const { path } = (yield* SubscriptionRef.get(state)).board;
+      if (path === "thread") yield* Effect.andThen(thread.tryAgain, leaveThread);
       yield* source.warm;
     }),
-    screen: Effect.fn("TandemSession.screen")(function* (summary) {
-      if ((yield* Ref.getAndSet(screenLine, summary)) === summary) return;
-      yield* call.tell({ type: "screen", summary });
+    joined: thread.joined,
+    screen: Effect.fn("TandemSession.screen")(function* (summary, utterance) {
+      if (yield* screenLine.read(summary, utterance)) yield* call.tell({ type: "screen", summary });
     }),
     reported: Effect.fn("TandemSession.reported")(function* (threadId, text) {
       const now = yield* SubscriptionRef.get(state);

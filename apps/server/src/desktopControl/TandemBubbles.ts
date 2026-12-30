@@ -43,10 +43,11 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
 import { sendOnce } from "./SendOnce.ts";
-import { TANDEM_BUBBLE_RULES } from "./TandemRules.ts";
+import { TANDEM_BUBBLE_RULES, TANDEM_PING_RULE } from "./TandemRules.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 
 export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
@@ -128,8 +129,8 @@ export class TandemBubbles extends Context.Service<
       readonly finished: boolean;
       /** What it may do that can't be undone. */
       readonly approved?: string;
-      /** What the session knows is on screen. */
-      readonly screen?: string | undefined;
+      /** What was on screen, read for this very request. */
+      readonly screen?: { readonly summary: string; readonly secondsAgo: number } | undefined;
     }) => Effect.Effect<ThreadId, TandemBubbleError>;
     readonly send: (input: {
       readonly threadId: ThreadId;
@@ -359,7 +360,21 @@ const make = Effect.gen(function* () {
       .pipe(Effect.scoped);
   });
 
+  const relay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
+  const hasPing = yield* Ref.make(false);
+  /** Asks the relay, so ahead of a goal and on the side, never while one waits to start. */
+  const lookForPing = Option.match(relay, {
+    onNone: () => Effect.void,
+    onSome: ({ status }) =>
+      status.pipe(
+        Effect.map(({ state }) => state === "connected"),
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((connected) => Ref.set(hasPing, connected)),
+      ),
+  });
+
   const warm: TandemBubbles["Service"]["warm"] = Effect.gen(function* () {
+    yield* Effect.forkIn(lookForPing, scope, { startImmediately: true });
     const wanted = yield* setup();
     const threadId = (yield* takeSpare(wanted)) ?? (yield* create(wanted, SPARE_TITLE));
     yield* Ref.set(spare, threadId);
@@ -457,6 +472,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("The Hub could not prepare a project for the bubble.")),
       );
       const ids = yield* messageIds(finished);
+      const ping = yield* Ref.get(hasPing);
       yield* sendOnce(threads, threadId, ids.commandId, (commandId) =>
         say({
           threadId,
@@ -465,7 +481,10 @@ const make = Effect.gen(function* () {
           notes: [
             rules,
             TANDEM_BUBBLE_RULES,
-            ...(screen === undefined ? [] : [`[On my screen as I said this] ${screen}`]),
+            ...(ping ? [TANDEM_PING_RULE] : []),
+            ...(screen === undefined
+              ? []
+              : [`[On my screen ${screen.secondsAgo} seconds ago] ${screen.summary}`]),
             ...(approved === undefined ? [] : [approved]),
           ],
           commandId,

@@ -66,6 +66,8 @@ const setup = (options: {
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
   /** What the live session does on Stop, for a test with one. */
   readonly sessionStop?: Effect.Effect<void>;
+  /** The live session with a part of it replaced. */
+  readonly session?: Partial<TandemSession.TandemSession["Service"]>;
   /** How long ending a thread's turn takes. */
   readonly interrupting?: Effect.Effect<void>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
@@ -159,7 +161,7 @@ const setup = (options: {
   const streamedFps: Array<number> = [];
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
-  const shell = { run: RunId.make("run-1"), running: true };
+  const shell = { run: RunId.make("run-1"), running: true, waits: false };
   /** The pill as the helper sees it: its newest request, and whether the agent has yet to read it. */
   const pill = { newest: 0, unread: false };
   const sentTo: Array<{
@@ -275,7 +277,7 @@ const setup = (options: {
     dispatchedAt,
   }));
   const turns = DesktopControl.Turns.of({
-    current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
+    current: () => Effect.sync(() => ({ ...shell })),
     interrupt: (threadId, reason) =>
       Effect.sync(() => void interrupted.push({ threadId, reason })).pipe(
         Effect.andThen(call("interrupt")),
@@ -367,6 +369,7 @@ const setup = (options: {
             on: Effect.succeed(options.liveSession ?? true),
             stop: options.sessionStop ?? Effect.void,
             told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
+            ...options.session,
           }),
     ),
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
@@ -1969,6 +1972,37 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         yield* called(calls, "interrupt");
         yield* called(calls, "interrupt");
         expect(interrupted.map(({ threadId }) => threadId)).toEqual(["thread-new", "thread-a"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tells the live session when the pill's thread is done and asks nothing", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const calls = yield* Queue.unbounded<string>();
+      let isFree: Effect.Effect<boolean> = Effect.die("The pill has not joined.");
+      const { shell, layer } = setup({
+        prompts,
+        calls,
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          // No model can decide, so the words go to the thread.
+          hear: () => Effect.succeed(false),
+          joined: (threadIsFree) => Effect.sync(() => void (isFree = threadIsFree)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        // It has no thread yet, whatever the others do.
+        expect(yield* isFree).toBe(true);
+        yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "Open the rollout" });
+        yield* called(calls, "status");
+        expect(yield* isFree).toBe(false);
+        shell.running = false;
+        shell.waits = true;
+        expect(yield* isFree).toBe(false);
+        shell.waits = false;
+        expect(yield* isFree).toBe(true);
       }).pipe(Effect.provide(layer));
     }),
   );
