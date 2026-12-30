@@ -520,13 +520,20 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(0.0)
             }
           } else if (buttons.size <= 3) {
-            val slots = assignAlertButtonSlots(buttons.map { it.style })
             buttons.forEachIndexed { index, button ->
-              val listener = DialogInterface.OnClickListener { _, _ ->
+              val listener = android.content.DialogInterface.OnClickListener { _, _ ->
                 resolved = true
                 if (cont.isActive) cont.resume(index.toDouble())
               }
-              val which = slots[index]
+              val which = when {
+                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
+                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                // Buttons sharing a slot replace each other, so a second action takes the one left over.
+                index == 1 && buttons[0].style != "cancel" ->
+                  if (buttons.last().style == "cancel") DialogInterface.BUTTON_POSITIVE
+                  else DialogInterface.BUTTON_NEGATIVE
+                else -> DialogInterface.BUTTON_NEUTRAL
+              }
               when (which) {
                 DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(button.title, listener)
                 DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
@@ -1719,41 +1726,4 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
     override fun constructor() = HybridT3UIKit()
   }
-}
-
-/**
- * Assigns up to 3 alert buttons to distinct Android AlertDialog slots (`BUTTON_POSITIVE`,
- * `BUTTON_NEGATIVE`, `BUTTON_NEUTRAL`) so buttons never overwrite each other regardless of
- * where a `cancel` action sits in the list.
- */
-internal fun assignAlertButtonSlots(styles: List<String>): IntArray {
-  require(styles.size <= 3) { "AlertDialog has at most 3 button slots, got ${styles.size}" }
-  // 0 is unassigned; DialogInterface.BUTTON_* constants are negative (-1, -2, -3).
-  val slots = IntArray(styles.size)
-
-  val cancelIndex = styles.indexOfFirst { it == "cancel" }
-  if (cancelIndex >= 0) {
-    slots[cancelIndex] = DialogInterface.BUTTON_NEGATIVE
-  }
-
-  val positiveIndex =
-    styles.indices.lastOrNull { slots[it] == 0 && styles[it] != "cancel" }
-      ?: styles.indices.lastOrNull { slots[it] == 0 }
-  if (positiveIndex != null) {
-    slots[positiveIndex] = DialogInterface.BUTTON_POSITIVE
-  }
-
-  val unassigned = styles.indices.filter { slots[it] == 0 }
-  when (unassigned.size) {
-    1 ->
-      slots[unassigned[0]] =
-        if (cancelIndex >= 0) DialogInterface.BUTTON_NEUTRAL else DialogInterface.BUTTON_NEGATIVE
-    2 -> {
-      // 3-button alert without Cancel: preserve Android's LTR bar order (NEUTRAL, NEGATIVE, POSITIVE).
-      slots[unassigned[0]] = DialogInterface.BUTTON_NEUTRAL
-      slots[unassigned[1]] = DialogInterface.BUTTON_NEGATIVE
-    }
-  }
-
-  return slots
 }
