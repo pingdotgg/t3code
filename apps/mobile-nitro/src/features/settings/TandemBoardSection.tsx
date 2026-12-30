@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   isTandemBubbleWorking,
+  tandemApprovalTitle,
   tandemBubbleLine,
   tandemBubblePopLabel,
   tandemBubbleThreadLabel,
   tandemBubbleThreadToKeep,
+  tandemPendingApproval,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
@@ -83,15 +85,29 @@ export function TandemBoardSection(props: {
       ) : bubbles.length === 0 ? (
         <Note key="empty">{m(msg("Nothing running. Talk to the pill to start something."))}</Note>
       ) : null}
-      {bubbles.map((bubble) => (
-        <ActionRow
-          key={bubble.id}
-          icon={isTandemBubbleWorking(bubble) ? "circle" : "checkmark.circle"}
-          title={bubble.goal}
-          line={tandemBubbleLine(bubble)}
-          onPress={() => void act(bubble)}
-        />
-      ))}
+      {bubbles.flatMap((bubble) => {
+        const approval = tandemPendingApproval(bubble);
+        return [
+          <ActionRow
+            key={bubble.id}
+            icon={isTandemBubbleWorking(bubble) ? "circle" : "checkmark.circle"}
+            title={bubble.goal}
+            line={tandemBubbleLine(bubble)}
+            onPress={() => void act(bubble)}
+          />,
+          ...(approval === null
+            ? []
+            : [
+                <Note key={`approval:${bubble.id}`}>
+                  {[
+                    m(tandemApprovalTitle(approval)),
+                    approval.what,
+                    m(msg("Say yes to Tandem to go ahead")),
+                  ].join("\n")}
+                </Note>,
+              ]),
+        ];
+      })}
       {bubbles.some(isTandemBubbleWorking) ? (
         <ActionRow
           key="stop"
