@@ -623,6 +623,16 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "timeline-minimap-items",
+    title: msg("Timeline minimap"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg(
+        "minimap rail bar notches vertical navigation messages you other agents threads subagents automations guests",
+      ),
+    ],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "/settings/chat",
@@ -1875,6 +1885,7 @@ const SETTINGS_SUBSECTIONS = {
     ],
   },
   "file-links": { title: msg("File links"), rows: ["file-link-open-target"] },
+  timeline: { title: msg("Timeline"), rows: ["timeline-minimap-items"] },
   activity: { title: msg("Activity"), rows: ["tool-call-visibility"] },
   "screen-reader": {
     title: msg("Screen reader"),
