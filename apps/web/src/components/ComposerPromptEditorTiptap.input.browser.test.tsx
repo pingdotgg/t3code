@@ -1232,10 +1232,11 @@ it.each([
 });
 
 it.each([
+  ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
-  "pastes one line at the start of a list item as text",
+  "keeps list markers when pasting at the start of an item in %j",
   async (initial, target, pasted, result) => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
@@ -1336,6 +1337,22 @@ describe("Backspace at the start of a nested item", () => {
     await userEvent.keyboard("{Backspace}");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
+});
+
+it("extends a selection to the start of a checkbox on the first line", async () => {
+  await using screen = await mountEditor("- [ ] first task");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  window.getSelection()!.modify("extend", "backward", "documentboundary");
+  await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("first task"));
+});
+
+it("leaves the list with Shift+Enter from an empty bullet under a checkbox", async () => {
+  await using screen = await mountEditor("- [ ] task\n  - child\n  - ");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}after");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("- [ ] task\n  - child\n\nafter");
 });
 
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
