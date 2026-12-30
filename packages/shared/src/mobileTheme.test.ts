@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { themeColorWithAlpha } from "./mobileTheme.ts";
+import { getMobileThemeVariables, isDarkThemeColor, themeColorWithAlpha } from "./mobileTheme.ts";
 
 describe("themeColorWithAlpha", () => {
   it.each([
@@ -33,5 +33,13 @@ describe("themeColorWithAlpha", () => {
     const tinted = themeColorWithAlpha("#336699", 0x26 / 255);
     const alpha = Number(/, ([\d.]+)\)$/.exec(tinted)?.[1]);
     expect(Math.round(alpha * 255)).toBe(0x26);
+  });
+});
+
+describe("isDarkThemeColor", () => {
+  it("recognizes dark rgba sheet colors", () => {
+    expect(isDarkThemeColor(getMobileThemeVariables("t3-code", "dark")["--color-sheet"])).toBe(
+      true,
+    );
   });
 });
