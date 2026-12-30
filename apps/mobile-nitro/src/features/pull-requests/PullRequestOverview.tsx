@@ -291,7 +291,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const { expanded, toggleExpanded, action } = useOverview();
   const { pr } = props;
   const open = expanded.has("checks");
-  const checks = pullRequestChecksSummary(pr.checks, m);
+  const checks = pullRequestChecksSummary(pr.checks, m, pr.checksUnavailable);
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
   return (
@@ -343,7 +343,7 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
                 />
               );
             })}
-          {shown.length === 0 ? (
+          {!pr.checksUnavailable && shown.length === 0 ? (
             <Text
               fontSize={12}
               color={theme.secondary}

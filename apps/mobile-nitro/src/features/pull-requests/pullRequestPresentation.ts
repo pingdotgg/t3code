@@ -136,7 +136,16 @@ export const isFailingCheck = (check: PullRequestCheck) =>
 export function pullRequestChecksSummary(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver,
+  unavailable = false,
 ) {
+  if (unavailable) {
+    return {
+      title: resolve(msg({ context: "CI checks row" })`Checks`),
+      count: resolve(msg({ context: "provider status" })`Unavailable`),
+      icon: "minus",
+      tone: "muted",
+    } as const;
+  }
   const failed = checks.filter(isFailingCheck).length;
   const required = checks.filter((c) => c.status === "action-required").length;
   const pending = checks.filter((c) => c.status === "pending").length;

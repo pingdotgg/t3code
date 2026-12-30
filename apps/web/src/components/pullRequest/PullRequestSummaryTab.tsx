@@ -1209,7 +1209,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         defaultOpen={false}
         revealCount={checksReveals}
       >
-        {checksStale ? (
+        {detail.checksUnavailable && detail.checks.length > 0 ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Check details are out of date.</T>
+          </p>
+        ) : null}
+        {checksStale && !detail.checksUnavailable ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>
               <T>Check details are out of date.</T>
@@ -1220,7 +1225,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           </div>
         ) : detail.checks.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            <T>No checks reported.</T>
+            {detail.checksUnavailable ? resolve(msg("Unavailable")) : <T>No checks reported.</T>}
           </p>
         ) : (
           detail.checks.map(

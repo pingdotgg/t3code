@@ -238,12 +238,12 @@ const isOpenCheck = (check: PullRequestCheck) =>
   check.placeholder === true ||
   (check.status !== "success" && check.status !== "skipped" && check.status !== "neutral");
 
-function checksSummary(checks: ReadonlyArray<PullRequestCheck>) {
+function checksSummary(checks: ReadonlyArray<PullRequestCheck>, unavailable = false) {
   let passed = 0;
   let skipped = 0;
   let neutral = 0;
   let pending = 0;
-  let incomplete = false;
+  let incomplete = unavailable;
   const failed: Array<string> = [];
   for (const check of checks) {
     if (check.placeholder === true) incomplete = true;
@@ -1049,7 +1049,7 @@ const make = Effect.gen(function* () {
       mergeability: detail.mergeability,
       behindBy: detail.behindBy ?? null,
       autoMergeEnabled: detail.autoMergeEnabled ?? null,
-      checks: checksSummary(detail.checks),
+      checks: checksSummary(detail.checks, detail.checksUnavailable),
       unresolvedThreads: activity.reviewThreads.filter((thread) => !thread.isResolved).length,
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),

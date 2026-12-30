@@ -202,7 +202,7 @@ export function PullRequestChecksRow(props: RowProps) {
                 />
               );
             })}
-          {!props.pr.checks.length ? (
+          {!props.pr.checksUnavailable && !props.pr.checks.length ? (
             <Text className="px-4 py-3 text-xs text-foreground-muted">
               <T>No checks reported.</T>
             </Text>

@@ -2524,9 +2524,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
             provider: project.api.kind,
-            capabilities: changeRequest.checksUnavailable
-              ? { ...project.api.capabilities, checksAlwaysReport: false }
-              : project.api.capabilities,
+            capabilities: project.api.capabilities,
             projectId: project.project.id,
             projectTitle: project.project.title,
             workspaceRoot: project.project.workspaceRoot,
@@ -2563,6 +2561,7 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.checksUnavailable ? { checksUnavailable: true } : {}),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -4097,7 +4096,7 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      if (detail.value.value.capabilities.checksAlwaysReport === false) return yield* read;
+      if (detail.value.value.checksUnavailable) return yield* read;
       const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
       return {
         state,
@@ -4192,7 +4191,8 @@ const make = Effect.gen(function* () {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
-              ((value.provider === "github" && value.capabilities.checksAlwaysReport !== false) ||
+              !value.checksUnavailable &&
+              (value.provider === "github" ||
                 (value.provider === "azure-devops" && value.checks.length > 0)) &&
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
@@ -4227,7 +4227,7 @@ const make = Effect.gen(function* () {
       timeToLive: (exit) =>
         Exit.isFailure(exit)
           ? Duration.zero
-          : exit.value.provider === "github" && exit.value.capabilities.checksAlwaysReport === false
+          : exit.value.checksUnavailable
             ? CHECKS_CACHE_TTL
             : detailTimeToLive(exit.value.state),
     },
@@ -4333,6 +4333,14 @@ const make = Effect.gen(function* () {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
+      Effect.map((value) => {
+        if (!value.checksUnavailable || value.headSha === undefined) return value;
+        const previous = lastGoodDetail.peek(key);
+        // Keep previously read rows visible for the same revision, marked unavailable.
+        return previous?.headSha === value.headSha && previous.baseBranch === value.baseBranch
+          ? { ...value, checks: previous.checks }
+          : value;
+      }),
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));

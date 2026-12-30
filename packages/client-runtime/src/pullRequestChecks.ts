@@ -14,7 +14,13 @@ export function resolvePullRequestDetailChecks(
     detail.observedAt !== undefined && checks.observedAt !== undefined
       ? checks.observedAt >= detail.observedAt
       : checksAreNewer;
-  if (!newer) return detail;
+  if (!newer) {
+    // A REST overview is a new metadata observation, not a new checks observation.
+    // Display earlier rows as unavailable without taking their older pull request state.
+    return detail.checksUnavailable && detail.checks.length === 0 && checks.state === detail.state
+      ? { ...detail, checks: checks.checks }
+      : detail;
+  }
   // Older servers omit the count. Their check rows can still confirm that nothing needs approval.
   const workflowApprovalsRequired =
     checks.workflowApprovalsRequired ??
@@ -26,6 +32,7 @@ export function resolvePullRequestDetailChecks(
     ...detail,
     state: detail.state === "merged" ? "merged" : checks.state,
     checks: checks.checks,
+    ...(detail.checksUnavailable ? { checksUnavailable: false } : {}),
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
 }

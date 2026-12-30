@@ -893,7 +893,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const running = detail.checks.some((check) => check.status === "pending");
+    const running =
+      !detail.checksUnavailable && detail.checks.some((check) => check.status === "pending");
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
@@ -906,6 +907,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||
+        detail.checksUnavailable === true ||
         running ||
         detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
       ...(running &&

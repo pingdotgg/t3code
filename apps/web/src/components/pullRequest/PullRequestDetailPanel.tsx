@@ -1705,14 +1705,17 @@ export function PullRequestDetailPanel({
     );
     if (confirmed) void perform("delete-branch");
   };
-  const showsApproveWorkflows = !checksStale && can("approve-workflows");
-  const checksSummary = checksStale
-    ? checksState === null
-      ? gt`No checks reported`
-      : pullRequestChecksStatePresentation(checksState, resolve).label
-    : detail
-      ? summarizePullRequestChecks(detail.checks, resolve)
-      : null;
+  const showsApproveWorkflows =
+    !detail?.checksUnavailable && !checksStale && can("approve-workflows");
+  const checksSummary = detail?.checksUnavailable
+    ? resolve(msg("Unavailable"))
+    : checksStale
+      ? checksState === null
+        ? gt`No checks reported`
+        : pullRequestChecksStatePresentation(checksState, resolve).label
+      : detail
+        ? summarizePullRequestChecks(detail.checks, resolve)
+        : null;
   const reviewOutcomes =
     detail &&
     activity !== null &&
@@ -2255,7 +2258,8 @@ export function PullRequestDetailPanel({
                     checksState !== null ? (
                       <PullRequestChecksPopover
                         checks={detail.checks}
-                        stale={checksStale}
+                        stale={checksStale && !detail.checksUnavailable}
+                        unavailable={detail.checksUnavailable}
                         checksState={checksState}
                         threadRef={threadRef}
                       />
