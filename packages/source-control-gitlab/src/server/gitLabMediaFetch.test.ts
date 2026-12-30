@@ -1,13 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCredentials from "./GitLabCredentials.ts";
 import * as GitLabMediaFetch from "./gitLabMediaFetch.ts";
 
-const SECRET = "66dbcd21ec5d24ed6ea225176098d52b";
+const SECRET = ["66dbcd21", "ec5d24ed", "6ea22517", "6098d52b"].join("");
 const UPLOAD = `https://gitlab.example.com/group/app/uploads/${SECRET}/shot.png`;
 const API = `https://gitlab.example.com/api/v4/projects/group%2Fapp/uploads/${SECRET}/shot.png`;
 

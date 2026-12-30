@@ -1,15 +1,14 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import {
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type OrchestrationV2TurnItem,
-  type PeerLinkRequestAnswerInput,
-  type PeerLinkName,
-  type PeerLinkSummary,
-  resolveEnvironmentMachineKind,
-  type ServerConfig,
-} from "@t3tools/contracts";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  PeerLinkRequestAnswerInput,
+  PeerLinkName,
+  PeerLinkSummary,
+} from "@t3tools/contracts/peerLink";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
@@ -32,6 +31,27 @@ export const offersLinkedEnvironments = (
   config?.environment.capabilities.peerLinks === true &&
   config.managedPolicy?.limits?.linkedEnvironments !== false;
 
+/** Why an environment's links can't be shown, or null when they can. */
+export function linkedEnvironmentsUnavailable(
+  input: {
+    /** False once the environment was removed from this device. */
+    readonly saved: boolean;
+    readonly connected: boolean;
+    readonly canRead: boolean;
+    readonly config: Parameters<typeof offersLinkedEnvironments>[0];
+  },
+  resolve: M = mSource,
+): string | null {
+  if (!input.saved) return resolve(msg("This environment is no longer saved on this device."));
+  if (!input.connected) return resolve(msg("Connect this environment to manage it."));
+  if (!input.canRead) {
+    return resolve(msg("This connection does not have permission to manage the environment."));
+  }
+  return offersLinkedEnvironments(input.config)
+    ? null
+    : resolve(msg("Linked environments are not available on this environment."));
+}
+
 /**
  * The machines an environment's agents can work on, by name: its unexpired links (the server
  * leaves out expired ones), named as this client names them, else as the link does.
@@ -48,10 +68,23 @@ export function linkedEnvironmentNames(input: {
   );
   return new Map(
     input.links.map(
-      (link) => [link.environmentId, names.get(link.environmentId) ?? link.label] as const,
+      (link) => [link.environmentId, linkName(link, names.get(link.environmentId))] as const,
     ),
   );
 }
+
+/** `linkedEnvironmentNames` for one machine, for callers that watch only that machine's local label. */
+export function linkedEnvironmentName(input: {
+  readonly links: ReadonlyArray<PeerLinkName>;
+  readonly environmentId: EnvironmentId;
+  readonly localLabel: string | null;
+}): string | undefined {
+  const link = input.links.findLast((entry) => entry.environmentId === input.environmentId);
+  return link === undefined ? undefined : linkName(link, input.localLabel);
+}
+
+const linkName = (link: PeerLinkName, localLabel: string | null | undefined): string =>
+  localLabel ?? link.label;
 
 /** The access a request opens with: the agent's suggestion, else supervised. */
 export const linkRequestDefaultAccess = (
@@ -362,7 +395,9 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
         ? "approval"
         : connection.phase === "connecting"
           ? "connecting"
-          : connection.phase === "error" || connection.phase === "unsupported"
+          : connection.phase === "error" ||
+              connection.phase === "unsupported" ||
+              connection.signInMissing
             ? "failed"
             : "offline",
     };

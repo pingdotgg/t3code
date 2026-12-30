@@ -1,4 +1,7 @@
-import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
+import type {
+  ResourceTelemetryProcess,
+  ResourceTelemetrySourceStatus,
+} from "@t3tools/contracts/resourceTelemetry";
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -117,8 +120,16 @@ export function formatHistoryWindowLabel(
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
-    ? resolve(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
-    : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+    ? resolve(
+        msg({
+          context: "diagnostics history period in minutes",
+        })`${{ value: formatFixed(minutes, 0) }}m`,
+      )
+    : resolve(
+        msg({
+          context: "diagnostics history period in hours",
+        })`${{ value: formatFixed(hours, 0) }}h`,
+      );
 }
 
 export function formatSamplingStatus(

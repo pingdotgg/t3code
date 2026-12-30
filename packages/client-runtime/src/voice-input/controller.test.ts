@@ -150,14 +150,19 @@ describe("environment voice input", () => {
     await next.controller.stop();
   });
 
-  it("retries failed batch audio without recording again, then deletes it", async () => {
+  it.each([
+    ["batch audio", {}],
+    ["audio a live start left to the file", { start: async () => null }],
+  ])("retries failed %s without recording again, then deletes it", async (_, live) => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("inference failed"))
       .mockResolvedValueOnce("recovered text");
     const harness = createHarness({
       retryFailedRecording: true,
-      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+      getTranscriber: () => ({
+        prepare: async () => ({ ...preparedTranscription(transcribe), ...live }),
+      }),
     });
     await harness.controller.start();
     await harness.controller.stop();
@@ -295,6 +300,10 @@ describe("resolveTranscriptCommit", () => {
     ["Urdu full stop dictated alone", "ٹھیک ہے", 7, "۔", "auto", "ٹھیک ہے۔"],
     ["Urdu full stop before a word", "آپ کیسے ہیں", 0, "ٹھیک ہے۔", "auto", "ٹھیک ہے۔ آپ کیسے ہیں"],
     ["Arabic after a percent sign", "50٪", 3, "من الملفات", "auto", "50٪ من الملفات"],
+    ["after a percent sign", "50%", 3, "of the files", "en-US", "50% of the files"],
+    ["after a spaced currency symbol", "5 €", 3, "par mois", "fr-FR", "5 € par mois"],
+    ["after an emoji", "👍", 2, "sounds good", "auto", "👍 sounds good"],
+    ["after a shell dollar prefix", "echo 5 $", 8, "PATH", "en-US", "echo 5 $PATH"],
     ["after a closing curly quote", "He said “hi”", 12, "then", "en-US", "He said “hi” then"],
     ["period after a closing curly quote", "He said “hi”", 12, ".", "en-US", "He said “hi”."],
     ["after an opening Swedish quote", "Han sa: ”", 9, "hej", "sv-SE", "Han sa: ”hej"],
