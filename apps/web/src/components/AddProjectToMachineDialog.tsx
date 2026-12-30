@@ -247,6 +247,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     }
     setSubmitting(true);
     setError(null);
+    // The defaults follow live machine and file lists; keep showing what was submitted.
+    setTargetId(target.environmentId);
+    setSelected(selectedFiles);
     const requestedId = newProjectId();
     // The clone list can arrive before the start reply.
     const releaseToastHold = holdProjectCloneToasts(
