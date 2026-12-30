@@ -799,6 +799,9 @@ function normalizePermissionRequest(
     ...(request._meta === undefined ? {} : { _meta: request._meta }),
   };
 }
+
+const decodeMcpMessage = Schema.decodeUnknownEffect(AcpSchema.MessageMcpRequest);
+const isCancelRequest = Schema.is(AcpSchemaV2.CancelRequestNotification);
 const decodeMessageMcpNotification = Schema.decodeUnknownEffect(AcpSchemaV2.MessageMcpNotification);
 
 export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
@@ -815,6 +818,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     string,
     Deferred.Deferred<AcpSchema.PromptResponse, AcpError.AcpError>
   >();
+  const mcpCancellations = new Map<string, Deferred.Deferred<never, AcpSchemaV2.Error>>();
   const extRequestHandlers = new Map<string, AcpRequestHandler<unknown, unknown>>();
   const extNotificationHandlers = new Map<
     string,
@@ -902,6 +906,16 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         );
       }
       case "ExtNotification": {
+        if (notification.method === "$/cancel_request" && isCancelRequest(notification.params)) {
+          const id = notification.params.requestId;
+          const cancel =
+            id == null ? undefined : mcpCancellations.get(AcpProtocol.acpRequestIdentity(id));
+          if (cancel) {
+            return Deferred.fail(cancel, { code: -32800, message: "Request cancelled" }).pipe(
+              Effect.asVoid,
+            );
+          }
+        }
         const handler = extNotificationHandlers.get(notification.method);
         if (handler) {
           return handler(notification.params);
@@ -935,7 +949,17 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     ...(options.logIncoming !== undefined ? { logIncoming: options.logIncoming } : {}),
     ...(options.logOutgoing !== undefined ? { logOutgoing: options.logOutgoing } : {}),
     ...(options.logger ? { logger: options.logger } : {}),
-    ...(options.onIncomingRequest ? { onIncomingRequest: options.onIncomingRequest } : {}),
+    onIncomingRequest: (id, method, payload) => {
+      // A cancellation can arrive in the same read, before the RPC handler starts.
+      if (
+        method === CLIENT_METHODS.mcp_message &&
+        Predicate.hasProperty(payload, "serverId") &&
+        !mcpCancellations.has(id)
+      ) {
+        mcpCancellations.set(id, Deferred.makeUnsafe());
+      }
+      return options.onIncomingRequest?.(id, method, payload) ?? Effect.void;
+    },
     onTermination: (error) =>
       Effect.all(
         [
@@ -1050,13 +1074,23 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           CLIENT_METHODS.mcp_connect,
           requestContext(requestId, CLIENT_METHODS.mcp_connect),
         ),
-      [CLIENT_METHODS.mcp_message]: (payload, { requestId }) =>
-        runHandler(
-          coreHandlers.mcpMessage,
-          payload,
-          CLIENT_METHODS.mcp_message,
-          requestContext(requestId, CLIENT_METHODS.mcp_message),
-        ),
+      [CLIENT_METHODS.mcp_message]: (payload, { requestId }) => {
+        const context = requestContext(requestId, CLIENT_METHODS.mcp_message);
+        const cancel = mcpCancellations.get(context.requestId);
+        const call = decodeMcpMessage(payload).pipe(
+          Effect.mapError(() => AcpError.AcpRequestError.invalidParams().toProtocolError()),
+          Effect.flatMap((request) =>
+            runHandler(coreHandlers.mcpMessage, request, CLIENT_METHODS.mcp_message, context),
+          ),
+        );
+        if (!cancel) return call;
+        return Deferred.isDone(cancel).pipe(
+          Effect.flatMap((done) =>
+            done ? Deferred.await(cancel) : Effect.raceFirst(call, Deferred.await(cancel)),
+          ),
+          Effect.ensuring(Effect.sync(() => mcpCancellations.delete(context.requestId))),
+        );
+      },
       [CLIENT_METHODS.mcp_disconnect]: (payload, { requestId }) =>
         runHandler(
           coreHandlers.mcpDisconnect,
