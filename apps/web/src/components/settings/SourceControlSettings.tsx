@@ -103,7 +103,7 @@ function authPresentation(
 
 function RedactedAccount(props: {
   readonly account: string | null;
-  readonly visibility: SensitiveTextVisibility | undefined;
+  readonly visibility: SensitiveTextVisibility;
 }) {
   const gt = useGT();
   return (
@@ -174,7 +174,7 @@ function itemSummary({
   readonly item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem;
   readonly auth: SourceControlProviderAuth | null;
   readonly authAccount: string | null;
-  readonly accountVisibility: SensitiveTextVisibility | undefined;
+  readonly accountVisibility: SensitiveTextVisibility;
   readonly resolve: MessageResolver;
 }) {
   const name = sourceControlProviderName(item.kind, item.label);
@@ -279,8 +279,7 @@ function itemSummary({
 function DiscoveryItemRow({
   item,
   offered,
-  accountVisibility,
-  children,
+  renderDetails,
 }: {
   readonly item: VcsDiscoveryItem | SourceControlProviderDiscoveryItem;
   /** A provider's switch chooses whether the project pickers offer it; a VCS switch only reports. */
@@ -289,8 +288,7 @@ function DiscoveryItemRow({
     readonly disabled: boolean;
     readonly onChange: (checked: boolean) => void;
   };
-  readonly accountVisibility?: SensitiveTextVisibility;
-  readonly children?: ReactNode;
+  readonly renderDetails?: (summaryVisibility: SensitiveTextVisibility) => ReactNode;
 }) {
   const messages = useMessages();
   const gt = useGT();
@@ -298,9 +296,20 @@ function DiscoveryItemRow({
   const version = optionLabel(item.version);
   const auth = isProviderDiscoveryItem(item) ? item.auth : null;
   const authStatus = auth ? authPresentation(auth, messages) : null;
-  const authAccount = auth ? optionLabel(auth.account) : null;
+  const authAccount =
+    item.status === "available" && auth?.status === "authenticated"
+      ? optionLabel(auth.account)
+      : null;
+  const [revealedAccount, setRevealedAccount] = useState<string | null>(null);
+  // Another login, or the same one signed in again, starts hidden.
+  if (revealedAccount !== null && revealedAccount !== authAccount) setRevealedAccount(null);
+  const accountVisibility: SensitiveTextVisibility = {
+    revealed: authAccount !== null && revealedAccount === authAccount,
+    onChange: (revealed) => setRevealedAccount(revealed ? authAccount : null),
+  };
   const [isExpanded, setIsExpanded] = useState(false);
-  const hasDetails = children !== undefined;
+  const details = renderDetails?.(accountVisibility);
+  const hasDetails = details !== undefined;
   const searchTargetId = useSettingsSearchTargetId();
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   const targetsThisRow = searchTargetId === sourceControlHostSettingsSearchId(item.kind);
@@ -382,7 +391,7 @@ function DiscoveryItemRow({
       {hasDetails ? (
         <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>
           <CollapsibleContent>
-            <div className="px-3 pb-4 pt-1 sm:px-4">{children}</div>
+            <div className="px-3 pb-4 pt-1 sm:px-4">{details}</div>
           </CollapsibleContent>
         </Collapsible>
       ) : null}
@@ -520,21 +529,10 @@ export function SourceControlSettingsPanel() {
   const canUpdateSettings = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(environmentId),
   );
-  const [revealedAccounts, setRevealedAccounts] = useState<ReadonlySet<string>>(new Set());
-  const accountVisibility = (item: SourceControlProviderDiscoveryItem): SensitiveTextVisibility => {
-    const key = `${environmentId}:${item.kind}`;
-    return {
-      revealed: revealedAccounts.has(key),
-      onChange: (revealed) =>
-        setRevealedAccounts((current) => {
-          const next = new Set(current);
-          if (revealed) next.add(key);
-          else next.delete(key);
-          return next;
-        }),
-    };
-  };
-  const hostSettingsPanel = (item: SourceControlProviderDiscoveryItem) => {
+  const hostSettingsPanel = (
+    item: SourceControlProviderDiscoveryItem,
+    summaryVisibility: SensitiveTextVisibility,
+  ) => {
     const definition = sourceControlClients.find(item.kind);
     if (!definition?.settings || environmentId === null) return undefined;
     const { credentials } = definition;
@@ -549,7 +547,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 appSignIn={credentials.appSignIn}
                 account={Option.getOrNull(item.auth.account)}
-                visibility={accountVisibility(item)}
+                visibility={summaryVisibility}
                 onChanged={handleScan}
               />
             ) : null}
@@ -574,7 +572,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 credentials={credentials}
                 auth={item.auth}
-                summaryVisibility={accountVisibility(item)}
+                summaryVisibility={summaryVisibility}
                 onSaved={handleScan}
               />
             ) : null}
@@ -677,7 +675,6 @@ export function SourceControlSettingsPanel() {
                 <DiscoveryItemRow
                   key={`provider:${item.kind}`}
                   item={item}
-                  accountVisibility={accountVisibility(item)}
                   offered={{
                     checked: isSourceControlProviderOffered(offeredProviders, item.kind),
                     disabled: !canUpdateSettings,
@@ -689,9 +686,8 @@ export function SourceControlSettingsPanel() {
                         },
                       }),
                   }}
-                >
-                  {hostSettingsPanel(item)}
-                </DiscoveryItemRow>
+                  renderDetails={(summaryVisibility) => hostSettingsPanel(item, summaryVisibility)}
+                />
               ))}
             </SettingsSection>
           ) : null}
