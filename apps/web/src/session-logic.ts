@@ -23,6 +23,10 @@ import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/tool
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { nodesKeepAttempts } from "@t3tools/client-runtime/work-log/attempt-nodes";
+import {
+  affectsStoppedEdits,
+  editsStoppedBeforeApproval,
+} from "@t3tools/client-runtime/work-log/stopped-edits";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -96,6 +100,7 @@ export interface WorkLogEntry {
   readonly requestKind?: string;
   readonly itemType?: OrchestrationV2TurnItem["type"];
   readonly toolLifecycleStatus?: WorkLogToolLifecycleStatus;
+  readonly stoppedBeforeApproval?: boolean;
   readonly structuredPayload?: OrchestrationV2TurnItem;
   readonly sourceItemType?: OrchestrationV2TurnItem["type"];
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
@@ -372,7 +377,8 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 function projectedWorkEntry(
   row: OrchestrationV2ProjectedTurnItem,
   resolve: MessageResolver,
-  locale?: string,
+  locale: string | undefined,
+  stoppedBeforeApproval: boolean,
 ): WorkLogEntry {
   const { item } = row;
   const title = item.title?.trim() || null;
@@ -383,6 +389,7 @@ function projectedWorkEntry(
     tone: projectedWorkEntryTone(item),
     itemType: item.type,
     toolLifecycleStatus: projectedWorkEntryStatus(item),
+    ...(stoppedBeforeApproval ? { stoppedBeforeApproval } : {}),
     structuredPayload: item,
     projectedItem: row,
     ...extractToolActivityPresentation(item),
@@ -599,6 +606,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
+  let stoppedEditIds: ReadonlySet<TurnItemId> | undefined;
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
@@ -767,13 +775,23 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
 
+    let stoppedBeforeApproval = false;
+    if (item.type === "file_change" && affectsStoppedEdits(item)) {
+      stoppedEditIds ??= editsStoppedBeforeApproval(
+        input.visibleTurnItems.map((visible) => visible.item),
+      );
+      stoppedBeforeApproval = stoppedEditIds.has(item.id);
+    }
+    const reusable = reusableWorkEntries?.get(row);
     entries.push({
       id: item.id,
       kind: "work",
       createdAt,
       entry:
-        reusableWorkEntries?.get(row) ??
-        projectedWorkEntry(row, input.resolve ?? mSource, input.locale),
+        reusable !== undefined &&
+        (reusable.stoppedBeforeApproval ?? false) === stoppedBeforeApproval
+          ? reusable
+          : projectedWorkEntry(row, input.resolve ?? mSource, input.locale, stoppedBeforeApproval),
       ...attemptMetadata,
     });
 
@@ -977,6 +995,9 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
+    // Whether a stopped edit ran depends on its approval, which is another row.
+    !affectsStoppedEdits(previousItem.item) &&
+    !affectsStoppedEdits(item.item) &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
       mcpAppFromToolItem(previousItem.item) === undefined) &&
@@ -1030,6 +1051,7 @@ function reuseTimelineEntries(
       .slice(before.visibleTurnItems.length)
       .some(
         ({ item }) =>
+          affectsStoppedEdits(item) ||
           (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
           (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
       )

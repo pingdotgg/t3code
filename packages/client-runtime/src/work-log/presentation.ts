@@ -186,6 +186,8 @@ export interface WorkLogPresentationEntry {
   readonly requestKind?: string;
   readonly itemType?: OrchestrationV2TurnItem["type"];
   readonly toolLifecycleStatus?: WorkLogToolLifecycleStatus;
+  /** The turn stopped while this edit still waited for approval, so it never ran. */
+  readonly stoppedBeforeApproval?: boolean;
   readonly structuredPayload?: OrchestrationV2TurnItem;
   readonly toolSource?: ToolActivitySource;
   readonly toolSurface?: ToolActivitySurface;
@@ -784,7 +786,7 @@ function toolGroupStepDidNotHappen(
   action: "edit" | "command",
   entry: WorkLogPresentationEntry,
 ): boolean {
-  if (entry.toolLifecycleStatus === "declined") return true;
+  if (entry.toolLifecycleStatus === "declined" || entry.stoppedBeforeApproval) return true;
   if (entry.toolLifecycleStatus !== "failed") return false;
   // Claude reports a declined call as failed and marks it as never executed.
   return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;

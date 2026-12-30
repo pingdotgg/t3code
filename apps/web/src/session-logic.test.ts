@@ -1097,6 +1097,34 @@ describe("native provider presentation in the v2 timeline", () => {
     ).toBe("message");
   });
 
+  it("marks a stopped edit once its waiting approval is cancelled", () => {
+    const edit: OrchestrationV2TurnItem = {
+      ...base,
+      type: "file_change",
+      status: "interrupted",
+      fileName: "/repo/notes.txt",
+    };
+    const approval: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("approval"),
+      ordinal: 1,
+      type: "approval_request",
+      status: "waiting",
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "file-change",
+      prompt: "notes.txt",
+    };
+    const editRow = visible(edit);
+    const input = { visibleTurnItems: [editRow, visible(approval)], optimisticMessages: [] };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    expect(previous.entries[0]).not.toHaveProperty("entry.stoppedBeforeApproval");
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, visibleTurnItems: [editRow, visible({ ...approval, status: "cancelled" })] },
+      previous,
+    );
+    expect(next.entries[0]).toHaveProperty("entry.stoppedBeforeApproval", true);
+  });
+
   it("excludes checkpoint-only work from the timeline", () => {
     const message: OrchestrationV2TurnItem = {
       ...base,

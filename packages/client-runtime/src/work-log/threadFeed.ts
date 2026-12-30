@@ -56,6 +56,7 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
 } from "./presentation.ts";
+import { affectsStoppedEdits, editsStoppedBeforeApproval } from "./stoppedEdits.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpToolDefinition,
@@ -452,6 +453,7 @@ const projectedEntriesCache = new WeakMap<
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
+    readonly stoppedBeforeApproval?: boolean;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
 >();
@@ -918,6 +920,7 @@ function toWorkLogEntry(
   summary: string,
   detail: string | null,
   resolve: M,
+  stoppedBeforeApproval: boolean,
 ): WorkLogPresentationEntry {
   const title = item.title?.trim() || null;
   const common = {
@@ -928,6 +931,7 @@ function toWorkLogEntry(
     tone: itemWorkLogTone(item),
     itemType: item.type,
     toolLifecycleStatus: itemLifecycleStatus(item),
+    ...(stoppedBeforeApproval ? { stoppedBeforeApproval } : {}),
     structuredPayload: item,
     ...(item.type === "user_input_request" && item.questionAnswer
       ? { questionAnswer: item.questionAnswer }
@@ -1190,13 +1194,21 @@ function toFeedActivity(
   attemptId: RunAttemptId | null,
   resolve: M,
   locale: string | undefined,
+  stoppedBeforeApproval: boolean,
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const summary = itemSummary(item, toolPresentation, resolve, locale);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-  const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
+  const workEntry = toWorkLogEntry(
+    item,
+    createdAt,
+    summary,
+    detail,
+    resolve,
+    stoppedBeforeApproval,
+  );
   const readPaths =
     item.type === "dynamic_tool" && toolGroupAction(workEntry) === "read"
       ? collectToolFilePaths(item)
@@ -3522,6 +3534,7 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly stoppedEditIds: ReadonlySet<TurnItemId>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -3649,6 +3662,7 @@ export function buildThreadFeed(
   // before its provider started has no such row, so it keeps the interrupted one.
   const compactPromptRunIds = new Set<RunId>();
   const compactedRunIds = new Set<RunId>();
+  const stoppedEditItems: OrchestrationV2TurnItem[] = [];
   for (let i = 0; i < visibleTurnItems.length; i += 1) {
     const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
@@ -3666,8 +3680,11 @@ export function buildThreadFeed(
       compactPromptRunIds.add(item.runId);
     } else if (item.type === "compaction" && item.runId !== null) {
       compactedRunIds.add(item.runId);
+    } else if (affectsStoppedEdits(item)) {
+      stoppedEditItems.push(item);
     }
   }
+  const stoppedEditIds = editsStoppedBeforeApproval(stoppedEditItems);
 
   let restartIndex = -1;
   if (
@@ -3677,7 +3694,8 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     nodesKeepAttempts(previous.nodes, options?.nodes, previous.rows) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+    setsEqual(previous.stoppedEditIds, stoppedEditIds)
   ) {
     const firstChanged =
       getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
@@ -3726,7 +3744,12 @@ export function buildThreadFeed(
     }
     const attemptId = resolveAttemptId(item);
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    const stoppedBeforeApproval = stoppedEditIds.has(item.id);
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      (cached.stoppedBeforeApproval ?? false) === stoppedBeforeApproval
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3830,7 +3853,7 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve, locale);
+    const activity = toFeedActivity(row, attemptId, resolve, locale, stoppedBeforeApproval);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3849,7 +3872,12 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, {
+      attemptId,
+      locale,
+      stoppedBeforeApproval,
+      entries: rowEntries,
+    });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
@@ -3920,6 +3948,7 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            stoppedEditIds,
             feed,
             restarts,
           };
