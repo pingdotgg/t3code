@@ -45,6 +45,7 @@ import {
   selectRetainedTurnFoldAssistantIds,
   selectSupersededTurnFoldUpdateIds,
   turnItemFoldReplyEntry,
+  wakeFoldTargets,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
@@ -2212,17 +2213,10 @@ function foldRetainedReplies(
       continue;
     }
     if (entry.kind === "assistant") {
-      if (entry.row._tag !== "AssistantMessage" || isBlankReply(entry)) continue;
-      byId.set(entry.row.id, entry);
-      const assistant = entry.item.type === "assistant_message" ? entry.item : undefined;
-      replies.push({
-        kind: "assistant",
-        id: entry.row.id,
-        text: entry.row.text,
-        hasAttachments: (assistant?.attachments?.length ?? 0) > 0,
-        phase: assistant?.phase,
-        delivery: assistant?.delivery,
-      });
+      const reply = assistantReplyEntry(entry);
+      if (reply === null) continue;
+      byId.set(reply.id, entry);
+      replies.push(reply);
     } else if (entry.kind === "work" && entry.entry.answer.length > 0) {
       replies.push({ kind: "question-answer" });
     } else if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
@@ -2244,6 +2238,73 @@ function foldRetainedReplies(
     retained: entriesOf(selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)),
     superseded: superseded === undefined ? new Set() : entriesOf(superseded),
   };
+}
+
+/** A reply as the shared fold rules read it; null for a blank one, which says nothing. */
+function assistantReplyEntry(
+  entry: Extract<Entry, { kind: "assistant" }>,
+): Extract<TurnFoldReplyEntry, { kind: "assistant" }> | null {
+  if (entry.row._tag !== "AssistantMessage" || isBlankReply(entry)) return null;
+  const assistant = entry.item.type === "assistant_message" ? entry.item : undefined;
+  return {
+    kind: "assistant",
+    id: entry.row.id,
+    text: entry.row.text,
+    hasAttachments: (assistant?.attachments?.length ?? 0) > 0,
+    phase: assistant?.phase,
+    delivery: assistant?.delivery,
+  };
+}
+
+/**
+ * apps/web deriveFoldReplies' fold targets: a wake joined to the turn that launched its subagents
+ * starts its own fold when the answer before it stays in view, and brief wakes after it join that
+ * fold. Runs missing from the map stay with the turn that launched them.
+ */
+function wakeFoldTargetsOf(
+  entries: ReadonlyArray<Entry>,
+  wakeTargets: ReadonlyMap<RunId, RunId>,
+  wakes: ReadonlySet<Entry>,
+  background: boolean,
+): ReadonlyMap<RunId, RunId> {
+  if (wakeTargets.size === 0) return new Map();
+  const groups = new Map<
+    RunId,
+    { entries: Array<Entry>; wakeSegments: Array<{ startIndex: number; runId: RunId }> }
+  >();
+  for (const entry of entries) {
+    if (entry.runId === null) continue;
+    const runId = wakeTargets.get(entry.runId) ?? entry.runId;
+    let group = groups.get(runId);
+    if (group === undefined) {
+      group = { entries: [], wakeSegments: [] };
+      groups.set(runId, group);
+    }
+    if (entry.runId !== runId && group.wakeSegments.at(-1)?.runId !== entry.runId) {
+      group.wakeSegments.push({ startIndex: group.entries.length, runId: entry.runId });
+    }
+    group.entries.push(entry);
+  }
+  const wakeRuns = new Set(wakeTargets.keys());
+  const retained = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.wakeSegments.length === 0) continue;
+    const leading = group.entries.findIndex(
+      (entry) => entry.kind !== "user" && entry.kind !== "notification",
+    );
+    if (leading === -1) continue;
+    const replies = foldRetainedReplies(
+      group.entries.slice(leading),
+      wakeRuns,
+      background ? { wakes } : undefined,
+    );
+    for (const entry of replies.retained) {
+      if (entry.kind === "assistant") retained.add(entry.row.id);
+    }
+  }
+  return wakeFoldTargets(groups, retained, (entry) =>
+    entry.kind === "assistant" ? assistantReplyEntry(entry) : null,
+  );
 }
 
 /** What a superseded attempt never folds: answers, results, open requests and live agents. */
@@ -3768,9 +3829,18 @@ export function projectThreadSnapshot(
     ]),
     background,
   );
+  const foldTargets = wakeFoldTargetsOf(entries, wakeTargets, wakes, background);
   const runOf = (entry: Entry) =>
-    entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
-  const wakeRuns: ReadonlySet<RunId> = new Set(wakeTargets.keys());
+    entry.runId === null
+      ? null
+      : (foldTargets.get(entry.runId) ?? wakeTargets.get(entry.runId) ?? entry.runId);
+  // apps/web: a wake that starts its own fold is a response of its own, its notice above its work.
+  for (const wake of wakes) {
+    if (wake.runId !== null && foldTargets.get(wake.runId) === wake.runId) wakes.delete(wake);
+  }
+  const wakeRuns: ReadonlySet<RunId> = new Set(
+    [...wakeTargets.keys()].filter((run) => foldTargets.get(run) !== run),
+  );
   // apps/web: the launching turn already shows the result of every task a finished wake reports.
   for (const wake of wakes) {
     const item = wake.item;
