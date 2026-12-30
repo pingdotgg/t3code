@@ -3435,6 +3435,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
           server === "exited" ? [[threadId, id, true]] : [],
         );
+        if (server === "exited") {
+          // A delegated task whose run no longer lists the work ends before the loss can hold it.
+          const events = harness.events();
+          const listed = events.findLastIndex(
+            (e) =>
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === id) === true,
+          );
+          const cleared = events.findIndex(
+            (e, index) =>
+              index > listed &&
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.isAbove(
+            cleared,
+            events.findIndex((e) => e.type === "background_work.lost"),
+          );
+        }
       }),
   );
 
