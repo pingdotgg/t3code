@@ -44,7 +44,9 @@ function justRanOut(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
 
 function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
   // A model picked since the failure is no longer the run being continued.
+  // A workflow retries its own steps.
   return (
+    !thread.lineage.workflowStep &&
     thread.latestRunModel === thread.modelSelection.model &&
     (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
     justRanOut(thread, nowMs)
