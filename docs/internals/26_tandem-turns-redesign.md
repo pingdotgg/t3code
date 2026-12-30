@@ -791,7 +791,7 @@ reach them) recorded as thread events:
 - **Pop.** Later words contradict a bubble's goal: it stops at once if it holds the lease
   (out-of-band `cancel`), else its run is interrupted. Without an approval it did only reversible
   things; the screen is left as it is. The thread is archived and the session log gets one line:
-  when, the goal, and why it popped.
+  when, which bubble and thread, and that it popped. Not the goal or the reason.
 - **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it edits
   files outside the scratch project or opens a worktree, starts a long task, links a pull request,
   delegates, or the user asks to reopen it. A note in the scratch project, a temporary file, or the
@@ -821,7 +821,9 @@ A bubble's own subagents carry an ordinary kind and are hidden through their roo
 bubble's subagents reach a connected client on their next update.
 
 **The session log** is a small persisted file next to the ledger (`<stateDir>`), one line per
-bubble that popped, merged or was promoted: ids, time, goal, outcome. It holds no transcript.
+bubble that popped, merged or was promoted: ids, time and which of the three. It holds no
+transcript, and neither the goal nor the reason, as the model writes those and often repeats what the
+user said in them. `threadId` leads to the bubble's thread for the rest.
 
 ### Every thread feature, and the rule for bubbles
 
