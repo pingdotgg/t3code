@@ -42,7 +42,7 @@ import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
+import { trimToCodeUnits } from "@t3tools/shared/String";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -156,24 +156,10 @@ const MAX_SUBAGENT_LISTING_CHARS = 190_000;
 const CONTEXT_LEFT_NOTICE =
   " Context attached to earlier messages, such as review comments and terminal excerpts, did not arrive because T3 Code on this machine is older. Ask the user for it if you need it.";
 
-/** Bounds a thread title to `t3_thread_import`'s UTF-16 limit without splitting a grapheme. */
-export const importTitle = (title: string): string => {
-  const trimmed = title.trim();
-  if (trimmed.length <= ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) return trimmed;
-  const characters: string[] = [];
-  let units = 0;
-  let rawEnd = 0;
-  for (const character of trimmed) {
-    characters.push(character);
-    if (units + character.length > ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) break;
-    units += character.length;
-    rawEnd += 1;
-  }
-  const end = graphemeCutIndex(characters, rawEnd);
-  const cut = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
-  // A single grapheme cluster can exceed the limit; keep the surrogate-safe prefix so the title stays non-empty.
-  return cut.length > 0 ? cut : characters.slice(0, rawEnd).join("").trimEnd();
-};
+const importTitle = (title: string): string =>
+  trimToCodeUnits(title, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) ||
+  // One grapheme can exceed the limit, and the import refuses an empty title.
+  title.trim().slice(0, ORCHESTRATOR_MCP_TITLE_MAX_LENGTH).toWellFormed().trimEnd();
 
 /** A branch name there for a subagent's work, distinct per move and per subagent checkout. */
 const movedBranch = (handoffId: string, index: number, from: string | null) => {

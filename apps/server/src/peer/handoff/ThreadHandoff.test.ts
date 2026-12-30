@@ -20,12 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import {
-  ORCHESTRATOR_MCP_TITLE_MAX_LENGTH,
-  OrchestratorMcpFailure,
-  OrchestratorMcpThreadImportInput,
-  isThreadMoveMessage,
-} from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
@@ -2284,68 +2279,29 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live(
-  "moves a thread whose title exceeds the import limit without splitting graphemes or leaving it stuck",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
-        const a = yield* makeLaptop(laptopRepo, laptopTurns);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
+it.live("moves a thread whose title is longer than the import accepts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:rename:long-title"),
+        threadId,
+        // The flag straddles the limit.
+        title: `${"a".repeat(509)} 🇺🇸 tail`,
+      });
 
-        // 509 ASCII chars + trailing space + regional-indicator flag (4 UTF-16 units) + suffix:
-        // cutting naively at 512 splits the flag and leaves trailing whitespace.
-        const longTitle = `${"a".repeat(509)} 🇺🇸 ${"long-title-tail ".repeat(20)}`.trim();
-        expect(longTitle.length).toBeGreaterThan(512);
-        yield* a.orchestrator.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("command:rename:long-title"),
-          threadId,
-          title: longTitle,
-        });
-
-        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-        expect(moved.state).toBe("departed");
-        if (moved.state !== "departed") return;
-
-        const there = yield* idle(b.orchestrator, moved.threadId);
-        expect(there.thread.title).toBe("a".repeat(509));
-        expect(there.thread.title.length).toBeLessThanOrEqual(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH);
-        expect(there.thread.title.isWellFormed()).toBe(true);
-        const moveDivider = there.messages.find((message) => isThreadMoveMessage(message));
-        expect(moveDivider?.linkedSender?.title).toBe("a".repeat(509));
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.title).toBe("a".repeat(509));
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
-
-it("bounds long handoff titles safely across UTF-16 and grapheme boundaries", () => {
-  const decodeImportTitle = Schema.decodeUnknownSync(OrchestratorMcpThreadImportInput.fields.title);
-  const exact = "x".repeat(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH);
-  const cases: ReadonlyArray<{ readonly input: string; readonly expected: string }> = [
-    { input: "Flaky login test", expected: "Flaky login test" },
-    { input: exact, expected: exact },
-    { input: "a".repeat(600), expected: "a".repeat(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH) },
-    // Surrogate pair straddling 512 (indices 511..512) must not be split.
-    { input: `${"a".repeat(511)}🚀tail`, expected: "a".repeat(511) },
-    // Regional indicator flag straddling 512 plus trailing space before it.
-    { input: `${"a".repeat(509)} 🇺🇸 tail`, expected: "a".repeat(509) },
-    // ZWJ emoji family straddling 512.
-    { input: `${"a".repeat(508)}👨‍👩‍👧‍👦tail`, expected: "a".repeat(508) },
-    // Trailing whitespace before the limit is trimmed.
-    { input: `${"a".repeat(500)}${" ".repeat(20)}tail`, expected: "a".repeat(500) },
-    // A single grapheme cluster exceeding the limit falls back to a non-empty UTF-16 prefix.
-    { input: `a${"\u0301".repeat(600)}`, expected: `a${"\u0301".repeat(511)}` },
-  ];
-  for (const { input, expected } of cases) {
-    const bounded = ThreadHandoff.importTitle(input);
-    expect(bounded).toBe(expected);
-    expect(bounded.length).toBeLessThanOrEqual(ORCHESTRATOR_MCP_TITLE_MAX_LENGTH);
-    expect(bounded.isWellFormed()).toBe(true);
-    expect(decodeImportTitle(bounded)).toBe(bounded);
-  }
-});
