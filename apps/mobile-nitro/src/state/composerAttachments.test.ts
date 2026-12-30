@@ -10,6 +10,7 @@ import {
 import {
   ChatAttachmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -615,6 +616,45 @@ it("validates shared files against the target environment after a draft moves mi
   expect(smallCapResult.warnings).toHaveLength(1);
   expect(readDraftAttachments("share-move-2:moved").map(({ name }) => name)).toEqual(["small.txt"]);
   expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/large.txt");
+
+  // Case 3: moved from a smaller-cap environment to a larger-cap environment.
+  // Native import must copy up to the protocol ceiling so Android does not truncate the file to
+  // the source environment's smaller cap + 1 byte before target validation runs.
+  const largerCapCopied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(largerCapCopied.promise);
+  removeCacheFiles.mockClear();
+
+  const shareToLargerCap = addSharedAttachmentFiles({
+    key: "share-move-3:draft",
+    environmentId: smallCapEnv,
+    fileURLs: ["content://provider/document.txt"],
+  });
+  expect(importAttachmentFiles).toHaveBeenLastCalledWith(
+    ["content://provider/document.txt"],
+    expect.objectContaining({ maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES }),
+  );
+  moveDraftAttachments("share-move-3:draft", "share-move-3:moved", sourceEnv);
+  largerCapCopied.resolve({
+    attachments: [
+      {
+        path: "composer-attachments/document.txt",
+        name: "document.txt",
+        mimeType: "text/plain",
+        sizeBytes: 50,
+        kind: "file",
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+
+  const largerCapResult = await shareToLargerCap;
+  expect(largerCapResult).toEqual({ addedCount: 1, warnings: [] });
+  expect(readDraftAttachments("share-move-3:moved")).toMatchObject([
+    { kind: "file", name: "document.txt", sizeBytes: 50 },
+  ]);
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

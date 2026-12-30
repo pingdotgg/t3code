@@ -1130,12 +1130,6 @@ async function importSharedAttachments(
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  const initialMaxUploadBytes = appAtomRegistry.get(
-    serverEnvironment.configValueAtom(input.environmentId),
-  )?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const initialFileLimit = clampFileAttachmentUploadBytes(
-    initialMaxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -1143,9 +1137,11 @@ async function importSharedAttachments(
   picker ??= new T3UIKit();
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
+    // Copy up to the protocol ceiling so moving to a higher-cap environment mid-import cannot
+    // accept a file Android truncated to the source environment's smaller cap + 1 byte.
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, initialFileLimit),
+      pickerOptions(remaining, PROVIDER_SEND_TURN_MAX_FILE_BYTES),
     );
   } catch {
     if (!readTarget()) return { addedCount: 0, warnings: [] };
