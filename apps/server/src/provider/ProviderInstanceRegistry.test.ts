@@ -642,7 +642,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         const launches = yield* DelegateLaunches.DelegateLaunches;
         const acquire = (id: ProviderInstanceId) =>
           launches.acquire(id, ThreadId.make("parent"), RunAttemptId.make(id), {
-            capacity: 4,
+            capacity: 5,
             release: Effect.void,
           });
         yield* acquire(limited);
@@ -671,6 +671,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           const { valid } = yield* acquire(id);
           expect(yield* valid).toBe(true);
         }
+        // A token edited in Claude's settings while the server runs is another account.
+        yield* fs.writeFileString(
+          path.join(otherHomePath, "settings.json"),
+          JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "fake-token-d" } }),
+        );
+        const edited = (yield* registry.getInstance(sameToken))!;
+        yield* edited.invalidateCaches ?? Effect.void;
+        yield* edited.snapshot.refresh;
+        const { valid } = yield* acquire(sameToken);
+        expect(yield* valid).toBe(true);
       }).pipe(
         Effect.provide(DelegateLaunches.layer),
         Effect.provideService(ProviderInstanceRegistry, registry),

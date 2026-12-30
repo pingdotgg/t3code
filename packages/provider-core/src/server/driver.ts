@@ -85,9 +85,14 @@ export interface ProviderInstance {
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
-  readonly usageLimitKey?: string;
-  /** The key names the credential itself, so it holds even when the account reports no identity. */
-  readonly usageLimitKeyIsCredential?: boolean;
+  readonly usageLimitKey?: Effect.Effect<
+    | {
+        readonly key: string;
+        /** The key names the credential itself, so it holds even when the account reports no identity. */
+        readonly isCredential?: boolean;
+      }
+    | undefined
+  >;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

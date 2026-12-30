@@ -529,6 +529,7 @@ const CLAUDE_LAUNCH_ARG_AUTH_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
 ] as const;
 
 // Claude Code drops the whole --settings layer, disableAllHooks included, over any value these
