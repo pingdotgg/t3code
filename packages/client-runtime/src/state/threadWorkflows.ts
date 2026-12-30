@@ -10,7 +10,7 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
-import type { ThreadOutline, ThreadStructure } from "./models.ts";
+import type { EnvironmentThreadShell, ThreadOutline, ThreadStructure } from "./models.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -302,6 +302,33 @@ export function deriveThreadQueueWorkflowState(
       (hasSteerableProviderTurn && canSteer),
     promoteSkipsCompaction,
   };
+}
+
+export function canMoveQueueToSideChat(thread: EnvironmentThreadShell | null, supported: boolean) {
+  return (
+    supported &&
+    thread !== null &&
+    thread.archivedAt === null &&
+    !thread.lineage.sideChat &&
+    thread.lineage.relationshipToParent !== "subagent" &&
+    !thread.delegatedFrom
+  );
+}
+
+export function queuedSideChatTargets(
+  sideChats: ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "title" | "archivedAt">>,
+  resolve: M = mSource,
+) {
+  return [
+    { id: "new-side-chat", title: resolve(msg("New side chat")), sideChatId: null },
+    ...sideChats
+      .filter((thread) => thread.archivedAt === null)
+      .map((thread) => ({
+        id: `side-chat:${thread.id}`,
+        title: thread.title,
+        sideChatId: thread.id,
+      })),
+  ];
 }
 
 /** A move inserts before the destination's successor. Null appends, undefined disables. */

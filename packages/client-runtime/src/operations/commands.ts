@@ -12,7 +12,7 @@ import {
   type ProjectId,
   type RunId,
   type RuntimeRequestId,
-  type ThreadId,
+  ThreadId,
   type GuestMessageId,
   type GuestShareId,
 } from "@t3tools/contracts/baseSchemas";
@@ -1366,6 +1366,28 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
     }),
   );
 });
+
+export const moveQueuedRunToSideChat = Effect.fn("EnvironmentCommands.moveQueuedRunToSideChat")(
+  function* (
+    input: ThreadCommandInput & { readonly runId: RunId; readonly sideChatId: ThreadId | null },
+  ) {
+    const commandId = yield* allocateCommandId(input);
+    const targetThreadId = input.sideChatId ?? ThreadId.make(`${commandId}:side`);
+    yield* resendAfterSocketLoss(
+      dispatch({
+        type: "queued-run.move-to-side-chat",
+        createdBy: "user",
+        creationSource: input.creationSource ?? "web",
+        commandId,
+        threadId: input.threadId,
+        runId: input.runId,
+        targetThreadId,
+        create: input.sideChatId === null,
+      }),
+    );
+    return targetThreadId;
+  },
+);
 
 export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (
   input: CancelQueuedRunInput,

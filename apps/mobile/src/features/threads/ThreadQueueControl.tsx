@@ -11,7 +11,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { canMoveQueuedPrompt } from "@t3tools/shared/composerTrigger";
+import {
+  canMoveQueueToSideChat,
+  queuedRunMoves,
+  queuedSideChatTargets,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -44,7 +49,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useSideChats } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -72,7 +77,6 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -164,6 +168,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     m,
   );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const moveToSideChat = useAtomCommand(
+    threadEnvironment.moveQueuedRunToSideChat,
+    "move queued message to side chat",
+  );
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
@@ -181,6 +189,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     queuedRuns.map(({ text }) => text).join("\n"),
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const supportsMove = useAtomValue(
+    serverEnvironment.configValueAtom(target.environmentId),
+    (config) => config?.environment.capabilities.moveQueuedRunToSideChat === true,
+  );
+  const sideChats = useSideChats(target);
+  const targets =
+    canOperate && !workspaceMissing && canMoveQueueToSideChat(threadShell, supportsMove)
+      ? queuedSideChatTargets(sideChats, m)
+      : [];
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
@@ -193,7 +210,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (hadQueuedRuns.current) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
-  const act = async (runId: RunId, action: QueueAction) => {
+  const act = async (runId: RunId, action: string) => {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
@@ -227,14 +244,24 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       navigation.goBack();
       return;
     }
+    const sideChat = targets.find((target) => target.id === action);
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
-    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
+    if (!sideChat && action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
     if (action === "steer" && workspaceMissing) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
-    const result =
-      beforeRunId !== undefined
+    const result = sideChat
+      ? await moveToSideChat({
+          environmentId: target.environmentId,
+          input: {
+            threadId: target.threadId,
+            runId,
+            sideChatId: sideChat.sideChatId,
+            creationSource: "mobile",
+          },
+        })
+      : beforeRunId !== undefined
         ? await reorder({
             ...target,
             input: { threadId: target.threadId, runId, beforeRunId },
@@ -258,9 +285,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        beforeRunId !== undefined
-          ? m(msg("Could not save the queued message"))
-          : m(msg("Could not send queued message")),
+        sideChat
+          ? m(msg("Could not move the queued message."))
+          : beforeRunId !== undefined
+            ? m(msg("Could not save the queued message"))
+            : m(msg("Could not send queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
     }
@@ -366,6 +395,25 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                           },
                         ]
                       : []),
+                    ...(targets.length &&
+                    editing?.runId !== run.id &&
+                    canMoveQueuedPrompt(run, message)
+                      ? [
+                          {
+                            id: "move-to-side-chat",
+                            title: m(msg("Move to side chat")),
+                            image: "bubble.left.and.bubble.right",
+                            attributes: {
+                              disabled: resuming || busyRunId !== null || isSavingEdit,
+                            },
+                            subactions: targets.map(({ id, title, sideChatId }) => ({
+                              id,
+                              title,
+                              image: sideChatId === null ? "plus" : "bubble.left",
+                            })),
+                          },
+                        ]
+                      : []),
                     ...movesFor(index).map(({ id, title, beforeRunId }) => ({
                       id,
                       title,
@@ -386,9 +434,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       attributes: { disabled: !controls.canDismiss, destructive: true },
                     },
                   ]}
-                  onPressAction={({ nativeEvent }) =>
-                    void act(run.id, nativeEvent.event as QueueAction)
-                  }
+                  onPressAction={({ nativeEvent }) => void act(run.id, nativeEvent.event)}
                 >
                   <Pressable
                     accessibilityRole="button"

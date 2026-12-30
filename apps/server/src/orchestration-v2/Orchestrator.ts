@@ -143,7 +143,8 @@ import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./User
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { truncate } from "@t3tools/shared/String";
+import { canMoveQueuedPrompt, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
@@ -1001,6 +1002,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
+    case "queued-run.move-to-side-chat":
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
@@ -15548,6 +15550,103 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return queuedMessage?.delegatedCompletion?.parentRunId;
   });
 
+  const moveQueuedRunToSideChat = Effect.fn("Orchestrator.moveQueuedRunToSideChat")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.move-to-side-chat" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { threadId, runId, targetThreadId, commandId, createdBy, creationSource } = command;
+    const {
+      thread,
+      runs: [run],
+      messages,
+    } = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+      runIds: [runId],
+      messageRunIds: [runId],
+      messageRoles: ["user"],
+    });
+    const message = messages.find((candidate) => candidate.id === run?.userMessageId);
+    if (
+      !run ||
+      !canMoveQueuedPrompt(run, message) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      thread.lineage.sideChat ||
+      thread.lineage.relationshipToParent === "subagent" ||
+      thread.delegatedFrom !== undefined
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId,
+        commandType: command.type,
+        cause: "This message is no longer available to move to a side chat.",
+      });
+    }
+    if (command.create) {
+      yield* dispatchThreadFork(
+        {
+          type: "thread.fork",
+          commandId,
+          createdBy,
+          creationSource,
+          sourceThreadId: threadId,
+          targetThreadId,
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+          title: "Side chat",
+        },
+        events,
+      );
+    } else {
+      const target = yield* findThread(targetThreadId);
+      if (
+        !target ||
+        target.lineage.sideChat !== true ||
+        target.lineage.parentThreadId !== threadId ||
+        target.archivedAt !== null ||
+        target.deletedAt !== null
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId,
+          commandType: command.type,
+          cause: "The side chat is no longer available.",
+        });
+      }
+      yield* refuseAboveDispatchModeLimit(command, targetThreadId, target);
+    }
+    const titleText = isAttachmentOnlyBootstrapPrompt(message.text)
+      ? ""
+      : replaceComposerContextReferences(message.text, (ref) => ref.label)
+          .trim()
+          .replace(/\s+/gu, " ");
+    // Both changes commit with the fork in one receipt. A refused send leaves the queue intact.
+    yield* dispatchQueuedRunCancel(
+      { type: "queued-run.cancel", commandId, threadId, runId },
+      events,
+    );
+    return yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId,
+        createdBy,
+        creationSource,
+        threadId: targetThreadId,
+        messageId: MessageId.make(`${commandId}:message`),
+        text: message.text,
+        attachments: message.attachments,
+        context: message.context,
+        titleSeed: truncate(titleText || message.attachments[0]?.name || "Side chat"),
+        ...(message.followsThreadSelection ? {} : { modelSelection: run.modelSelection }),
+        freshContext: run.freshContext,
+        sourcePlanRef: run.sourcePlanRef,
+        dispatchMode: { type: "queue_after_active" },
+        explicitQueue: true,
+      },
+      events,
+      effects,
+      { preserveQueueHold: true },
+    );
+  });
+
   const dispatchRunOutputSubmit = Effect.fn("Orchestrator.dispatchRunOutputSubmit")(function* (
     command: Extract<OrchestrationV2InternalCommand, { readonly type: "run.output.submit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -20565,6 +20664,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "queued-run.reorder":
         yield* dispatchQueuedRunReorder(command, events);
         break;
+      case "queued-run.move-to-side-chat":
+        cancelUnsettledEffects = yield* moveQueuedRunToSideChat(command, events, effects);
+        break;
       case "queued-run.cancel":
         updateDelegatedCompletionOnlyRunId = yield* dispatchQueuedRunCancel(command, events);
         break;
@@ -21271,6 +21373,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "queue_after_active")
     ) {
       yield* ensureLaunchWorktree(command);
+    }
+    if (command.type === "queued-run.move-to-side-chat") {
+      const { threadId, targetThreadId } = command;
+      if (command.create) yield* awaitLatestRunCapture(threadId);
+      // Lock parent before child, like archive. Reject unrelated targets before taking both locks.
+      const target = yield* findThread(targetThreadId);
+      if (
+        threadId === targetThreadId ||
+        (target !== null &&
+          (target.lineage.sideChat !== true || target.lineage.parentThreadId !== threadId))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Choose a side chat of this thread.",
+        });
+      }
+      return yield* threadDispatch.withLock(
+        threadId,
+        threadDispatch.withLock(targetThreadId, dispatchWithReceiptEffect(command)),
+      );
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),

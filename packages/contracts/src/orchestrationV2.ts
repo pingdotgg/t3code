@@ -4164,6 +4164,15 @@ export const OrchestrationV2Command = Schema.Union([
     beforeRunId: Schema.NullOr(RunId),
   }),
   Schema.Struct({
+    type: Schema.Literal("queued-run.move-to-side-chat"),
+    ...OrchestrationV2CreationFields,
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    targetThreadId: ThreadId,
+    create: Schema.Boolean,
+  }),
+  Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),
     commandId: CommandId,
     threadId: ThreadId,

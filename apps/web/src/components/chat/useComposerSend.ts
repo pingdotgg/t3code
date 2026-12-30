@@ -933,9 +933,7 @@ export function useComposerSend(input: ComposerSendInput) {
           stackedThreadToast({
             type: "warning",
             title: m(msg("Queued message not updated")),
-            description: m(
-              msg("A queued message can't move to a side chat. Remove /side or /btw to save it."),
-            ),
+            description: m(msg("Remove /side or /btw to save this message in the current queue.")),
           }),
         );
         return;

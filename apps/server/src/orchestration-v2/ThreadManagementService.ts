@@ -164,6 +164,7 @@ export function withCreationProvenance(
     case "message.dispatch":
     case "runtime-request.respond":
     case "thread.fork":
+    case "queued-run.move-to-side-chat":
     case "thread.merge_back":
     case "delegated_task.request":
       return { ...command, ...provenance };
@@ -185,6 +186,8 @@ function existingThreadIdsForCommand(
     case "thread.visit":
     case "thread.mark-unread":
       return [];
+    case "queued-run.move-to-side-chat":
+      return command.create ? [command.threadId] : [command.threadId, command.targetThreadId];
     case "thread.fork":
       return [command.sourceThreadId];
     case "thread.merge_back":

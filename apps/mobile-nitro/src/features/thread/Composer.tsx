@@ -1326,8 +1326,8 @@ export const Composer = memo(function Composer(props: {
       approvals.length === 0;
     if (queuedEdit !== null && parseSideChatCommand(text)) {
       void showAlert(
-        "Queued message not updated",
-        "A queued message can't move to a side chat. Remove /side or /btw to save it.",
+        m(msg("Queued message not updated")),
+        m(msg("Remove /side or /btw to save this message in the current queue.")),
       );
       return;
     }

@@ -1,3 +1,7 @@
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -248,6 +252,29 @@ export function isSlashCommand(message: {
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
   return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
+}
+
+/** Only a user's own prompt can change threads. Commands and task results belong to their original thread. */
+export function canMoveQueuedPrompt(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+): message is OrchestrationV2ConversationMessage {
+  return (
+    run.status === "queued" &&
+    run.outputSchema === undefined &&
+    run.workspacePreparation === undefined &&
+    message?.id === run.userMessageId &&
+    message.role === "user" &&
+    message.createdBy === "user" &&
+    message.context?.guest === undefined &&
+    message.scheduledTaskId === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.notification === undefined &&
+    message.senderThreadId === undefined &&
+    message.linkedSender === undefined &&
+    !message.workflowScript &&
+    !isSlashCommand(message)
+  );
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

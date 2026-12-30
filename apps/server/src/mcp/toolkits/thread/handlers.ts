@@ -486,77 +486,101 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         );
       }),
     ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const runId = yield* required(input.queuedRunId, "queuedRunId");
-        switch (input.action) {
-          case "edit": {
-            const text = yield* required(input.text, "text");
-            const { threads, projection } = yield* readThread(input.threadId);
-            // An agent must not turn a person's queued message into a provider sign-out.
-            const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
-              type: "queued-run.edit",
-              commandId: yield* newCommandId(),
-              threadId: projection.thread.id,
-              runId,
-              text,
-            }).pipe(
-              Effect.mapError((error) =>
-                error._tag === "EnvironmentAuthorizationError"
-                  ? new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: "A queued message cannot be edited into a provider sign-out.",
-                    })
-                  : dispatchFailure(error),
-              ),
-            );
-            const result = yield* threads
-              .dispatch({ ...command, keepContextLinks: true })
-              .pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence };
-          }
-          case "reorder": {
-            const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.reorder",
-              runId,
-              beforeRunId,
-            }));
-          }
-          case "promote_to_steer": {
-            const { targetRunId } = input;
-            if (targetRunId === undefined) {
+    McpToolAccess.writesThreads(
+      (input) => [
+        input.threadId,
+        input.action === "move_to_side_chat" ? input.sideChatId : undefined,
+      ],
+      (input) =>
+        Effect.gen(function* () {
+          const runId = yield* required(input.queuedRunId, "queuedRunId");
+          switch (input.action) {
+            case "edit": {
+              const text = yield* required(input.text, "text");
               const { threads, projection } = yield* readThread(input.threadId);
-              const steered = yield* threads
-                .steerQueuedRun({
+              // An agent must not turn a person's queued message into a provider sign-out.
+              const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
+                type: "queued-run.edit",
+                commandId: yield* newCommandId(),
+                threadId: projection.thread.id,
+                runId,
+                text,
+              }).pipe(
+                Effect.mapError((error) =>
+                  error._tag === "EnvironmentAuthorizationError"
+                    ? new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: "A queued message cannot be edited into a provider sign-out.",
+                      })
+                    : dispatchFailure(error),
+                ),
+              );
+              const result = yield* threads
+                .dispatch({ ...command, keepContextLinks: true })
+                .pipe(Effect.mapError(dispatchFailure));
+              return { sequence: result.sequence };
+            }
+            case "reorder": {
+              const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-run.reorder",
+                runId,
+                beforeRunId,
+              }));
+            }
+            case "move_to_side_chat": {
+              const { threads, projection } = yield* readThread(input.threadId);
+              if (input.sideChatId !== undefined) yield* readThread(input.sideChatId);
+              const commandId = yield* newCommandId();
+              const targetThreadId = input.sideChatId ?? ThreadId.make(`${commandId}:side`);
+              const result = yield* threads
+                .dispatch({
+                  type: "queued-run.move-to-side-chat",
+                  commandId,
                   threadId: projection.thread.id,
-                  commandId: yield* newCommandId(),
-                  queuedRunId: runId,
+                  runId,
+                  targetThreadId,
+                  create: input.sideChatId === undefined,
+                  createdBy: "agent",
+                  creationSource: "mcp",
                 })
                 .pipe(Effect.mapError(dispatchFailure));
-              if (steered) return { delivery: "steered" as const };
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  "The thread has no running turn that can take this message now, so it stays queued.",
-              });
+              return { sequence: result.sequence, targetThreadId };
             }
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-message.promote-to-steer",
-              queuedRunId: runId,
-              targetRunId,
-            }));
+            case "promote_to_steer": {
+              const { targetRunId } = input;
+              if (targetRunId === undefined) {
+                const { threads, projection } = yield* readThread(input.threadId);
+                const steered = yield* threads
+                  .steerQueuedRun({
+                    threadId: projection.thread.id,
+                    commandId: yield* newCommandId(),
+                    queuedRunId: runId,
+                  })
+                  .pipe(Effect.mapError(dispatchFailure));
+                if (steered) return { delivery: "steered" as const };
+                return yield* new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    "The thread has no running turn that can take this message now, so it stays queued.",
+                });
+              }
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-message.promote-to-steer",
+                queuedRunId: runId,
+                targetRunId,
+              }));
+            }
+            default:
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-run.cancel",
+                runId,
+              }));
           }
-          default:
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.cancel",
-              runId,
-            }));
-        }
-      }),
+        }),
     ),
   ),
   t3_thread_organize: writesThread((input) =>

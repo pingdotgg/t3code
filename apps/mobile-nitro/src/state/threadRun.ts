@@ -253,6 +253,13 @@ export function removeQueuedRun(ref: ThreadRef, runId: RunId) {
   });
 }
 
+export function moveQueuedRunToSideChat(ref: ThreadRef, runId: RunId, sideChatId: ThreadId | null) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.moveQueuedRunToSideChat, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runId, sideChatId, creationSource: "mobile" },
+  });
+}
+
 export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunId | null) {
   return runAtomCommand(appAtomRegistry, threadEnvironment.reorderQueuedRun, {
     environmentId: ref.environmentId,
