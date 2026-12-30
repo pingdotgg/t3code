@@ -345,6 +345,24 @@ it("an image pasted mid-composition waits for the input method to finish the wor
   }
 });
 
+it("extends a selection to the start of a checkbox on the first line, as apps/web (#68942)", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("- [ ] first task"), draftKey: "select-to-checkbox" },
+    () => undefined,
+  );
+  try {
+    controller.focusAt(null);
+    window.getSelection()!.modify("extend", "backward", "documentboundary");
+    assert.strictEqual(window.getSelection()?.toString(), "first task");
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
+
 it("leaves the list with Shift+Enter from an empty bullet under a checkbox, as apps/web (#68941)", async () => {
   const host = document.createElement("div");
   document.body.append(host);
