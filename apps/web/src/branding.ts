@@ -1,4 +1,4 @@
-import { FORK_LINKS } from "@t3tools/shared/installIdentity";
+import { MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import {
   formatAppDisplayName,
@@ -32,5 +32,12 @@ export const APP_DISPLAY_NAME =
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
-// The fork's phone app store link, or null when it has no public listing.
-export const MOBILE_APP_URL = FORK_LINKS.mobileApp;
+const inviteCode = import.meta.env.VITE_HUB_TESTFLIGHT_CODE?.trim();
+export const TESTFLIGHT_URL =
+  inviteCode && /^[a-zA-Z0-9]+$/.test(inviteCode)
+    ? `https://testflight.apple.com/join/${inviteCode}`
+    : null;
+export const GOOGLE_PLAY_URL =
+  import.meta.env.VITE_HUB_GOOGLE_PLAY === "true"
+    ? `https://play.google.com/store/apps/details?id=${MOBILE_IDENTITY.appId}`
+    : null;

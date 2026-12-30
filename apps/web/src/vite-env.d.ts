@@ -4,6 +4,8 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 
 interface ImportMetaEnv {
+  readonly VITE_HUB_TESTFLIGHT_CODE?: string;
+  readonly VITE_HUB_GOOGLE_PLAY?: string;
   readonly VITE_HTTP_URL: string;
   readonly VITE_WS_URL: string;
   readonly VITE_HOSTED_APP_URL: string;

@@ -65,8 +65,6 @@ export const FORK_LINKS = {
   installPs1: `https://raw.githubusercontent.com/${INSTALL_IDENTITY.releaseRepository}/main/scripts/install.ps1`,
   // The MIT license holds the fork's warranty and liability terms.
   license: `https://github.com/${INSTALL_IDENTITY.releaseRepository}/blob/main/LICENSE`,
-  // The Hub has no public store listing and, as it sends no telemetry, no privacy policy page, so the app hides the links that would lead to upstream's.
-  mobileApp: null as string | null,
   privacyPolicy: null as string | null,
 } as const;
 
