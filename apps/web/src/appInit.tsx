@@ -66,7 +66,7 @@ import {
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
-import { useThreadPopoutStore } from "./threadPopoutStore";
+import { isThreadPoppedOut, useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { primaryRelayTracingAllowedAtom, primaryServerConfigAtom } from "./state/server";
@@ -335,7 +335,11 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   startFollowingWorkspaceDefaults();
   startGitHubStarPromptSync();
-  startAgentOpenedPreviews();
+  startAgentOpenedPreviews((host) => {
+    if (router.state.status !== "idle" || isThreadPoppedOut(host)) return false;
+    const open = readOpenThreadRef(router);
+    return open !== null && scopedThreadKey(open) !== scopedThreadKey(host);
+  });
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
