@@ -53,6 +53,7 @@ const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
   text: event.text,
   typed: false,
   rev: event.kind === "utterance" ? event.rev : undefined,
+  otherAccount: event.otherAccount,
   call: event.call,
 });
 
@@ -71,11 +72,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   // heard meanwhile must not wait for that.
   const aside = (request: Effect.Effect<void>) =>
     Effect.asVoid(Effect.forkIn(request, scope, { startImmediately: true }));
-  const look = aside(
-    Effect.flatMap(pill.screen, (summary) =>
-      summary === undefined ? Effect.void : session.screen(summary),
-    ),
-  );
+  const look = aside(session.screen(pill.screen));
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
     const bubble = newest(board);

@@ -114,6 +114,8 @@ export const TandemSurfaceEvent = Schema.Union([
     text: Schema.String,
     /** How long ago the microphone heard the last of these words, as recognition runs behind. */
     quietMs: Schema.Number,
+    /** Some of it was said before the last `accountChanged` line. */
+    otherAccount: Schema.optionalKey(Schema.Boolean),
     call: HeardByCall,
   }),
   /** The helper's event of the same name (`HelperCall` in the server's TandemCallSource.ts). */

@@ -458,6 +458,106 @@ it.effect("has the helper forget what it heard under another account, also betwe
   }).pipe(Effect.scoped),
 );
 
+it.effect("tells a new call nothing that was said under another account", () =>
+  Effect.gen(function* () {
+    const { session, call, reads, line, fallback, joins, hears, decides, accountIs, grants } =
+      yield* makeSession;
+    const recent = (hello: TandemCallSource.CallLine) =>
+      "hello" in hello && hello.hello.type === "hello" ? hello.hello.recent : undefined;
+    const says = (id: string, text: string, final = true) =>
+      session.hear({ id, text, final, typed: false });
+    yield* accountIs(true);
+    yield* joins("c1");
+    yield* hears("c1", 1, "check the Stripe payments", { final: true, settled: 4 });
+    yield* decides("c1", "d1", 1, start("Check Stripe payments"));
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles.length === 1),
+      Stream.runHead,
+    );
+    yield* hears("c1", 2, "and email", { utterance: 2 });
+    yield* accountIs(false);
+    // The fallback still gets all of it for what the call left undecided.
+    assert.strictEqual(yield* Queue.take(reads), "check the Stripe payments||and email");
+    yield* accountIs(true);
+    // Said partly before the change, so none of it is for the new account's call.
+    yield* says("c1:2", "and email Sam");
+    yield* fallback({ actions: [start("Email Sam")] });
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c2", state: "idle" });
+    const hello = yield* line("hello");
+    assert.isUndefined(recent(hello));
+    assert.isTrue("hello" in hello && hello.hello.type === "hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return;
+    assert.deepStrictEqual(
+      hello.hello.bubbles.map(({ goal }) => goal),
+      ["Check Stripe payments", "Email Sam"],
+    );
+
+    yield* call.take({ callId: "c2", state: "ended", reason: "dropped" });
+    yield* says("u3", "open the dashboard");
+    yield* fallback({ actions: [start("Open the dashboard")] });
+    yield* Queue.offer(grants, granted("c3"));
+    yield* line("connect");
+    yield* call.take({ callId: "c3", state: "idle" });
+    assert.strictEqual(recent(yield* line("hello")), "open the dashboard");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("words and a screen from before an account change stay out of the new call's hello", () =>
+  Effect.gen(function* () {
+    const { session, call, reads, line, fallback, joins, hears, accountIs, grants } =
+      yield* makeSession;
+    const hello = Effect.fnUntraced(function* (callId: string) {
+      yield* Queue.offer(grants, granted(callId));
+      yield* line("connect");
+      yield* call.take({ callId, state: "idle" });
+      const said = yield* line("hello");
+      assert.isTrue("hello" in said && said.hello.type === "hello");
+      if (!("hello" in said) || said.hello.type !== "hello") return undefined;
+      return { recent: said.hello.recent, screen: said.hello.screen };
+    });
+    yield* accountIs(true);
+    yield* session.screen(Effect.succeed("Mail"));
+    yield* joins("c1");
+    yield* hears("c1", 1, "don't open the bank's page");
+    const seen = yield* Deferred.make<string>();
+    const looking = yield* Effect.forkChild(session.screen(Deferred.await(seen)));
+    yield* Effect.yieldNow;
+    yield* accountIs(false);
+    yield* Queue.take(reads);
+    yield* accountIs(true);
+    // Said before the change and heard after it, when the call's audio is heard again.
+    yield* session.hear({
+      id: "pc:1",
+      text: "email Sam",
+      final: true,
+      typed: false,
+      otherAccount: true,
+    });
+    assert.include(yield* Queue.take(reads), "email Sam");
+    // Fewer words than it had, so the ones that follow take their places.
+    yield* session.hear({ id: "c1:1", text: "don't", final: true, typed: false });
+    yield* session.hear({ id: "pc:2", text: "open the dashboard", final: true, typed: false });
+    yield* fallback({ actions: [start("Email Sam")] });
+    yield* Deferred.succeed(seen, "Bank");
+    yield* Fiber.join(looking);
+    assert.deepStrictEqual(yield* hello("c2"), {
+      recent: "open the dashboard",
+      screen: undefined,
+    });
+
+    // The same screen again is news to this account's call.
+    yield* session.screen(Effect.succeed("Bank"));
+    assert.deepStrictEqual(yield* line("frame"), {
+      callId: "c2",
+      frame: { type: "screen", summary: "Bank" },
+    });
+    yield* call.take({ callId: "c2", state: "ended", reason: "dropped" });
+    assert.deepStrictEqual(yield* hello("c3"), { recent: "open the dashboard", screen: "Bank" });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks for a call again as soon as an account is there", () =>
   Effect.gen(function* () {
     const { call, grants, grantsAsked, line, accountIs } = yield* makeSession;

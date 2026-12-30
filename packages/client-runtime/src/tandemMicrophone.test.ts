@@ -290,15 +290,21 @@ it("a connection that goes quiet counts as dropped, and the next call hears the 
 });
 
 it("what was heard under one account never reaches a call under another", () => {
-  const { microphone, join, speak, problems, capturing } = setup();
+  const { microphone, said, join, speak, words, problems, capturing } = setup();
   microphone.toggle();
   speak(1);
   microphone.line({ accountChanged: true });
   speak(2);
   const relay = join("a");
   expect(relay.got).toEqual(["hello", "mic open", 2]);
+  words(relay, 1, 100, [], ["email"]);
+  expect(said.at(-1)).not.toHaveProperty("otherAccount", true);
   // Also when the server had already forgotten the call.
   microphone.line({ accountChanged: true });
+  // The words the call had are still wanted, but not by the new account's call.
+  expect(
+    said.filter((event) => (event as { text?: string }).text === "email").at(-1),
+  ).toMatchObject({ event: "utterance", otherAccount: true });
   speak(3);
   expect(relay.closed).toBe(true);
   expect(relay.got).toHaveLength(3);
