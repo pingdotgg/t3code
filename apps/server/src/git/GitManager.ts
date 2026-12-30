@@ -479,6 +479,23 @@ function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteIn
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
 }
 
+function samePullRequestUrl(left: string, right: string): boolean {
+  if (left === right) return true;
+  const parsedLeft = sourceControlDefinitions.parseChangeRequestUrl(left)?.link;
+  const parsedRight = sourceControlDefinitions.parseChangeRequestUrl(right)?.link;
+  return (
+    parsedLeft !== undefined &&
+    parsedRight !== undefined &&
+    parsedLeft.number === parsedRight.number &&
+    sourceControlDefinitions.canonicalRepositoryKey(
+      `${parsedLeft.host}/${parsedLeft.repository}`,
+    ) ===
+      sourceControlDefinitions.canonicalRepositoryKey(
+        `${parsedRight.host}/${parsedRight.repository}`,
+      )
+  );
+}
+
 // Both forms of the dedicated local branch for a pull request.
 function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
   return /^t3code[/-]pr-\d+[/-]/u.test(branch);
@@ -493,24 +510,47 @@ const featureBranchNameFromSubject = (subject: string) =>
 function dedicatedPullRequestBranchName(
   pullRequest: ResolvedPullRequest,
   localBranches: ReadonlySet<string>,
+  recordedPullRequests: ReadonlyMap<string, string> = new Map(),
 ): string {
   const sanitizedHeadBranch = sanitizeBranchFragment(pullRequest.headBranch).trim();
   const suffix = sanitizedHeadBranch.length > 0 ? sanitizedHeadBranch : "head";
-  // Git cannot create a ref whose path is a parent or child of an existing one (`t3code` blocks `t3code/...`).
-  const isCreatable = (name: string) =>
-    !name
-      .split("/")
-      .slice(0, -1)
-      .some((_, index, segments) => localBranches.has(segments.slice(0, index + 1).join("/"))) &&
-    ![...localBranches].some((branch) => branch.startsWith(`${name}/`));
   const preferred = `t3code/pr-${pullRequest.number}/${suffix}`;
-  if (isCreatable(preferred)) {
+  const isOwnedByPullRequest = (name: string) => {
+    const recordedUrl = recordedPullRequests.get(name);
+    return recordedUrl !== undefined && samePullRequestUrl(recordedUrl, pullRequest.url);
+  };
+  if (localBranches.has(preferred) && isOwnedByPullRequest(preferred)) {
+    return preferred;
+  }
+  for (const branch of localBranches) {
+    if (isPullRequestWorktreeLocalBranchName(branch) && isOwnedByPullRequest(branch)) {
+      return branch;
+    }
+  }
+  // Git cannot create a ref whose path is a parent or child of an existing one (`t3code` blocks `t3code/...`).
+  const isAvailable = (name: string) => {
+    if (
+      name
+        .split("/")
+        .slice(0, -1)
+        .some((_, index, segments) => localBranches.has(segments.slice(0, index + 1).join("/"))) ||
+      [...localBranches].some((branch) => branch.startsWith(`${name}/`))
+    ) {
+      return false;
+    }
+    if (!localBranches.has(name)) {
+      return true;
+    }
+    const recordedUrl = recordedPullRequests.get(name);
+    return recordedUrl === undefined || samePullRequestUrl(recordedUrl, pullRequest.url);
+  };
+  if (isAvailable(preferred)) {
     return preferred;
   }
   const flat = `t3code-pr-${pullRequest.number}-${suffix.replaceAll("/", "-")}`;
   for (let attempt = 1; ; attempt++) {
     const candidate = attempt === 1 ? flat : `${flat}-${attempt}`;
-    if (isCreatable(candidate)) {
+    if (isAvailable(candidate)) {
       return candidate;
     }
   }
@@ -1432,18 +1472,51 @@ export const make = Effect.gen(function* () {
     return remote === headRemote;
   });
 
+  const readRecordedPullRequests = Effect.fn("GitManager.readRecordedPullRequests")(function* (
+    cwd: string,
+  ) {
+    const result = yield* gitCore
+      .execute({
+        operation: "GitManager.preparePullRequestThread.recordedPullRequests",
+        cwd,
+        args: ["config", "-z", "--get-regexp", "^branch\\..*\\.t3-pull-request$"],
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    const recorded = new Map<string, string>();
+    if (result === null || result.exitCode > 1 || result.stdoutTruncated) {
+      return recorded;
+    }
+    for (const entry of result.stdout.split("\0")) {
+      if (entry.length === 0) continue;
+      const [key, rawValue = ""] = entry.split(/\n([^]*)/, 2);
+      if (!key?.startsWith("branch.") || !key.endsWith(".t3-pull-request")) continue;
+      const branch = key.slice("branch.".length, -".t3-pull-request".length);
+      const value = rawValue.trim();
+      if (branch.length > 0 && value.length > 0) {
+        recorded.set(branch, value);
+      }
+    }
+    return recorded;
+  });
+
   const resolvePullRequestWorktreeBranch = Effect.fn("GitManager.resolvePullRequestWorktreeBranch")(
     function* (cwd: string, pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo) {
       if (yield* canReusePullRequestBranch(cwd, pullRequest)) return pullRequest.headBranch;
-      const refs = yield* gitCore.execute({
-        operation: "GitManager.preparePullRequestThread.localBranches",
-        cwd,
-        args: ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
-        timeoutMs: 5_000,
-      });
+      const [refs, recordedPullRequests] = yield* Effect.all([
+        gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.localBranches",
+          cwd,
+          args: ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
+          timeoutMs: 5_000,
+        }),
+        readRecordedPullRequests(cwd),
+      ]);
       return dedicatedPullRequestBranchName(
         pullRequest,
         new Set(refs.stdout.split("\n").filter(Boolean)),
+        recordedPullRequests,
       );
     },
   );

@@ -5651,6 +5651,154 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect(
+    "allocates a distinct dedicated branch when another repository's PR already owns the preferred name",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const forkDir = yield* createBareRemote();
+        const upstreamDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", forkDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
+        yield* runGit(repoDir, ["push", "upstream", "main"]);
+
+        yield* runGit(repoDir, ["checkout", "-b", "develop"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "fork.txt"), "fork\n");
+        yield* runGit(repoDir, ["add", "fork.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Fork develop"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "develop"]);
+        const forkHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+
+        yield* runGit(repoDir, ["checkout", "-b", "upstream-develop", "main"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "upstream.txt"), "upstream\n");
+        yield* runGit(repoDir, ["add", "upstream.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Upstream develop"]);
+        yield* runGit(repoDir, ["push", "upstream", "upstream-develop:refs/heads/develop"]);
+        const upstreamHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["branch", "-D", "upstream-develop"]);
+
+        const firstPrUrl = "https://github.com/pingdotgg/codething-mvp/pull/81";
+        const secondPrUrl = "https://github.com/upstream/codething-mvp/pull/81";
+        const { manager: firstManager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 81,
+              title: "First PR",
+              url: firstPrUrl,
+              baseRefName: "main",
+              headRefName: "develop",
+              state: "open",
+              isCrossRepository: true,
+              headRepositoryNameWithOwner: "octocat/codething-mvp",
+              headRepositoryOwnerLogin: "octocat",
+            },
+            repositoryCloneUrls: {
+              "octocat/codething-mvp": {
+                url: forkDir,
+                sshUrl: forkDir,
+              },
+            },
+          },
+        });
+        const { manager: secondManager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 81,
+              title: "Second PR",
+              url: secondPrUrl,
+              baseRefName: "main",
+              headRefName: "develop",
+              state: "open",
+              isCrossRepository: false,
+              headRepositoryNameWithOwner: "upstream/codething-mvp",
+              headRepositoryOwnerLogin: "upstream",
+            },
+            repositoryCloneUrls: {
+              "upstream/codething-mvp": {
+                url: upstreamDir,
+                sshUrl: upstreamDir,
+              },
+            },
+          },
+        });
+
+        const first = yield* preparePullRequestThread(firstManager, {
+          cwd: repoDir,
+          reference: "81",
+          mode: "worktree",
+        });
+        const second = yield* preparePullRequestThread(secondManager, {
+          cwd: repoDir,
+          reference: "81",
+          mode: "worktree",
+        });
+
+        expect(first.branch).toBe("t3code/pr-81/develop");
+        expect(second.branch).toBe("t3code-pr-81-develop");
+        expect(first.worktreePath).not.toBeNull();
+        expect(second.worktreePath).not.toBeNull();
+        expect(NodeFS.realpathSync.native(second.worktreePath as string)).not.toBe(
+          NodeFS.realpathSync.native(first.worktreePath as string),
+        );
+        expect(
+          (yield* runGit(first.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
+        ).toBe(forkHead);
+        expect(
+          (yield* runGit(second.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
+        ).toBe(upstreamHead);
+        expect(
+          (yield* runGit(first.worktreePath as string, [
+            "rev-parse",
+            "--abbrev-ref",
+            "@{upstream}",
+          ])).stdout.trim(),
+        ).toBe("origin/develop");
+        expect(
+          (yield* runGit(second.worktreePath as string, [
+            "rev-parse",
+            "--abbrev-ref",
+            "@{upstream}",
+          ])).stdout.trim(),
+        ).toBe("upstream/develop");
+        expect(
+          (yield* runGit(repoDir, [
+            "config",
+            "--get",
+            "branch.t3code/pr-81/develop.t3-pull-request",
+          ])).stdout.trim(),
+        ).toBe(firstPrUrl);
+        expect(
+          (yield* runGit(repoDir, [
+            "config",
+            "--get",
+            "branch.t3code-pr-81-develop.t3-pull-request",
+          ])).stdout.trim(),
+        ).toBe(secondPrUrl);
+
+        const secondAgain = yield* preparePullRequestThread(secondManager, {
+          cwd: repoDir,
+          reference: "81",
+          mode: "worktree",
+        });
+        const firstAgain = yield* preparePullRequestThread(firstManager, {
+          cwd: repoDir,
+          reference: "81",
+          mode: "worktree",
+        });
+        expect(secondAgain.branch).toBe(second.branch);
+        expect(NodeFS.realpathSync.native(secondAgain.worktreePath as string)).toBe(
+          NodeFS.realpathSync.native(second.worktreePath as string),
+        );
+        expect(firstAgain.branch).toBe(first.branch);
+        expect(NodeFS.realpathSync.native(firstAgain.worktreePath as string)).toBe(
+          NodeFS.realpathSync.native(first.worktreePath as string),
+        );
+      }),
+  );
+
   it.effect.each([
     { localBranch: "ahead", expectedHead: "local", isOnPullRequestHead: false },
     { localBranch: "behind", expectedHead: "pull request", isOnPullRequestHead: true },
