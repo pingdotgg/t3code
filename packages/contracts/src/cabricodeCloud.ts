@@ -504,6 +504,42 @@ export const CabriCodeUsageReportResult = Schema.Struct({
 });
 export type CabriCodeUsageReportResult = typeof CabriCodeUsageReportResult.Type;
 
+// Budgets
+
+/** The whole org, one of its teams, or one of its members. */
+export const CabriCodeBudgetScopeType = Schema.Literals(["org", "team", "user"]);
+export type CabriCodeBudgetScopeType = typeof CabriCodeBudgetScopeType.Type;
+
+/** A UTC calendar month, `YYYY-MM`. */
+export const CabriCodeUtcMonth = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}$/));
+
+/** Estimates that machines reported, over the UTC month so far. */
+export const CabriCodeBudgetSpend = {
+  monthlyUsdLimitMicros: Schema.NullOr(PositiveInt),
+  monthlyTokenLimit: Schema.NullOr(PositiveInt),
+  currentUsdMicros: NonNegativeInt,
+  currentTokens: NonNegativeInt,
+  /** Of the limit that is closer, rounded down. */
+  percentUsed: NonNegativeInt,
+};
+
+/** A budget that covers the caller and is nearly or wholly used up. It never blocks anything. */
+export const CabriCodeBudgetNotice = Schema.Struct({
+  budgetId: TrimmedNonEmptyString,
+  scopeType: CabriCodeBudgetScopeType,
+  /** The name of the caller's own org or team, or of the caller. */
+  scopeLabel: Schema.String,
+  status: Schema.Literals(["warning", "exceeded"]),
+  month: CabriCodeUtcMonth,
+  ...CabriCodeBudgetSpend,
+});
+export type CabriCodeBudgetNotice = typeof CabriCodeBudgetNotice.Type;
+
+export const CabriCodeBudgetStatus = Schema.Struct({
+  budgets: Schema.Array(CabriCodeBudgetNotice),
+});
+export type CabriCodeBudgetStatus = typeof CabriCodeBudgetStatus.Type;
+
 /**
  * What to read again; never the content itself. `reset` opens every connection, since missed
  * events are not replayed.
@@ -859,6 +895,17 @@ const UsageReportsGroup = HttpApiGroup.make("usageReports")
   )
   .middleware(CabriCodeCloudAuth);
 
+/** Nobody else's spending: not of a team the caller is not in, nor of another member. */
+const BudgetsClientGroup = HttpApiGroup.make("budgetsClient")
+  .add(
+    HttpApiEndpoint.get("status", "/v1/orgs/:orgId/budget-status", {
+      params: OrgParams,
+      success: CabriCodeBudgetStatus,
+      error: ReadErrors,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth);
+
 const SharedThreadsGroup = HttpApiGroup.make("sharedThreads")
   .add(
     HttpApiEndpoint.post("create", "/v1/orgs/:orgId/shared-threads", {
@@ -902,6 +949,7 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   IssuesGroup,
   EnvironmentPostureGroup,
   UsageReportsGroup,
+  BudgetsClientGroup,
   SharedThreadsGroup,
   SharedThreadReaderGroup,
 );

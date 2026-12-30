@@ -120,6 +120,7 @@ import {
   auditLogs,
   environmentGrants,
   environmentLinks,
+  orgBudgets,
   orgPolicies,
   orgSettings,
   sharedThreadSnapshots,
@@ -1257,6 +1258,9 @@ export const layer = Layer.effect(
           for (const { endpointKey } of linked) await releaseTunnel(tx, endpointKey);
           await EnvironmentLinks.revokeGrants(tx, or(grantsTo(userId), ...linked.map(grantsOf)));
           await SharedThreads.revokeLinksOf(tx, userId);
+          await tx
+            .delete(orgBudgets)
+            .where(and(eq(orgBudgets.scopeType, "user"), eq(orgBudgets.scopeId, userId)));
           const by = { actorUserId: caller.principal.userId, headers: caller.headers };
           for (const { orgId } of lastIn) {
             const reason = "Its only member was deleted.";

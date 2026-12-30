@@ -1,0 +1,473 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "eccfb022-6360-4ff1-a76a-18ca86a5f26d",
+  "prevIds": ["f83544e5-659d-43ad-8744-b6edb4bec436"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_org_budgets"],
+      "writes": [
+        "s|tbl|public.cabricode_org_budgets",
+        "n|tbl|public.cabricode_org_budgets",
+        "e|tbl|public.cabricode_org_budgets",
+        "n|rel|public.cabricode_org_budgets",
+        "n|type|public.cabricode_org_budgets",
+        "n|rel|public.cabricode_org_budgets_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_org_budgets",
+        "cabricode_org_budgets_scope_uidx"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_org_budgets_scope_uidx",
+        "n|idx|public.cabricode_org_budgets_scope_uidx",
+        "e|idx|public.cabricode_org_budgets_scope_uidx",
+        "n|rel|public.cabricode_org_budgets_scope_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_budgets",
+        "n|sch|public",
+        "n|col|public.cabricode_org_budgets.org_id",
+        "n|col|public.cabricode_org_budgets.scope_type"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_budgets"],
+      "writes": [
+        "s|fk|public.cabricode_org_budgets.cabricode_org_budgets_org_id_organization_id_fkey",
+        "n|fk|public.cabricode_org_budgets.cabricode_org_budgets_org_id_organization_id_fkey",
+        "e|fk|public.cabricode_org_budgets.cabricode_org_budgets_org_id_organization_id_fkey",
+        "n|con|public.cabricode_org_budgets.cabricode_org_budgets_org_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_budgets",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.cabricode_org_budgets.org_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_org_budgets"],
+      "writes": [
+        "s|fk|public.cabricode_org_budgets.cabricode_org_budgets_created_by_user_id_user_id_fkey",
+        "n|fk|public.cabricode_org_budgets.cabricode_org_budgets_created_by_user_id_user_id_fkey",
+        "e|fk|public.cabricode_org_budgets.cabricode_org_budgets_created_by_user_id_user_id_fkey",
+        "n|con|public.cabricode_org_budgets.cabricode_org_budgets_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_org_budgets",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_org_budgets.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_org_budgets",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "org_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "scope_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "scope_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "monthly_usd_limit_micros",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "monthly_token_limit",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "warn_at_percent",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "80",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "soft_wall_enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "last_warn_month",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "last_exceeded_month",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "created_by_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_scope_uidx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "org_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "scope_type",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "coalesce(\"scope_id\", '')",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_org_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": ["org_id"],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_created_by_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["created_by_user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_name",
+        "value": "char_length(\"name\") between 1 and 120",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_scope",
+        "value": "(\"scope_type\" = 'org' and \"scope_id\" is null) or (\"scope_type\" in ('team', 'user') and \"scope_id\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_usd_limit",
+        "value": "\"monthly_usd_limit_micros\" > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_token_limit",
+        "value": "\"monthly_token_limit\" > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_any_limit",
+        "value": "\"monthly_usd_limit_micros\" is not null or \"monthly_token_limit\" is not null",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_org_budgets",
+        "name": "cabricode_org_budgets_warn_at",
+        "value": "\"warn_at_percent\" between 1 and 99",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

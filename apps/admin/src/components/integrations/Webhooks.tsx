@@ -1,4 +1,4 @@
-import type { CabriCodeWebhook } from "@t3tools/contracts/cabricodeAdmin";
+import { CABRICODE_BUDGET_EVENTS, type CabriCodeWebhook } from "@t3tools/contracts/cabricodeAdmin";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -23,6 +23,22 @@ import { DeliveriesDialog } from "./WebhookDeliveries";
 const COLUMNS = ["Webhook", "Scope", "Events", "Status", "Failures", "Last delivered", ""];
 const EVENT = String.raw`(\*|[a-z0-9_]+(\.[a-z0-9_]+)*(\.\*)?)`;
 
+const PRESETS = [
+  { label: "All events", events: ["*"] },
+  { label: "Budget alerts", events: CABRICODE_BUDGET_EVENTS },
+];
+
+/** Adds to what was typed, except that `*` stands alone. */
+export const withPreset = (typed: string, events: ReadonlyArray<string>) =>
+  events.includes("*")
+    ? "*"
+    : [
+        ...new Set([
+          ...typed.split(/[\s,]+/u).filter((event) => event && event !== "*"),
+          ...events,
+        ]),
+      ].join(", ");
+
 const webhookFields = (fields: FormData) => ({
   name: text(fields, "name"),
   url: text(fields, "url"),
@@ -44,6 +60,7 @@ export const testWebhook = (webhookId: string) =>
   callAdmin((client) => client.webhooks.test({ params: { webhookId } }));
 
 export function WebhookFields({ webhook }: { readonly webhook?: CabriCodeWebhook }) {
+  const [events, setEvents] = useState(webhook?.events.join(", ") ?? "*");
   return (
     <>
       <NameField defaultValue={webhook?.name} />
@@ -64,16 +81,30 @@ export function WebhookFields({ webhook }: { readonly webhook?: CabriCodeWebhook
           <Input
             name="events"
             className="font-mono"
-            defaultValue={webhook?.events.join(", ") ?? "*"}
+            value={events}
+            onValueChange={setEvents}
             required
             pattern={String.raw`[\s,]*${EVENT}([\s,]+${EVENT})*[\s,]*`}
             title="For example *, or member.*, session.created"
             autoComplete="off"
           />
         </Field>
+        <div role="group" aria-label="Event presets" className="flex flex-wrap gap-1.5">
+          {PRESETS.map((preset) => (
+            <Button
+              key={preset.label}
+              type="button"
+              size="sm"
+              onClick={() => setEvents(withPreset(events, preset.events))}
+            >
+              {preset.label}
+            </Button>
+          ))}
+        </div>
         <p className="text-xs text-muted-foreground">
           The actions of the audit log: <code>*</code> is all of them, <code>member.*</code> all
-          that start with “member.”.
+          that start with “member.”. Budgets send <code>analytics.budget_warning</code> and{" "}
+          <code>analytics.budget_exceeded</code>.
         </p>
       </div>
       <Checkbox

@@ -164,6 +164,7 @@ import {
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
+import { CabriCodeBudgetBanner, useBudgetNotice } from "./CabriCodeBudgetBanner.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -219,6 +220,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 // already holds the right one, so React updates it instead of rebuilding it mid-scroll.
 type Rows = {
   shelfGap: null;
+  budget: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
   group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
@@ -274,6 +276,7 @@ const SHELF_PREFERENCE = {
 
 const chatRenderers: ListRenderers<Rows> = {
   shelfGap: ({ item }) => <View layout={{ height: item.height }} />,
+  budget: () => <CabriCodeBudgetBanner />,
   chips: ({ item }) => <MenuChips groups={item.data.groups} inset={20} />,
   group: ({ item }) => <ThreadGroupHeader {...item.data} />,
   thread: ({ item }) => <ThreadListRow {...item.data} />,
@@ -364,6 +367,7 @@ function measureChatRows(
   }
   const renderers: ListRenderers<Rows> = {
     ...chatRenderers,
+    budget: measured("budget"),
     chips: measured("chips"),
     group: measured("group"),
     thread: measured("thread"),
@@ -399,6 +403,7 @@ function threadRowCellType(
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   shelfGap: () => true,
+  budget: () => true,
   chips: (left, right) => left.key === right.key,
   group: (left, right) =>
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
@@ -1498,6 +1503,7 @@ function ChatsContent() {
 
   const { title: emptyTitle, detail: emptyDetail } = listEmpty;
   const hiddenSettledCount = layout.hiddenSettledCount;
+  const showsBudget = useBudgetNotice() !== null;
 
   // Chats stays mounted under a thread. Submit rows only when Chats is visible. A layout effect
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in
@@ -1646,6 +1652,7 @@ function ChatsContent() {
       });
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
+    if (showsBudget) next.unshift({ type: "budget", key: "budget", data: null });
     if (gap > 0) {
       const firstShelf = next.findIndex((row) => row.type === "shelf");
       if (firstShelf >= 0) {
@@ -1680,6 +1687,7 @@ function ChatsContent() {
     environmentCount,
     rowChipsKey,
     rowChips,
+    showsBudget,
     gap,
     items,
     jumpHintByKey,

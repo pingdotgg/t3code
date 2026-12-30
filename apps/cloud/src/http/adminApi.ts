@@ -17,6 +17,7 @@ import * as ScimAdminService from "../admin/ScimAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
 import * as TeamAdminService from "../admin/TeamAdminService.ts";
 import * as WebhookService from "../admin/WebhookService.ts";
+import * as BudgetService from "../analytics/BudgetService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
 import { answerRateLimit } from "./cloudApi.ts";
@@ -233,6 +234,27 @@ const layerAnalytics = HttpApiBuilder.group(
   }),
 );
 
+const layerBudgets = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "budgetsAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const budgets = yield* BudgetService.BudgetService;
+    return handlers
+      .handle("list", ({ params }) =>
+        asAdmin((caller) =>
+          budgets.list(caller, params.orgId).pipe(Effect.map((found) => ({ budgets: found }))),
+        ),
+      )
+      .handle("create", ({ params, payload }) =>
+        asAdmin((caller) => budgets.create(caller, params.orgId, payload)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => budgets.update(caller, params, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => budgets.delete(caller, params)));
+  }),
+);
+
 const layerSharedThreadSnapshots = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "sharedThreadSnapshots",
@@ -416,6 +438,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerGrants,
     layerAuditLogs,
     layerAnalytics,
+    layerBudgets,
     layerSharedThreadSnapshots,
     layerSsoProviders,
     layerIssueConfig,

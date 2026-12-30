@@ -38,6 +38,7 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "POST /v1/account/password",
     "GET /v1/account/sessions",
     "DELETE /v1/account/sessions/:sessionId",
+    "GET /v1/orgs/:orgId/budget-status",
     "POST /v1/orgs/:orgId/shared-threads",
     "GET /v1/orgs/:orgId/shared-threads",
     "DELETE /v1/orgs/:orgId/shared-threads/:snapshotId",

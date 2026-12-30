@@ -162,6 +162,7 @@ export interface Preferences {
   /** Unset means on: connection traces are sent unless the user turns them off. */
   readonly connectionTracesEnabled?: boolean;
   readonly connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
+  readonly dismissedBudgetNotices?: ReadonlyArray<string>;
   readonly collapsedProjectGroups?: readonly string[];
   /** Per host, when the newest T3 Connect device this phone has announced first signed in. */
   readonly connectDevicesSeenThrough?: Readonly<Record<string, number>>;
@@ -293,6 +294,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
+    dismissedBudgetNotices?: ReadonlyArray<string>;
     collapsedProjectGroups?: readonly string[];
     connectDevicesSeenThrough?: Readonly<Record<string, number>>;
     hostPressureDismissals?: HostPressureDismissals;
@@ -435,6 +437,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.connectOnboardingOptOutAccounts)) {
     preferences.connectOnboardingOptOutAccounts = parsed.connectOnboardingOptOutAccounts.filter(
       (account): account is string => typeof account === "string",
+    );
+  }
+  if (Array.isArray(parsed.dismissedBudgetNotices)) {
+    preferences.dismissedBudgetNotices = parsed.dismissedBudgetNotices.filter(
+      (key): key is string => typeof key === "string",
     );
   }
   if (Array.isArray(parsed.collapsedProjectGroups)) {

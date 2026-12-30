@@ -23,6 +23,8 @@ import {
 } from "./baseSchemas.ts";
 import {
   CabriCodeAuthError,
+  CabriCodeBudgetScopeType,
+  CabriCodeBudgetSpend,
   CabriCodeConflictError,
   CabriCodeForbiddenError,
   CabriCodeIssueScope,
@@ -36,6 +38,7 @@ import {
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
   CabriCodeUtcDay,
+  CabriCodeUtcMonth,
   CabriCodeValidationError,
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
@@ -1181,6 +1184,69 @@ export const CabriCodeAnalyticsSummary = Schema.Struct({
 });
 export type CabriCodeAnalyticsSummary = typeof CabriCodeAnalyticsSummary.Type;
 
+// Budgets
+
+/** Audited once per budget and UTC month each, so a webhook can pass them on. */
+export const CABRICODE_BUDGET_EVENTS = [
+  "analytics.budget_warning",
+  "analytics.budget_exceeded",
+] as const;
+
+const BudgetFields = {
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  monthlyUsdLimitMicros: Schema.NullOr(PositiveInt),
+  monthlyTokenLimit: Schema.NullOr(PositiveInt),
+  warnAtPercent: PositiveInt.check(Schema.isLessThan(100)),
+  softWallEnabled: Schema.Boolean,
+  enabled: Schema.Boolean,
+};
+
+export const CabriCodeAdminBudget = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  scopeType: CabriCodeBudgetScopeType,
+  scopeId: Schema.NullOr(Schema.String),
+  /** The name of the org or team, or the person's address. */
+  scopeLabel: Schema.String,
+  ...BudgetFields,
+  name: Schema.String,
+  ...CabriCodeBudgetSpend,
+  status: Schema.Literals(["ok", "warning", "exceeded"]),
+  lastWarnMonth: Schema.NullOr(CabriCodeUtcMonth),
+  lastExceededMonth: Schema.NullOr(CabriCodeUtcMonth),
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminBudget = typeof CabriCodeAdminBudget.Type;
+
+/** At least one limit. */
+export const CabriCodeAdminBudgetCreateInput = Schema.Struct({
+  name: BudgetFields.name,
+  scopeType: CabriCodeBudgetScopeType,
+  /** One of the org's teams or members; null or absent for the whole org. */
+  scopeId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  monthlyUsdLimitMicros: Schema.optional(BudgetFields.monthlyUsdLimitMicros),
+  monthlyTokenLimit: Schema.optional(BudgetFields.monthlyTokenLimit),
+  /** 80 when absent. */
+  warnAtPercent: Schema.optional(BudgetFields.warnAtPercent),
+  /** Both on unless they are false. */
+  softWallEnabled: Schema.optional(Schema.Boolean),
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeAdminBudgetCreateInput = typeof CabriCodeAdminBudgetCreateInput.Type;
+
+/** What is left out stays as it is. The scope never changes. */
+export const CabriCodeAdminBudgetUpdateInput = Schema.Struct({
+  name: Schema.optional(BudgetFields.name),
+  monthlyUsdLimitMicros: Schema.optional(BudgetFields.monthlyUsdLimitMicros),
+  monthlyTokenLimit: Schema.optional(BudgetFields.monthlyTokenLimit),
+  warnAtPercent: Schema.optional(BudgetFields.warnAtPercent),
+  softWallEnabled: Schema.optional(Schema.Boolean),
+  enabled: Schema.optional(Schema.Boolean),
+});
+export type CabriCodeAdminBudgetUpdateInput = typeof CabriCodeAdminBudgetUpdateInput.Type;
+
 // Endpoints
 
 const OrgParams = { orgId: CabriCodeOrgId };
@@ -1196,6 +1262,7 @@ const ScopeParams = { ...OrgParams, scopeKey: CabriCodeIssueScopeKey };
 const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
 const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
 const McpServerParams = { ...OrgParams, serverId: TrimmedNonEmptyString };
+const BudgetParams = { ...OrgParams, budgetId: TrimmedNonEmptyString };
 const WebhookParams = { webhookId: TrimmedNonEmptyString };
 const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
@@ -1584,6 +1651,38 @@ const ScimTokensGroup = HttpApiGroup.make("scimTokens")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Conflicts are a suspended org, or a scope that has a budget already. */
+const BudgetsAdminGroup = HttpApiGroup.make("budgetsAdmin")
+  .add(
+    HttpApiEndpoint.post("create", "/v1/admin/orgs/:orgId/budgets", {
+      params: OrgParams,
+      payload: CabriCodeAdminBudgetCreateInput,
+      success: CabriCodeAdminBudget,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("update", "/v1/admin/orgs/:orgId/budgets/:budgetId", {
+      params: BudgetParams,
+      payload: CabriCodeAdminBudgetUpdateInput,
+      success: CabriCodeAdminBudget,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/budgets/:budgetId", {
+      params: BudgetParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("list", "/v1/admin/orgs/:orgId/budgets", {
+      params: OrgParams,
+      success: Schema.Struct({ budgets: Schema.Array(CabriCodeAdminBudget) }),
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "usage:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 /** Their metadata only: administering an org does not open the conversations through this API. */
 const SharedThreadSnapshotsGroup = HttpApiGroup.make("sharedThreadSnapshots")
   .add(
@@ -1801,6 +1900,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   GrantsGroup,
   AuditLogsGroup,
   AnalyticsGroup,
+  BudgetsAdminGroup,
   SharedThreadSnapshotsGroup,
   SsoProvidersGroup,
   IssueConfigGroup,

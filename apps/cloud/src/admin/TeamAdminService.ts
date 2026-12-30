@@ -26,7 +26,13 @@ import { isActiveGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import { member, user } from "../persistence/auth-schema.ts";
-import { environmentGrants, environmentLinks, teamMembers, teams } from "../persistence/schema.ts";
+import {
+  environmentGrants,
+  environmentLinks,
+  orgBudgets,
+  teamMembers,
+  teams,
+} from "../persistence/schema.ts";
 import {
   type AdminCaller,
   conflict,
@@ -74,7 +80,7 @@ export class TeamAdminService extends Context.Service<
       target: TeamTarget,
       input: CabriCodeAdminTeamUpdateInput,
     ) => Effect.Effect<CabriCodeAdminTeam, ChangeError | CabriCodeValidationError>;
-    /** Revokes the grants to it, and ends the sessions machines gave out for them. */
+    /** Drops its budget, revokes the grants to it, and ends the sessions machines gave out for them. */
     readonly delete: (caller: AdminCaller, target: TeamTarget) => Effect.Effect<void, ChangeError>;
     readonly listMembers: (
       caller: AdminCaller,
@@ -329,11 +335,22 @@ export const layer = Layer.effect(
             .from(environmentGrants)
             .where(unrevokedGrantsTo(team));
           const revokedGrants = await EnvironmentLinks.revokeGrants(tx, unrevokedGrantsTo(team));
+          const removedBudgets = await tx
+            .delete(orgBudgets)
+            .where(
+              and(
+                eq(orgBudgets.orgId, team.orgId),
+                eq(orgBudgets.scopeType, "team"),
+                eq(orgBudgets.scopeId, team.id),
+              ),
+            )
+            .returning({ id: orgBudgets.id });
           await audit(tx, caller, "deleted", team, {
             name: team.name,
             slug: team.slug,
             removedMembers: removed.length,
             revokedGrants,
+            removedBudgets: removedBudgets.length,
           });
           return EnvironmentSessions.queueRevocations(tx, {
             hosts: await EnvironmentSessions.selectHosts(

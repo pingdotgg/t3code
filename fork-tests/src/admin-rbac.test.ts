@@ -130,6 +130,7 @@ interface Target {
   readonly providerId: string;
   readonly keyId: string;
   readonly serverId: string;
+  readonly budgetId: string;
   readonly webhookId: string;
   readonly deliveryId: string;
   readonly tokenId: string;
@@ -201,6 +202,18 @@ const MCP_ROUTES: Record<string, object | undefined> = {
   "DELETE /v1/admin/orgs/:orgId/mcp-servers/:serverId": undefined,
   "POST /v1/admin/orgs/:orgId/mcp-servers/sync-policy": undefined,
 };
+/** In an order in which one target can take them all. `:userId` has no budget yet. */
+const BUDGET_ROUTES: Record<string, object | undefined> = {
+  "GET /v1/admin/orgs/:orgId/budgets": undefined,
+  "POST /v1/admin/orgs/:orgId/budgets": {
+    name: "Mine",
+    scopeType: "user",
+    scopeId: ":userId",
+    monthlyTokenLimit: 1_000,
+  },
+  "PATCH /v1/admin/orgs/:orgId/budgets/:budgetId": { warnAtPercent: 50 },
+  "DELETE /v1/admin/orgs/:orgId/budgets/:budgetId": undefined,
+};
 /** Nothing answers at this name, and nothing that happens here is sent to it. */
 const WEBHOOK = {
   orgId: ":orgId",
@@ -247,6 +260,7 @@ const ORG_ROUTES: Record<string, object | undefined> = {
   ...ISSUE_ROUTES,
   ...POLICY_ROUTES,
   ...MCP_ROUTES,
+  ...BUDGET_ROUTES,
   ...INTEGRATION_ROUTES,
 };
 /** These cover every org the caller manages, or the one in `?orgId=`. */
@@ -353,6 +367,17 @@ const newMcpServer = async (by: CloudUser, orgId: string): Promise<string> =>
       }),
     )
   ).json.id;
+const newBudget = async (by: CloudUser, orgId: string): Promise<string> =>
+  (
+    await done(
+      by.api("POST", `/v1/admin/orgs/${orgId}/budgets`, {
+        name: "Team",
+        scopeType: "team",
+        scopeId: await newTeam(by, orgId),
+        monthlyTokenLimit: 1_000,
+      }),
+    )
+  ).json.id;
 /** An org's admins get no SCIM token, so `ownedBy` makes it for them. */
 const newIntegrations = async (by: CloudUser, orgId: string, ownedBy = by) => {
   const { webhook } = (await done(by.api("POST", "/v1/admin/webhooks", { ...WEBHOOK, orgId })))
@@ -412,6 +437,7 @@ const furnish = async (by: CloudUser, someone: CloudUser): Promise<Target> => {
     providerId: await newProvider(),
     keyId: await newRetiringKey(by, orgId),
     serverId: await newMcpServer(by, orgId),
+    budgetId: await newBudget(by, orgId),
     ...(await newIntegrations(by, orgId)),
   };
 };
@@ -444,6 +470,7 @@ const stateOf = async ({ orgId, userId }: Target) => ({
   mcpServers: await rows(
     `select * from cabricode_org_mcp_servers where org_id = '${orgId}' order by id`,
   ),
+  budgets: await rows(`select * from cabricode_org_budgets where org_id = '${orgId}' order by id`),
   webhooks: await rows(`select * from cabricode_webhooks where org_id = '${orgId}' order by id`),
   deliveries: await rows("select * from cabricode_webhook_deliveries order by id"),
   tokens: await rows(`select * from cabricode_admin_tokens where org_id = '${orgId}' order by id`),
@@ -561,7 +588,13 @@ describe("the admin API", () => {
         ]);
       }
       expect((await read(`${org}/members`)).members).toHaveLength(4);
-      expect((await read(`${org}/teams`)).teams).toMatchObject([{ id: ours.teamId }]);
+      expect((await read(`${org}/teams`)).teams).toMatchObject([
+        { id: ours.teamId },
+        { memberCount: 0 },
+      ]);
+      expect((await read(`${org}/budgets`)).budgets).toMatchObject([
+        { id: ours.budgetId, orgId: ours.orgId, status: "ok" },
+      ]);
       expect((await read(`${org}/invitations`)).invitations).toMatchObject([
         { id: ours.invitationId },
       ]);
@@ -578,11 +611,11 @@ describe("the admin API", () => {
       expect(await statusesOf(who.api, foreign, theirs)).toEqual(all(foreign, 404));
       // Nor does naming another org's things under one's own org reach them.
       const byChildId = Object.entries(ORG_ROUTES).filter(([route]) =>
-        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId)/u.test(
+        /:orgId\/.*:(memberId|teamId|invitationId|environmentId|scopeKey|keyId|serverId|budgetId)/u.test(
           route,
         ),
       );
-      expect(byChildId).toHaveLength(25);
+      expect(byChildId).toHaveLength(27);
       expect(await statusesOf(who.api, byChildId, { ...theirs, orgId: ours.orgId })).toEqual(
         all(byChildId, 404),
       );
@@ -597,7 +630,7 @@ describe("the admin API", () => {
     expect(await stateOf(ours)).toEqual(ourState);
   });
 
-  it("lets an org's managers set up its teams, issues, policy, MCP servers and integrations, and a superadmin run the instance", async () => {
+  it("lets an org's managers set up its teams, issues, policy, MCP servers, budgets and integrations, and a superadmin run the instance", async () => {
     const refusals = async (by: CloudUser, routes: typeof ORG_ROUTES, target: Target) =>
       Object.entries(await statusesOf(by.api, Object.entries(routes), target)).filter(
         ([, status]) => status >= 300,
@@ -609,6 +642,7 @@ describe("the admin API", () => {
         ...(await newScope(who, ours.orgId)),
         keyId: await newRetiringKey(who, ours.orgId),
         serverId: await newMcpServer(who, ours.orgId),
+        budgetId: await newBudget(who, ours.orgId),
         ...(await newIntegrations(who, ours.orgId, who === admin ? owner : who)),
       };
       const routes = {
@@ -616,6 +650,7 @@ describe("the admin API", () => {
         ...ISSUE_ROUTES,
         ...POLICY_ROUTES,
         ...MCP_ROUTES,
+        ...BUDGET_ROUTES,
         ...INTEGRATION_ROUTES,
       };
       // Past the role check: this cloud has no https address, which managed-policy.test.ts gives it.
@@ -634,6 +669,9 @@ describe("the admin API", () => {
       // The next one makes them again.
       await cloud.db.execute(
         `delete from cabricode_teams where org_id = '${ours.orgId}' and slug = 'mine'`,
+      );
+      await cloud.db.execute(
+        `delete from cabricode_org_budgets where org_id = '${ours.orgId}' and scope_type = 'user'`,
       );
       await cloud.db.execute(
         `delete from cabricode_org_mcp_servers where org_id = '${ours.orgId}' and name = 'mine'`,
@@ -770,7 +808,9 @@ describe("the admin API", () => {
   });
 
   it("shows no manager the instance's audit log, or another org's", async () => {
-    const everything = await audit(root, "");
+    // The list stops at 200 entries, which the newest org alone can fill.
+    const everything = (await done(root.api("GET", "/v1/admin/audit-logs/export?format=json")))
+      .json as ReadonlyArray<AuditEntry>;
     const orgIds = new Set(everything.map(({ orgId }) => orgId));
     for (const orgId of [null, ours.orgId, theirs.orgId]) expect(orgIds).toContain(orgId);
     for (const who of [owner, admin]) {
