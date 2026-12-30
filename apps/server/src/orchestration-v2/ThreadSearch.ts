@@ -115,6 +115,7 @@ const SearchRequest = Schema.Struct({
   excludedThreadIds: TokenList,
 });
 const SearchRow = Schema.Struct({
+  rowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -568,6 +569,7 @@ export const messageHitsQuery = (
       indexMatch === null
         ? sql`
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -596,6 +598,7 @@ export const messageHitsQuery = (
             ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
           )
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -1038,15 +1041,18 @@ export const make = Effect.gen(function* () {
           ) {
             return page;
           }
-          // е also finds ё, so newer near misses in one spelling can use up the candidates
+          // е also finds ё, so newer near misses in one spelling can use up either limit
           // before an older match in the other.
-          const [oldest] = yield* sql<{ readonly rowid: number }>`
-            SELECT rowid FROM orchestration_v2_message_search
-            WHERE orchestration_v2_message_search MATCH ${match}
-              ${beforeRowid === undefined ? sql`` : sql`AND rowid < ${beforeRowid}`}
-            ORDER BY rowid DESC
-            LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
-          `;
+          const [oldest] =
+            page.length === messageSearch.hitLimit
+              ? page.slice(-1)
+              : yield* sql<{ readonly rowid: number }>`
+                  SELECT rowid FROM orchestration_v2_message_search
+                  WHERE orchestration_v2_message_search MATCH ${match}
+                    ${beforeRowid === undefined ? sql`` : sql`AND rowid < ${beforeRowid}`}
+                  ORDER BY rowid DESC
+                  LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
+                `;
           if (oldest === undefined) return page;
           beforeRowid = oldest.rowid;
         }

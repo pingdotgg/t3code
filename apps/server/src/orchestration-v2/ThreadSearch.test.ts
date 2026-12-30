@@ -796,12 +796,13 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
           )
           SELECT 'near-miss-' || i, ${drafts}, 'user', 0,
             '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
-            '{"text":"отчёт почти готов"}'
+            '{"text":"переотчёт почти готов"}'
           FROM n
         `;
         for (const query of ['"отчет готов"', "ты отчет"]) {
           assert.deepEqual(yield* threadIds(query), [older], query);
         }
+        assert.sameMembers(yield* threadIds('"отчет"'), [older, threadId]);
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
