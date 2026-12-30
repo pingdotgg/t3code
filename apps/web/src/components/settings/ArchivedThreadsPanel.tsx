@@ -1,5 +1,6 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
@@ -24,6 +25,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -115,6 +117,10 @@ export function ArchivedThreadsPanel() {
     isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
   } = useArchivedThreadSnapshots(scope.environmentIds);
+  const operableEnvironmentIds = useEnvironmentsWithScope(
+    archivedSnapshots,
+    AuthOrchestrationOperateScope,
+  );
 
   const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
@@ -312,6 +318,7 @@ export function ArchivedThreadsPanel() {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
+    if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return;
     const pending = pendingActionsRef.current;
     if (pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))) return;
     const result = await settlePromise(async () => {
@@ -332,18 +339,26 @@ export function ArchivedThreadsPanel() {
 
   const renderRow = (thread: ArchivedThread) => {
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const canOperate = operableEnvironmentIds.has(thread.environmentId);
     return (
       <SettingsRow
         key={`${thread.environmentId}:${thread.id}`}
         className="rounded-none"
-        onContextMenu={(event) => {
-          event.preventDefault();
-          void handleContextMenu(
-            thread,
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        }}
+        onContextMenu={
+          canOperate
+            ? (event) => {
+                if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
+                  return;
+                }
+                event.preventDefault();
+                void handleContextMenu(
+                  thread,
+                  { x: event.clientX, y: event.clientY },
+                  contextMenuSourceOf(event),
+                );
+              }
+            : undefined
+        }
         title={<span dir={textDirection(thread.title)}>{thread.title}</span>}
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
@@ -371,7 +386,7 @@ export function ArchivedThreadsPanel() {
                     variant={action === "delete" ? "destructive-outline" : "outline"}
                     size="icon-sm"
                     aria-label={m(threadLabel({ title: thread.title }))}
-                    disabled={pendingKeys.has(threadKey)}
+                    disabled={!canOperate || pendingKeys.has(threadKey)}
                     onClick={() => void handleThreadAction(action, thread)}
                   />
                 }
