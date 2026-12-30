@@ -446,6 +446,9 @@ export function buildSidebarThreadMenuItems(
       ),
     ],
     [
+      ...(state.branch
+        ? [{ id: "new-thread-on-branch", label: newThreadOnBranchLabel(state.branch, resolve) }]
+        : []),
       ...(state.canPopout
         ? [
             {
@@ -489,13 +492,16 @@ export function buildSidebarThreadMenuItems(
   return state.canOperate === false ? readOnly(items) : items;
 }
 
+const newThreadOnBranchLabel = (branch: string, resolve: M) =>
+  resolve(msg`New thread on ${{ branch }}`);
+
 function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<SidebarMenuItem> {
   return [
     ...(state.branch
       ? [
           {
             id: "new-thread-on-branch",
-            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
+            label: newThreadOnBranchLabel(state.branch, resolve),
             icon: "plus" as const,
           },
         ]

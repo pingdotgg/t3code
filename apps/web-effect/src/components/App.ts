@@ -1476,14 +1476,19 @@ export const AppNoDeps = Html.component({
         });
         return sidebar === null ? step : step.run(SidebarOpenPreference.set(sidebar.open));
       },
-      // NewThreadView cannot take a branch yet, so the draft opens on the project's default.
-      RequestedNewThreadOnBranch: ($, { project }) =>
+      RequestedNewThreadOnBranch: ($, { project, branch }) =>
         $.evolve({ error: null, commandPaletteOpen: false }).run(
           Router.push(
             AppRoute,
             AppRoute.NewThread({
               search:
-                project === null ? {} : { env: project.environmentId, project: project.projectId },
+                project === null
+                  ? {}
+                  : {
+                      env: project.environmentId,
+                      project: project.projectId,
+                      ...(branch === "" ? {} : { branch }),
+                    },
             }),
           ).pipe(Command.asNoop),
         ),
