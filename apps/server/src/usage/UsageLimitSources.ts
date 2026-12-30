@@ -6,6 +6,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   UsageLimitSourceConfig,
@@ -421,7 +422,17 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make).pipe(
+/** The latest readings, for callers that only look and must not require the sources to exist. */
+export class Current extends Context.Reference<UsageLimitSources["Service"]["current"]>(
+  "t3/usage/UsageLimitSources/Current",
+  { defaultValue: () => Effect.succeed([]) },
+) {}
+
+export const layer = Layer.effect(
+  Current,
+  Effect.map(UsageLimitSources, (sources) => sources.current),
+).pipe(
+  Layer.provideMerge(Layer.effect(UsageLimitSources, make)),
   Layer.provide(SecretResolverLayer.layer),
 );
 
@@ -448,6 +459,65 @@ export function hubPoolResetAt(
     earliest = earliest === null ? recoversAt : Math.min(earliest, recoversAt);
   }
   return earliest === null ? null : DateTime.formatIso(DateTime.makeUnsafe(earliest));
+}
+
+// Outlasts the 15 minutes between battery-saver reads. Past it, a hub that is no longer read may
+// have gained an account or a reset.
+const HUB_READING_MAX_AGE_MS = 20 * 60_000;
+
+/** Until when one set of readings shows a hub pool as spent, so each pool is walked once per reading. */
+const spentPools = new WeakMap<ReadonlyArray<UsageLimitSourceSnapshot>, Map<string, number>>();
+
+function hubPoolSpentUntil(
+  provider: ServerProvider,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  model: string,
+): number {
+  // Hubs behind one origin differ by base path, and only the instance's own hub serves it.
+  const route = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}`;
+  const hubs = sources.filter((hub) => hub.endpoint === route);
+  // An account T3 Code cannot read may still serve the model.
+  if (hubs.some((hub) => hub.unreadProviders?.length)) return 0;
+  const routes = hubRoutes(hubs, provider.driver, model);
+  let until = Number.POSITIVE_INFINITY;
+  for (const { driver, usageLimits } of hubs.flatMap((hub) => hub.accounts).filter(routes)) {
+    // Only a Codex reading says whether a full allowance still serves requests.
+    if (driver !== provider.driver || usageLimits.unavailable) return 0;
+    const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
+    // Credits keep serving requests past a full allowance.
+    if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
+    const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
+    const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
+    if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
+    until = Math.min(until, recoversAt, staleAt);
+  }
+  return Number.isFinite(until) ? until : 0;
+}
+
+/**
+ * Whether a recent reading shows every account a Codex instance's hub routes the model to as
+ * spent. Codex cannot report its own usage behind a hub.
+ */
+export function hubPoolExhausted(
+  provider: ServerProvider | undefined,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  model: string,
+  now: number,
+): boolean {
+  if (
+    provider?.driver !== "codex" ||
+    provider.auth.endpoint === undefined ||
+    provider.usageLimits?.unavailable?.reason !== "unsupported" ||
+    sources.length === 0
+  ) {
+    return false;
+  }
+  let pools = spentPools.get(sources);
+  if (!pools) spentPools.set(sources, (pools = new Map()));
+  const key = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}\n${model}`;
+  let until = pools.get(key);
+  if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(provider, sources, model)));
+  return now < until;
 }
 
 export class UsageLimitResetFallback extends Context.Reference<{

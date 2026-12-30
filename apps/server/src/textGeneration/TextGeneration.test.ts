@@ -6,6 +6,7 @@ import { DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER } from "@t3tools/contracts/mo
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -28,6 +29,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TextGeneration from "./TextGeneration.ts";
@@ -98,6 +100,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted hub",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -120,6 +123,9 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const endpoint = "http://hub.test";
+    const checkedAt = "1970-01-01T00:00:00Z";
+    let hubUsedPercent = 100;
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
@@ -160,9 +166,16 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState === "exhausted" && instanceId === primary
           ? {
               usageLimits: {
-                checkedAt: "1970-01-01T00:00:00Z",
+                checkedAt,
                 windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
               },
+            }
+          : {}),
+        // Codex cannot report its own usage behind a hub.
+        ...(primaryState === "exhausted hub" && instanceId === primary
+          ? {
+              auth: { status: "authenticated", endpoint },
+              usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
             }
           : {}),
       };
@@ -211,28 +224,64 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             Layer.provide(NodeCrypto.layer),
           ),
           layerEmptySourceControlRegistry,
+          Layer.succeed(
+            UsageLimitSources.Current,
+            Effect.sync(() => [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy" as const,
+                label: "Hub",
+                origin: endpoint,
+                endpoint,
+                checkedAt,
+                accounts: [
+                  {
+                    id: "account",
+                    driver: ProviderDriverKind.make("codex"),
+                    usageLimits: {
+                      checkedAt,
+                      windows: [
+                        {
+                          id: "primary",
+                          kind: "session" as const,
+                          label: "Session",
+                          usedPercent: hubUsedPercent,
+                          resetsAt: "1970-01-01T05:00:00Z",
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ]),
+          ),
           ProviderInstallationGate.layer,
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
-    const generated = yield* service
-      .generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
-        projectId,
-      })
-      .pipe(Effect.exit);
+    const generate = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection:
+        primaryState === "disabled, thread default model cannot generate text"
+          ? threadDefault
+          : selection,
+      projectId,
+    });
+    const generated = yield* Effect.exit(generate);
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    if (primaryState === "exhausted hub") {
+      hubUsedPercent = 35;
+      yield* generate;
+      expect(calls).toEqual([threadDefault, selection]);
+      return;
+    }
     expect(calls).toEqual([
       primaryState === "ready" || primaryState === "pending"
         ? selection
