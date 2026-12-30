@@ -1,4 +1,7 @@
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  trailingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
@@ -84,7 +87,8 @@ export function useSecurePastedKeys(input: {
     if (operation.signal.aborted) return;
     if (references.length > 0) {
       const prefix = leadingBoundary(removed, caret);
-      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
+      const suffix = trailingBoundary(removed, caret);
+      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")}${suffix}`, {
         text: removed,
         start: caret,
         end: caret,

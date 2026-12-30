@@ -120,6 +120,31 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
   return " ";
 }
 
+export function trailingBoundary(prompt: string, end: number): "" | " " {
+  if (!STYLED_DELIMITER.test(prompt[end] ?? "")) return " ";
+  const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
+  const lineEnd = prompt.indexOf("\n", end);
+  const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+  const marks = inlineMarkdownUnitMarks(line);
+  const at = end - lineStart;
+  const inner = marks[at - 1];
+  if (marks[at] !== null || !inner?.length) return " ";
+  const delimiter = line[at];
+  let runEnd = at;
+  while (marks[runEnd] === null && line[runEnd] === delimiter) runEnd += 1;
+  let after = runEnd;
+  while (marks[after] === null) after += 1;
+  if (
+    delimiter !== "`" &&
+    !flanksPunctuation(Array.from(line.slice(runEnd, runEnd + 2))[0] ?? "")
+  ) {
+    return " ";
+  }
+  const outer = marks[after] ?? [];
+  if (!inner.some((mark) => !outer.includes(mark))) return " ";
+  return isInsideMarkdownCode(prompt, lineStart) ? " " : "";
+}
+
 export function inlineContextReferenceReplacement(
   prompt: string,
   selection: { start: number; end: number },
@@ -130,7 +155,7 @@ export function inlineContextReferenceReplacement(
   return {
     start,
     end: prompt[end] === " " ? end + 1 : end,
-    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")} `,
+    text: `${leadingBoundary(prompt, start)}${references.map(formatInlineContextReference).join(" ")}${trailingBoundary(prompt, end)}`,
   };
 }
 

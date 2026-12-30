@@ -181,6 +181,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 }));
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -223,6 +224,7 @@ import {
   retargetNewTaskDraft,
   setComposerDraftText,
   cutComposerDraftImageIds,
+  insertComposerCitation,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
   setComposerDraftAttachmentUpload,
@@ -825,6 +827,59 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).text).toBe(
       "**[notes.txt](t3-context://v1/file/bold) bold**",
     );
+  });
+
+  it("inserts an attachment or quote before a closing bold delimiter without breaking it", () => {
+    const key = "environment-1:bold-close-thread";
+    const file = {
+      id: "bold-close",
+      type: "file" as const,
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      fileUri: "file:///notes-close.txt",
+    };
+    setComposerDraftText(key, "**bold**");
+    const atEnd = captureComposerDraftInsertion(key, { start: 6, end: 6 });
+    appendComposerDraftAttachments(key, [file], { appendReference: true, insertion: atEnd });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "**bold [notes.txt](t3-context://v1/file/bold-close)**",
+    );
+
+    const replaceKey = "environment-1:bold-replace-thread";
+    setComposerDraftText(replaceKey, "**bold**");
+    const replace = captureComposerDraftInsertion(replaceKey, { start: 2, end: 6 });
+    appendComposerDraftAttachments(replaceKey, [file], {
+      appendReference: true,
+      insertion: replace,
+    });
+    expect(getComposerDraftSnapshot(replaceKey).text).toBe(
+      "**[notes.txt](t3-context://v1/file/bold-close)**",
+    );
+
+    const citation = {
+      version: 1 as const,
+      environmentId: EnvironmentId.make("environment-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("message-1"),
+      text: "quoted",
+      start: 0,
+      end: 6,
+      prefix: "",
+      suffix: "",
+    };
+    const serialized = serializeAssistantCitation(citation);
+    const quoteKey = "environment-1:bold-quote-thread";
+    setComposerDraftText(quoteKey, "**bold**");
+    rememberComposerDraftSelection(quoteKey, "**bold**", { start: 6, end: 6 });
+    expect(insertComposerCitation(quoteKey, citation)).toBe(true);
+    expect(getComposerDraftSnapshot(quoteKey).text).toBe(`**bold ${serialized}**`);
+
+    const replaceQuoteKey = "environment-1:bold-replace-quote-thread";
+    setComposerDraftText(replaceQuoteKey, "**bold**");
+    rememberComposerDraftSelection(replaceQuoteKey, "**bold**", { start: 2, end: 6 });
+    expect(insertComposerCitation(replaceQuoteKey, citation)).toBe(true);
+    expect(getComposerDraftSnapshot(replaceQuoteKey).text).toBe(`**${serialized}**`);
   });
 
   it("inserts context at the saved caret and retains its payload through persistence and restore", () => {

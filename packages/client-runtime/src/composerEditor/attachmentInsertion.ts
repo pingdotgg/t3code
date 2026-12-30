@@ -99,6 +99,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
             editor.schema.text(" ", sourceMarks),
           ])
         : [editor.schema.text(edit.text)];
+      if (acceptsReference && !edit.text.endsWith(" ")) content.pop();
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
         content.unshift(editor.schema.text(" ", sourceMarks));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));

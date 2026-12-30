@@ -1,4 +1,7 @@
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  trailingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -500,7 +503,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const target = addingSecret?.target;
     if (!target) return;
     const prefix = leadingBoundary(target.text, target.start);
-    insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+    const suffix = trailingBoundary(target.text, target.end);
+    insertComposerDraftText(composerDraftKey, `${prefix}${reference}${suffix}`, target);
   };
   const composerMenu = useComposerCommandMenu({
     projects,

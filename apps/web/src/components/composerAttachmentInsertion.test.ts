@@ -6,8 +6,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   formatInlineContextReference,
+  inlineContextReferenceReplacement,
   insertInlineContextReference,
   leadingBoundary,
+  trailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { ComposerMarkdownSourceExtension } from "@t3tools/client-runtime/composer-editor/markdown-source";
@@ -197,6 +199,132 @@ it("keeps bold text bold after pasting an image inside its shown Markdown source
   }
 });
 
+it("keeps bold text bold after pasting an image before a closing Markdown delimiter", () => {
+  const second = { kind: "image", contextId: "image_second", label: "second.png" } as const;
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**bold**` as source; place it right before the closing `**`.
+    editor.commands.setTextSelection(10);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image, second])).toBe(
+      true,
+    );
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    const ref2 = formatInlineContextReference(second);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **bold ${ref} ${ref2}**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual([
+      "bold ",
+      "composer-context-reference",
+      " ",
+      "composer-context-reference",
+    ]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("keeps bold text bold across concurrent async pastes before a closing delimiter", () => {
+  const second = { kind: "image", contextId: "image_second", label: "second.png" } as const;
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    editor.commands.setTextSelection(10);
+    const firstPaste = captureComposerAttachmentInsertion(editor, () => "draft");
+    const secondPaste = captureComposerAttachmentInsertion(editor, () => "draft");
+    expect(firstPaste.insert([image])).toBe(true);
+    expect(secondPaste.insert([second])).toBe(true);
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    const ref2 = formatInlineContextReference(second);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **bold ${ref} ${ref2}**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual([
+      "bold ",
+      "composer-context-reference",
+      " ",
+      "composer-context-reference",
+    ]);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("keeps bold text bold when replacing styled text with a pasted image", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // Select `bold` inside shown `**bold**` source.
+    editor.commands.setTextSelection({ from: 6, to: 10 });
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **${ref}**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual(["composer-context-reference"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
 it("omits the leading space only after paired opening Markdown delimiters", () => {
   const ref = formatInlineContextReference(image);
   expect(insertInlineContextReference("**bold**", 2, image).prompt).toBe(`**${ref} bold**`);
@@ -223,5 +351,53 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
     ["**` x ` bar**", 7],
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
+  }
+});
+
+it("omits the trailing space only before paired closing Markdown delimiters", () => {
+  const ref = formatInlineContextReference(image);
+  expect(insertInlineContextReference("**bold**", 6, image).prompt).toBe(`**bold ${ref}**`);
+  expect(insertInlineContextReference("hi **bold**", 9, image).prompt).toBe(`hi **bold ${ref}**`);
+  expect(insertInlineContextReference("*italic*", 7, image).prompt).toBe(`*italic ${ref}*`);
+  expect(insertInlineContextReference("~~strike~~", 8, image).prompt).toBe(`~~strike ${ref}~~`);
+  expect(insertInlineContextReference("`code`", 5, image).prompt).toBe(`\`code ${ref}\``);
+  expect(insertInlineContextReference("hi\n**bold**", 9, image).prompt).toBe(`hi\n**bold ${ref}**`);
+  expect(inlineContextReferenceReplacement("hi **bold**", { start: 5, end: 9 }, [image])).toEqual({
+    start: 5,
+    end: 9,
+    text: ref,
+  });
+  for (const [prompt, end] of [
+    ["(**bold**)", 7],
+    ["—**bold**—", 7],
+    ["(`code`)", 6],
+    ["`code`hi", 5],
+    ["**bold**😀", 6],
+    ["**bold**重要", 6],
+    ["**bold**.", 6],
+    ["**bold**\nnext", 6],
+    ["**`x` bar**", 4],
+    ["**a**`b`", 3],
+    ["**a**~~b~~", 3],
+    ["**a *b* c**", 6],
+  ] as const) {
+    expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe("");
+  }
+
+  for (const [prompt, end] of [
+    ["a**", 1],
+    ["2*3", 1],
+    ["**bold**", 0],
+    ["hi **bold**", 3],
+    ["**bold**", 7],
+    ["**bold**hi", 6],
+    ["**bold**\uFFFC", 6],
+    ["```md\n**bold**\n```", 12],
+    ["**foo ` x `**", 6],
+    ["**a *(b)* c**", 4],
+    ["**a *`b`***", 4],
+    ["hi **bold**", 11],
+  ] as const) {
+    expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe(" ");
   }
 });

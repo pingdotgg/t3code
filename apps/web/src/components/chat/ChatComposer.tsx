@@ -255,6 +255,7 @@ import {
   insertInlineContextReference,
   inlineContextReferenceReplacement,
   leadingBoundary,
+  trailingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
@@ -3746,6 +3747,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : continuesOnNewLine
         ? "\n"
         : "";
+    const trimmed =
+      options?.ensureLeadingBoundary &&
+      text.endsWith(" ") &&
+      trailingBoundary(prompt, cursor) === "";
+    if (trimmed) text = text.slice(0, -1);
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
@@ -3756,7 +3762,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             citationComment: {
               start: cursor + boundary.length,
               sourceAnchor: options.citationComment.sourceAnchor,
-              insertedSpaces: { before: boundary !== "", after: rangeEnd === cursor },
+              insertedSpaces: { before: boundary !== "", after: !trimmed && rangeEnd === cursor },
             },
             focusEditorAfterReplace: false,
           }
@@ -3879,11 +3885,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
-    const text = `${paths
-      .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
-      .join(" ")} `;
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
+    const text = `${paths
+      .map((path) => (isLiteralPendingAnswer ? path : serializeComposerFileLink(path)))
+      .join(" ")}${isLiteralPendingAnswer ? " " : trailingBoundary(prompt, selection.end)}`;
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
@@ -4547,11 +4553,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canOperateThread &&
         !activePendingIsResponding &&
         activePendingProgress?.activeQuestion?.allowCustomAnswer !== false;
-      const text = `${records
-        .map((record) => formatInlineContextReference(threadContextReference(record)))
-        .join(" ")} `;
       const snapshot = readComposerSnapshotStable();
       const cursor = snapshot.expandedCursor;
+      const text = `${records
+        .map((record) => formatInlineContextReference(threadContextReference(record)))
+        .join(" ")}${trailingBoundary(snapshot.value, cursor)}`;
       const inserted =
         canAnswer &&
         applyPromptReplacementStable(
