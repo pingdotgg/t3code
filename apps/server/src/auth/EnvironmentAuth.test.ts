@@ -39,27 +39,27 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
     }),
   ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-auth-server-test-" })));
 
-/** Fails to save replay markers the way a disk with no free space does. */
-const layerFullDiskSecretStore = Layer.effect(
-  ServerSecretStore.ServerSecretStore,
-  Effect.map(ServerSecretStore.make, (store) => ({
-    ...store,
-    create: (name: string, value: Uint8Array) =>
-      name.startsWith(DPOP_REPLAY_MARKER_PREFIX)
-        ? Effect.fail(
-            new ServerSecretStore.SecretStorePersistError({
-              resource: `secret ${name}`,
-              cause: PlatformError.systemError({
-                _tag: "Unknown",
-                module: "FileSystem",
-                method: "writeAll",
-                cause: Object.assign(new Error("no space left on device"), { code: "ENOSPC" }),
+const layerTestSecretStore = (isDiskFull: () => boolean) =>
+  Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.map(ServerSecretStore.make, (store) => ({
+      ...store,
+      create: (name: string, value: Uint8Array) =>
+        name.startsWith(DPOP_REPLAY_MARKER_PREFIX) && isDiskFull()
+          ? Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({
+                resource: `secret ${name}`,
+                cause: PlatformError.systemError({
+                  _tag: "Unknown",
+                  module: "FileSystem",
+                  method: "writeAll",
+                  cause: Object.assign(new Error("no space left on device"), { code: "ENOSPC" }),
+                }),
               }),
-            }),
-          )
-        : store.create(name, value),
-  })),
-);
+            )
+          : store.create(name, value),
+    })),
+  );
 
 const layerEnvironmentAuth = (
   overrides?: Partial<ServerConfig.ServerConfig["Service"]>,
@@ -1182,10 +1182,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
     );
 
     it.effect.each([
-      { disk: "a writable disk", layerSecretStore: ServerSecretStore.layer },
-      { disk: "a full disk", layerSecretStore: layerFullDiskSecretStore },
-    ])("accepts a bound RPC socket proof once on $disk", ({ layerSecretStore }) =>
-      Effect.gen(function* () {
+      { first: "writable", replay: "writable" },
+      { first: "full", replay: "full" },
+      { first: "writable", replay: "full" },
+      { first: "full", replay: "writable" },
+    ])("rejects a replayed RPC socket proof (disk $first then $replay)", ({ first, replay }) => {
+      let disk = first;
+      return Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
         const key = makeDpopKey();
@@ -1210,6 +1213,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         } as never;
 
         yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc");
+        disk = replay;
         const replayed = yield* Effect.flip(
           serverAuth.authenticateWebSocketUpgrade(request, "rpc"),
         );
@@ -1221,10 +1225,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         Effect.provide(
           layerEnvironmentAuth(
             { desktopBootstrapToken: "desktop-bootstrap-token" },
-            layerSecretStore,
+            layerTestSecretStore(() => disk === "full"),
           ),
         ),
-      ),
-    );
+      );
+    });
   },
 );

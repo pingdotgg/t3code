@@ -22,9 +22,8 @@ const memoryMarkersFor = (secrets: SecretStore) => {
 };
 
 /**
- * Records a single-use proof; false when it was already used. A full disk must not lock every
- * device out, so its markers stay in memory, where a server restart forgets them. An empty file
- * would not do: copy-on-write filesystems need free space to create one.
+ * Returns false for a used proof. On a full disk, keep markers in memory until they expire or
+ * the server restarts. Copy-on-write filesystems need free space even to create an empty file.
  */
 export const recordReplayMarker = Effect.fn("replayMarkers.record")(function* (
   secrets: SecretStore,
@@ -48,9 +47,7 @@ export const recordReplayMarker = Effect.fn("replayMarkers.record")(function* (
         if (inMemory.has(name)) return false;
         inMemory.set(name, now);
         if (inMemory.size === 1) {
-          yield* Effect.logWarning("Disk is full; keeping used sign-in proofs in memory", {
-            cause: error,
-          });
+          yield* Effect.logWarning("Disk is full. Keeping used sign-in proofs in memory.");
         }
         // Another request may have saved this proof just as space returned.
         return Option.isNone(yield* secrets.get(name));
