@@ -11650,14 +11650,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               continue;
             }
             const commandOwners = yield* Ref.get(detachedUnawaitedTools);
-            const outputTimes = new Map<string, number>();
             const overdue = watched.filter(({ progressAt }) => progressAt + timeoutMillis <= now);
+            // One read answers for every command of a session.
+            const readSince = new Map<string, number>();
             for (const { toolCallId, progressAt } of overdue) {
-              const owner = commandOwners.get(toolCallId);
-              if (owner === undefined) continue;
-              const times = yield* readCommandOutputTimes(owner.nativeThreadId, progressAt);
-              const outputAt = times.get(toolCallId);
-              if (outputAt !== undefined) outputTimes.set(toolCallId, Math.min(outputAt, now));
+              const sessionId = commandOwners.get(toolCallId)?.nativeThreadId;
+              if (sessionId === undefined) continue;
+              readSince.set(
+                sessionId,
+                Math.min(readSince.get(sessionId) ?? progressAt, progressAt),
+              );
+            }
+            const outputTimes = new Map<string, number>();
+            for (const [sessionId, since] of readSince) {
+              for (const [toolCallId, at] of yield* readCommandOutputTimes(sessionId, since)) {
+                outputTimes.set(toolCallId, Math.min(at, now));
+              }
             }
             const released = yield* Ref.modify(detachedAwaitedToolIds, (current) => {
               const next = new Map(current);
@@ -11666,7 +11674,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 // It ended, reported, or was awaited again during the read.
                 if (current.get(toolCallId) !== progressAt) continue;
                 const outputAt = outputTimes.get(toolCallId);
-                if (outputAt !== undefined) {
+                if (outputAt !== undefined && outputAt > progressAt) {
                   next.set(toolCallId, outputAt);
                   continue;
                 }
