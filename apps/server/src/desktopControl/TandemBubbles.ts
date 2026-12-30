@@ -23,7 +23,10 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -38,6 +41,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { pillRules } from "./PillRules.ts";
 import { TANDEM_BUBBLE_RULES } from "./TandemRules.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
@@ -57,7 +61,7 @@ export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
 export type BubbleEvent =
   /** A run began, whoever asked for it. */
   | { readonly kind: "started"; readonly threadId: ThreadId }
-  /** It edited files, which makes it lasting work. */
+  /** It edited files outside the scratch project, which makes it lasting work. */
   | { readonly kind: "changed-code"; readonly threadId: ThreadId }
   | { readonly kind: "promoted"; readonly threadId: ThreadId }
   | {
@@ -80,6 +84,8 @@ const SPARE_TITLE = "Tandem bubble";
 
 const titleOf = (goal: string) => goal.slice(0, 80);
 
+type FileChange = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
+
 /** A card in the bubble's transcript that waits for the user. */
 const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "secret_request" && item.secretStatus === "pending") ||
@@ -91,6 +97,19 @@ export const wasReplaced = (
   event: Extract<BubbleEvent, { readonly kind: "run" }>,
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
 ) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
+
+/** Whether a file change reaches past the scratch folder a bubble works in, given as each of its paths. */
+export const editsOutside = (
+  path: Path.Path,
+  { fileName, changes = [] }: Pick<FileChange, "fileName" | "changes">,
+  scratchRoots: ReadonlyArray<string>,
+) =>
+  [fileName, ...changes.flatMap((change) => [change.path, change.oldPath ?? change.path])].some(
+    (file) =>
+      !scratchRoots.some((root) =>
+        isWithinRoot(path, path.resolve(root, file), path.resolve(root)),
+      ),
+  );
 
 /** What the user finished saying or typed may act outward; words still being said may not. */
 const FINISHED =
@@ -111,6 +130,8 @@ export class TandemBubbles extends Context.Service<
       /** Cancels the running turn, which was working from words this replaces. */
       readonly restart: boolean;
       readonly finished: boolean;
+      /** What the bubble works on from now, where that changed. */
+      readonly goal?: string;
     }) => Effect.Effect<void, TandemBubbleError>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
@@ -126,6 +147,8 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
@@ -334,6 +357,14 @@ const make = Effect.gen(function* () {
       .pipe(warn("name", threadId));
   });
 
+  const changedCode = Effect.fn("TandemBubbles.changedCode")(function* (item: FileChange) {
+    const root = Option.getOrUndefined(yield* folders.scratchRoot);
+    if (root === undefined) return true;
+    // Providers report either the folder as set or where its symlinks lead.
+    const real = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    return editsOutside(path, item, [root, real]);
+  });
+
   return TandemBubbles.of({
     warm,
     launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished }) {
@@ -366,11 +397,12 @@ const make = Effect.gen(function* () {
       yield* Effect.forkIn(warm, scope);
       return threadId;
     }),
-    send: Effect.fn("TandemBubbles.send")(function* ({ threadId, text, restart, finished }) {
+    send: Effect.fn("TandemBubbles.send")(function* ({ threadId, text, restart, finished, goal }) {
       const shell = yield* shellOf(threadId);
       if (shell === null) {
         return yield* new TandemBubbleError({ reason: "The bubble's thread is gone." });
       }
+      if (goal !== undefined && isBubbleThread(shell)) yield* name(threadId, goal);
       const dispatch = (mode: "auto" | "restart") =>
         say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
       const restarts = restart && shell.activeRunId !== null;
@@ -404,15 +436,21 @@ const make = Effect.gen(function* () {
             return Stream.succeed({ kind: "run", threadId, runId, status });
           }
           case "turn-item.updated": {
-            const { type, threadId } = event.payload;
-            if (asksUser(event.payload)) {
+            const item = event.payload;
+            const { type, threadId } = item;
+            if (asksUser(item)) {
               return Stream.succeed({ kind: "needs-user", threadId, what: "answer" });
             }
             if (type === "user_message" || type === "reasoning") return Stream.empty;
             const stepped = { kind: "stepped", threadId } as const;
-            return type === "file_change"
-              ? Stream.make(stepped, { kind: "changed-code", threadId } as const)
-              : Stream.succeed(stepped);
+            if (item.type !== "file_change") return Stream.succeed(stepped);
+            return Stream.unwrap(
+              Effect.map(changedCode(item), (changed) =>
+                changed
+                  ? Stream.make(stepped, { kind: "changed-code", threadId } as const)
+                  : Stream.succeed(stepped),
+              ),
+            );
           }
           case "runtime-request.updated":
             return event.payload.status === "pending"

@@ -46,6 +46,8 @@ export type SessionEffect =
       readonly text: string;
       /** Cancels the running turn first. */
       readonly restart: boolean;
+      /** The bubble's new goal, where this replaces it. */
+      readonly goal?: string;
     }
   /** Interrupts and archives the bubble's thread. */
   | { readonly kind: "end"; readonly bubbleId: string; readonly threadId: ThreadId }
@@ -221,6 +223,7 @@ const deliver = (
             ? `[This corrects the last addition] ${message.text}`
             : message.text,
         restart: steer,
+        ...(steer && isOwned(bubble) ? { goal: message.text } : {}),
       },
     ],
   };

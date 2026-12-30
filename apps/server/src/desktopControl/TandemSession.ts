@@ -215,6 +215,7 @@ export const make = Effect.gen(function* () {
             text: effect.text,
             restart: effect.restart,
             finished,
+            ...(effect.goal === undefined ? {} : { goal: effect.goal }),
           })
           .pipe(
             Effect.catch((error) =>

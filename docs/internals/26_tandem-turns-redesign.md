@@ -635,9 +635,10 @@ reach them) recorded as thread events:
   (out-of-band `cancel`), else its run is interrupted. Without an approval it did only reversible
   things; the screen is left as it is. The thread is archived and the session log gets one line:
   when, the goal, and why it popped.
-- **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it changes code
-  or opens a worktree, starts a long task, links a pull request, delegates, or the user asks to
-  reopen it. Promotion flips `kind` to `"thread"`, gives it a title, and from then on every thread
+- **Promote.** A bubble that starts lasting work becomes a normal, visible thread: it edits
+  files outside the scratch project or opens a worktree, starts a long task, links a pull request,
+  delegates, or the user asks to reopen it. A note or temporary file in the scratch project is
+  ordinary bubble work. Promotion flips `kind` to `"thread"`, gives it a title, and from then on every thread
   feature applies. It is one-way; the way out of a promoted thread is the normal archive, and the
   board shows it as promoted with a link.
 - **Land.** A bubble with its answer either acts (with an approval if the step is irreversible,
@@ -676,7 +677,7 @@ feature is "bubbles excluded until promoted".
 | Tandem task-ping watcher (`pingsOf` / `onPing`)                                   | Not watched: the session already gets every bubble report. Ledger tasks link promoted threads, which are watched as today.                                                 |
 | `delegate_task` and subagents                                                     | A bubble delegating is lasting work: it is promoted first, then the delegate links to the promoted thread. A bubble is never a delegation target.                          |
 | Pull request and issue linking                                                    | Linking promotes the bubble first.                                                                                                                                         |
-| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Opening a worktree or changing code promotes. Checkpoints work as on any thread.                                                       |
+| Worktrees, branches, code changes, checkpoints                                    | Bubbles run in the scratch project. Editing files outside it or opening a worktree promotes. Checkpoints work as on any thread.                                            |
 | Thread groups (`t3_thread_group`, the Tandem group)                               | Not a group member; the board is the grouping. Promoted threads join the Tandem group.                                                                                     |
 | Title generation                                                                  | Skipped; the orchestrator's one-line goal is the title. Promotion generates a real title.                                                                                  |
 | Forks, handoff, transfer, move to another environment                             | Promotes automatically, then proceeds.                                                                                                                                     |

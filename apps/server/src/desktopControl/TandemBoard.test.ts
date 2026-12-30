@@ -181,6 +181,7 @@ describe("applyDecision", () => {
       {
         kind: "send",
         restart: true,
+        goal: "Look at refunds",
         text: expect.stringMatching(/Look at refunds[\s\S]*42 payments failed/),
       },
     ]);

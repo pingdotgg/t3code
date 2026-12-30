@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -166,6 +167,27 @@ it.effect("keeps a bubble that changed code as a normal thread the session no lo
     assert.deepInclude((yield* session.board).bubbles[0], { state: "promoted", threadId: THREAD });
     assert.deepStrictEqual(yield* session.workingThreads, []);
   }).pipe(Effect.scoped),
+);
+
+it.effect("leaves a bubble's own scratch files out of what makes it lasting work", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const outside = (
+      fileName: string,
+      ...changes: ReadonlyArray<{ path: string; oldPath?: string }>
+    ) =>
+      TandemBubbles.editsOutside(
+        path,
+        { fileName, changes: changes.map((change) => ({ operation: "update", ...change })) },
+        ["/hub/scratch"],
+      );
+    assert.isFalse(outside("/hub/scratch/notes.md"));
+    assert.isFalse(outside("2026-12-29-notes/draft.md"));
+    assert.isTrue(outside("/hub/scratch-app/index.ts"));
+    assert.isTrue(outside("../app/index.ts"));
+    assert.isTrue(outside("notes.md", { path: "notes.md" }, { path: "/code/app/index.ts" }));
+    assert.isTrue(outside("notes.md", { path: "notes.md", oldPath: "/code/app/notes.md" }));
+  }).pipe(Effect.provide(Path.layer)),
 );
 
 it("keeps a corrected bubble at work while its next run waits to start", () => {
