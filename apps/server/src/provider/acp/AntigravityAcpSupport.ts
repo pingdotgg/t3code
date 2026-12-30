@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one short string.
+import * as NodeCrypto from "node:crypto";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -86,14 +88,24 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly clientCapabilities?: AcpSessionRuntime.AcpSessionRuntimeOptions["clientCapabilities"];
   /** Conversational sessions only; helpers and probes leave the system prompt untouched. */
   readonly sessionSystemPromptAppend?: string;
-  /** Client MCP servers whose tools the model sees directly instead of via `call_mcp_tool`. */
-  readonly eagerMcpServers?: ReadonlyArray<string>;
+  /** T3's server in the MCP lists. The model sees its tools directly, not via `call_mcp_tool`. */
+  readonly t3McpServerName?: string | undefined;
+  /** Renames T3's server for each session that is set up. */
+  readonly nameT3McpServer?: (server: EffectAcpSchema.McpServer) => string;
   readonly authMethod?: AntigravityAuthMethod;
   /** Servers the profile's own config already loads; agy keeps a session copy as `<name>_<hash>`. */
   readonly profileMcpNames?: ReadonlyArray<string>;
   /** Named to the session's stdio MCP servers, which cannot inherit it from a shared agy. */
   readonly threadId?: string | undefined;
 }
+
+/**
+ * A shared agy renames a server whose name it has already seen with other credentials, so each
+ * thread has its own. It comes from the thread, because a resumed model calls the names in its
+ * history.
+ */
+export const antigravityT3McpServerName = (key: string) =>
+  `t3-code-${NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
 
 // `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
@@ -150,24 +162,37 @@ export const antigravityAuthMethodId = (
 export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<
-  AcpSessionRuntime.AcpSessionRuntime["Service"],
+  AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+    readonly t3McpServerName?: () => string | undefined;
+  },
   EffectAcpErrors.AcpError,
   Scope.Scope
 > {
+  let t3McpServerName = input.t3McpServerName;
   const profileMcpNames = new Set(input.profileMcpNames);
   const threadEnvironment =
     input.threadId === undefined ? [] : [{ name: "T3CODE_THREAD_ID", value: input.threadId }];
   const withSessionMcp = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
     options: Options,
   ): Options => {
+    const t3Server = options.httpMcpServers?.find(({ name }) => name === input.t3McpServerName);
+    if (t3Server !== undefined && input.nameT3McpServer !== undefined) {
+      t3McpServerName = input.nameT3McpServer(t3Server);
+    }
+    const named = (server: EffectAcpSchema.McpServer): EffectAcpSchema.McpServer =>
+      t3McpServerName !== undefined &&
+      server.name === input.t3McpServerName &&
+      server.name !== t3McpServerName
+        ? { ...server, name: t3McpServerName }
+        : server;
     const filter = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
-      servers
-        ?.filter((server) => !("name" in server && profileMcpNames.has(String(server.name))))
-        .map((server) =>
-          "command" in server && Array.isArray(server.env)
-            ? { ...server, env: [...threadEnvironment, ...server.env] }
-            : server,
-        );
+      servers?.flatMap((listed): ReadonlyArray<EffectAcpSchema.McpServer> => {
+        const server = named(listed);
+        if (profileMcpNames.has(String(server.name))) return [];
+        return "command" in server && Array.isArray(server.env)
+          ? [{ ...server, env: [...threadEnvironment, ...server.env] }]
+          : [server];
+      });
     return {
       ...options,
       ...(options.mcpServers === undefined ? {} : { mcpServers: filter(options.mcpServers) }),
@@ -194,7 +219,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
         antigravitySessionMeta(
           initializeResult,
           input.sessionSystemPromptAppend,
-          input.eagerMcpServers,
+          t3McpServerName === undefined ? [] : [t3McpServerName],
         ),
       clientCapabilities: {
         ...input.clientCapabilities,
@@ -221,9 +246,12 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
-  if (profileMcpNames.size === 0 && threadEnvironment.length === 0) return runtime;
+  if (profileMcpNames.size === 0 && threadEnvironment.length === 0 && !t3McpServerName) {
+    return runtime;
+  }
   return {
     ...runtime,
+    t3McpServerName: () => t3McpServerName,
     newSession: (options) => runtime.newSession(options && withSessionMcp(options)),
     loadSession: (sessionId, options) =>
       runtime.loadSession(sessionId, options && withSessionMcp(options)),

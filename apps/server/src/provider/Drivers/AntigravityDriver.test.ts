@@ -1378,6 +1378,74 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "keeps the name of T3's MCP server across credentials unless its process has seen it",
+    () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const namesWith = Effect.fnUntraced(function* (version: string) {
+          const h = yield* makeHarness();
+          h.controls.selected = {
+            ...(yield* h.makeExecutable("runtime mcp-name", { agentVersion: version })),
+            version,
+          };
+          const open = Effect.fnUntraced(function* (thread: string, token: string) {
+            const threadId = ThreadId.make(`thread-mcp-name-${thread}`);
+            const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: h.profileDirectory,
+            });
+            yield* mcpSessions.set({
+              environmentId: EnvironmentId.make("env-mcp-name"),
+              threadId,
+              providerSessionId: `mcp-${token}`,
+              providerInstanceId: h.instance.instanceId,
+              endpoint: "http://127.0.0.1:3773/mcp",
+              authorizationHeader: `Bearer ${token}`,
+              browserToolsAvailable: false,
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`provider-session-${token}`),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          });
+          yield* Effect.scoped(open("a", "a1"));
+          // The process ended with its last thread, as it does when T3 restarts.
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* open("b", "b1");
+              yield* Effect.scoped(open("a", "a2"));
+              yield* open("a", "a3");
+            }),
+          );
+          expect(h.launches.filter((launch) => launch.agent)).toHaveLength(
+            version === "1.6.6" ? 2 : 4,
+          );
+          return (yield* h.readRequests)
+            .filter((request) => request.method === "session/new")
+            .map(({ params }) => {
+              const servers = params?.mcpServers as ReadonlyArray<{ readonly name: string }>;
+              expect(params?._meta).toMatchObject({
+                antigravity: { eagerMcpServers: [servers[0]?.name] },
+              });
+              return servers[0]?.name;
+            });
+        });
+
+        const [a1, b1, a2, a3] = yield* namesWith("1.6.6");
+        expect(a1).toMatch(/^t3-code-[0-9a-f]{8}$/);
+        expect(a2).toBe(a1);
+        expect(new Set([a1, b1, a3]).size).toBe(3);
+        // A runtime too old to share a process keeps the plain name.
+        expect(yield* namesWith("1.5.30")).toEqual(Array(4).fill("t3-code"));
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "keeps catalog default thinking levels when a chat session selects another level",
     () =>
       Effect.gen(function* () {

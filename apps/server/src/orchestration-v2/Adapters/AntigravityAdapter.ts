@@ -1,5 +1,3 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of one small server entry.
-import * as NodeCrypto from "node:crypto";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -27,6 +25,7 @@ import {
   antigravityPermissionMode,
   antigravityRuntimeModeForSessionMode,
   antigravitySteersWithPrompt,
+  antigravityT3McpServerName,
   applyAntigravityAcpModelSelection,
   applyAntigravityThinkingLevel,
   buildAntigravityPrompt,
@@ -141,6 +140,8 @@ export interface AntigravityAdapterOptions {
     AcpSessionRuntime.AcpSessionRuntime["Service"] & {
       /** The log agy writes, when it joined a process that was started with another one. */
       readonly profileMcpLogFile?: string | undefined;
+      /** What the open session calls T3's MCP server, when not what the adapter listed it as. */
+      readonly t3McpServerName?: (() => string | undefined) | undefined;
     },
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
@@ -191,13 +192,6 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterFlavor["extractSub
   };
 };
 
-/**
- * agy renames a server when its process has seen the name with other credentials, even in a session
- * that is closed by now. A name made from the credentials stays as T3 sent it.
- */
-const antigravityT3McpServerName = (server: object) =>
-  `t3-code-${NodeCrypto.createHash("sha256").update(JSON.stringify(server)).digest("hex").slice(0, 8)}`;
-
 interface AntigravityFlavorServices {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -226,41 +220,24 @@ export function makeAntigravityAcpAdapterFlavor(
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
             );
-      // The runtime reads this array for every session it opens, so it follows a new credential.
-      const eagerMcpServers: [string] = ["t3-code"];
-      const withT3McpName = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
-        activation: Options,
-      ): Options => {
-        const { mcpServers, acpMcpServers, httpMcpServers } = activation;
-        const t3Server = [...(httpMcpServers ?? []), ...(mcpServers ?? [])].find(
-          (server) => server.name === "t3-code",
-        );
-        if (t3Server === undefined) return activation;
-        const name = antigravityT3McpServerName(t3Server);
-        eagerMcpServers[0] = name;
-        const rename = (servers: typeof mcpServers) =>
-          servers?.map((server) => (server.name === "t3-code" ? { ...server, name } : server));
-        return {
-          ...activation,
-          ...(mcpServers && { mcpServers: rename(mcpServers) }),
-          ...(acpMcpServers && { acpMcpServers: rename(acpMcpServers) }),
-          ...(httpMcpServers && { httpMcpServers: rename(httpMcpServers) }),
-        };
-      };
+      const threadId = input.processEnvironment?.T3CODE_THREAD_ID;
+      const listedT3McpName =
+        threadId === undefined ? undefined : antigravityT3McpServerName(threadId);
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...withT3McpName(input),
+            ...input,
             ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers,
+            t3McpServerName: listedT3McpName,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const t3McpName = () => runtime.t3McpServerName?.() ?? listedT3McpName;
       const profileMcpLogFile = runtime.profileMcpLogFile ?? newLogFile;
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
@@ -283,14 +260,9 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
-        newSession: (activation) => runtime.newSession(activation && withT3McpName(activation)),
-        loadSession: (sessionId, activation) =>
-          runtime.loadSession(sessionId, activation && withT3McpName(activation)),
-        resumeSession: (sessionId, activation) =>
-          runtime.resumeSession(sessionId, activation && withT3McpName(activation)),
         handleRequestPermission: (handler) =>
           runtime.handleRequestPermission((request, context) =>
-            handler(withT3McpServerNameInPermission(request, eagerMcpServers[0]), context),
+            handler(withT3McpServerNameInPermission(request, t3McpName()), context),
           ),
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -394,9 +366,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 ? Deferred.succeed(startupActivity, undefined)
                 : Effect.void;
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
-            const repaired = reads.repair(
-              withT3McpServerNameInUpdate(notification, eagerMcpServers[0]),
-            );
+            const repaired = reads.repair(withT3McpServerNameInUpdate(notification, t3McpName()));
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
             return started.pipe(
@@ -476,6 +446,7 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
+    mcpServerName: antigravityT3McpServerName,
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
