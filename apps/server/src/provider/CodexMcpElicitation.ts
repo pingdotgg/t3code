@@ -203,7 +203,7 @@ export function persistableCodexMcpTool(
   return metadata.tool_name;
 }
 
-// The Claude SDK drops the server's `_meta.persist`, so the schema is the only session signal it passes on.
+// The Claude SDK drops the server's `_meta.persist`, so a form's session choice has to come from its schema.
 // Fail closed: require either a bare session-scope token or an explicit approving word with no negation.
 const SESSION_SCOPE_WORDS = new Set([
   "current",
@@ -304,6 +304,19 @@ function isApprovingSessionChoice(value: string): boolean {
 export function mcpElicitationOffersSessionApproval(payload: McpElicitationResponseInput): boolean {
   return Object.values(mcpElicitationFormFields(payload)?.properties ?? {}).some((field) =>
     mcpElicitationFieldOptions(field).some((option) => isApprovingSessionChoice(option.value)),
+  );
+}
+
+const COMPUTER_USE_APP_ACCESS_MESSAGE = /^Allow Computer Use to use ".+"\?$/;
+
+export function isComputerUseAppAccessRequest(
+  payload: McpElicitationResponseInput & { readonly message: string },
+): boolean {
+  const form = mcpElicitationFormFields(payload);
+  return (
+    form !== undefined &&
+    Object.keys(form.properties ?? {}).length === 0 &&
+    COMPUTER_USE_APP_ACCESS_MESSAGE.test(payload.message)
   );
 }
 

@@ -6959,6 +6959,56 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
+          // Computer Use sends an empty form for every action, so its app access keeps the grant per app
+          const calculatorAccess = {
+            ...approvalOnly,
+            serverName: "computer-use",
+            message: 'Allow Computer Use to use "Calculator"?',
+          } satisfies ElicitationRequest;
+          const appAccess = yield* h.claude
+            .requestElicitation(calculatorAccess)
+            .pipe(Effect.forkScoped);
+          const reqApp = yield* nextReq();
+          const appCard = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.type === "approval_request" &&
+              e.turnItem.prompt === calculatorAccess.message,
+          );
+          assert.deepInclude(appCard.turnItem, {
+            options: [
+              { decision: "cancel", label: "Cancel" },
+              { decision: "decline", label: "Decline" },
+              { decision: "acceptForSession", label: "Always allow this session" },
+              { decision: "accept", label: "Approve" },
+            ],
+          });
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqApp.id,
+            decision: "acceptForSession",
+          });
+          assert.deepEqual(yield* Fiber.join(appAccess), { action: "accept", content: {} });
+          const countBeforeAppReuse = h.harness.requests().length;
+          assert.deepEqual(yield* h.claude.requestElicitation(calculatorAccess), {
+            action: "accept",
+            content: {},
+          });
+          assert.equal(h.harness.requests().length, countBeforeAppReuse);
+
+          const otherApp = yield* h.claude
+            .requestElicitation({
+              ...calculatorAccess,
+              message: 'Allow Computer Use to use "Notes"?',
+            })
+            .pipe(Effect.forkScoped);
+          const reqOtherApp = yield* nextReq();
+          assert.isUndefined(otherApp.pollUnsafe());
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: reqOtherApp.id,
+            decision: "decline",
+          });
+          assert.deepEqual(yield* Fiber.join(otherApp), { action: "decline" });
+
           // URL and value forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [

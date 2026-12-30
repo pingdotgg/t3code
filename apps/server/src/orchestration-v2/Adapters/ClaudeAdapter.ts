@@ -67,6 +67,7 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import {
+  isComputerUseAppAccessRequest,
   mcpElicitationOffersSessionApproval,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
@@ -16752,14 +16753,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
+          const elicitationForm = {
+            mode: request.mode ?? "form",
+            message: request.message,
+            requestedSchema: request.requestedSchema,
+          };
           const sessionGrantOffered =
             ownRequest === undefined &&
-            mcpElicitationOffersSessionApproval({
-              mode: request.mode ?? "form",
-              requestedSchema: request.requestedSchema,
-            });
-          // Only forms that advertise a session choice can reuse or store a session grant;
-          // T3 Code's own requests never do either.
+            (mcpElicitationOffersSessionApproval(elicitationForm) ||
+              isComputerUseAppAccessRequest(elicitationForm));
+          // Only forms that advertise a session choice and Computer Use app access can reuse or
+          // store a session grant; T3 Code's own requests never do either.
           if (sessionGrantOffered && (yield* Ref.get(mcpElicitationSessionGrants)).has(grantKey)) {
             return acceptance;
           }
