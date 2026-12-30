@@ -1246,22 +1246,33 @@ export function createEnvironmentThreadShellAtoms(input: {
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    let predecessors: Map<string, string[]> | undefined;
+    const link = (to: string, from: string) => {
+      const copies = (predecessors ??= new Map()).get(to);
+      if (copies === undefined) predecessors.set(to, [from]);
+      else copies.push(from);
+    };
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed" && thread.movedFrom === undefined) continue;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        if (thread.movedFrom !== undefined) link(key, threadKey(thread.movedFrom));
+        if (handoff?.state !== "departed") continue;
+        const continuationKey = threadKey(handoff);
+        link(continuationKey, key);
         if (
-          handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          get(continuationGoneAtom(continuationKey))
         ) {
-          next.add(threadKey({ environmentId, threadId: thread.id }));
+          next.add(key);
         }
       }
+    }
+    // Set iteration visits newly added keys once, walking multi-hop chains without looping on cycles.
+    for (const key of next) {
+      for (const copyKey of predecessors?.get(key) ?? []) next.add(copyKey);
     }
     if (
       next.size === previousMovedCopyKeys.size &&
