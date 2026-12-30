@@ -19,6 +19,7 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
@@ -45,6 +46,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   ListDataSource,
   List,
@@ -57,7 +59,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -741,6 +743,9 @@ function OpenCommandPaletteContent() {
       item.kind === "thread" && query.trim() && !query.startsWith(">")
         ? threads.find((candidate) => scopedKey(candidate.environmentId, candidate.id) === item.key)
         : undefined;
+    // A message result opens the thread at that message.
+    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
+    if (messageId) requestThreadMessageJump(item.key, messageId);
     if (thread && !item.secondary) {
       claimThreadOpen(thread.environmentId, thread.id, Date.now());
     }
@@ -899,19 +904,44 @@ function OpenCommandPaletteContent() {
         style={{ background: theme.variables["--color-sheet-solid"] }}
       >
         <View
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
-            marginTop: 18,
-            marginBottom: 10,
-            paddingLeft: 23,
-            paddingRight: 22,
-            minHeight: 38,
-          }}
+          layout={
+            Platform.OS === "android"
+              ? // The model picker's native search field.
+                {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  marginTop: 4,
+                  marginBottom: 12,
+                  marginLeft: 16,
+                  marginRight: 16,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  height: 48,
+                }
+              : {
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  // Clears the sheet's grabber: the palette has no title bar, like apps/mobile's.
+                  marginTop: 18,
+                  marginBottom: 10,
+                  paddingLeft: 23,
+                  paddingRight: 22,
+                  minHeight: 38,
+                }
+          }
+          style={
+            Platform.OS === "android"
+              ? { background: theme.variables["--color-subtle"], cornerRadius: 24 }
+              : {}
+          }
         >
-          <Icon name="magnifyingglass" size={15} color={theme.muted} />
+          <Icon
+            name="magnifyingglass"
+            size={Platform.OS === "android" ? 20 : 15}
+            color={theme.muted}
+          />
           <TextInput
             ref={inputRef}
             defaultValue={query}
@@ -920,7 +950,7 @@ function OpenCommandPaletteContent() {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
             }}
-            layout={{ flex: 1, height: 34 }}
+            layout={{ flex: 1, height: Platform.OS === "android" ? 48 : 34 }}
           />
         </View>
         <List
@@ -994,8 +1024,10 @@ export function openCommandPalette(): void {
   }
   uikit().presentSheet(
     paletteController,
+    // iOS leads with the search field alone.
+    Platform.OS === "android" ? mNow(msg("Search")) : "",
     "",
-    "",
+    false,
     () => {},
     () => {
       appAtomRegistry.set(commandPaletteOpenAtom, false);

@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { nextPullRequestStatsRows } from "@t3tools/client-runtime/pull-request-list";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -284,20 +285,22 @@ export function usePullRequestList(
     () =>
       JSON.stringify(
         sources.flatMap(({ target, stats }) => {
-          const refs = data.entries
-            .filter(
-              (entry) =>
-                entry.environmentId === target.environmentId &&
-                entry.additions + entry.deletions === 0 &&
-                readPullRequestStat(stats.stats, entry) === undefined,
-            )
-            .slice(0, STATS_BATCH_SIZE)
-            .map(({ projectId, host, repository, number }) => ({
-              projectId,
-              host,
-              repository,
-              number,
-            }));
+          const uncounted = data.entries.filter(
+            (entry) =>
+              entry.environmentId === target.environmentId &&
+              entry.additions + entry.deletions === 0 &&
+              readPullRequestStat(stats.stats, entry) === undefined,
+          );
+          const refs = nextPullRequestStatsRows(
+            uncounted,
+            (entry) => readPullRequestStat(stats.answeredBy, entry) !== undefined,
+            STATS_BATCH_SIZE,
+          ).map(({ projectId, host, repository, number }) => ({
+            projectId,
+            host,
+            repository,
+            number,
+          }));
           return refs.length > 0 ? [{ environmentId: target.environmentId, input: { refs } }] : [];
         }),
       ),
