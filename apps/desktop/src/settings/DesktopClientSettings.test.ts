@@ -209,6 +209,26 @@ describe("DesktopClientSettings", () => {
       ),
   );
 
+  it.effect("keeps every other setting when one value in the file is unreadable", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          environment.clientSettingsPath,
+          `{ "fontSizeCode": 19, "fontSizeInterface": 17 }\n`,
+        );
+
+        assert.deepEqual(
+          yield* settings.get,
+          Option.some({ ...DEFAULT_CLIENT_SETTINGS, fontSizeInterface: 17 }),
+        );
+      }),
+    ),
+  );
+
   it.effect("starts from defaults and saves again after power loss zero-fills the file", () =>
     withClientSettings(
       Effect.gen(function* () {
