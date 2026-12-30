@@ -3972,13 +3972,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       keybindings,
       scriptKeybindings,
       {
-        context: {
+        readContext: () => ({
           ...getShortcutContext(null),
           composerFocus: true,
           editableFocus: true,
           terminalFocus: false,
           previewFocus: false,
-        },
+        }),
       },
     );
     return command !== null;
