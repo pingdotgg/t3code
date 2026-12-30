@@ -189,25 +189,25 @@ export function isClaudeEnvTruthy(value: string | undefined): boolean {
 
 /** Claude prefers this token to a saved login, even after a successful browser sign-in. */
 export function claudeOAuthTokenOverrideMessage(
-  environment: NodeJS.ProcessEnv,
+  readEnv: (name: string) => string | undefined,
 ): string | undefined {
-  if (!environment.CLAUDE_CODE_OAUTH_TOKEN?.trim()) return undefined;
+  if (!readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim()) return undefined;
   // Cloud providers and explicit API credentials take precedence over the subscription token.
   const cloud = [
     "CLAUDE_CODE_USE_BEDROCK",
     "CLAUDE_CODE_USE_VERTEX",
     "CLAUDE_CODE_USE_FOUNDRY",
-  ].find((name) => isClaudeEnvTruthy(environment[name]));
+  ].find((name) => isClaudeEnvTruthy(readEnv(name)));
   if (cloud) {
-    return `${cloud} selects a cloud provider. Check its credentials. To use a saved Claude Code login, remove the cloud and credential overrides from this provider's environment.`;
+    return `${cloud} selects a cloud provider. Check its credentials. To use a saved Claude Code login, remove the cloud and credential overrides where you set them.`;
   }
   const credential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].find((name) =>
-    environment[name]?.trim(),
+    readEnv(name)?.trim(),
   );
   if (credential) {
-    return `${credential} takes precedence over a Claude subscription. Check its value where you set it. To use a saved Claude Code login, remove the credential overrides from this provider's environment.`;
+    return `${credential} takes precedence over a Claude subscription. Check this provider's environment and Claude Code settings. To use a saved login, remove the credential overrides where you set them.`;
   }
-  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Remove it from this provider's environment to use a saved login, or replace the token if it expired. If T3 Code inherited it, change it where you start T3 Code and restart.";
+  return "CLAUDE_CODE_OAUTH_TOKEN overrides saved Claude Code logins. Remove it from this provider's environment or Claude Code settings to use a saved login, or replace the token if it expired. If T3 Code inherited it, change it where you start T3 Code and restart.";
 }
 
 /** Separate spawn env from login commands to preserve literal paths, including relative inherited values. */

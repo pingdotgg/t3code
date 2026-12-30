@@ -382,7 +382,7 @@ export const makeClaudeAuth = Effect.fn("ClaudeAuth.make")(function* (options: {
     logout,
   });
   // Reject before the flow stops sessions or mutates the separate login in this folder.
-  const override = claudeOAuthTokenOverrideMessage(options.environment);
+  const override = claudeOAuthTokenOverrideMessage((name) => options.environment[name]);
   if (!override) return controller;
   return {
     ...controller,

@@ -7898,19 +7898,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect.each([
     { override: "CLAUDE_CODE_OAUTH_TOKEN", extra: {} },
-    { override: "ANTHROPIC_AUTH_TOKEN", extra: { ANTHROPIC_AUTH_TOKEN: "private-bearer-fixture" } },
+    {
+      override: "ANTHROPIC_AUTH_TOKEN",
+      extra: { ANTHROPIC_AUTH_TOKEN: "" },
+      userToken: "private-user-fixture",
+    },
+    { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, workspaceToken: "private-workspace-fixture" },
+    { override: "ANTHROPIC_AUTH_TOKEN", extra: {}, launchToken: "private-launch-fixture" },
+    {
+      override: "ANTHROPIC_API_KEY",
+      extra: {
+        ANTHROPIC_AUTH_TOKEN: "private-env-fixture",
+        ANTHROPIC_API_KEY: "private-key-fixture",
+      },
+      userToken: "private-user-fixture",
+      launchToken: "",
+    },
     { override: "ANTHROPIC_API_KEY", extra: { ANTHROPIC_API_KEY: "private-key-fixture" } },
     {
       override: "CLAUDE_CODE_USE_VERTEX",
       extra: { CLAUDE_CODE_USE_VERTEX: "1", ANTHROPIC_API_KEY: "private-key-fixture" },
     },
   ])(
-    "explains the $override override when a Claude turn fails authentication",
-    ({ override, extra }) =>
+    "explains the $override override when a Claude turn fails authentication (case %$)",
+    ({ override, extra, userToken, launchToken, workspaceToken }) =>
       Effect.gen(function* () {
-        const token = "private-token-fixture";
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const settings = (token: string) =>
+          encodeJsonString({ env: { ANTHROPIC_AUTH_TOKEN: token } });
+        if (userToken !== undefined) {
+          yield* fs.writeFileString(NodePath.join(home, "settings.json"), settings(userToken));
+        }
         const h = yield* makeClaudeHarness({
-          environment: { CLAUDE_CODE_OAUTH_TOKEN: token, ...extra },
+          environment: {
+            CLAUDE_CONFIG_DIR: home,
+            CLAUDE_CODE_OAUTH_TOKEN: "private-token-fixture",
+            ...extra,
+          },
+          runtimePolicy: workspaceToken
+            ? { environment: { ANTHROPIC_AUTH_TOKEN: Redacted.make(workspaceToken) } }
+            : {},
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: launchToken === undefined ? "" : `--settings '${settings(launchToken)}'`,
+          },
         });
         yield* h.startTurn("Continue.");
         yield* h.claude.emitAll([

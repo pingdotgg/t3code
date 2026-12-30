@@ -6721,6 +6721,7 @@ interface ClaudeLiveQueryContext {
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
+  readonly authOverrideMessage: string | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
@@ -7445,19 +7446,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       { concurrency: "unbounded" },
     );
     const contents = rawFiles.filter((raw): raw is string => raw !== undefined);
-    const envSources = [
+    const settingsSources = [
       launchArgSettings?.env,
       ...contents.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
-      adapterOptions.environment,
     ];
-    const readEnv = (name: string) => {
-      for (const source of envSources) {
+    const readEnv = (name: string, environment = adapterOptions.environment) => {
+      for (const source of settingsSources) {
         const value = source?.[name];
         if (typeof value === "string") return value;
       }
-      return undefined;
+      return environment[name];
     };
-    return { contents, readEnv, envSources };
+    return { contents, readEnv, envSources: [...settingsSources, adapterOptions.environment] };
   });
   const mcpWaitVariables = [
     "MCP_TIMEOUT",
@@ -7478,6 +7478,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
+      readEnv,
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -14837,7 +14838,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               if (message.error === "authentication_failed") {
                 context.authenticationFailureMessage =
-                  claudeOAuthTokenOverrideMessage(adapterOptions.environment) ??
+                  liveQuery.authOverrideMessage ??
                   claudeSignedOutMessage({
                     configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
                     cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
@@ -17713,6 +17714,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
+            // Keep only the guidance for the environment this CLI started with.
+            authOverrideMessage: claudeOAuthTokenOverrideMessage((name) =>
+              startupEnvSettings.readEnv(name, queryOptions.env),
+            ),
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
