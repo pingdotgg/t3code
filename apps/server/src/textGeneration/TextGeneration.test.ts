@@ -256,6 +256,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       const switches = primaryState === "sharing limit";
       expect(Exit.isSuccess(generated)).toBe(switches);
       expect(calls).toEqual(switches ? [selection, threadModelSelection] : [selection]);
+      const noCaption =
+        "Ultrathink:\n![img](t3-context://v1/image/img) [file](t3-context://v1/file/file)";
+      const chips = yield* service
+        .generateThreadTitle({
+          cwd: "/tmp",
+          message: noCaption,
+          modelSelection: selection,
+          threadModelSelection,
+          projectId,
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(chips)).toBe(true);
+      expect(calls).toEqual(
+        switches ? [selection, threadModelSelection, selection] : [selection, selection],
+      );
+
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
