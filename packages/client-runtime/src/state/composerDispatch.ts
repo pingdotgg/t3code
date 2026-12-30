@@ -65,6 +65,13 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
+const SEND_REPEAT_STOP_GUARD_MS = 500;
+
+/** Stop takes Send's place once the draft is sent. A repeat press this soon after was aimed at Send. */
+export function stopPressRepeatsSend(sendPressedAt: number, stopPressedAt: number): boolean {
+  return stopPressedAt - sendPressedAt < SEND_REPEAT_STOP_GUARD_MS;
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;

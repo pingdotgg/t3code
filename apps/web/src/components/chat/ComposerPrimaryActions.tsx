@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
   type MouseEventHandler,
   type PointerEventHandler,
@@ -32,6 +33,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
+  stopPressRepeatsSend,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
@@ -158,7 +160,16 @@ function useStopPhase(input: {
     onInterrupt();
   };
   useImperativeHandle(stopRef, () => ({ requestStop: () => requestStop(false) }));
-  return [stopPhase, requestStop] as const;
+  const sendClickedAt = useRef(-Infinity);
+  // Stop takes the clicked action's place, so the second half of a double click would land on it.
+  const noteSendClick = (event: { detail: number }) => {
+    if (event.detail > 0) sendClickedAt.current = performance.now();
+  };
+  const clickStop = (repeatPress: boolean) => {
+    if (repeatPress && stopPressRepeatsSend(sendClickedAt.current, performance.now())) return;
+    requestStop(true);
+  };
+  return [stopPhase, clickStop, noteSendClick] as const;
 }
 
 function StopGenerationButton({
@@ -174,10 +185,12 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
-  onStop: () => void;
+  /** `repeatPress`: the press may be the second half of a double press on the action Stop replaced. */
+  onStop: (repeatPress: boolean) => void;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
+  const pointerType = useRef<string | null>(null);
   return (
     <SharedTooltipTrigger
       render={
@@ -187,9 +200,14 @@ function StopGenerationButton({
             "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
-          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
+          onPointerDown={(event) => {
+            pointerType.current = event.pointerType;
+            if (preserveComposerFocusOnPointerDown) preventPointerFocus(event);
+          }}
           disabled={!canOperateThread || isStopDisabled}
-          onClick={onStop}
+          // A mouse counts its own repeat clicks, so one aimed at Stop after moving still stops.
+          // Touch has no count and the keyboard (detail 0) never repeats a click.
+          onClick={(event) => onStop(event.detail > (pointerType.current === "mouse" ? 1 : 0))}
           aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
         />
       }
@@ -230,7 +248,7 @@ export function CollapsedComposerStopAction({
   onInterrupt: () => void;
   stopRef?: Ref<ComposerStopHandle | null>;
 }) {
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, clickStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -239,6 +257,7 @@ export function CollapsedComposerStopAction({
   });
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
+    else noteSendClick(event);
   };
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
@@ -263,7 +282,7 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
-        onStop={() => requestStop(true)}
+        onStop={clickStop}
       />
     </span>
   );
@@ -304,7 +323,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const formattingLocale = useFormattingLocale();
-  const [stopPhase, requestStop] = useStopPhase({
+  const [stopPhase, clickStop, noteSendClick] = useStopPhase({
     runId,
     canInterrupt,
     canOperateThread,
@@ -365,7 +384,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
-      onStop={() => requestStop(true)}
+      onStop={clickStop}
     />
   );
 
@@ -525,6 +544,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           event.preventDefault();
           return;
         }
+        noteSendClick(event);
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}

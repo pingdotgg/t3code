@@ -1,7 +1,8 @@
 import "~/index.css";
 
-import { createRef, type ComponentProps } from "react";
+import { createRef, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -231,3 +232,45 @@ it("previews the action the held modifier selects after paste resets shortcut st
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
 });
+
+it.each(["footer", "collapsed"] as const)(
+  "a double click on Steer keeps the turn running and a separate click on Stop ends it (%s)",
+  async (layout) => {
+    const props = setup();
+    function FollowUp() {
+      const [draft, setDraft] = useState(true);
+      return (
+        <div className="flex justify-end">
+          {layout === "footer" ? (
+            <ComposerPrimaryActions
+              {...props}
+              hasSendableContent={draft}
+              onSubmitMessage={() => setDraft(false)}
+            />
+          ) : (
+            <CollapsedComposerStopAction
+              canOperateThread
+              canInterrupt
+              runId="run"
+              hasSendableContent={draft}
+              isEditingQueuedMessage={false}
+              onInterrupt={props.onInterrupt}
+            >
+              <button type="button" className="size-8" onClick={() => setDraft(false)}>
+                Steer message
+              </button>
+            </CollapsedComposerStopAction>
+          )}
+        </div>
+      );
+    }
+    await using screen = await render(<FollowUp />);
+    await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
+    const stop = screen.getByRole("button", { name: "Stop generation" });
+    await expect.element(stop).toBeVisible();
+    expect(props.onInterrupt).not.toHaveBeenCalled();
+    // Still inside the guard's time limit, but aimed at Stop from elsewhere on the button.
+    await userEvent.click(stop, { position: { x: 5, y: 16 } });
+    expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+  },
+);
