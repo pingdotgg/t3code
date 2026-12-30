@@ -3097,35 +3097,42 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
-    // Rows the shell can omit, read with the same snapshot sequence the shell uses.
-    const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
-      function* (
-        options: { readonly location: "active"; readonly familyOf: ThreadId },
-        message: string,
-      ) {
-        const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
-          sql,
-          readThreads: threadManagement.readShellSnapshot(options),
-          listProjects: Effect.succeed([]),
-          latestSequence: applicationEvents.latestApplicationSequence,
-        }).pipe(
-          Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
-        );
-        return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
-      },
-    );
     return OrchestrationReadWsRpcGroup.of({
-      [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
-        readOmittableShellRows(
-          { location: "active", familyOf: input.threadId },
-          "Failed to load the thread family",
-        ).pipe(
-          Effect.map((family) => ({
-            ...family,
+      [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: Effect.fn(
+        "ws.orchestrationV2.getThreadFamily",
+      )(
+        function* (input) {
+          const newestIds =
+            input.acceptPartial === true
+              ? yield* threadManagement.listNewestThreadFamily(input.threadId)
+              : null;
+          // The shell can omit these rows, so they carry the same snapshot sequence it uses.
+          const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
+            sql,
+            readThreads: threadManagement.readShellSnapshot(
+              newestIds === null
+                ? { location: "active", familyOf: input.threadId }
+                : { location: "active", threadIds: newestIds },
+            ),
+            listProjects: Effect.succeed([]),
+            latestSequence: applicationEvents.latestApplicationSequence,
+          });
+          return {
+            snapshotSequence,
+            threads: [...threads.threads, ...threads.archivedThreads],
+            ...(newestIds === null ? {} : { partial: true as const }),
             ...(input.compactShell === true ? { compactShell: true as const } : {}),
             ...(input.compactIds === true ? { idTable: true as const } : {}),
-          })),
+          };
+        },
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2GetShellSnapshotError({
+              message: "Failed to load the thread family",
+              cause,
+            }),
         ),
+      ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
         const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
         const omitCheckpointFiles = input.omitCheckpointFiles === true;

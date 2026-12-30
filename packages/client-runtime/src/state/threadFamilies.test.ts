@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -325,6 +326,28 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+
+      // A large family shows its newest rows while the whole read stays pending.
+      registry.set(shellState, AsyncResult.success(shellAt(3)));
+      const showsNewest = yield* Deferred.make<void>();
+      const unsubscribe = registry.subscribe(family, (result) => {
+        if (AsyncResult.isSuccess(result)) Deferred.doneUnsafe(showsNewest, Effect.void);
+      });
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 6, threads: [child], partial: true }),
+      );
+      yield* Deferred.await(showsNewest);
+      unsubscribe();
+      expect(threadFamilyRead(registry.get(family))).toBe("pending");
+      expect(mergedIds()).toEqual(["parent", "idle-child"]);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 7, threads: [child, row("older-child")] }),
+      );
+      yield* settle;
+      expect(threadFamilyRead(registry.get(family))).toBe("settled");
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
     }),
   );
 });

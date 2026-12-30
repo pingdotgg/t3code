@@ -3988,6 +3988,57 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 
+it.effect("getThreadFamily answers a large family in parts only when the client accepts that", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:large-family");
+    const instanceId = ProviderInstanceId.make("codex-family-instance");
+    const id = (name: string) => ThreadId.make(`thread:large-family:${name}`);
+    const seed = (name: string, parent?: string) =>
+      seedOmittableShellThread({
+        id: id(name),
+        projectId,
+        instanceId,
+        rootThreadId: id("root"),
+        ...(parent === undefined ? {} : { parentThreadId: id(parent) }),
+      });
+    // Every timestamp ties, so the highest ids count as the newest.
+    yield* seed("root");
+    yield* seed("a-parent", "root");
+    yield* seed("a-nested", "a-parent");
+    yield* seed("z-nested", "a-parent");
+    const names = Array.from({ length: 500 }, (_, index) => `c-${String(index).padStart(3, "0")}`);
+    yield* Effect.forEach(names, (name) => seed(name, "root"), { discard: true });
+
+    const call = yield* makeOmittableShellWireCaller();
+    const read = Effect.fnUntraced(function* (threadId: ThreadId, acceptPartial?: boolean) {
+      const family = yield* decodeWireThreadFamily(
+        yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          threadId,
+          compactShell: true,
+          compactIds: true,
+          ...(acceptPartial === undefined ? {} : { acceptPartial }),
+        }),
+      );
+      return { partial: family.partial, ids: family.threads.map((thread) => thread.id) };
+    });
+
+    const whole = yield* read(id("root"));
+    assert.isUndefined(whole.partial);
+    // More than one batch, in the order one statement returns.
+    assert.deepEqual(whole.ids, ["a-nested", "a-parent", ...names, "root", "z-nested"].map(id));
+
+    // The newest subagents, with the parent that links the nested one to the root.
+    const newest = yield* read(id("root"), true);
+    assert.strictEqual(newest.partial, true);
+    assert.deepEqual(newest.ids, ["a-parent", ...names.slice(-98), "root", "z-nested"].map(id));
+
+    // Only the asked thread's own subagents take up the first part.
+    const nested = yield* read(id("a-parent"), true);
+    assert.strictEqual(nested.partial, true);
+    assert.deepEqual(nested.ids, ["a-nested", "a-parent", "z-nested"].map(id));
+  }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
 const serverConfigEventJsonCodec = Schema.toCodecJson(ServerConfigStreamEvent);
 const encodeServerConfigEventJson = Schema.encodeSync(serverConfigEventJsonCodec);
 const decodeServerConfigEventJson = Schema.decodeUnknownSync(serverConfigEventJsonCodec);

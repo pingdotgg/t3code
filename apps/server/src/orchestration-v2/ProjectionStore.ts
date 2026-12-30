@@ -114,6 +114,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -843,6 +844,11 @@ export interface ShellSnapshotOptions {
   readonly groupId?: string;
 }
 
+/** Families up to this size are always answered whole. */
+const WHOLE_FAMILY_LIMIT = 200;
+const NEWEST_FAMILY_LIMIT = 100;
+const FAMILY_BATCH_SIZE = 500;
+
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
@@ -1069,6 +1075,13 @@ export interface ProjectionStoreV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
+  /**
+   * The thread, its newest active subagents and the subagents above them, for a family large
+   * enough to show in parts. Null when the family is small enough to read whole.
+   */
+  readonly listNewestThreadFamily: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId> | null, ProjectionStoreV2Error>;
   /**
    * Callers that combine the shell with other reads run this inside their own
    * transaction and the returned decode after it commits, so the shared
@@ -13470,6 +13483,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    const inFamilyOf = (threadId: ThreadId) => sql`${indexedField("$.lineage.rootThreadId")} = (
+      SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+      FROM orchestration_v2_projection_threads member
+      WHERE member.thread_id = ${threadId}
+    )`;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -13483,7 +13502,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         groupId,
         listedOnly = false,
         awarenessOnly = false,
+        rowIds,
       }: ShellSnapshotOptions & {
+        /** Table rows that already match `familyOf`, which they replace. */
+        readonly rowIds?: ReadonlyArray<number>;
         readonly listedOnly?: boolean;
         readonly awarenessOnly?: boolean;
       } = {},
@@ -13669,14 +13691,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql` AND ${indexedField("$.settledAt")} IS NULL AND ${indexedField("$.settledOverride")} IS NOT 'settled'`
                 : sql``
             }${
-              familyOf === undefined
-                ? sql``
-                : sql` AND CASE WHEN json_valid(t.payload_json)
-                    THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-                    SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-                    FROM orchestration_v2_projection_threads member
-                    WHERE member.thread_id = ${familyOf}
-                  )`
+              rowIds !== undefined
+                ? sql` AND t.rowid IN (SELECT value FROM json_each(${JSON.stringify(rowIds)}))`
+                : familyOf === undefined
+                  ? sql``
+                  : sql` AND ${inFamilyOf(familyOf)}`
             }${
               worktreePath === undefined
                 ? sql``
@@ -14562,13 +14581,94 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return shells;
     });
 
+    // A running statement cannot be cancelled before its first row, and the sort holds that back.
+    // Reading a large family in batches stops soon after the client leaves. Row ids keep the
+    // batches in the order one statement visits the table, so a cold read costs the same.
+    const selectShellFamilyRows = Effect.fnUntraced(function* (
+      familyOf: ThreadId,
+      options: ShellSnapshotOptions,
+    ) {
+      const members = yield* sql<{ readonly row_id: number }>`
+        SELECT t.rowid AS row_id FROM orchestration_v2_projection_threads t
+        WHERE ${inFamilyOf(familyOf)}
+        ORDER BY t.rowid
+      `;
+      if (members.length <= FAMILY_BATCH_SIZE) {
+        return yield* selectShellThreadRows(undefined, options);
+      }
+      const batches = yield* Effect.forEach(
+        Arr.chunksOf(
+          members.map((member) => member.row_id),
+          FAMILY_BATCH_SIZE,
+        ),
+        (rowIds) => selectShellThreadRows(undefined, { ...options, rowIds }),
+      );
+      // The same order as the statement's ORDER BY.
+      return batches
+        .flat()
+        .sort((left, right) =>
+          left.updated_at === right.updated_at
+            ? left.thread_id < right.thread_id
+              ? -1
+              : 1
+            : left.updated_at < right.updated_at
+              ? -1
+              : 1,
+        );
+    });
+
+    const listNewestThreadFamily: ProjectionStoreV2Shape["listNewestThreadFamily"] = Effect.fn(
+      "ProjectionStore.listNewestThreadFamily",
+    )(function* (threadId) {
+      const [size] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          WHERE ${inFamilyOf(threadId)}
+          LIMIT ${WHOLE_FAMILY_LIMIT + 1}
+        )
+      `;
+      if ((size?.count ?? 0) <= WHOLE_FAMILY_LIMIT) return null;
+      // The active shell index covers the lineage; the root index would seek every payload for it.
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly subagent_parent_id: string | null;
+      }>`
+        SELECT t.thread_id,
+          CASE WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            THEN ${indexedField("$.lineage.parentThreadId")} END AS subagent_parent_id
+        FROM orchestration_v2_projection_threads t
+          INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+        WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND ${inFamilyOf(threadId)}
+        ORDER BY t.updated_at DESC, t.thread_id DESC
+      `;
+      const parentIds = new Map(rows.map((row) => [row.thread_id, row.subagent_parent_id]));
+      const newest = new Set<string>([threadId]);
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (newest.size > NEWEST_FAMILY_LIMIT) break;
+        const chain: Array<string> = [];
+        let id: string | null = row.thread_id;
+        while (id !== null && !newest.has(id) && !seen.has(id)) {
+          seen.add(id);
+          chain.push(id);
+          id = parentIds.get(id) ?? null;
+        }
+        if (id !== null && newest.has(id)) for (const member of chain) newest.add(member);
+      }
+      return Array.from(newest, (id) => ThreadId.make(id));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
     ) {
       const worktreePath = options?.worktreePath;
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
-      const targetThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
+      const targetThreadRows = (
+        options?.familyOf === undefined
+          ? yield* selectShellThreadRows(undefined, options)
+          : yield* selectShellFamilyRows(options.familyOf, options)
+      ).filter(
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
@@ -15520,6 +15620,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       listActiveThreadPage: readOnReader(listActiveThreadPage),
+      listNewestThreadFamily: readOnReader(listNewestThreadFamily),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),

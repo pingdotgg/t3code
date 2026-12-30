@@ -96,10 +96,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
     label: "environment-data:orchestration:thread-family",
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 60_000,
-    execute: Effect.fn("ThreadFamilies.read")(function* (input: {
-      readonly threadId: ThreadId;
-      readonly generation: number;
-    }) {
+    execute: Effect.fn("ThreadFamilies.read")(function* (
+      input: { readonly threadId: ThreadId; readonly generation: number },
+      emit: (family: OrchestrationV2ThreadFamily) => Effect.Effect<void>,
+    ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
       if (Option.isNone(session)) {
@@ -112,11 +112,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
-        threadId: input.threadId,
-        compactShell: true,
-        compactIds: true,
+      const payload = { threadId: input.threadId, compactShell: true, compactIds: true };
+      const newest = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        ...payload,
+        acceptPartial: true,
       });
+      if (newest.partial !== true) return newest;
+      // Shown while the read stays pending, since only the whole family proves a thread is gone.
+      yield* emit(newest);
+      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, payload);
     }),
   });
   const queryFor = (environmentId: EnvironmentId, threadId: ThreadId, generation: number) =>
