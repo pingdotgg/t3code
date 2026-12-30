@@ -4,6 +4,7 @@ import * as Router from "effect/ui/Router";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
 import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -15,10 +16,12 @@ import { I18n } from "../../i18n/I18n.ts";
 import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
 import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { resolveHandledCommand } from "../../lib/keybindings.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
+import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
 import { APP_NAME } from "../../lib/appName.ts";
@@ -28,25 +31,67 @@ import { trackPenPresses } from "../../lib/pressPointer.ts";
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
 // its own language, as an account page's root does. Its toasts and dialogs show in the main window.
 
+// apps/web's MAIN_WINDOW_COMMANDS: the app-wide commands a pop-out has no place for. Their keys
+// run in the main window, which comes to the front. The sidebar's "new thread without a project"
+// listens on the main window's document, so it is not among them.
+const MAIN_WINDOW_COMMANDS: ReadonlySet<string> = new Set([
+  "commandPalette.toggle",
+  "filePicker.toggle",
+  "projectSearch.toggle",
+  "chat.new",
+  "chat.newLocal",
+  "usage.open",
+  "theme.select",
+  "themeEditor.toggle",
+]);
+
 const ThreadPopoutRootMessage = UiSchema.TaggedEnum({
   EmittedFromThread: { event: ThreadViewEvents },
+  PressedMainWindowShortcut: { command: Schema.String },
 });
+
+const ThreadPopoutRootEvents = UiSchema.TaggedEnum({
+  Thread: { event: ThreadViewEvents },
+  MainWindowShortcut: { command: Schema.String },
+});
+type ThreadPopoutRootEvents = typeof ThreadPopoutRootEvents.Type;
 
 const ThreadPopoutRoot = Html.component({
   name: "ThreadPopoutRoot",
   props: ThreadPopoutArgs,
   model: Schema.Null,
   message: ThreadPopoutRootMessage,
-  events: ThreadViewEvents,
+  events: ThreadPopoutRootEvents,
 }).make({
   init: () => null,
-  update: ($, { event }) => $.emit(event),
+  update: {
+    EmittedFromThread: ($, { event }) => $.emit(ThreadPopoutRootEvents.Thread({ event })),
+    PressedMainWindowShortcut: ($, { command }) =>
+      $.emit(ThreadPopoutRootEvents.MainWindowShortcut({ command })),
+  },
+  // This window's document: the main window's listeners never hear its keys.
+  subscriptions: ({ props }) => [
+    HtmlSubscription.onDocument(
+      "keydown",
+      (press) => {
+        if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+        const command = resolveHandledCommand(press, MAIN_WINDOW_COMMANDS, {
+          keybindings: props.keybindings,
+          context: {},
+        });
+        return command === null
+          ? undefined
+          : ThreadPopoutRootMessage.PressedMainWindowShortcut({ command });
+      },
+      { preventDefault: true },
+    ),
+  ],
   // The window's name in the OS is the thread's title.
   head: ({ props }) => [
     Head.title(props.broadcasting ? APP_NAME : (props.view.fallbackThread?.title ?? "")),
   ],
   view: (h) => {
-    const { view, primary, locale, broadcasting } = h.props;
+    const { view, primary, locale, broadcasting, keybindings } = h.props;
     const props = { ...view, onScreen: true };
     const onEmit = (event: ThreadViewEvents) =>
       ThreadPopoutRootMessage.EmittedFromThread({ event });
@@ -55,13 +100,13 @@ const ThreadPopoutRoot = Html.component({
       props: { locale },
       view: () =>
         Toast.ForwardingOwners(h, () =>
-          h.div
-            .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
-            .children(
-              primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
-              isElectron && QuitHoldOverlay(h, {}),
-              broadcasting && h.div.attr("hidden", "").onMount(MaskBroadcastText({})),
-            ),
+          h.div.class("flex h-dvh min-h-0 flex-col bg-background text-foreground").children(
+            primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
+            // Cycles in place: the mirrored styles repaint this window, which stays in front.
+            AppearanceShortcut(h, { props: { keybindings } }),
+            isElectron && QuitHoldOverlay(h, {}),
+            broadcasting && h.div.attr("hidden", "").onMount(MaskBroadcastText({})),
+          ),
         ),
     });
   },
@@ -237,7 +282,17 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       child.document.body.appendChild(container);
       const root = yield* BrowserHost.mountEffect(ThreadPopoutRoot, args, container, {
         key: name,
-        onEmit: (event) => Queue.offerUnsafe(queue, ThreadPopoutResult.Emitted({ event })),
+        onEmit: (emitted: ThreadPopoutRootEvents) => {
+          if (emitted._tag === "Thread") {
+            Queue.offerUnsafe(queue, ThreadPopoutResult.Emitted({ event: emitted.event }));
+            return;
+          }
+          Queue.offerUnsafe(
+            queue,
+            ThreadPopoutResult.PressedMainWindowShortcut({ command: emitted.command }),
+          );
+          runFork(shell.revealWindow);
+        },
       });
       let seq = args.view.request?.seq;
       yield* Effect.forkScoped(

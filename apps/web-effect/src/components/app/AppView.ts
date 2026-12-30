@@ -795,6 +795,8 @@ export function AppView(
         return AppMessage.OpenedThreadPopout({ thread: ref, name: result.name });
       case "Closed":
         return AppMessage.ClosedThreadPopout({ thread: ref });
+      case "PressedMainWindowShortcut":
+        return AppMessage.PressedShortcut({ command: result.command });
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
@@ -1127,6 +1129,7 @@ export function AppView(
                 primary: item.thread.environmentId === primaryId,
                 locale: model.locale,
                 broadcasting: model.broadcastMode,
+                keybindings: model.keybindings,
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
             ),
         ),

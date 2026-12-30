@@ -5,6 +5,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
@@ -20,12 +21,16 @@ export const ThreadPopoutArgs = Schema.Struct({
   locale: Schema.String,
   /** Labs Broadcast mode, which masks this window too. */
   broadcasting: Schema.Boolean,
+  /** The app's keymap, for the app-wide shortcuts this window hands to the main one. */
+  keybindings: ResolvedKeybindingsConfig,
 });
 export type ThreadPopoutArgs = typeof ThreadPopoutArgs.Type;
 
 export const ThreadPopoutResult = UiSchema.TaggedEnum({
   Opened: { name: Schema.String },
   Emitted: { event: ThreadViewEvents },
+  /** An app-wide shortcut pressed in this window, which runs in the main window. */
+  PressedMainWindowShortcut: { command: Schema.String },
   /** The user closed the window, or it never opened. */
   Closed: {},
 });
