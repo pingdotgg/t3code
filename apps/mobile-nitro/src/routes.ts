@@ -345,6 +345,8 @@ export type SettingsRoutes = {
     | {
         readonly pairingUrl?: string;
         readonly mode?: "direct";
+        /** Changes with every link that lands on the open form, so the same link can fill it again. */
+        readonly linkNonce?: number;
         /** The saved environment this adds a route to; any other machine is refused. */
         readonly routeFor?: EnvironmentId;
       }

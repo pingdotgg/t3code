@@ -113,7 +113,6 @@ vi.mock("./environmentSections", () => ({
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
-  pairingLinksAllowed: () => __DEV__,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
@@ -168,6 +167,65 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("fills the form from a pairing link in release builds and connects only on submit", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  const settle: Array<(outcome: { ok: boolean; error: string | null }) => void> = [];
+  harness.connectPress.mockReset();
+  harness.connectPress.mockImplementation(() => new Promise((resolve) => settle.push(resolve)));
+  harness.leaveSettingsPage.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const open = (host: string, linkNonce?: number) =>
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: `https://${host}/pair#token=${host}-code`,
+              mode: "direct",
+              linkNonce,
+            },
+          }}
+        />,
+      ),
+    );
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!.value;
+  const submit = () =>
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!.click());
+
+  try {
+    open("a.example");
+    expect([field("Address"), field("Code")]).toEqual(["https://a.example", "a.example-code"]);
+    expect(harness.connectPress).not.toHaveBeenCalled();
+
+    // Another link during a pairing takes the form: that pairing's failure is not about its fields.
+    submit();
+    open("b.example", 1);
+    expect([field("Address"), field("Code")]).toEqual(["https://b.example", "b.example-code"]);
+    await act(async () => settle[0]!({ ok: false, error: "Connection refused" }));
+    expect(container.textContent).not.toContain("Connection refused");
+
+    submit();
+    await act(async () => settle[1]!({ ok: false, error: "Connection refused" }));
+    expect(container.textContent).toContain("Connection refused");
+
+    // A pairing that succeeds after the form took another link must not close it.
+    submit();
+    open("c.example", 2);
+    await act(async () => settle[2]!({ ok: true, error: null }));
+    expect(harness.leaveSettingsPage).not.toHaveBeenCalled();
+
+    submit();
+    open("c.example", 3);
+    await act(async () => settle[3]!({ ok: true, error: null }));
+    expect(harness.leaveSettingsPage).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
   }

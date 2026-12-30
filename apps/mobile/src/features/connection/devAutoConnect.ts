@@ -71,35 +71,39 @@ async function connect(pairingUrl: string) {
 }
 
 /**
- * `routeFor` makes a pairing an "Add route" to a saved environment, which skips the guard against
- * a pairing taking over that environment's id. Only in-app navigation may set it, never a link.
+ * `routeFor` and `linked` make a pairing an "Add route" to a saved environment, which skips the
+ * guard against a pairing taking over that environment's id. Only in-app navigation may set them,
+ * never a link.
  */
 export function withoutPairingTarget(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
   return updateLinkedRoute(state, PAIRING_FORM_ROUTES, (route) => {
-    if (route.params === undefined || !("routeFor" in route.params)) return route;
-    const { routeFor: _routeFor, ...params } = route.params as { readonly routeFor?: unknown };
+    if (!route.params) return route;
+    const {
+      routeFor: _routeFor,
+      linked: _linked,
+      ...params
+    } = route.params as { readonly routeFor?: unknown; readonly linked?: unknown };
     return { ...route, params };
   });
 }
 
 /**
- * Pairing links prefill and auto-connect only in development and in mobile:metrics' release
- * bundles, the one production bundle built with the probe flag; store builds never set it.
+ * Silent `autoConnect` runs only in development and in mobile:metrics' release bundles,
+ * the one production bundle built with the probe flag; store builds never auto-connect.
  */
-export const pairingLinksAllowed = () =>
-  __DEV__ || process.env.EXPO_PUBLIC_T3_BEHAVIOR_PROBE === "1";
+const devAutoConnectAllowed = () => __DEV__ || process.env.EXPO_PUBLIC_T3_BEHAVIOR_PROBE === "1";
 
 /**
  * `connections/new?pairingUrl=…&autoConnect=1` (or `settings/environment-new?…`) pairs from the
  * link itself, so a remount of the form never pairs twice. Production builds ignore the flag so
- * a link can never pair with an attacker-chosen host.
+ * a link can never pair silently with an attacker-chosen host.
  */
 export function startDevAutoConnect(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
-  if (!pairingLinksAllowed()) return state;
+  if (!devAutoConnectAllowed()) return state;
   const route = findLinkedRoute(state, PAIRING_FORM_ROUTES);
   if (route === undefined) return state;
   const params = (route.params ?? {}) as {
@@ -117,10 +121,12 @@ export function startDevAutoConnect(
   return state;
 }
 
+let linkDeliveries = 0;
+
 /**
  * A pairing link that lands on an open pairing form fills that form. React Navigation would push
  * `ConnectionsNew` over the Settings page's `SettingsEnvironmentNew`, stacking two copies of the
- * same form. The form keys on the link's pairing URL, so new params remount it with the prefill.
+ * same form. The form refills whenever `linkNonce` changes, so opening the same link again works.
  */
 export function pairingFormLinkAction(
   link: PartialState<NavigationState>,
@@ -130,7 +136,7 @@ export function pairingFormLinkAction(
   const open = current?.routes[current.index];
   if (!linked || !current || !open || !PAIRING_FORM_ROUTES.includes(open.name)) return undefined;
   return {
-    ...CommonActions.replaceParams(linked.params ?? {}),
+    ...CommonActions.replaceParams({ ...linked.params, linkNonce: ++linkDeliveries }),
     source: open.key,
     target: current.key,
   };

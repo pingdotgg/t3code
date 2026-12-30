@@ -66,6 +66,8 @@ const selectedSplitDetailsAtom = Atom.make<
 
 const NULL_DETAIL_ATOM = Atom.make<SelectedSplitDetail | null>(null).pipe(Atom.keepAlive);
 
+let linkDeliveries = 0;
+
 function sameSelectedDetail(
   left: SelectedSplitDetail | null,
   right: SelectedSplitDetail | null,
@@ -658,8 +660,16 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          // A link names its own machine, so it is no longer about the one a route was added to.
-          payload: { params: { ...params, routeFor: undefined } },
+          // SET_PARAMS merges. A link names its own machine, so nothing of the earlier target stays.
+          payload: {
+            params: {
+              pairingUrl: undefined,
+              mode: undefined,
+              ...params,
+              routeFor: undefined,
+              linkNonce: ++linkDeliveries,
+            },
+          },
           source: top.key,
           target: stack.key,
         });

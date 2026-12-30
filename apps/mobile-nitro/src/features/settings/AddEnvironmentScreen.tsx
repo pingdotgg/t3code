@@ -53,10 +53,19 @@ export function AddEnvironmentScreen() {
       mountedRef.current = false;
     };
   }, []);
-  // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
+  // A pairing link (`t3code://pair?pairingUrl=…`) fills the form; it never connects.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl ?? "";
-  const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
+  const linkNonce = params?.linkNonce;
+  const [appliedLinkNonce, setAppliedLinkNonce] = useState(linkNonce);
+  // The pairing last submitted from the form or put in it by a later link, so one that settles later sees
+  // that a link has since filled the form with another.
+  const formPairingRef = useRef("");
+  useEffect(() => {
+    if (linkNonce === undefined || linkedPairingUrl === "") return;
+    const pairing = parsePairingUrl(linkedPairingUrl);
+    formPairingRef.current = buildPairingUrl(pairing.host, pairing.code);
+  }, [linkNonce, linkedPairingUrl]);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -69,8 +78,9 @@ export function AddEnvironmentScreen() {
   const routeFor = params?.routeFor;
   const showSignIn = !signedIn && params?.mode !== "direct" && routeFor === undefined;
   const signInFirst = showSignIn && !linkedPairingUrl;
-  // Wait for a tap when sign-in comes first, and park the camera after a good scan.
-  const [scannerPaused, setScannerPaused] = useState(signInFirst);
+  // Wait for a tap when sign-in comes first or a link filled the form, and park the camera after a
+  // good scan.
+  const [scannerPaused, setScannerPaused] = useState(signInFirst || linkedPairingUrl !== "");
   const connectDisabled = connecting || host.trim() === "";
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
@@ -78,12 +88,13 @@ export function AddEnvironmentScreen() {
     setCode(next.code);
     setFieldsKey((key) => key + 1);
   };
-  // A second link over the open form replaces its params; refill from it.
-  if (linkedPairingUrl !== prefilledFrom) {
-    setPrefilledFrom(linkedPairingUrl);
+  // A link over the open form replaces its params; refill from it, also when it is the same link.
+  if (linkNonce !== appliedLinkNonce) {
+    setAppliedLinkNonce(linkNonce);
     if (linkedPairingUrl !== "") {
       fill(parsePairingUrl(linkedPairingUrl));
       setError(null);
+      setScannerPaused(true);
     }
   }
 
@@ -145,6 +156,7 @@ export function AddEnvironmentScreen() {
     setConnecting(true);
     setError(null);
     const pairingUrl = buildPairingUrl(host, code);
+    formPairingRef.current = pairingUrl;
     const paired =
       routeFor === undefined
         ? runAtomCommand(appAtomRegistry, connectPairingUrl, pairingUrl)
@@ -155,6 +167,7 @@ export function AddEnvironmentScreen() {
     void paired.then((result) => {
       if (!mountedRef.current) return;
       setConnecting(false);
+      if (formPairingRef.current !== pairingUrl) return;
       if (result._tag !== "Success") {
         setError(firstError(result.cause));
         return;

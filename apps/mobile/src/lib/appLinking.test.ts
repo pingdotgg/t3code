@@ -7,6 +7,7 @@ import {
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
+  pairingAppLinkPath,
   restoreDraftLinkState,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
@@ -24,6 +25,17 @@ describe("shouldHandleAppLink", () => {
       expect(shouldHandleAppLink(url, true)).toBe(true);
     },
   );
+});
+
+describe("pairingAppLinkPath", () => {
+  it("rewrites pair links to the pairing form with only pairingUrl and direct mode", () => {
+    const query = new URLSearchParams({ pairingUrl: "https://box.example/pair#token=abc" });
+    expect(pairingAppLinkPath(`pair?${query}&autoConnect=1&routeFor=env-1`)).toBe(
+      `connections/new?${query}&mode=direct`,
+    );
+    expect(pairingAppLinkPath("pair?pairingUrl=%20")).toBe("pair?pairingUrl=%20");
+    expect(pairingAppLinkPath("threads/env-1/thread-1")).toBe("threads/env-1/thread-1");
+  });
 });
 
 describe("consumeInitialAppURL", () => {
