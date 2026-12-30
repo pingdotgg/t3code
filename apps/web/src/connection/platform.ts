@@ -52,6 +52,7 @@ import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { subscribePageReturn } from "../lib/documentActivity";
+import { withoutIpcErrorPrefix } from "../lib/ipcError";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
@@ -199,7 +200,7 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = withoutIpcErrorPrefix(cause instanceof Error ? cause.message : String(cause));
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",
