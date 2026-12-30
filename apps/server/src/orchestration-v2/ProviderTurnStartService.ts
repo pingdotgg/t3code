@@ -1039,10 +1039,15 @@ export const layer: Layer.Layer<
         { id: runId, threadId, providerInstanceId }: OrchestrationV2Run,
         steers: Effect.Success<ReturnType<typeof settleJoinedSteers>>,
       ) {
-        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-          runIds: [runId, ...steers.map(({ queued }) => queued.id)],
-        });
-        const stopped = yield* projectionStore.hasRunInterruptRequest(threadId, runId);
+        const { runs, turnItems: stops } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["runs", "turnItems"],
+          {
+            runIds: [runId, ...steers.map(({ queued }) => queued.id)],
+            turnItemTypes: ["run_interrupt_request"],
+            turnItemStatuses: ["completed"],
+          },
+        );
         const now = yield* DateTime.now;
         const updates = steers
           // A rewind can discard them before the late report.
@@ -1061,10 +1066,14 @@ export const layer: Layer.Layer<
               updatedAt: now,
               inputIntent: "queued_turn" as const,
             };
-            // Resume before the late report already released them.
-            const released = { ...queued, queueHeld: queued.queueHeld ?? stopped };
+            // The saved hold is as old as the item, so any Stop since then holds the message again.
+            const stopped = stops.some(
+              ({ startedAt }) =>
+                startedAt !== null && DateTime.isGreaterThanOrEqualTo(startedAt, item.updatedAt),
+            );
+            const restored = { ...queued, queueHeld: queued.queueHeld || stopped };
             return [
-              { type: "run.updated", runId: queued.id, payload: released },
+              { type: "run.updated", runId: queued.id, payload: restored },
               { type: "run-attempt.updated", runId: queued.id, payload: attempt },
               { type: "node.updated", runId: queued.id, payload: node },
               {
