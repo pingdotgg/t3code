@@ -69,14 +69,23 @@ export const make = Effect.gen(function* () {
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
-    const last = yield* Cache.get(lastGit, cwd);
-    const [remotes = last.remotes, marks] = yield* Effect.all(
+    const [remotes, marks] = yield* Effect.all(
       [
         gitRead(cwd, ["remote", "-v"]),
         gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
       ],
       { concurrency: 2 },
     );
+    // Read after git so a timed-out lookup keeps a concurrent answer and its matching marks.
+    const last = yield* Cache.get(lastGit, cwd);
+    if (remotes === undefined) {
+      return resolveGitHubRepository({
+        remotes: last.remotes,
+        resolved: last.resolved,
+        hostHint: undefined,
+        defaultHost,
+      }).locator;
+    }
     // Marks belong to the remotes they were read with.
     const resolved = marks ?? (remotes === last.remotes ? last.resolved : "");
     yield* Cache.set(lastGit, cwd, { remotes, resolved });
@@ -105,12 +114,14 @@ export const make = Effect.gen(function* () {
     const current = now?.enabled === false ? [] : hostAccountsFor(now, repository);
     if (current.join() !== chosen.join()) return NONE;
     // gh is asked for the chosen logins in order, so it has none before the one it stopped at.
-    let stopped = false;
+    // An unlabelled token (older gh whose active-login check stalled) proves nothing about any login.
+    let stopped = answer !== null && "token" in answer && asked === undefined;
     for (const account of chosen) {
       const label = `${locator.host}/${account}`;
       stopped ||= account === asked;
       if (!stopped) yield* Cache.set(lastTokens, label, null);
-      else if (answer && "token" in answer) yield* Cache.set(lastTokens, label, answer.token);
+      else if (answer && "token" in answer && account === asked)
+        yield* Cache.set(lastTokens, label, answer.token);
       const last = yield* Cache.get(lastTokens, label);
       if (last === undefined) return NONE; // Unknown, so a later login must not stand in for it.
       if (last !== null) return { GH_TOKEN: Redacted.make(Redacted.value(last), { label }) };

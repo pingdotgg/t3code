@@ -194,6 +194,26 @@ describe("GitHubAgentEnvironment", () => {
       expect(yield* token).toBe("personal-token");
       yield* choose({ account: "work" });
       expect(yield* token).toBeUndefined();
+
+      // Remotes timing out keeps cached remotes paired with their cached marks.
+      remotes = `${remote("me/web")}upstream\thttps://github.com/acme/web.git (fetch)\n`;
+      marks = "remote.origin.gh-resolved base\n";
+      yield* choose({ owners: { me: "me-login", acme: "acme-login" } });
+      gh = signedIn("me-login");
+      expect(yield* token).toBe("me-login-token");
+      remotes = null;
+      marks = "";
+      expect(yield* token).toBe("me-login-token");
+
+      // An unlabelled token from older gh keeps the remembered login instead of clearing it.
+      remotes = remote("me/web");
+      gh = Effect.succeed({
+        host,
+        fingerprint: "fp",
+        source: "gh",
+        token: Redacted.make("active-token"),
+      });
+      expect(yield* token).toBe("me-login-token");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
