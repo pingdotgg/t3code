@@ -19,10 +19,9 @@ import {
   isAbsolutePath,
   isExplicitRelativePath,
   isHostPath,
-  isUncPath,
-  isWindowsAbsolutePath,
   newProjectFolderName,
   normalizeProjectPathForDispatch,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -334,28 +333,15 @@ export function getAddProjectInitialQuery(baseDirectory: string | null | undefin
  * so this is the `/`-separated folder the project opens at once cloned ("" when none).
  */
 export function projectSubdirectory(repositoryRoot: string | undefined, workspaceRoot: string) {
-  const rootPath = repositoryRoot?.trim();
-  const projectPath = normalizeProjectPathForDispatch(workspaceRoot);
-  if (!rootPath || !projectPath) return "";
-  if (!isWindowsAbsolutePath(projectPath)) {
-    const root = normalizeProjectPathForDispatch(rootPath);
-    const prefix = root.endsWith("/") ? root : `${root}/`;
-    return projectPath.startsWith(prefix)
-      ? projectPath.slice(prefix.length).replace(/^\/+/, "")
-      : "";
-  }
-  const unc = isUncPath(projectPath);
-  // Git for Windows reports UNC roots as `//server/share`; fold only for a UNC workspace root.
-  const root = normalizeProjectPathForDispatch(
-    unc && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath) ? `\\\\${rootPath.slice(2)}` : rootPath,
+  const root = repositoryRoot?.trim();
+  const rawProject = workspaceRoot.trim();
+  if (!root || !rawProject) return "";
+  // Fold forward-slash UNC paths (`//server/share/...`) so Windows case-folding applies.
+  const project = normalizeProjectPathForDispatch(
+    /^\/\/[^/\\]+\/[^/\\]+/.test(rawProject) ? `\\\\${rawProject.slice(2)}` : rawProject,
   );
-  const rootParts = root.split(/[\\/]+/).filter(Boolean);
-  const projectParts = projectPath.split(/[\\/]+/).filter(Boolean);
-  if (unc ? !isUncPath(root) || rootParts.length < 2 : !/^[a-zA-Z]:[\\/]/.test(root)) return "";
-  return projectParts.length > rootParts.length &&
-    rootParts.every((part, i) => part.toLowerCase() === projectParts[i]!.toLowerCase())
-    ? projectParts.slice(rootParts.length).join("/")
-    : "";
+  const relative = workspaceRelativeFilePath(project, root);
+  return !relative || relative === "." ? "" : relative;
 }
 
 export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | undefined): string {

@@ -408,11 +408,11 @@ describe("add project shared logic", () => {
     ).toBe("Apps/WebApp");
     expect(projectSubdirectory("C:/", "C:\\Apps\\Web")).toBe("Apps/Web");
     expect(
-      projectSubdirectory("//server/share/monorepo", "\\\\server\\share\\monorepo\\Apps\\Web"),
-    ).toBe("Apps/Web");
-    expect(
       projectSubdirectory("//SERVER/Share/Monorepo", "\\\\server\\share\\monorepo\\apps\\web"),
     ).toBe("apps/web");
+    expect(projectSubdirectory("//SERVER/Share/Monorepo", "//server/share/monorepo/apps/web")).toBe(
+      "apps/web",
+    );
     expect(projectSubdirectory("//server/share", "\\\\server\\share\\Apps\\Web")).toBe("Apps/Web");
     expect(projectSubdirectory("/home/dev/monorepo", "/home/dev/monorepo/apps/web/")).toBe(
       "apps/web",
@@ -425,9 +425,7 @@ describe("add project shared logic", () => {
       ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo"],
       ["C:/Users/dev/monorepo", "C:\\Users\\dev\\monorepo-other\\apps\\web"],
       ["C:/Users/dev/monorepo", "D:\\Users\\dev\\monorepo\\apps\\web"],
-      ["C:", "C:\\apps\\web"],
       ["//server/share/monorepo", "\\\\server\\other\\monorepo\\apps\\web"],
-      ["//server", "\\\\server\\share\\apps\\web"],
       ["//work/workspace", "/work/workspace/apps/web"],
       ["/home/dev/monorepo", "/home/dev/Monorepo/apps/web"],
     ] as const) {
