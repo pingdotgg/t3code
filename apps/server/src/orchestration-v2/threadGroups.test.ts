@@ -4,6 +4,7 @@ import { newGroupFor } from "./threadGroups.ts";
 
 it("keeps a Myanmar vowel sign with its letter when the name is cut", () => {
   const group = newGroupFor({
+    id: ThreadId.make("thread-1"),
     title: `${"a".repeat(79)}ပါ`,
     lineage: {
       parentThreadId: null,

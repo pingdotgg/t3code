@@ -5996,11 +5996,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (command.type === "thread.group.set") {
-      // Older clients omit icons. Server launch writes always have the complete snapshot.
+      // Older clients drop the icon, so the membership check reads only id and name.
       const sameGroup = (group: ThreadGroup | null | undefined) =>
-        command.commandId.startsWith("spawn-group:")
-          ? sameThreadGroup(group, thread.group)
-          : group?.id === thread.group?.id && group?.name === thread.group?.name;
+        group?.id === thread.group?.id && group?.name === thread.group?.name;
       // Clients hide groups while the setting is off. This refuses one that still writes.
       if (!(yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled) {
         return yield* new OrchestratorDispatchError({

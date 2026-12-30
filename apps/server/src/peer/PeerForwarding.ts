@@ -235,7 +235,7 @@ const make = Effect.gen(function* () {
     return yield* SpawnGroup.launchLinked(
       scope,
       threads,
-      caller.id,
+      caller,
       environmentId,
       send,
       (threadId, group) =>
@@ -247,7 +247,6 @@ const make = Effect.gen(function* () {
           arguments: { threadId, action: "group", group },
           success: ThreadToolkit.tools.t3_thread_group.successSchema,
         }),
-      typeof args.clientRequestId === "string" ? args.clientRequestId : undefined,
     );
   });
 

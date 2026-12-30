@@ -4257,7 +4257,6 @@ const make = Effect.gen(function* () {
                       attachments: [],
                     };
               const created = yield* SpawnGroup.besideLinkedLaunches(
-                threadManagement,
                 scope.thread.threadId,
                 threadManagement.dispatch({
                   type: "thread.create",

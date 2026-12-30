@@ -674,7 +674,6 @@ const launchesThread = McpToolAccess.startsThreads(
         caller === undefined
           ? launch
           : SpawnGroup.besideLinkedLaunches(
-              context.threads,
               caller.id,
               launch,
               (launched) => launched.projection.thread.group,
