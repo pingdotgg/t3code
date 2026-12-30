@@ -1,6 +1,7 @@
 /**
  * DesktopManagedPolicy - the administrator's managed policy as the desktop app reads it, at most
- * once: every desktop check needs the same answer.
+ * once: every desktop check needs the same answer. Only an unavailable registry reader is not an
+ * answer, so the next check reads again.
  *
  * @module DesktopManagedPolicy
  */
@@ -9,11 +10,13 @@ import * as NodeURL from "node:url";
 
 import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
+  isRegistryReaderUnavailable,
   layerWindowsRegistry,
   ManagedPolicyFileError,
   readManagedPolicy,
 } from "@t3tools/shared/managedPolicyFile";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -44,12 +47,12 @@ const layerSystemHttpClient = FetchHttpClient.layer.pipe(
   ),
 );
 
-// Node remembers a failed import() per URL, so each attempt gets its own; repeating `ffi-rs` would
-// never succeed, and would fail that import for the rest of the app too.
+// Node remembers a failed import() per URL, so each retry needs its own.
 let ffiAttempt = 0;
 const loadFfi = async () => {
+  if (ffiAttempt++ === 0) return import("ffi-rs");
   const url = NodeURL.pathToFileURL(NodeModule.createRequire(import.meta.url).resolve("ffi-rs"));
-  url.searchParams.set("attempt", String(++ffiAttempt));
+  url.searchParams.set("attempt", String(ffiAttempt));
   return (await import(url.href)) as typeof import("ffi-rs");
 };
 
@@ -57,12 +60,16 @@ export const layer = Layer.effect(
   DesktopManagedPolicy,
   Effect.gen(function* () {
     const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
-    const read = yield* Effect.cached(
+    const [cached, forget] = yield* Effect.cachedInvalidateWithTTL(
       readManagedPolicy(platform).pipe(
         Effect.provideContext(
           yield* Effect.context<Effect.Services<ReturnType<typeof readManagedPolicy>>>(),
         ),
       ),
+      Duration.infinity,
+    );
+    const read = cached.pipe(
+      Effect.tapError((error) => (isRegistryReaderUnavailable(error) ? forget : Effect.void)),
     );
     return DesktopManagedPolicy.of({ read });
   }),

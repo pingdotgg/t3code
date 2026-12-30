@@ -14,6 +14,7 @@ import { isRegistryReaderUnavailable } from "@t3tools/shared/managedPolicyFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -24,6 +25,8 @@ export interface UpdatePolicy {
   readonly allowNightly: boolean;
   /** Why the updater is restricted, shown in place of update actions; `null` when unmanaged. */
   readonly message: string | null;
+  /** Set while the registry reader is unavailable: waits for it, then resolves the policy again. */
+  readonly recovered?: Effect.Effect<UpdatePolicy>;
 }
 
 export class DesktopUpdatePolicy extends Context.Service<DesktopUpdatePolicy, UpdatePolicy>()(
@@ -50,8 +53,13 @@ function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): Updat
 
 const { logInfo, logError } = DesktopObservability.makeComponentLogger("desktop-update-policy");
 
-const make = Effect.gen(function* () {
-  return yield* (yield* DesktopManagedPolicy.DesktopManagedPolicy).read.pipe(
+// Outlasts an installer that is still writing files, without polling a broken install forever.
+const READER_RETRY = Schedule.spaced("5 seconds").pipe(Schedule.upTo({ duration: "10 minutes" }));
+
+const resolve = (
+  read: DesktopManagedPolicy.DesktopManagedPolicy["Service"]["read"],
+): Effect.Effect<UpdatePolicy> =>
+  read.pipe(
     Effect.map((found) => ({
       source: found?.source,
       policy: resolveUpdatePolicy(found?.document),
@@ -80,10 +88,20 @@ const make = Effect.gen(function* () {
             message: isRegistryReaderUnavailable(error)
               ? "Updates are off because T3 Code cannot check this machine for a managed policy. Quit and reopen T3 Code. If this message stays, reinstall it."
               : `Updates are off because T3 Code cannot use the managed policy at ${error.path}. Contact your administrator.`,
+            ...(isRegistryReaderUnavailable(error) && {
+              recovered: resolve(
+                read.pipe(
+                  Effect.retry({ schedule: READER_RETRY, while: isRegistryReaderUnavailable }),
+                ),
+              ),
+            }),
           }),
         ),
     }),
   );
+
+const make = Effect.gen(function* () {
+  return yield* resolve((yield* DesktopManagedPolicy.DesktopManagedPolicy).read);
 });
 
 export const layer = Layer.effect(DesktopUpdatePolicy, make);

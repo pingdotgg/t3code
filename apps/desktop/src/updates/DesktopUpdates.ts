@@ -475,9 +475,9 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  let policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const mockUpdates = () => config.mockUpdates && policy.message === null;
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -560,7 +560,7 @@ export const make = Effect.gen(function* () {
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
-    (mockUpdates || officialFeed) &&
+    (mockUpdates() || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
     !hasDebMarker &&
@@ -585,7 +585,7 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+          Option.isSome(appUpdateYmlConfig) || mockUpdates() || policy.feedUrl !== undefined,
       }),
     );
   });
@@ -1651,6 +1651,90 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Applies the policy; runs again if the policy only becomes readable later.
+  const start = Effect.fn("desktop.updates.start")(function* (
+    runEffect: (effect: Effect.Effect<void>) => void,
+  ) {
+    if (mockUpdates()) {
+      yield* electronUpdater.setFeedURL({
+        provider: "generic",
+        url: `http://localhost:${config.mockUpdateServerPort}`,
+      } as ElectronUpdater.ElectronUpdaterFeedUrl);
+    } else if (policy.feedUrl !== undefined) {
+      // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+      yield* electronUpdater.setFeedURL({
+        provider: "generic",
+        url: policy.feedUrl,
+      } as ElectronUpdater.ElectronUpdaterFeedUrl);
+    }
+
+    const settings = yield* desktopSettings.get;
+    const disabledReason = yield* resolveDisabledReason;
+    // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
+    yield* Ref.set(desktopState.canInstallUpdates, !manualInstall && Option.isNone(disabledReason));
+    yield* setState(
+      yield* baseUpdateState(
+        settings.updateChannel,
+        Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
+      ),
+    );
+    if (Option.isSome(disabledReason)) {
+      // The menu loads the saved language after the updater publishes its initial state.
+      const refreshMessage = Effect.gen(function* () {
+        const message = Option.getOrNull(yield* resolveDisabledReason);
+        const state = yield* Ref.get(updateStateRef);
+        if (state.status === "disabled" && message !== null && state.message !== message) {
+          yield* setState({ ...state, message });
+        }
+      });
+      const unsubscribe = onLocaleChange(() => runEffect(refreshMessage));
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      return;
+    }
+    yield* Ref.set(updaterConfiguredRef, true);
+
+    yield* electronUpdater.setAutoDownload(false);
+    yield* electronUpdater.setAutoInstallOnAppQuit(false);
+    yield* applyAutoUpdaterChannel(settings.updateChannel);
+    yield* electronUpdater.setDisableDifferentialDownload(
+      isArm64HostRunningIntelBuild(environment.runtimeInfo),
+    );
+
+    if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
+      yield* logUpdaterInfo(
+        "Apple Silicon host detected while running Intel build; updates will switch to arm64 packages",
+      );
+    }
+
+    yield* electronUpdater.on("checking-for-update", () => {
+      runEffect(
+        logUpdaterInfo("looking for updates").pipe(
+          Effect.withSpan("desktop.updates.handleCheckingForUpdate"),
+        ),
+      );
+    });
+    yield* electronUpdater.on("update-available", (info: unknown) => {
+      runEffect(handleUpdateAvailable(info));
+    });
+    yield* electronUpdater.on("update-not-available", () => {
+      runEffect(handleUpdateNotAvailable);
+    });
+    yield* electronUpdater.on("error", (error: unknown) => {
+      // A forwarded native error must not restart a backend that is still stopping.
+      if (preparingInstall) preparingInstall.error = Option.some(error);
+      else runEffect(handleUpdaterError(error));
+    });
+    if (manualInstall) return yield* startUpdatePollers;
+    yield* electronUpdater.on("download-progress", (progress: unknown) => {
+      runEffect(handleDownloadProgress(progress));
+    });
+    yield* electronUpdater.on("update-downloaded", (info: unknown) => {
+      runEffect(handleUpdateDownloaded(info));
+    });
+
+    yield* startUpdatePollers;
+  });
+
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
@@ -1700,87 +1784,16 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: policy.feedUrl,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      }
-
-      const settings = yield* desktopSettings.get;
-      const disabledReason = yield* resolveDisabledReason;
-      // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(
-        desktopState.canInstallUpdates,
-        !manualInstall && Option.isNone(disabledReason),
-      );
-      yield* setState(
-        yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
-        ),
-      );
-      if (Option.isSome(disabledReason)) {
-        // The menu loads the saved language after the updater publishes its initial state.
-        const refreshMessage = Effect.gen(function* () {
-          const message = Option.getOrNull(yield* resolveDisabledReason);
-          const state = yield* Ref.get(updateStateRef);
-          if (state.status === "disabled" && state.message !== message) {
-            yield* setState({ ...state, message });
-          }
-        });
-        const unsubscribe = onLocaleChange(() => runEffect(refreshMessage));
-        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-        return;
-      }
-      yield* Ref.set(updaterConfiguredRef, true);
-
-      yield* electronUpdater.setAutoDownload(false);
-      yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
-
-      if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
-        yield* logUpdaterInfo(
-          "Apple Silicon host detected while running Intel build; updates will switch to arm64 packages",
+      yield* start(runEffect);
+      if (policy.recovered !== undefined) {
+        yield* policy.recovered.pipe(
+          Effect.flatMap((recovered) => {
+            policy = recovered;
+            return start(runEffect);
+          }),
+          Effect.forkScoped,
         );
       }
-
-      yield* electronUpdater.on("checking-for-update", () => {
-        runEffect(
-          logUpdaterInfo("looking for updates").pipe(
-            Effect.withSpan("desktop.updates.handleCheckingForUpdate"),
-          ),
-        );
-      });
-      yield* electronUpdater.on("update-available", (info: unknown) => {
-        runEffect(handleUpdateAvailable(info));
-      });
-      yield* electronUpdater.on("update-not-available", () => {
-        runEffect(handleUpdateNotAvailable);
-      });
-      yield* electronUpdater.on("error", (error: unknown) => {
-        // A forwarded native error must not restart a backend that is still stopping.
-        if (preparingInstall) preparingInstall.error = Option.some(error);
-        else runEffect(handleUpdaterError(error));
-      });
-      if (manualInstall) return yield* startUpdatePollers;
-      yield* electronUpdater.on("download-progress", (progress: unknown) => {
-        runEffect(handleDownloadProgress(progress));
-      });
-      yield* electronUpdater.on("update-downloaded", (info: unknown) => {
-        runEffect(handleUpdateDownloaded(info));
-      });
-
-      yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,

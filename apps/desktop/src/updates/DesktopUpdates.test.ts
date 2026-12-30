@@ -1148,6 +1148,38 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("starts updating once a policy that could not be read turns out absent", () =>
+    Effect.gen(function* () {
+      const readable = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        policy: managed({
+          mode: "off",
+          recovered: Deferred.await(readable).pipe(
+            Effect.as(DesktopUpdatePolicy.unmanagedUpdatePolicy),
+          ),
+        }),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.equal((yield* updates.getState).status, "disabled");
+          assert.isFalse((yield* updates.check("menu")).checked);
+
+          const { changes } = yield* updates.subscribe;
+          yield* Deferred.succeed(readable, undefined);
+          yield* changes.pipe(
+            Stream.filter((state) => state.enabled),
+            Stream.runHead,
+          );
+          yield* TestClock.adjust("10 minutes");
+          assert.isAbove(harness.checkCount(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
   it.effect("updates from the administrator's feed", () => {
     const harness = makeHarness({
       // Any user can set the mock flag; it must not redirect a managed feed.
