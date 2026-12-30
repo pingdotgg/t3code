@@ -38,6 +38,17 @@ export {
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 
+/**
+ * What a forge is called where someone chooses or sets it up. Older servers report "Bitbucket" for
+ * one of its two products; a sentence about a repository keeps the definition's `label`.
+ */
+export function sourceControlProviderName(kind: string, reported?: string): string {
+  const definition = sourceControlClients.find(kind);
+  return definition?.edition === undefined
+    ? (reported ?? sourceControlClients.get(kind).label)
+    : definition.pickerLabel;
+}
+
 /** A project's `owner/name` on its forge host, for a project on that forge. */
 export function projectRepositoryOn(
   kind: SourceControlProviderKind,
@@ -137,9 +148,6 @@ export function appSignInTargetForRemote(remoteUrl: string): {
   };
 }
 
-export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
-  item.status === "available" && item.auth.status === "authenticated";
-
 /** The line under a provider's name: whether it works on this server, and what to do if not. */
 export function sourceControlProviderSummary(
   item: SourceControlProviderDiscoveryItem,
@@ -160,38 +168,17 @@ export function sourceControlProviderSummary(
   if (auth.status === "unauthenticated") {
     if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
     if (auth.accounts?.some((entry) => entry.authenticated))
-      return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
+      return (
+        detail ??
+        resolve(
+          msg`Every ${{ provider: sourceControlProviderName(item.kind, item.label) }} host is turned off.`,
+        )
+      );
     return resolve(
       msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
     );
   }
   return resolve(
-    msg`Could not verify ${{ provider: item.label }}. ${{ detail: detail ?? installHint }}`,
+    msg`Could not verify ${{ provider: sourceControlProviderName(item.kind, item.label) }}. ${{ detail: detail ?? installHint }}`,
   );
-}
-
-export type SourceControlHostSettings = NonNullable<SourceControlDefinition["settings"]>;
-
-/** The fields a host declares, in its own order, with what its schema says about each. */
-export function sourceControlHostSettingsFields(settings: SourceControlHostSettings) {
-  const order = Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order ?? [];
-  const position = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-  return Object.keys(settings.fields)
-    .sort((left, right) => position(left) - position(right))
-    .flatMap((key) => {
-      const field = settings.fields[key]!;
-      const annotations = Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
-      const form = annotations?.providerSettingsForm ?? {};
-      if (form.hidden) return [];
-      return [
-        {
-          key,
-          label: typeof annotations?.title === "string" ? annotations.title : key,
-          description:
-            typeof annotations?.description === "string" ? annotations.description : undefined,
-          placeholder: form.placeholder,
-          secret: form.control === "password",
-        },
-      ];
-    });
 }
