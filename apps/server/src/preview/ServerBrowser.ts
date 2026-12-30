@@ -3240,7 +3240,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              await runPromise(
+              const { offscreen } = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
@@ -3258,13 +3258,16 @@ const make = Effect.gen(function* () {
                   );
                 } else {
                   await runPromise(
-                    Effect.raceFirst(
+                    Effect.raceAllFirst([
                       viewer,
+                      offscreen.pipe(
+                        Effect.andThen(() => (tab.viewers.size === 0 ? Effect.void : Effect.never)),
+                      ),
                       desktopChannel.awaitShown(
                         tab,
                         Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
                       ),
-                    ),
+                    ]),
                   );
                 }
                 tab.onViewerActive = null;

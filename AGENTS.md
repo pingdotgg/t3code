@@ -53,7 +53,7 @@ Use your judgment on defaults. Get the developer’s approval before overriding 
 
 - Wait while `.t3/setup-running` names a live PID. Never race installs. Check `.t3/setup-failed` for errors. If no `.t3/setup-*` marker exists, run `vp i`. Put extra worktrees next to this one and remove them when done.
 - [Dev setup, ports and auth](docs/operations/00_development.md). Keep browser dev single-origin for remote users. Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset.
-- To share, run `vp run dev --share` and give the user the full `pairingUrl:` unopened. Never consume their link or configure `tailscale serve` manually. Mint a replacement with `node apps/server/src/bin.ts pair`.
+- To share, run `vp run dev --share --home-dir .t3` from the repo root and give the user the full `pairingUrl:` unopened. Never consume their link or configure `tailscale serve` manually. Mint a replacement with `node apps/server/src/bin.ts pair --base-dir .t3` from the same root.
 - When the user asks for a change in "my app" or "the app I'm using", they mean the T3 Code window in front of them, and you are done only when it shows the change. If a theme can't do it, edit this checkout, start `vp run dev:web` in the background and leave it running, then run `t3 frontend use <Local URL>`. Check `t3 frontend status` first so you can switch back. `t3 frontend restore` returns to the bundled frontend. This only works when their desktop app runs on this machine. Never switch their app unasked.
 
 ## Hit every surface
