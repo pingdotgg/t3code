@@ -8,6 +8,7 @@ import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   createNativeReviewDiffStyle,
+  hashNativeReviewRows,
   NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
   NATIVE_REVIEW_DIFF_ROW_HEIGHT,
   type NativeReviewDiffData,
@@ -176,8 +177,9 @@ export function ReviewDiffView(
     () => new Set(collapsedFileIdsKey === "" ? [] : collapsedFileIdsKey.split("\n")),
     [collapsedFileIdsKey],
   );
+  const rowsDigest = useMemo(() => hashNativeReviewRows(rowsJson), [rowsJson]);
   // Like apps/mobile's, tokens follow the content, the color scheme and the row set.
-  const tokensResetKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}`;
+  const tokensResetKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}:${rowsDigest}`;
   const highlighting = useNativeReviewDiffHighlighting({
     files: props.data.files,
     rows: props.data.rows,

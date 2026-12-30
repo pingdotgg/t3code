@@ -665,3 +665,14 @@ export function getCachedNativeReviewDiffData(
   });
   return data;
 }
+
+export function hashNativeReviewRows(rowsJson: string): string {
+  let djb2 = 5381;
+  let fnv1a = 0x811c9dc5;
+  for (let index = 0; index < rowsJson.length; index += 1) {
+    const code = rowsJson.charCodeAt(index);
+    djb2 = (Math.imul(djb2, 33) ^ code) | 0;
+    fnv1a = Math.imul(fnv1a ^ code, 0x01000193);
+  }
+  return `${rowsJson.length}:${(djb2 >>> 0).toString(36)}:${(fnv1a >>> 0).toString(36)}`;
+}
