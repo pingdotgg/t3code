@@ -342,17 +342,18 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     }
   };
   const launchingScripts = useRef(new Set<string>());
-  const runProjectScriptStable = useStableCallback((script: ProjectScript) => {
-    const key = JSON.stringify([environmentId, activeThreadId, script.id]);
+  const launchScriptOnce = async (...args: Parameters<typeof runProjectScript>) => {
+    const [script] = args;
+    // Chat code blocks share one script id, so only the command tells them apart.
+    const key = JSON.stringify([environmentId, activeThreadId, script.id, script.command]);
     if (launchingScripts.current.has(key)) return;
     launchingScripts.current.add(key);
-    return runProjectScript(script).finally(() => {
-      launchingScripts.current.delete(key);
-    });
-  });
+    await runProjectScript(...args).finally(() => launchingScripts.current.delete(key));
+  };
+  const runProjectScriptStable = useStableCallback(launchScriptOnce);
 
   const runShellCommand = (command: string) => {
-    void runProjectScript(
+    void launchScriptOnce(
       {
         id: "chat-code-block",
         name: m(msg("Chat code block")),
