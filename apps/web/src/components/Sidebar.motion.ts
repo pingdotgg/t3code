@@ -1,4 +1,10 @@
 const motionTiming = { duration: 150, easing: "ease-out" };
+// Reveal group members from the heading, without resizing or remounting the open row.
+const groupTiming = { duration: 150, easing: "cubic-bezier(.2,.7,.2,1)" };
+const folded = "inset(0 0 100% 0)";
+const reveal = (visible: number) => `inset(0 0 ${(1 - visible) * 100}% 0)`;
+const rowGroup = (row: HTMLElement) =>
+  row.querySelector<HTMLElement>('[data-sidebar-parent^="group:"]')?.dataset.sidebarParent;
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
@@ -32,8 +38,23 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     "(prefers-reduced-motion: reduce)",
   );
   const running = new Map<HTMLElement, { animation: Animation; offset: number }>();
-  const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
+  const entering = new Map<HTMLElement, { animation: Animation; travel: number; start: number }>();
   const exiting = new Map<HTMLElement, Animation>();
+  // A rapid reopen can mount a new element for a member still fading out.
+  const folding = new Map<
+    string,
+    { clone: HTMLElement; from: number; animation: Animation; group: string }
+  >();
+  const stopFold = (key: string, returningGroup?: string) => {
+    const exit = folding.get(key);
+    if (!exit) return 0;
+    const visible = exit.from * (1 - progress(exit.animation));
+    folding.delete(key);
+    exiting.delete(exit.clone);
+    exit.animation.cancel();
+    exit.clone.remove();
+    return exit.group === returningGroup ? visible : 0;
+  };
   let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
   const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
   const originalPaddingBottom = parent.style.paddingBottom;
@@ -75,9 +96,19 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     for (const node of exiting.keys()) node.remove();
     entering.clear();
     exiting.clear();
+    folding.clear();
   };
-  const fadeOut = (node: HTMLElement, position: RowPosition, travel: number, shift: number) => {
+  const fadeOut = (
+    node: HTMLElement,
+    position: RowPosition,
+    travel: number,
+    shift: number,
+    crossing: boolean,
+  ) => {
     if (position.height === 0) return;
+    const group = crossing ? undefined : rowGroup(node);
+    const key = group ? node.dataset.threadItem : undefined;
+    if (key) stopFold(key);
     const clone = node.cloneNode(true) as HTMLElement;
     for (const element of [clone, ...clone.querySelectorAll("*")]) {
       for (const attribute of Array.from(element.attributes)) {
@@ -108,23 +139,29 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     });
     parent.append(clone);
     const entry = entering.get(node);
-    const entryProgress = entry ? progress(entry.animation) : 1;
+    const entryProgress = entry ? entry.start + (1 - entry.start) * progress(entry.animation) : 1;
+    // The clone already includes the unfinished entry offset.
+    const exitTravel = key ? travel * entryProgress : travel;
     const animation = clone.animate(
       [
-        { opacity: entryProgress, transform: "translateY(0px)" },
-        { opacity: 0, transform: `translateY(${travel}px)` },
+        {
+          opacity: entryProgress,
+          transform: "translateY(0px)",
+          ...(key && { clipPath: reveal(entryProgress) }),
+        },
+        { opacity: 0, transform: `translateY(${exitTravel}px)`, ...(key && { clipPath: folded }) },
       ],
-      motionTiming,
+      key ? groupTiming : motionTiming,
     );
+    if (key && group) folding.set(key, { clone, from: entryProgress, animation, group });
     exiting.set(clone, animation);
-    animation.addEventListener(
-      "finish",
-      () => {
-        clone.remove();
-        exiting.delete(clone);
-      },
-      { once: true },
-    );
+    const cleanup = () => {
+      clone.remove();
+      exiting.delete(clone);
+      if (key && folding.get(key)?.clone === clone) folding.delete(key);
+    };
+    animation.addEventListener("finish", cleanup, { once: true });
+    animation.addEventListener("cancel", cleanup, { once: true });
   };
 
   const cancel = (node: HTMLElement) => {
@@ -189,6 +226,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       );
       // Rows that fade out and back in instead of moving.
       const crossed = new Set<HTMLElement>();
+      // Remounts in the same update (e.g. moving to Working) still need both fades.
+      const arriving = new Set<string>();
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
@@ -199,7 +238,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           if ((!nextPosition || crossed.has(node)) && position.height > 0) fadeCount++;
         }
         for (const [node, position] of next) {
-          if ((!positions.has(node) || crossed.has(node)) && position.height > 0) fadeCount++;
+          if (!positions.has(node) || crossed.has(node)) {
+            if (position.height > 0) fadeCount++;
+            if (node.dataset.threadItem) arriving.add(node.dataset.threadItem);
+          }
         }
       }
       const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
@@ -254,7 +296,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           const travel = delta === undefined ? rowTravel(position.height) : -delta;
           const startTop = position.top + remainingOffset(node) + shift;
           if (passesViewport(startTop, travel, position.height)) {
-            fadeOut(node, position, travel, shift);
+            fadeOut(node, position, travel, shift, arriving.has(node.dataset.threadItem ?? ""));
           }
         }
         // The clones above read these animations, so they stop only now.
@@ -278,22 +320,35 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           const position = next.get(node)!;
           const previousTop = positions!.get(node)?.top;
           if (previousTop === undefined || crossed.has(node)) {
+            const key = node.dataset.threadItem;
+            const group = crossed.has(node) ? undefined : rowGroup(node);
+            const start = key ? stopFold(key, group) : 0;
             if (position.height > 0) {
               const delta = ridingDelta(
                 nextOrder,
                 index,
                 (n) => positions!.has(n) && !crossed.has(n),
               );
-              const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              const travel =
+                (delta === undefined ? -rowTravel(position.height) : delta) * (1 - start);
               if (!passesViewport(position.top, travel, position.height)) continue;
+              const fold = group !== undefined;
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
-                  { opacity: 1, transform: "translateY(0px)" },
+                  {
+                    opacity: start,
+                    transform: `translateY(${travel}px)`,
+                    ...(fold && { clipPath: reveal(start) }),
+                  },
+                  {
+                    opacity: 1,
+                    transform: "translateY(0px)",
+                    ...(fold && { clipPath: reveal(1) }),
+                  },
                 ],
-                motionTiming,
+                fold ? groupTiming : motionTiming,
               );
-              entering.set(node, { animation, travel });
+              entering.set(node, { animation, travel, start });
               animation.addEventListener(
                 "finish",
                 () => {
