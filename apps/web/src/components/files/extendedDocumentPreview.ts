@@ -148,6 +148,7 @@ function odfStyleMarks(
       "style:text-underline-style",
       "style:text-line-through-style",
       "style:text-position",
+      "fo:text-transform",
     ])
       found[key] ??= properties[key]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
@@ -182,6 +183,10 @@ function odfStyleMarks(
     normalStyle: found["fo:font-style"] === "normal",
     // Writer keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as in RTF.
     symbol: found.font === undefined ? undefined : /^(['"]?)symbol\1$/i.test(found.font),
+    caps:
+      found["fo:text-transform"] === undefined
+        ? undefined
+        : found["fo:text-transform"] === "uppercase",
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -200,13 +205,20 @@ function odfFieldHidden(field: XmlNode): boolean | undefined {
   if (/^true$/i.test(condition)) return true;
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(condition) ? Number(condition) !== 0 : undefined;
 }
+// The style and last number of each lower level of a list, by level.
+type OdfSubEnds = { style: string; last: number | undefined }[];
 async function odfHtml(
   node: XmlNode,
   archive: JSZip,
   listStyles: Map<string, XmlNode>,
   imageAlt = "",
   inRepeatedRow = false,
-  list: [string, number] = ["", 0],
+  list: [
+    style: string,
+    level: number,
+    subEnds?: OdfSubEnds | undefined,
+    carriedEnds?: OdfSubEnds | undefined,
+  ] = ["", 0],
   orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   hidden = false,
@@ -215,9 +227,15 @@ async function odfHtml(
   // CSS draws underline and strikethrough through every descendant, so they wrap text, letting a span turn them off.
   decorations: readonly ("u" | "s")[] = [],
   symbol = false,
+  caps = false,
+  subLists = new Map<string, OdfSubEnds>(),
 ): Promise<string> {
   const decorate = (value: string) =>
-    decorations.reduceRight((inner, mark) => `<${mark}>${inner}</${mark}>`, value);
+    decorations.reduceRight(
+      (inner, mark) => `<${mark}>${inner}</${mark}>`,
+      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
+    );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
     ? undefined
@@ -293,7 +311,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists)}`;
   }
   if (
     [
@@ -347,12 +365,20 @@ async function odfHtml(
       ? Number(node.attrs["table:number-rows-repeated"]) > 1
       : inRepeatedRow;
   // Sub-lists nest directly in list items; a list in a table cell, frame or note restarts at level 1.
-  const nextList: [string, number] =
+  const nextList: typeof list =
     node.name === "text:list"
-      ? [node.attrs["text:style-name"] || list[0], list[1] + 1]
+      ? [node.attrs["text:style-name"] || list[0], list[1] + 1, list[2], list[3]]
       : node.name === "text:list-item" || node.name === "text:list-header"
         ? list
         : ["", 0];
+  // A list shares the last number of each lower level with the lists that continue it.
+  if (node.name === "text:list" && !list[1]) {
+    const styleLists = `\n${nextList[0]}`;
+    const continued = node.attrs["text:continue-numbering"] === "true" ? styleLists : "";
+    nextList[2] = subLists.get(node.attrs["text:continue-list"] ?? continued) ?? [];
+    nextList[3] = [...nextList[2]];
+    for (const key of [styleLists, node.attrs["xml:id"]]) if (key) subLists.set(key, nextList[2]);
+  }
   const numberStyle =
     node.name === "text:list"
       ? listStyles
@@ -378,6 +404,7 @@ async function odfHtml(
   const childScript = style?.script !== undefined ? style.script : drawing ? null : script;
   const inherited = drawing ? [] : decorations;
   const childSymbol = style?.symbol ?? (!drawing && symbol);
+  const childCaps = style?.caps ?? (!drawing && caps);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -391,6 +418,9 @@ async function odfHtml(
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
   if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
+  // Lower levels start again under an item with its own number.
+  if (node.name === "text:list-item" && !odfMarkerlessItem(node))
+    for (const ends of [list[2], list[3]]) ends?.splice(list[1] + 1);
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -408,6 +438,8 @@ async function odfHtml(
       childScript,
       childDecorations,
       childSymbol,
+      childCaps,
+      subLists,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -476,7 +508,9 @@ async function odfHtml(
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
+  const carried = continueNumbering === "false" ? undefined : list[3]?.[nextList[1]];
+  const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
+  const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
     continuedFrom === undefined
       ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
@@ -496,6 +530,14 @@ async function odfHtml(
       listEnds.set(odpKey, last);
     }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
+  }
+  if (node.name === "text:list" && nextList[2]) {
+    nextList[2][nextList[1]] = {
+      style: nextList[0],
+      last: numberingLevel && listEnds.get(styleKey),
+    };
+    // Only the first sub-list at a level counts on from the list before the break.
+    delete nextList[3]?.[nextList[1]];
   }
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
@@ -1079,7 +1121,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const decodeBytes = () => {
     if (!encodedLength) return;
     const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
-    run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
+    // In a \fcharset2 Symbol font each byte is a glyph number, not a letter.
+    if (symbolFonts.has(state.font) && symbolNamedFonts.has(state.font))
+      for (const byte of encoded.subarray(0, encodedLength))
+        run += escape(symbolGlyph(0xf000 + byte) ?? decoder.decode(Uint8Array.of(byte)));
+    else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
   const flush = () => {
@@ -1206,7 +1252,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (fallback === 0 && !/^uc?-?\d/.test(source.slice(i, i + 4))) flush();
       if (next === "\\" || next === "{" || next === "}") {
         i++;
-        emit(next);
+        emitByte(next.charCodeAt(0));
         continue;
       }
       if (next === "*") {
