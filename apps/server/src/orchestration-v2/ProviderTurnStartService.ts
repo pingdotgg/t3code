@@ -3869,6 +3869,9 @@ export const layer: Layer.Layer<
       const prompt =
         attempt.reason === "initial" &&
         !manualResume &&
+        // History has already been sized. Deliver late steers on the running turn instead.
+        (session.driver !== "codex" ||
+          (effectiveHandoffs.length === 0 && retryHandoff.handoffs.length === 0)) &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({

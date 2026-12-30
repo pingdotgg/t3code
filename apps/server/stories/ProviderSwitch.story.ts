@@ -169,6 +169,39 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("a waiting Codex steer follows a handoff whose history budget is already fixed", () => {
+    const t = Thread.ref("waiting-handoff");
+    const switchStory = Story.make({
+      name: "waiting-handoff",
+      defaultModel: claudeModel,
+      providers: {
+        claude: { driver: "claudeAgent" },
+        codex: { driver: "codex", prefersMessageReferences: true, attachesMessageText: true },
+      },
+    });
+    const { claude, codex } = switchStory.providers;
+    return switchStory(
+      Story.runningTurn(t, "Investigate"),
+      Story.emit(Provider.assistantMessage(t, "Found the cause")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.switchProvider(t, codexModel)),
+      Story.when(Thread.send(t, "Fix it")),
+      Story.call(claude.unloadThread, { threadId: t }),
+      Story.when(
+        Thread.send(t, "late update ".repeat(3000), {
+          deliveryIntent: "steer",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+        }),
+      ),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(t, /Found the cause[\s\S]*Fix it$/, { provider: codex }),
+      Story.call(codex.steerTurn, { threadId: t, text: /attached above as t3_message_/ }),
+      Story.succeed(codex.steerTurn),
+    );
+  });
+
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");
     return story(
