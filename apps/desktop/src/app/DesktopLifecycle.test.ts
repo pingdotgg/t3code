@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -25,6 +26,7 @@ function layerElectronApp(
   quit: Effect.Effect<void> = Effect.void,
   exit: (code: number) => Effect.Effect<void> = () => Effect.void,
   relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void> = () => Effect.void,
+  whenReady: Effect.Effect<void> = Effect.void,
 ) {
   const registerListener = (eventName: string, listener: (...args: readonly unknown[]) => void) =>
     Effect.acquireRelease(
@@ -41,7 +43,7 @@ function layerElectronApp(
     metadata: Effect.die("unexpected metadata read"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
-    whenReady: Effect.void,
+    whenReady,
     requestSingleInstanceLock: () => Effect.succeed(true),
     quit,
     exit,
@@ -122,7 +124,7 @@ describe("DesktopLifecycle", () => {
         appImagePath: Option.none(),
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer().pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(
@@ -202,7 +204,7 @@ describe("DesktopLifecycle", () => {
         appImagePath: Option.none(),
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer().pipe(
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
@@ -245,7 +247,7 @@ describe("DesktopLifecycle", () => {
         platform: "linux",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer().pipe(
         Layer.provideMerge(
           layerElectronApp(
             new Map(),
@@ -294,7 +296,7 @@ describe("DesktopLifecycle", () => {
         platform: "darwin",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer().pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow()),
@@ -341,6 +343,7 @@ describe("DesktopLifecycle", () => {
     (platform) =>
       Effect.gen(function* () {
         const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const appReady = yield* Deferred.make<void>();
         const shutdownRequested = yield* Deferred.make<void>();
         const allowShutdown = yield* Deferred.make<void>();
         const quitRequested = yield* Deferred.make<void>();
@@ -349,6 +352,9 @@ describe("DesktopLifecycle", () => {
         const quit = Effect.sync(() => {
           events.push("quit");
         }).pipe(Effect.andThen(Deferred.succeed(quitRequested, undefined)), Effect.asVoid);
+        const destroyAll = Effect.sync(() => {
+          events.push("destroy");
+        });
         const flushMainWindowBounds = Effect.sync(() => {
           events.push("flush");
         });
@@ -367,10 +373,18 @@ describe("DesktopLifecycle", () => {
           appImagePath: Option.none(),
         } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
-        const layer = DesktopLifecycle.layer.pipe(
-          Layer.provideMerge(layerElectronApp(appListeners, quit)),
+        const layer = DesktopLifecycle.layer().pipe(
+          Layer.provideMerge(
+            layerElectronApp(
+              appListeners,
+              quit,
+              () => Effect.void,
+              () => Effect.void,
+              Deferred.await(appReady),
+            ),
+          ),
           Layer.provideMerge(layerElectronTheme),
-          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerElectronWindow(destroyAll)),
           Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
           Layer.provideMerge(layerEnvironment),
           Layer.provideMerge(layerDesktopShutdown),
@@ -390,8 +404,10 @@ describe("DesktopLifecycle", () => {
               const sigtermBefore = process.rawListeners("SIGTERM");
               assert.equal(sigintBefore.length, initialSigintCount + 1);
               assert.equal(sigtermBefore.length, initialSigtermCount + 1);
+              assert.deepEqual(removeAllSpy.mock.calls, []);
 
-              appListeners.get("ready")?.();
+              yield* Deferred.succeed(appReady, undefined);
+              yield* Effect.yieldNow;
 
               assert.deepEqual(
                 removeAllSpy.mock.calls.map(([event]) => event),
@@ -405,10 +421,11 @@ describe("DesktopLifecycle", () => {
               sigtermListener("SIGTERM");
 
               yield* Deferred.await(shutdownRequested);
-              assert.deepEqual(events, ["flush", "request"]);
+              assert.deepEqual(events, ["flush", "destroy", "request"]);
+              assert.isTrue(yield* Ref.get((yield* DesktopState.DesktopState).quitClosedWindows));
               yield* Deferred.succeed(allowShutdown, undefined);
               yield* Deferred.await(quitRequested);
-              assert.deepEqual(events, ["flush", "request", "quit"]);
+              assert.deepEqual(events, ["flush", "destroy", "request", "quit"]);
             }),
           ).pipe(Effect.provide(layer));
         } finally {
@@ -418,5 +435,164 @@ describe("DesktopLifecycle", () => {
         assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
         assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
       }),
+  );
+
+  it.effect("interrupts the main fiber on pre-registration signals and hands off on POSIX", () =>
+    Effect.gen(function* () {
+      const initialSigintCount = process.listenerCount("SIGINT");
+      const initialSigtermCount = process.listenerCount("SIGTERM");
+
+      // Pre-registration signal interrupts the fiber and runs scope finalizers.
+      const preRegStarted = yield* Deferred.make<void>();
+      const preRegFinalized = yield* Deferred.make<void>();
+      const preRegExit = yield* Deferred.make<number>();
+      const preRegMain = DesktopLifecycle.makeRunMain({
+        exit: (code) => {
+          Deferred.doneUnsafe(preRegExit, Exit.succeed(code));
+        },
+      });
+      preRegMain.runMain(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* Effect.addFinalizer(() =>
+              Deferred.succeed(preRegFinalized, undefined).pipe(Effect.asVoid),
+            );
+            yield* Deferred.succeed(preRegStarted, undefined);
+            return yield* Effect.never;
+          }),
+        ),
+      );
+      yield* Deferred.await(preRegStarted);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount + 1);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount + 1);
+      process.listeners("SIGTERM").at(-1)?.("SIGTERM");
+      yield* Deferred.await(preRegFinalized);
+      assert.equal(yield* Deferred.await(preRegExit), 130);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
+
+      // On POSIX, DesktopLifecycle takes over SIGINT/SIGTERM and removes the fallback listener.
+      const posixMain = DesktopLifecycle.makeRunMain({
+        exit: (code) => {
+          throw new Error(`unexpected process exit ${code}`);
+        },
+      });
+      const posixRegistered = yield* Deferred.make<void>();
+      const posixQuit = yield* Deferred.make<void>();
+      const posixFinalized = yield* Deferred.make<void>();
+      const posixEvents: string[] = [];
+      const posixLayer = DesktopLifecycle.layer(posixMain.takeOverSignals).pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            new Map(),
+            Effect.sync(() => {
+              posixEvents.push("quit");
+            }).pipe(Effect.andThen(Deferred.succeed(posixQuit, undefined)), Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(
+          layerElectronWindow(
+            Effect.sync(() => {
+              posixEvents.push("destroy");
+            }),
+          ),
+        ),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+      posixMain.runMain(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const shutdown = yield* DesktopShutdown.DesktopShutdown;
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                posixEvents.push("finalizer");
+              }).pipe(
+                Effect.andThen(shutdown.markComplete),
+                Effect.andThen(Deferred.succeed(posixFinalized, undefined)),
+                Effect.asVoid,
+              ),
+            );
+            yield* lifecycle.register(Effect.succeed(false));
+            yield* Deferred.succeed(posixRegistered, undefined);
+            yield* shutdown.awaitRequest;
+          }),
+        ).pipe(Effect.provide(posixLayer)),
+      );
+      yield* Deferred.await(posixRegistered);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount + 1);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount + 1);
+      process.listeners("SIGTERM").at(-1)?.("SIGTERM");
+      yield* Deferred.await(posixFinalized);
+      yield* Deferred.await(posixQuit);
+      assert.deepEqual(posixEvents, ["destroy", "finalizer", "quit"]);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
+    }),
+  );
+
+  it.effect("keeps runner signal interruption active on win32", () =>
+    Effect.gen(function* () {
+      const initialSigintCount = process.listenerCount("SIGINT");
+      const initialSigtermCount = process.listenerCount("SIGTERM");
+      const winExit = yield* Deferred.make<number>();
+      const winRegistered = yield* Deferred.make<void>();
+      const winFinalized = yield* Deferred.make<void>();
+      const winMain = DesktopLifecycle.makeRunMain({
+        exit: (code) => {
+          Deferred.doneUnsafe(winExit, Exit.succeed(code));
+        },
+      });
+      const winLayer = DesktopLifecycle.layer(winMain.takeOverSignals).pipe(
+        Layer.provideMerge(layerElectronApp(new Map())),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "win32",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+      winMain.runMain(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const shutdown = yield* DesktopShutdown.DesktopShutdown;
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            yield* Effect.addFinalizer(() =>
+              shutdown.markComplete.pipe(
+                Effect.andThen(Deferred.succeed(winFinalized, undefined)),
+                Effect.asVoid,
+              ),
+            );
+            yield* lifecycle.register(Effect.succeed(false));
+            yield* Deferred.succeed(winRegistered, undefined);
+            yield* shutdown.awaitRequest;
+          }),
+        ).pipe(Effect.provide(winLayer)),
+      );
+      yield* Deferred.await(winRegistered);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount + 1);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount + 1);
+      process.listeners("SIGINT").at(-1)?.("SIGINT");
+      yield* Deferred.await(winFinalized);
+      assert.equal(yield* Deferred.await(winExit), 130);
+      assert.equal(process.listenerCount("SIGINT"), initialSigintCount);
+      assert.equal(process.listenerCount("SIGTERM"), initialSigtermCount);
+    }),
   );
 });

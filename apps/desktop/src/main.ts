@@ -15,7 +15,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Runtime from "effect/Runtime";
 
 import * as Electron from "electron";
 
@@ -226,9 +225,12 @@ const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
   ),
 );
 
+const desktopMain = DesktopLifecycle.makeRunMain();
+const layerDesktopLifecycle = DesktopLifecycle.layer(desktopMain.takeOverSignals);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   // The same layer as the application's, so both share one quit state.
-  Layer.provide(DesktopLifecycle.layer),
+  Layer.provide(layerDesktopLifecycle),
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
   Layer.provideMerge(layerDesktopWslEnvironment),
@@ -249,7 +251,7 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
 );
 
 const layerDesktopApplication = Layer.mergeAll(
-  DesktopLifecycle.layer,
+  layerDesktopLifecycle,
   layerDesktopAppActivation,
   DesktopWebLinks.layer,
   DesktopThreadNotifications.layer,
@@ -309,13 +311,4 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-// DesktopLifecycle owns SIGINT/SIGTERM; NodeRuntime.runMain would interrupt the fiber with exit 130.
-const runDesktopMain = Runtime.makeRunMain(({ fiber, teardown }) => {
-  fiber.addObserver((exit) => {
-    teardown(exit, (code) => {
-      if (code !== 0) process.exit(code);
-    });
-  });
-});
-
-DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), runDesktopMain);
+DesktopApp.program.pipe(Effect.provide(layerDesktopRuntime), desktopMain.runMain);
