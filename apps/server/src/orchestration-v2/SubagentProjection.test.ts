@@ -447,17 +447,9 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   );
 });
 
-it("keeps the answer a task gave before a steered message in the same run", () => {
+it("says when a steered run holds replies before its last one", () => {
   const { projection, run } = taskFixture();
-  const conversation = [
-    ["assistant", "Let me read the docs first."],
-    ["user", "Check the tests too."],
-    ["assistant", "ORIGINAL-ANSWER"],
-    ["user", "And the follow-up?"],
-    ["assistant", "Starting on it."],
-    ["assistant", "FOLLOW-UP-ANSWER"],
-  ] as const;
-  const artifacts = conversation.map(([role, text], index) => {
+  const artifacts = (["assistant", "user", "assistant"] as const).map((role, index) => {
     const id = `steered-${index}`;
     const { message, turnItem } = makeSubagentConversationArtifacts({
       messageId: MessageId.make(id),
@@ -468,7 +460,7 @@ it("keeps the answer a task gave before a steered message in the same run", () =
       providerTurnId: null,
       nativeItemRef: null,
       role,
-      text,
+      text: ["ORIGINAL-ANSWER", "And the follow-up?", "FOLLOW-UP-ANSWER"][index]!,
       ordinal: index + 1,
       now: childCreatedAt,
     });
@@ -483,9 +475,7 @@ it("keeps the answer a task gave before a steered message in the same run", () =
     run,
   );
   assert.include(text, "FOLLOW-UP-ANSWER");
-  assert.include(text, "ORIGINAL-ANSWER");
-  assert.notInclude(text, "Let me read the docs first.");
-  assert.notInclude(text, "Starting on it.");
+  assert.include(text, `t3_thread_read {"threadId":"${run.threadId}"}`);
 });
 
 it("adds no model note when Antigravity reports the requested model with its thinking level", () => {

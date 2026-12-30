@@ -749,11 +749,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
-  /**
-   * Adds to `turnItemTypes` the read user messages that follow a reply in their run, unless the
-   * agent went on to other work after a reply its provider did not mark final.
-   */
-  readonly steersAfterReplies?: true;
+  /** Leaves these items unread, such as a run's prompt when only its steers are wanted. */
+  readonly omitTurnItemIds?: ReadonlyArray<TurnItemId>;
   /** Keep app-owned tasks, live nodes, attempts of queued or preparing runs and workspace preparation commands. */
   readonly archiveWorkOnly?: true;
   readonly omitSettledLeafNodes?: boolean;
@@ -5451,28 +5448,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { query, turnDeferredWorkByAnchorId };
     });
 
-    // Reads no payload for a run's prompt, which has no reply before it.
-    const steerFollowsReply = sql`EXISTS (
-      SELECT 1 FROM (
-        SELECT earlier.ordinal, json_extract(earlier.payload_json, '$.phase') AS phase
-        FROM orchestration_v2_projection_turn_items AS earlier
-        WHERE earlier.run_id = orchestration_v2_projection_turn_items.run_id
-          AND earlier.ordinal < orchestration_v2_projection_turn_items.ordinal
-          AND earlier.type = 'assistant_message'
-          AND json_extract(earlier.payload_json, '$.delivery') IS NULL
-        ORDER BY earlier.ordinal DESC LIMIT 1
-      ) AS reply
-      WHERE reply.phase = 'final_answer' OR NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_turn_items AS work
-        WHERE work.run_id = orchestration_v2_projection_turn_items.run_id
-          AND work.ordinal > reply.ordinal
-          AND work.ordinal < orchestration_v2_projection_turn_items.ordinal
-          AND work.type IN (
-            'command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool', 'subagent'
-          )
-      )
-    )`;
-
     const turnItemPredicates = (
       threadId: ThreadId,
       filter: ProjectionRecordFilter | undefined,
@@ -5489,8 +5464,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         ${filter?.turnItemId === undefined ? sql`` : sql`AND turn_item_id = ${filter.turnItemId}`}
         ${filter?.turnItemRequestIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.requestId') IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRequestIds)}))`}
-        ${filter?.turnItemTypes === undefined ? sql`` : sql`AND ${sql.literal(typeColumn)} IN (SELECT value FROM json_each(${encodeIdList(filter.steersAfterReplies ? [...filter.turnItemTypes, "user_message"] : filter.turnItemTypes)}))`}
-        ${filter?.steersAfterReplies ? sql`AND (type <> 'user_message' OR (status = 'completed' AND ${steerFollowsReply}))` : sql``}
+        ${filter?.turnItemTypes === undefined ? sql`` : sql`AND ${sql.literal(typeColumn)} IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
+        ${filter?.omitTurnItemIds === undefined ? sql`` : sql`AND turn_item_id NOT IN (SELECT value FROM json_each(${encodeIdList(filter.omitTurnItemIds)}))`}
         ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
         ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
         ${filter?.turnItemNodeIds === undefined ? sql`` : sql`AND node_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemNodeIds)}))`}

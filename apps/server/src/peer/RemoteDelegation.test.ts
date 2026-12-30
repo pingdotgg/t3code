@@ -106,7 +106,7 @@ interface TimelineEntry {
   readonly id: TurnItemId;
   readonly runId: RunId;
   readonly text: string;
-  readonly type: "assistant_message" | "error";
+  readonly type: "assistant_message" | "user_message" | "error";
 }
 
 interface BoxThread {
@@ -545,9 +545,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           .map((entry, index) => ({ ...entry, position: index + 1 }));
         const visible =
           options.itemId === undefined
-            ? replies.filter(
-                (entry) => options.view === "activity" || entry.type === "assistant_message",
-              )
+            ? replies.filter((entry) => options.view === "activity" || entry.type !== "error")
             : replies.filter((entry) => entry.id === options.itemId);
         const pageSize = yield* Ref.get(thread.pageSize);
         const matching =
@@ -586,13 +584,24 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       retryable: null,
                     },
                   }
-                : {
-                    ...baseItem,
-                    type: "assistant_message",
-                    messageId: MessageId.make(`message:${id}`),
-                    text,
-                    streaming: false,
-                  };
+                : type === "user_message"
+                  ? {
+                      ...baseItem,
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      type: "user_message",
+                      messageId: MessageId.make(`message:${id}`),
+                      inputIntent: "steer",
+                      text,
+                      attachments: [],
+                    }
+                  : {
+                      ...baseItem,
+                      type: "assistant_message",
+                      messageId: MessageId.make(`message:${id}`),
+                      text,
+                      streaming: false,
+                    };
             return {
               position,
               visibility: "local" as const,
@@ -1841,6 +1850,7 @@ const refusals = {
 
 it.effect.each([
   "terminal",
+  "steered",
   "long",
   "later-run",
   "late-item",
@@ -1872,9 +1882,17 @@ it.effect.each([
             text: "History",
             type: "assistant_message",
           }));
-        const last = ["terminal", "long", "no-run", "interrupted"].includes(scenario);
+        const last = ["terminal", "steered", "long", "no-run", "interrupted"].includes(scenario);
         const timeline: Array<TimelineEntry> = [
           ...history(150, boxRunId, "before"),
+          ...(scenario === "steered"
+            ? ["prompt", "steer"].map((id) => ({
+                id: TurnItemId.make(id),
+                runId: boxRunId,
+                text: id,
+                type: "user_message" as const,
+              }))
+            : []),
           {
             id: TurnItemId.make("selected"),
             runId: scenario === "no-run" ? boxLaterRunId : boxRunId,
@@ -1923,6 +1941,10 @@ it.effect.each([
           expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "interrupted" });
           yield* Deferred.await(thread.interruptedOnce);
           expect(yield* Ref.get(thread.stops)).toContain("thread.stop");
+        } else if (scenario === "steered") {
+          expect((yield* taskResult(a, delegated.taskId))?.result).toMatch(
+            /Earlier replies.*t3_thread_read \{"environmentId":".+","threadId":".+"\}\n\nAuthoritative result\.$/,
+          );
         } else {
           expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
             status,

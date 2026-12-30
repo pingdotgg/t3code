@@ -97,6 +97,7 @@ import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import { makeSubagentConversationArtifacts } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import {
@@ -5489,6 +5490,30 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
               streaming: false,
             },
           },
+          // A steered step still returns its last message alone.
+          ...(["assistant", "user"] as const).map((role, index) => {
+            const { turnItem } = makeSubagentConversationArtifacts({
+              messageId: MessageId.make(`${step}:earlier-${role}`),
+              turnItemId: TurnItemId.make(`${step}:earlier-${role}`),
+              threadId,
+              rootNodeId: nodeId,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              role,
+              text: "Earlier in this run.",
+              ordinal: 198 + index,
+              now,
+            });
+            return {
+              id: EventId.make(`${step}:earlier-${role}`),
+              type: "turn-item.updated" as const,
+              threadId,
+              runId: step,
+              occurredAt: now,
+              payload: { ...turnItem, runId: step },
+            };
+          }),
           {
             id: EventId.make(`${step}:provider-turn`),
             type: "provider-turn.updated",

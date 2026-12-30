@@ -38,7 +38,10 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
-import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  withEarlierRepliesNote,
+  withExecutedModelNote,
+} from "@t3tools/provider-core/server/subagentProjection";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
@@ -718,6 +721,7 @@ const make = Effect.gen(function* () {
     let reply: OrchestratorMcpThreadTimelineItem | undefined;
     let error: OrchestratorMcpThreadTimelineItem | undefined;
     let run: OrchestratorMcpThreadRun | undefined;
+    let steeredPastReplies = false;
     let olderRuns: ReadonlySet<RunId> = new Set();
     let seen = false;
     let oldest: OrchestratorMcpThreadTimelineItem | undefined;
@@ -755,7 +759,13 @@ const make = Effect.gen(function* () {
       const own = read.items.filter((item) => runId === null || item.runId === runId);
       reply ??= own.findLast((item) => item.type === "assistant_message");
       if (failed) error = own.findLast((item) => item.type === "error");
-      if ((failed ? error : reply) !== undefined) break;
+      if ((failed ? error : reply) !== undefined) {
+        const count = (type: OrchestratorMcpThreadTimelineItem["type"]) =>
+          own.filter((item) => item.type === type && item.status === "completed").length;
+        steeredPastReplies =
+          !failed && runId !== null && count("user_message") > 1 && count("assistant_message") > 1;
+        break;
+      }
       // A steer can wait among another run's items, so a user message marks no boundary.
       const placed = read.items.filter(
         (item) => item.runId !== null && item.type !== "user_message",
@@ -772,7 +782,7 @@ const make = Effect.gen(function* () {
         oldest = undefined;
       }
     }
-    return { reply, error, run };
+    return { reply, error, run, steeredPastReplies };
   });
 
   /** The same for a peer too old to page backwards: scans the thread from its start. */
@@ -877,6 +887,11 @@ const make = Effect.gen(function* () {
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
+    if (newestFirst?.steeredPastReplies)
+      text = withEarlierRepliesNote(text, {
+        environmentId: remote.environmentId,
+        threadId: remote.threadId,
+      });
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,

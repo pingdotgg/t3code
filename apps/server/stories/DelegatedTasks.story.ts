@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -74,50 +74,31 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
-  it.effect("[#69153] a steered child reports the answer it gave before the steer", () => {
-    const parent = Thread.ref("steered-answer-parent");
-    const child = Thread.ref("steered-answer-child");
-    const steerChild = (text: string) => [
-      Story.when(Thread.steer(child, text)),
-      Story.call(Provider.steerTurn, { threadId: child }),
-      Story.succeed(Provider.steerTurn),
-    ];
-    return story(
-      Story.runningTurn(parent, "delegate a check"),
-      Story.when(Thread.delegate(parent, "which Node?", { as: child, completionWake: "always" })),
-      Story.turnStarts(child),
-      Story.emit(Provider.turnCompleted(parent)),
-      Story.emit(Provider.assistantMessage(child, "Starting step 0.")),
-      Story.emit(
-        Provider.turnItem(child, {
-          id: "node-version",
-          type: "command_execution",
-          status: "completed",
-          input: "node --version",
-        }),
-      ),
-      ...steerChild("be brief"),
-      Story.emit(
-        Provider.turnItem(child, {
-          id: "node-answer",
-          type: "assistant_message",
-          status: "completed",
-          phase: "final_answer",
-          messageId: MessageId.make("node-answer"),
-          text: "I'm running Node.js 22.14.0.",
-          streaming: false,
-        }),
-      ),
-      ...steerChild("and the package manager?"),
-      Story.emit(Provider.assistantMessage(child, "pnpm 10.")),
-      Story.emit(Provider.turnCompleted(child)),
-      Story.turnStarts(parent, /22\.14\.0[\s\S]*pnpm 10\./),
-      Story.projection(parent, (p) => {
-        assert.notInclude(p.subagents[0]?.result ?? "", "Starting step 0.");
-      }),
-      Story.emit(Provider.turnCompleted(parent)),
-    );
-  });
+  // The stub, like Kiro and OpenCode 1, never says where a steer was read.
+  it.effect.each(["before", "after"] as const)(
+    "[#69153] a child steered %s its first answer tells the parent about that answer",
+    (order) => {
+      const parent = Thread.ref(`steered-${order}-parent`);
+      const child = Thread.ref(`steered-${order}-child`);
+      const answer = Story.emit(Provider.assistantMessage(child, "I'm running Node.js 22."));
+      const steer = [
+        Story.when(Thread.steer(child, "and the package manager?")),
+        Story.call(Provider.steerTurn, { threadId: child }),
+        Story.succeed(Provider.steerTurn),
+      ];
+      return story(
+        Story.runningTurn(parent, "delegate a check"),
+        Story.when(Thread.delegate(parent, "which Node?", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        ...(order === "before" ? [...steer, answer] : [answer, ...steer]),
+        Story.emit(Provider.assistantMessage(child, "pnpm 10.")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /Earlier replies[\s\S]*t3_thread_read[\s\S]*pnpm 10\./),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
 
   it.effect("a peer's follow-up to a finished child leaves the settled parent settled", () => {
     const parent = Thread.ref("settled-followup-parent");

@@ -133,6 +133,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -1039,7 +1040,7 @@ function pageIncludesTerminalTaskResult(input: {
         item.text !== null &&
         !item.textTruncated,
     );
-  // The result holds the stop reason and answers given before a steer, so the page needs them all.
+  // The result ends with the stop reason, so the page shows it only when it has both.
   const notice = subagentStopNotice(input.target, input.run);
   return (
     onPage(
@@ -1049,8 +1050,7 @@ function pageIncludesTerminalTaskResult(input: {
           item.type === "assistant_message" &&
           item.messageId === result.messageId),
     ) &&
-    (notice === undefined || onPage((item) => item.itemId === notice.id)) &&
-    result.earlierTurnItemIds.every((id) => onPage((item) => item.itemId === id))
+    (notice === undefined || onPage((item) => item.itemId === notice.id))
   );
 }
 
@@ -2690,7 +2690,8 @@ const make = Effect.gen(function* () {
       runsNeedingText.some((run) => run.id === taskResultRun.id)
         ? delegatedTaskReportRuns(childControls, taskResultRun)
         : [];
-    const resultRunIds = [...new Set([...runsNeedingText, ...reportRuns].map((run) => run.id))];
+    const resultRuns = [...new Set([...runsNeedingText, ...reportRuns])];
+    const resultRunIds = resultRuns.map((run) => run.id);
     const resultRecords =
       resultRunIds.length === 0
         ? { messages: [], turnItems: [] }
@@ -2699,8 +2700,10 @@ const make = Effect.gen(function* () {
               messageRoles: ["assistant"],
               messageRunIds: resultRunIds,
               turnItemRunIds: resultRunIds,
-              turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-              steersAfterReplies: true,
+              turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "user_message"],
+              omitTurnItemIds: resultRuns.map((run) =>
+                derive.userTurnItem({ messageId: run.userMessageId }),
+              ),
             })
             .pipe(Effect.mapError(threadManagementFailure));
     const resultText = (run: OrchestrationV2Run) =>
@@ -4748,7 +4751,6 @@ const make = Effect.gen(function* () {
               messageRunIds: [run.id],
               turnItemRunIds: [run.id],
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-              steersAfterReplies: true,
             })
             .pipe(Effect.mapError(threadRecordFailure("acknowledge")));
           if (

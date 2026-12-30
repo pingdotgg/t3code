@@ -19126,8 +19126,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageRoles: ["assistant"],
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
-          turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
-          steersAfterReplies: true,
+          turnItemTypes: [
+            ...SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            "user_message",
+            "run_interrupt_request",
+          ],
+          omitTurnItemIds: [childRun, ...reportRuns].map((run) =>
+            idAllocator.derive.userTurnItem({ messageId: run.userMessageId }),
+          ),
           providerTurnAttemptIds: [childRun, ...reportRuns].flatMap(
             (run) => run.activeAttemptId ?? [],
           ),
