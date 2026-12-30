@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-timers -- The child-process ready deadline runs at a callback boundary outside any Effect fiber.
-// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the native modifier-key poller with Node.
+// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns the modifier-key helper with Node.
 
 import * as NodeChildProcess from "node:child_process";
 
@@ -16,19 +16,34 @@ const MAC_MODIFIER_PAIR_DEVICE_MASKS: Record<SnapShotModifier, readonly [number,
   meta: [0x8, 0x10],
 };
 
-export function startMacModifierPairShortcutProcess(
+export async function startMacModifierPairShortcutProcess(
   modifier: SnapShotModifier,
   onTrigger: () => void,
   onFailure: (error: Error) => void,
+  helperPath: string,
 ): Promise<() => void> {
-  const [left, right] = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier];
-  const poller = NodeChildProcess.spawn(
-    "/usr/bin/osascript",
-    [...JXA_STDIN_ARGS, String(left), String(right)],
-    { stdio: ["pipe", "ignore", "pipe"] },
-  );
-  sendJxaScript(poller.stdin, pollerScript);
+  const masks = MAC_MODIFIER_PAIR_DEVICE_MASKS[modifier].map(String);
+  try {
+    const helper = NodeChildProcess.spawn(helperPath, masks, {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return await waitForHelper(helper, helper.stdout, onTrigger, onFailure);
+  } catch {
+    // An unbuilt or unlaunchable native helper must not disable the shortcut.
+    const poller = NodeChildProcess.spawn("/usr/bin/osascript", [...JXA_STDIN_ARGS, ...masks], {
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    sendJxaScript(poller.stdin, pollerScript);
+    return waitForHelper(poller, poller.stderr, onTrigger, onFailure);
+  }
+}
 
+function waitForHelper(
+  child: NodeChildProcess.ChildProcess,
+  output: NodeJS.ReadableStream,
+  onTrigger: () => void,
+  onFailure: (error: Error) => void,
+): Promise<() => void> {
   return new Promise((resolve, reject) => {
     let settled = false;
     let stopped = false;
@@ -37,7 +52,7 @@ export function startMacModifierPairShortcutProcess(
       if (stopped) return;
       stopped = true;
       clearTimeout(readyTimeout);
-      poller.kill();
+      child.kill();
     };
     const fail = (error: Error) => {
       if (stopped) return;
@@ -55,7 +70,7 @@ export function startMacModifierPairShortcutProcess(
       SHORTCUT_HELPER_READY_TIMEOUT_MS,
     );
 
-    poller.stderr.on("data", (chunk: Buffer) => {
+    output.on("data", (chunk: Buffer) => {
       buffered += chunk.toString();
       const lines = buffered.split("\n");
       buffered = lines.pop() ?? "";
@@ -73,10 +88,10 @@ export function startMacModifierPairShortcutProcess(
         } catch {}
       }
     });
-    poller.once("error", (error) => {
+    child.once("error", (error) => {
       fail(error);
     });
-    poller.once("exit", (code) => {
+    child.once("exit", (code) => {
       fail(new Error(`Snapshot shortcut helper exited with code ${code}`));
     });
   });

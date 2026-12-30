@@ -244,7 +244,8 @@ function StartPage({
   };
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     // An open dialog has its own Escape and Enter.
     if (asksForUsage || isKeyForDialog(event)) return;
     if (event.key === "Escape") close();
@@ -252,7 +253,7 @@ function StartPage({
       event.key === "Enter" &&
       canStart &&
       !live.isLoading &&
-      !(event.target as Element).closest("button")
+      !(event.target instanceof Element && event.target.closest("button"))
     ) {
       start();
     }

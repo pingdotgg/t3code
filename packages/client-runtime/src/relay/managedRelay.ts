@@ -515,6 +515,35 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
   };
 }
 
+const RELAY_FAULT_ERRORS: ReadonlySet<string> = new Set<RelayProtectedErrorType["_tag"]>([
+  "RelayInternalError",
+  "RelayEnvironmentLinkUnavailableError",
+]);
+
+/**
+ * The relay gave no decision: it did not answer, could not be reached, or failed (5xx). A host it
+ * can't reach is the host's failure.
+ * False for every refusal, and for any answer this client does not recognize.
+ */
+export function isRelayOutage(error: ManagedRelayClientError): boolean {
+  if (error._tag === "ManagedRelayRequestTimeoutError") return true;
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  if (error.relayError !== undefined) return RELAY_FAULT_ERRORS.has(error.relayError._tag);
+  return error.status === undefined ? error.transportFailed === true : error.status >= 500;
+}
+
+/** The relay says this sign-in or link no longer counts, perhaps in a way only newer clients know. */
+export function isRelayRefusal(error: ManagedRelayClientError): boolean {
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  const { relayError, status } = error;
+  if (relayError === undefined) return status === 401 || status === 403;
+  return (
+    relayError._tag === "RelayAuthInvalidError" ||
+    (relayError._tag === "RelayEnvironmentConnectNotAuthorizedError" &&
+      relayError.reason === "environment_link_not_found")
+  );
+}
+
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
   return (
     error._tag === "ManagedRelayRequestFailedError" &&

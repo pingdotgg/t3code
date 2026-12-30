@@ -2099,11 +2099,29 @@ it.effect.each(["full", "targeted"] as const)(
 );
 
 it.effect.each([
-  { workspace: ".", restore: "full" },
-  { workspace: "pkg", restore: "prepared" },
+  { workspace: ".", restore: "full", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: false, turn: "" },
+  { workspace: ".", restore: "prepared", rules: "app/.gitignore", staged: false, turn: "" },
+  // The new rule file ignores itself, so Git does not list it.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: ".gitignore",
+  },
+  // The checkpoint ignores rule files, but this one is the turn's and hides another of its files.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: "added.txt",
+  },
 ] as const)(
-  "a $restore restore of $workspace keeps a local file staged after the turn dropped its ignore rule",
-  ({ workspace, restore }) =>
+  "a $restore restore of $workspace keeps a local file the turn stopped ignoring in $rules (staged: $staged, also ignores: $turn)",
+  ({ workspace, restore, rules, staged, turn }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2111,18 +2129,28 @@ it.effect.each([
       const cwd = path.join(root, workspace);
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
-      yield* fs.makeDirectory(cwd, { recursive: true });
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "*.local\n");
+      yield* fs.makeDirectory(path.join(cwd, "app"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(root, ".gitignore"),
+        turn === "added.txt" ? "*.local\n.gitignore\n" : "*.local\n",
+      );
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
-      yield* git(["add", "-A"]);
+      const deleted = path.join(cwd, "app", "deleted.local");
+      yield* fs.writeFileString(deleted, "committed\n");
+      yield* git(["add", "-Af"]);
       yield* git(["commit", "-qm", "rules"]);
-      yield* fs.writeFileString(path.join(cwd, "overrides.local"), "theme=red\n");
+      yield* fs.writeFileString(path.join(cwd, "app", "overrides.local"), "theme=red\n");
+      yield* git(["rm", "-q", deleted]);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "dist/\n");
+      yield* fs.writeFileString(path.join(root, rules), `!.gitignore\n!*.local\n${turn}\n`);
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
-      yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
-      yield* git(["add", "-A"]);
+      yield* fs.writeFileString(path.join(cwd, "app", "added.txt"), "turn\n");
+      yield* fs.writeFileString(deleted, "turn\n");
+      if (staged) yield* git(["add", "-A"]);
+      yield* git(["config", "splitIndex.sharedIndexExpire", "now"]);
+      yield* git(["update-index", "--split-index"]);
+      yield* git(["config", "core.splitIndex", "true"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
@@ -2138,9 +2166,14 @@ it.effect.each([
           ...(prepared === undefined ? {} : { currentCheckpointRef, prepared }),
         }),
       );
-      assert.equal(yield* fs.readFileString(path.join(cwd, "overrides.local")), "theme=red\n");
+      assert.equal(
+        yield* fs.readFileString(path.join(cwd, "app", "overrides.local")),
+        "theme=red\n",
+      );
       assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
-      assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+      assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
+      assert.isFalse(yield* fs.exists(deleted));
+      assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
