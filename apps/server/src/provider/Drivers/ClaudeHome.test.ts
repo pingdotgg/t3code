@@ -13,6 +13,7 @@ import {
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
+import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
 it.layer(NodeServices.layer)("ClaudeHome", (it) => {
   describe("Claude home resolution", () => {
@@ -111,6 +112,94 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           (yield* mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host))
             .CLAUDE_CODE_ENTRYPOINT,
         ).toBe("instance");
+      }),
+  );
+
+  it.effect(
+    "leaves the entrypoint unset for API-key auth, so subscriber API credits accept the requests",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const config = { homePath, enabled: true };
+        const host = { CLAUDE_CODE_ENTRYPOINT: "claude-desktop", KEEP: "1" };
+        const apiKey = [{ name: "ANTHROPIC_API_KEY", value: "k", sensitive: true }];
+
+        expect(yield* mergeClaudeProcessEnvironment(config, apiKey, host)).toEqual({
+          ANTHROPIC_API_KEY: "k",
+          CLAUDE_CODE_MCP_APPS_HOST: "1",
+          KEEP: "1",
+        });
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {
+            ...host,
+            ANTHROPIC_API_KEY: "k",
+          })).CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
+
+        const openRouter = yield* mergeClaudeProcessEnvironment(
+          config,
+          [
+            { name: "ANTHROPIC_BASE_URL", value: "https://openrouter.ai/api", sensitive: false },
+            { name: "ANTHROPIC_AUTH_TOKEN", value: "t", sensitive: true },
+            { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+          ],
+          { ...host, ANTHROPIC_API_KEY: "host-key" },
+        );
+        expect(openRouter.CLAUDE_CODE_ENTRYPOINT).toBe("t3-code");
+        expect(openRouter.ANTHROPIC_AUTH_TOKEN).toBe("t");
+        expect(openRouter.ANTHROPIC_API_KEY).toBe("");
+
+        yield* fileSystem.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify({ env: { ANTHROPIC_API_KEY: "k" } }),
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, host)).CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "keeps a settings file's other env values when its ANTHROPIC_API_KEY is not a string",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const config = { homePath, enabled: true };
+        const settingsPath = path.join(homePath, "settings.json");
+
+        yield* fileSystem.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            env: {
+              ANTHROPIC_API_KEY: 123,
+              ANTHROPIC_BASE_URL: "https://gateway.example",
+              CLAUDE_CODE_ENTRYPOINT: "custom",
+            },
+          }),
+        );
+        expect((yield* readClaudeSettingsEnv(config, undefined, {})).ANTHROPIC_BASE_URL).toBe(
+          "https://gateway.example",
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {})).CLAUDE_CODE_ENTRYPOINT,
+        ).toBe("custom");
+
+        // A key that is not a string is not API-key auth; one in the process env still is.
+        yield* fileSystem.writeFileString(
+          settingsPath,
+          JSON.stringify({ env: { ANTHROPIC_API_KEY: 123 } }),
+        );
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, {})).CLAUDE_CODE_ENTRYPOINT,
+        ).toBe("t3-code");
+        expect(
+          (yield* mergeClaudeProcessEnvironment(config, undefined, { ANTHROPIC_API_KEY: "k" }))
+            .CLAUDE_CODE_ENTRYPOINT,
+        ).toBeUndefined();
       }),
   );
 });

@@ -78,11 +78,11 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
-    CLAUDE_CODE_ENTRYPOINT: "t3-code",
     // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
     // servers that check for it leave out their app-only tools.
     CLAUDE_CODE_MCP_APPS_HOST: "1",
   };
+  delete baseEnvironment.CLAUDE_CODE_ENTRYPOINT;
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
@@ -91,12 +91,20 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
   // A turned-off Claude never runs, so its settings stay unread.
-  if (!config.enabled) return environment;
-  const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
-    .CLAUDE_CODE_ENTRYPOINT;
-  return settingsEntrypoint
-    ? { ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }
-    : environment;
+  const settingsEnv = config.enabled
+    ? yield* readClaudeSettingsEnv(config, undefined, environment)
+    : {};
+  // Settings are read as written; a key that is not a string is not API-key auth.
+  const settingsApiKey =
+    typeof settingsEnv.ANTHROPIC_API_KEY === "string" ? settingsEnv.ANTHROPIC_API_KEY : undefined;
+  const entrypoint =
+    settingsEnv.CLAUDE_CODE_ENTRYPOINT ||
+    environment.CLAUDE_CODE_ENTRYPOINT ||
+    // Subscriber API credits reject unknown entrypoints; API-key auth keeps the SDK default.
+    ((settingsApiKey ?? environment.ANTHROPIC_API_KEY)?.trim() ? undefined : "t3-code");
+  return entrypoint === undefined
+    ? environment
+    : { ...environment, CLAUDE_CODE_ENTRYPOINT: entrypoint };
 });
 
 /** managed-mcp.json excludes other MCP config and forbids --strict-mcp-config; omit the flag when present. */
