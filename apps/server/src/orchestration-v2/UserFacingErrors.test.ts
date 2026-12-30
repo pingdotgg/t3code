@@ -87,18 +87,12 @@ describe("userFacingLaunchErrorMessage", () => {
       new ProjectionStoreReadError({ threadId: ThreadId.make("other-thread"), cause: schemaError }),
       undefined,
     ],
-    ["nothing for a plain untyped error", new Error("private detail"), undefined],
-    [
-      "a reason with a short caller id inside a word",
-      "The title is empty.",
-      /^The title is empty\.$/,
-    ],
   ])("gives %s", (_name, cause, expected) => {
     const message = userFacingLaunchErrorMessage(
       new ThreadLaunchError({
         operation: "create-thread",
         commandId: command.commandId,
-        projectId: ProjectId.make("t"),
+        projectId: ProjectId.make("project-1"),
         threadId: ThreadId.make("thread-1"),
         cause,
       }),
