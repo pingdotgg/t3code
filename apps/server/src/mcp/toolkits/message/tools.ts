@@ -89,11 +89,11 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const UserStatusUpdateTool = Tool.make(USER_STATUS_UPDATE_TOOL_NAME, {
-  description: `Set the one-line status under this captain's title on its sidebar card. Each call replaces the last one and stays when idle, so never leave it claiming work that ended. Change it only when the job itself changes state (started, needs the user, done), not between steps. Name the overall job or outcome, never the current step, helper threads or counts; the card already shows title, working state, live thread count, and prompts. Sends no message or notification and does not answer the user; when they write, call \`${MESSAGE_USER_TOOL_NAME}\` first.`,
+  description: `Set the one-line status under this captain's title on its sidebar card as work moves on. Each call replaces the last and stays when idle, so never leave it claiming work that ended. The user may see only the latest one hours later, so each status must stand alone: name the work in words they know and where it stands, never thread counts or tool names (the card shows working state and thread count). Sends no message and does not answer the user: put anything they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call it first when they write.`,
   parameters: Schema.Struct({
     status: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({
       description:
-        'One-line plain text, no Markdown, 35 characters or fewer (cuts off around 36; max 80). Name the task or outcome, not workers or counts. Examples: "Investigating login timeout", "Fixes pushed, waiting on CI", "PRs merged; tests green".',
+        'One-line plain text, no Markdown, 35 characters or fewer (cuts off near 36; max 80). Name the work and state, not thread counts or tool names. Good: "PR triage: 2 fixes in review", "Login PR merged". Bad: "Final review", "CI queued".',
     }),
   }),
   success: Schema.Struct({ message: Schema.String }),
