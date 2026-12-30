@@ -227,6 +227,8 @@ export function WorkspaceToolbar(props: {
                       cancelSearch();
                       searchRef.current?.setText("");
                       searchRef.current?.blur();
+                      // Split view keeps this sidebar on screen beside Labs.
+                      searchRef.current?.setActive(false);
                       return;
                     }
                     lastNativeQueryRef.current = nativeEvent.text;

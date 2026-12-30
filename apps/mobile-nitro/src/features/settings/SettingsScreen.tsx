@@ -37,6 +37,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { dismissKeyboard } from "../../ui/uikit.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
@@ -712,6 +713,7 @@ export function SettingsScreen() {
     if (!isHiddenSettingsPhrase(text)) return setQuery(text);
     setQuery("");
     searchField.setText("");
+    dismissKeyboard();
     void savePreferences({ hiddenSettingsUnlocked: true });
     openPage("Labs")(navigation, splitRole);
   };

@@ -5,6 +5,7 @@ import {
   isHiddenSettingsPhrase,
 } from "@t3tools/client-runtime/hidden-settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { Keyboard } from "react-native";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -26,6 +27,7 @@ export function useOpenHiddenSettings() {
   return (query: string): boolean => {
     if (!isHiddenSettingsPhrase(query)) return false;
     void savePreferences({ hiddenSettingsUnlocked: true });
+    Keyboard.dismiss();
     openSettings(navigation, "SettingsLabs");
     return true;
   };

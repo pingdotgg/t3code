@@ -43,6 +43,11 @@ export function SettingsLabsRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const hiddenSettings = useHiddenSettingsState();
+  const { environments } = useEnvironments();
+  const connected = environments.some(
+    (environment) =>
+      environment.connection.phase === "connected" && environment.serverConfig != null,
+  );
 
   // Preference load errors resolve to empty preferences, so this only waits out the first read.
   if (!AsyncResult.isSuccess(preferences))
@@ -114,6 +119,11 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
+        {connected ? null : (
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Connect an environment to try its betas.`}
+          </Text>
+        )}
       </ScrollView>
     </SettingsScreen>
   );
