@@ -1513,9 +1513,22 @@ describe("DesktopWindow", () => {
 
         fakeWindow.windowListeners.get("closed")?.();
         yield* Effect.yieldNow;
-        yield* desktopWindow.navigateMain(warmUrl);
+        const onLoaded = vi.fn();
+        const isLoading = vi.mocked(fakeWindow.window.webContents.isLoadingMainFrame);
+        isLoading.mockReturnValue(true);
+        yield* desktopWindow.navigateMain(warmUrl, onLoaded);
         assert.equal(yield* Ref.get(createCount), 2);
         assert.deepEqual(loaded(), [coldUrl, warmUrl, warmUrl]);
+
+        // This window closes before it loads, so the next one takes the callback, once.
+        fakeWindow.windowListeners.get("closed")?.();
+        yield* Effect.yieldNow;
+        yield* desktopWindow.ensureMain;
+        assert.equal(onLoaded.mock.calls.length, 0);
+        isLoading.mockReturnValue(false);
+        fakeWindow.webContentsListeners.get("did-stop-loading")?.();
+        fakeWindow.webContentsListeners.get("did-stop-loading")?.();
+        assert.equal(onLoaded.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest({ window: fakeWindow.window, createCount, mainWindow })));
     }),
   );

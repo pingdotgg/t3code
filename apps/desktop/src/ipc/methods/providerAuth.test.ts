@@ -22,16 +22,14 @@ const target = {
   flowId: "flow-1",
 };
 
-function makeFakeWindow(loading = false) {
+function makeFakeWindow() {
   const listeners = new Map<string, (...args: unknown[]) => void>();
   const send = vi.fn();
   const window = {
     isDestroyed: () => false,
     webContents: {
       isDestroyed: () => false,
-      isLoadingMainFrame: () => loading,
       send,
-      once: (event: string, listener: () => void) => listeners.set(event, listener),
       on: (event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener),
       removeListener: (event: string) => listeners.delete(event),
     },
@@ -43,15 +41,17 @@ it.effect.each(["stays", "closes", "reloads"] as const)(
   "completes ChatGPT sign-in once when the main window %s meanwhile",
   (scenario) => {
     const original = makeFakeWindow();
-    const reopened = makeFakeWindow(true);
+    const reopened = makeFakeWindow();
     const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const callback = Promise.withResolvers<string>();
     let main = Option.some(original.window);
-    const navigateMain = vi.fn((_url: string) =>
+    const navigated: string[] = [];
+    const navigateMain: DesktopWindow.DesktopWindow["Service"]["navigateMain"] = (url, onLoaded) =>
       Effect.sync(() => {
+        navigated.push(url);
         if (scenario === "closes") main = Option.some(reopened.window);
-      }),
-    );
+        onLoaded?.(Option.getOrThrow(main).webContents);
+      });
 
     return Effect.gen(function* () {
       yield* installProviderAuth(() => callback.promise);
@@ -71,17 +71,15 @@ it.effect.each(["stays", "closes", "reloads"] as const)(
       }
       callback.resolve(CALLBACK_URL);
       expect(yield* Effect.promise(() => reply)).toBe(CALLBACK_URL);
-      expect(reopened.send).not.toHaveBeenCalled();
-      reopened.emit("did-stop-loading");
 
       const delivery = [
         IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL,
         { ...target, callbackUrl: CALLBACK_URL },
       ];
-      expect(navigateMain.mock.calls).toEqual(
+      expect(navigated).toEqual(
         scenario === "stays"
           ? []
-          : [["t3code://app/#/settings/providers?environmentId=remote-1&instanceId=work"]],
+          : ["t3code://app/#/settings/providers?environmentId=remote-1&instanceId=work"],
       );
       expect(original.send.mock.calls).toEqual(scenario === "reloads" ? [delivery] : []);
       expect(reopened.send.mock.calls).toEqual(scenario === "closes" ? [delivery] : []);

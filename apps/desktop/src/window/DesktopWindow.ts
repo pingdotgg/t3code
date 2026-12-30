@@ -149,7 +149,11 @@ export class DesktopWindow extends Context.Service<
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
-    readonly navigateMain: (url: string) => Effect.Effect<void, DesktopWindowError>;
+    /** `onLoaded` waits for a main window to finish loading, even if this one closes first. */
+    readonly navigateMain: (
+      url: string,
+      onLoaded?: (webContents: Electron.WebContents) => void,
+    ) => Effect.Effect<void, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
     readonly createMainIfBackendReady: Effect.Effect<void, DesktopWindowError>;
     readonly showConnectingSplash: Effect.Effect<void>;
@@ -581,6 +585,7 @@ export const make = Effect.gen(function* () {
   let hasCreatedMain = false;
   let mainClosedDuringStartup = false;
   let pendingAppUrl: string | null = null;
+  const pendingOnLoaded: Array<(webContents: Electron.WebContents) => void> = [];
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
@@ -592,6 +597,13 @@ export const make = Effect.gen(function* () {
     Electron.BrowserWindow,
     (url: string) => Effect.Effect<void>
   >();
+  const runPendingOnLoaded = Effect.gen(function* () {
+    const main = yield* electronWindow.main;
+    if (Option.isNone(main) || main.value.isDestroyed()) return;
+    const { webContents } = main.value;
+    if (webContents.isLoadingMainFrame()) return;
+    for (const onLoaded of pendingOnLoaded.splice(0)) onLoaded(webContents);
+  });
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
@@ -1368,6 +1380,11 @@ export const make = Effect.gen(function* () {
       currentLoadUrl = applicationUrl;
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
     });
+    // `did-finish-load` can fire while the main frame still reports loading.
+    window.webContents.on("did-stop-loading", () => {
+      if (pendingOnLoaded.length === 0 || developmentLoadRetryFiber !== undefined) return;
+      runFork(runPendingOnLoaded);
+    });
     window.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (!isMainFrame) {
         return;
@@ -1544,7 +1561,7 @@ export const make = Effect.gen(function* () {
     return yield* createMain;
   }).pipe(mainWindowMutex.withPermits(1), Effect.withSpan("desktop.window.ensureMain"));
 
-  const navigateMain = Effect.fn("desktop.window.navigateMain")(function* (url: string) {
+  const loadMain = Effect.fn("desktop.window.loadMain")(function* (url: string) {
     const followUp = yield* mainWindowMutex.withPermits(1)(
       Effect.gen(function* () {
         if (yield* Ref.get(desktopState.quitting)) {
@@ -1582,6 +1599,20 @@ export const make = Effect.gen(function* () {
       }),
     );
     yield* followUp;
+  });
+
+  const navigateMain = Effect.fn("desktop.window.navigateMain")(function* (
+    url: string,
+    onLoaded?: (webContents: Electron.WebContents) => void,
+  ) {
+    yield* loadMain(url).pipe(
+      Effect.ensuring(
+        Effect.suspend(() => {
+          if (onLoaded) pendingOnLoaded.push(onLoaded);
+          return runPendingOnLoaded;
+        }),
+      ),
+    );
   });
 
   const requireWindow = (window: Option.Option<Electron.BrowserWindow>) =>

@@ -119,21 +119,14 @@ export const installProviderAuth = Effect.fn("desktop.ipc.installProviderAuth")(
             instanceId,
           })}`;
         yield* desktopWindow
-          .navigateMain(destination)
+          .navigateMain(destination, (webContents) =>
+            webContents.send(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, delivery),
+          )
           .pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not reopen main window for provider auth callback", cause),
             ),
           );
-        const reopened = yield* windows.main;
-        if (Option.isNone(reopened) || reopened.value.isDestroyed()) return callbackUrl;
-        const { webContents } = reopened.value;
-        const send = () =>
-          webContents.send(IpcChannels.PROVIDER_AUTH_CALLBACK_DELIVERY_CHANNEL, delivery);
-        // The page being replaced must not take the callback. `did-finish-load` can already have
-        // fired while this still reports loading; `did-stop-loading` has not.
-        if (webContents.isLoadingMainFrame()) webContents.once("did-stop-loading", send);
-        else send();
         return callbackUrl;
       }),
     }),
