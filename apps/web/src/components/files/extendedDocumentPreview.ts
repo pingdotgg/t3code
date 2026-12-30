@@ -1339,8 +1339,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } else if (field && !hidden(field)) {
           shownChoice = formFieldChoice(i);
           const glyph = typeof shownChoice === "string" ? shownChoice : rtfSymbolField(source, i);
-          if (glyph) emit(glyph, false);
-          else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
+          if (glyph) {
+            // A SYMBOL field's glyph is in the Symbol font, whatever font surrounds the field.
+            if (typeof shownChoice !== "string") state.smallCaps = false;
+            emit(glyph, false);
+          } else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
             startParagraph();
             state.equationStart = html.length;
             state.skip = false;
