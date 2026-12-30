@@ -75,6 +75,7 @@ const layerTest = (input: {
   readonly onUnref?: () => void;
   readonly spawnResult?: (command: ChildProcess.StandardCommand) => MockSpawnResult | undefined;
   readonly existingPaths?: ReadonlyArray<string>;
+  readonly onStat?: (path: string) => void;
   readonly revealInDesktopApp?: (path: string) => boolean;
   readonly openFolder?: (path: string) => WindowsShellOpen.WindowsFolderOpenResult;
   readonly nativeProbes?: ExternalLauncher.WindowsNativeProbesService | null;
@@ -123,6 +124,10 @@ const layerTest = (input: {
                 input.existingPaths?.includes(path)
                   ? Effect.succeed(true)
                   : fileSystem.exists(path),
+              stat: (path: string) => {
+                input.onStat?.(path);
+                return fileSystem.stat(path);
+              },
             })),
           ).pipe(Layer.provide(NodeServices.layer)),
         ),
@@ -1675,6 +1680,53 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect.skipIf(windowsHost)(
+  "does not probe Linux PATH directories for editors they do not list",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-scan-" });
+      const binDirs = ["a", "b", "c", "d"].map((name) => path.join(home, "path", name));
+      const install = Effect.fn(function* (directory: string, name: string) {
+        yield* fs.writeFileString(path.join(directory, name), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(directory, name), 0o755);
+      });
+      for (const directory of binDirs) yield* fs.makeDirectory(directory, { recursive: true });
+      for (const name of ["code", "xdg-open", "xdg-mime"]) yield* install(binDirs[3]!, name);
+
+      const probed: string[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        assert.deepEqual(yield* launcher.resolveAvailableEditors(), ["vscode", "file-manager"]);
+        assert.deepEqual(
+          probed.filter((file) => file.startsWith(path.join(home, "path"))),
+          ["code", "xdg-open", "xdg-mime"].map((name) => path.join(binDirs[3]!, name)),
+          "editor discovery probed PATH directories for editors they do not list",
+        );
+
+        // The refresh lists the directories again, so it sees editors installed since.
+        yield* install(binDirs[0]!, "zeditor");
+        yield* TestClock.adjust("61 seconds");
+        assert.deepEqual(yield* launcher.resolveSettledAvailableEditors(), [
+          "vscode",
+          "zed",
+          "file-manager",
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env: { HOME: home, PATH: binDirs.join(":"), DISPLAY: ":0" },
+            path: withSystemBin(path, path.join(home, "system-bin")),
+            onStat: (file) => probed.push(file),
+            spawnResult: () => ({ stdout: "files.desktop\n" }),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const launchWindowsShimEditor = (cwd: string) =>

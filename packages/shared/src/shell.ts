@@ -1205,6 +1205,40 @@ const currentPathListing = Effect.fnUntraced(function* (
   return yield* Cache.get(listings, directory);
 });
 
+const PLAIN_NAME_PATTERN = /^[ -~]*$/;
+
+// Lowercased names per PATH directory; undefined for one whose commands must be probed.
+const PathScanIndex = Context.Reference<Map<string, ReadonlySet<string> | undefined> | undefined>(
+  "@t3tools/shared/shell/PathScanIndex",
+  { defaultValue: () => undefined },
+);
+
+/**
+ * Lists each absolute POSIX PATH directory at most once while `scan` runs, so its many command
+ * lookups probe only names that exist. Only for one bounded scan: listings are never rechecked.
+ */
+export const withPathScanIndex = <A, E, R>(scan: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => Effect.provideService(scan, PathScanIndex, new Map()));
+
+const scannedPathNames = Effect.fnUntraced(function* (
+  index: Map<string, ReadonlySet<string> | undefined>,
+  directory: string,
+) {
+  if (index.has(directory)) return index.get(directory);
+  const entries = yield* FileSystem.FileSystem.use((fileSystem) =>
+    fileSystem.readDirectory(directory),
+  ).pipe(
+    // Other failures, such as a directory that is searchable but not readable, prove nothing.
+    Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? [] : undefined)),
+  );
+  // On a case-insensitive filesystem a non-ASCII name can fold to an ASCII command in ways JS does not.
+  const names = entries?.every((entry) => PLAIN_NAME_PATTERN.test(entry))
+    ? new Set(entries.map((entry) => entry.toLowerCase()))
+    : undefined;
+  index.set(directory, names);
+  return names;
+});
+
 // Called within the traced command resolvers.
 const findOnPath = Effect.fnUntraced(function* (
   pathValue: string,
@@ -1227,13 +1261,20 @@ const findOnPath = Effect.fnUntraced(function* (
       .split(pathDelimiterForPlatform(platform))
       .find((entry) => entry === "" || entry === ".") === "";
 
-  // Only Windows multiplies the candidates per directory; elsewhere a listing saves no probe.
+  // Only Windows multiplies the candidates per directory; elsewhere a listing saves probes only
+  // across the lookups of one scan.
   const listings = platform === "win32" ? yield* PathDirectoryListings : undefined;
+  const scanIndex = platform === "win32" ? undefined : yield* PathScanIndex;
   const matches: string[] = [];
   for (const pathEntry of pathEntries) {
     const listing = listings && (yield* currentPathListing(listings, pathEntry));
+    // `path.join` normalizes `..`, so list the directory the probe below reads.
+    const names =
+      scanIndex && path.isAbsolute(pathEntry)
+        ? yield* scannedPathNames(scanIndex, path.join(pathEntry))
+        : listing?.names;
     for (const candidate of candidateProbeOrder(commandCandidates, listing?.listedByLower)) {
-      if (isAbsentFromListing(listing?.names, candidate)) continue;
+      if (isAbsentFromListing(names, candidate)) continue;
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
       const match =
