@@ -1,9 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts/git";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -43,7 +51,33 @@ const resources = vi.hoisted(() => ({
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
+  preparedConnections: new Map<EnvironmentId, PreparedConnection>(),
+  resetPreparedConnectionsAtom: () => {},
 }));
+// The per-destination attachment limit depends on each machine's prepared connection.
+vi.mock(import("../../state/session"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const Atom = await import("effect/reactivity/Atom");
+  const Option = await import("effect/Option");
+  let generation = 0;
+  const family = Atom.family((key: string) => {
+    const idsKey = key.slice(key.indexOf("|") + 1);
+    const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+    return Atom.make(
+      ids.map((environmentId) => {
+        const connection = resources.preparedConnections.get(environmentId);
+        return connection === undefined ? Option.none() : Option.some(connection);
+      }),
+    );
+  });
+  resources.resetPreparedConnectionsAtom = () => {
+    generation += 1;
+  };
+  return {
+    ...actual,
+    preparedConnectionsAtom: (key: string) => family(`${generation}|${key}`),
+  };
+});
 // The machines each environment links to, as the composer's send guard reads them.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
@@ -155,6 +189,41 @@ function projectFileAtom(contents: string) {
   return Atom.make(projectFileResult(contents));
 }
 
+function serverConfigWithFileLimit(
+  maxUploadBytes: number,
+): NonNullable<EnvironmentPresentation["serverConfig"]> {
+  return {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
+  } as unknown as NonNullable<EnvironmentPresentation["serverConfig"]>;
+}
+
+function directConnection(environmentId: EnvironmentId): PreparedConnection {
+  return {
+    environmentId,
+    label: environmentId,
+    httpBaseUrl: "http://localhost:3000",
+    socketUrl: "ws://localhost:3000",
+    httpAuthorization: null,
+    target: new PrimaryConnectionTarget({
+      environmentId,
+      label: environmentId,
+      httpBaseUrl: "http://localhost:3000",
+      wsBaseUrl: "ws://localhost:3000",
+    }),
+  };
+}
+
+function relayConnection(environmentId: EnvironmentId): PreparedConnection {
+  return {
+    environmentId,
+    label: environmentId,
+    httpBaseUrl: "https://relay.example.com",
+    socketUrl: "wss://relay.example.com",
+    httpAuthorization: null,
+    target: new RelayConnectionTarget({ environmentId, label: environmentId }),
+  };
+}
+
 function holdProjectFile() {
   const pending = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, never>>(
     AsyncResult.initial(),
@@ -175,6 +244,11 @@ function setup() {
   resources.links.clear();
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
+  resources.preparedConnections = new Map([
+    [a, directConnection(a)],
+    [b, directConnection(b)],
+  ]);
+  resources.resetPreparedConnectionsAtom();
   const draftId = DraftId.make("fresh-routing-draft");
   const projectId = ProjectId.make("project");
   const store = useComposerDraftStore.getState();
@@ -231,7 +305,7 @@ function setup() {
           },
           connection: { phase: "connected", error: null, traceId: null },
           refusedRouteIds: [],
-          serverConfig: null,
+          serverConfig: serverConfigWithFileLimit(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
         },
       ]),
     ),
@@ -509,6 +583,93 @@ it("re-checks the machine for attachments drafts when local bytes remain", async
   expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
   expect(store.getComposerDraft(draftId)?.files).toEqual([
     expect.objectContaining({ id: "file-local", file: localFile }),
+  ]);
+});
+
+it("excludes a machine whose attachment limit rejects an attached file from balancing", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const serverConfig = serverConfigWithFileLimit(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+  const environmentById = new Map(input.environmentById);
+  for (const environmentId of [a, b]) {
+    environmentById.set(environmentId, {
+      ...environmentById.get(environmentId)!,
+      serverConfig,
+    });
+  }
+  resources.preparedConnections = new Map([
+    [a, directConnection(a)],
+    [b, relayConnection(b)],
+  ]);
+  resources.resetPreparedConnectionsAtom();
+  const localFile = new File(["large"], "archive.bin", { type: "application/octet-stream" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-large",
+      name: "archive.bin",
+      mimeType: "application/octet-stream",
+      sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1,
+      file: localFile,
+    },
+  ]);
+  resources.refreshSelection.mockImplementation(async (ids) =>
+    ids.includes(b) ? b : (ids[0] ?? null),
+  );
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, environmentById, composerHasAttachments: true }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(resources.refreshSelection).toHaveBeenCalledWith([a]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({ id: "file-large", file: localFile }),
+  ]);
+});
+
+it("still routes an attached draft to a machine that accepts every file", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const serverConfig = serverConfigWithFileLimit(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+  const environmentById = new Map(input.environmentById);
+  for (const environmentId of [a, b]) {
+    environmentById.set(environmentId, {
+      ...environmentById.get(environmentId)!,
+      serverConfig,
+    });
+  }
+  resources.preparedConnections = new Map([
+    [a, directConnection(a)],
+    [b, relayConnection(b)],
+  ]);
+  resources.resetPreparedConnectionsAtom();
+  const localFile = new File(["exact"], "archive.bin", { type: "application/octet-stream" });
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "file-limit",
+      name: "archive.bin",
+      mimeType: "application/octet-stream",
+      sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      file: localFile,
+    },
+  ]);
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(
+    <Harness
+      input={{ ...input, environmentById, composerHasAttachments: true }}
+      onPrepared={onPrepared}
+    />,
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(true));
+  expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(b);
+  expect(store.getComposerDraft(draftId)?.files).toEqual([
+    expect.objectContaining({ id: "file-limit", file: localFile }),
   ]);
 });
 

@@ -1,6 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -33,10 +36,16 @@ import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { environmentIdsKey } from "../../state/environmentAtomList";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { preparedConnectionsAtom } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { ComposerThreadDraftState, DraftSessionState } from "../../composerDraftStore";
+import type {
+  ComposerFileAttachment,
+  ComposerThreadDraftState,
+  DraftSessionState,
+} from "../../composerDraftStore";
 import {
   composerDraftContentChanged,
   environmentsReadingEveryThread,
@@ -50,6 +59,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { environmentFileUploadLimit, fileFitsUploadLimit } from "./composerAttachmentFiles";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -101,6 +111,25 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
   return (
     draft.environmentId !== projectRef.environmentId || draft.projectId !== projectRef.projectId
   );
+}
+
+const EMPTY_FILES: ReadonlyArray<ComposerFileAttachment> = [];
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+
+// A destination whose route or server cannot take every attached file would reject the send;
+// keep it out of load balancing instead of moving the draft onto it.
+function acceptsDraftFiles(
+  files: ReadonlyArray<ComposerFileAttachment>,
+  environmentId: EnvironmentId,
+  environment: EnvironmentPresentation,
+  connection: PreparedConnection | null,
+): boolean {
+  if (files.length === 0) return true;
+  const { maxFileAttachmentBytes } = environmentFileUploadLimit(
+    environment.serverConfig,
+    connection,
+  );
+  return files.every((file) => fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId));
 }
 
 // A restored upload has no local bytes to re-upload elsewhere; moving would strip its upload ids.
@@ -163,6 +192,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const hasRestoredFile = useComposerDraftStore((state) =>
     draftId ? hasRestoredUploadedFile(state.getComposerDraft(draftId)) : false,
   );
+  const draftFiles = useComposerDraftStore((state) =>
+    draftId && automaticEnvironment
+      ? (state.getComposerDraft(draftId)?.files ?? EMPTY_FILES)
+      : EMPTY_FILES,
+  );
+  const fileEnvironmentIds =
+    automaticEnvironment && draftFiles.length > 0
+      ? logicalProjectEnvironments.map((candidate) => candidate.environmentId)
+      : EMPTY_ENVIRONMENT_IDS;
+  const preparedConnections = useAtomValue(
+    preparedConnectionsAtom(environmentIdsKey(fileEnvironmentIds)),
+  );
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
@@ -171,30 +212,41 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         environmentById.get(balancedId)?.connection.phase !== "connected"));
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
-        .filter((candidate) => {
+        .filter((candidate, index) => {
           const environment = environmentById.get(candidate.environmentId);
-          return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+          if (environment === undefined || environment.connection.phase !== "connected") {
+            return false;
+          }
+          if ((loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) <= 0) {
+            return false;
+          }
+          const providerReady = providersByEnvironment
+            .get(candidate.environmentId)
+            ?.some(
+              (provider) =>
+                (activeProviderInstanceId === null ||
+                  provider.instanceId === activeProviderInstanceId) &&
+                provider.driver === selectedProvider &&
+                (environment.serverConfig?.settings
+                  ? resolveReportedProviderEnabled(
+                      environment.serverConfig.settings,
+                      candidate.projectId,
+                      provider,
+                    )
+                  : provider.enabled) &&
+                provider.installed &&
+                provider.status !== "error" &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            );
+          if (!providerReady) return false;
+          if (draftFiles.length === 0) return true;
+          const preparedConnection = Option.getOrNull(preparedConnections[index] ?? Option.none());
+          return acceptsDraftFiles(
+            draftFiles,
+            candidate.environmentId,
+            environment,
+            preparedConnection,
           );
         })
         .toSorted((a, b) => {
