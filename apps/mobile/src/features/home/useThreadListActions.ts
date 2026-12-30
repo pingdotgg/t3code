@@ -1,5 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
@@ -1528,8 +1531,10 @@ export function useThreadListActions(): {
           input: { threadId: thread.id },
         });
         if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
           failures.push(
-            causeErrorText(result.cause, m(msg("The thread could not be marked unread.")), m),
+            (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+              m(msg("The thread could not be marked unread.")),
           );
           return;
         }

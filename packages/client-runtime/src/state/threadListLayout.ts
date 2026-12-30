@@ -195,21 +195,20 @@ export function routesAfterThreadRemoval<
   action: "archive" | "delete",
   lookup: (id: ThreadId) => Pick<EnvironmentThreadShell, "lineage"> | null,
 ) {
-  const threadIdOf = (route: Route) => {
-    const params = route.params as Partial<ScopedThreadRef> | undefined;
-    return params?.environmentId === thread.environmentId ? params.threadId : undefined;
+  const scopedParams = (route: Route) => {
+    const params = route.params as
+      | (Partial<ScopedThreadRef> & { readonly conversationThreadId?: ThreadId })
+      | undefined;
+    return params?.environmentId === thread.environmentId ? params : undefined;
   };
   const top = routes.at(-1);
   if (
     !top ||
     (top.name !== "Thread" && top.name !== "ThreadFiles") ||
-    threadIdOf(top) !== thread.threadId
+    scopedParams(top)?.threadId !== thread.threadId
   )
     return null;
-  return routes.filter((route) => {
-    if (!route.name.startsWith("Thread") && !route.name.startsWith("Git")) return true;
-    const id = threadIdOf(route);
-    if (!id) return true;
+  const keep = (id: ThreadId) => {
     if (id === thread.threadId) return false;
     if (action === "archive") {
       // Leave the parent's side-chat screens even when the server keeps a delegated task running.
@@ -229,6 +228,27 @@ export function routesAfterThreadRemoval<
       if (lineage.parentThreadId === thread.threadId) return false;
       current = lineage.parentThreadId;
     }
+    return true;
+  };
+  return routes.filter((route) => {
+    const params = scopedParams(route);
+    if (!params?.threadId) return true;
+    const { name } = route;
+    if (name === "McpApp" || name === "ThreadMcpApp") {
+      // A fork can show an app whose stored tool call belongs to its ancestor.
+      if (params.conversationThreadId && params.conversationThreadId !== params.threadId) {
+        if (!keep(params.conversationThreadId)) return false;
+        if (action === "archive") return true;
+      }
+      return keep(params.threadId);
+    }
+    if (
+      name.startsWith("Thread") ||
+      name.startsWith("Git") ||
+      name === "HtmlRender" ||
+      name === "NativeChildWork"
+    )
+      return keep(params.threadId);
     return true;
   });
 }

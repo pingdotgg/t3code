@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   heldReplay: false,
   failedAction: null as string | null,
   failedMessage: "Server rejected action",
+  failedCause: null as Cause.Cause<unknown> | null,
   titleOutcome: null as ThreadTitleRegenerationOutcome | null,
   archivedRefreshes: [] as string[],
   onArchivedRefresh: undefined as (() => void) | undefined,
@@ -30,6 +31,7 @@ const state = vi.hoisted(() => ({
   dialogs: [] as { onConfirm: () => void; onCancel?: () => void }[],
   alerts: [] as {
     title: string;
+    message?: string;
     buttons?: { text: string; onPress?: () => void }[];
   }[],
   afterRequest: undefined as (() => void) | undefined,
@@ -59,8 +61,8 @@ vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
 }));
 vi.mock("../../components/ui/Dialog", () => ({
-  alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
-    state.alerts.push({ title, buttons }),
+  alert: (title: string, message: string, buttons?: { text: string; onPress?: () => void }[]) =>
+    state.alerts.push({ title, message, buttons }),
   confirm: (dialog: { onConfirm: () => void; onCancel?: () => void }) => state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
@@ -187,7 +189,9 @@ vi.mock("../../state/threads", () => ({
             return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
           }
           if (action === state.failedAction)
-            return AsyncResult.failure(Cause.fail(new Error(state.failedMessage)));
+            return AsyncResult.failure(
+              state.failedCause ?? Cause.fail(new Error(state.failedMessage)),
+            );
           state.afterRequest?.();
           return AsyncResult.success(
             action === "regenerateTitle"
@@ -235,6 +239,7 @@ const mutationCases = [
 beforeEach(() => {
   state.connectedEnvironmentIds = [primaryEnvironmentId, otherEnvironmentId];
   state.failedAction = null;
+  state.failedCause = null;
   state.failedMessage = "Server rejected action";
   state.titleOutcome = null;
   state.archivedRefreshes = [];
@@ -830,7 +835,9 @@ describe("bulk thread actions", () => {
 
     state.alerts = [];
     state.failedAction = "markUnread";
+    state.failedCause = Cause.die("Thread no longer exists");
     expect(await actions.markThreadsUnread([allowed])).toBe(0);
+    expect(state.alerts.at(-1)?.message).toBe("Thread no longer exists");
     expect(state.alerts.at(-1)?.title).toBe("Could not mark thread unread");
   });
 

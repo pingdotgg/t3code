@@ -67,14 +67,21 @@ it("offers title menu actions only for eligible threads", () => {
 it("offers the row's other actions in the title menu only where they work", () => {
   const permitted = { operate: true, share: true };
   const enabled = { threadAutoSettleOptOut: true };
-  const finished = threadTitleRowActions(settledOther!, enabled, { ...permitted, share: false });
+  const finished = threadTitleRowActions(
+    settledOther!,
+    { threadAutoSettleOptOut: false },
+    permitted,
+  );
   expect(finished).toContain("mark-unread");
-  expect(finished).toContain("auto-settle");
-  expect(finished).not.toContain("share-guest");
-  const running = threadTitleRowActions(active!, { threadAutoSettleOptOut: false }, permitted);
+  expect(finished).not.toContain("auto-settle");
+  expect(finished).toContain("share-guest");
+  const running = threadTitleRowActions(active!, enabled, permitted);
   expect(running).not.toContain("mark-unread");
-  expect(running).not.toContain("auto-settle");
+  expect(running).toContain("auto-settle");
   expect(running).toContain("share-guest");
+  expect(threadTitleRowActions(active!, enabled, { ...permitted, share: false })).not.toContain(
+    "share-guest",
+  );
   expect(threadTitleRowActions(active!, enabled, { ...permitted, operate: false })).toEqual([]);
 });
 
@@ -87,11 +94,24 @@ it("leaves the removed thread and its pages without losing independent forks", (
     name: "Thread",
     params: { environmentId: EnvironmentId.make("there"), threadId },
   };
-  const file = { name: "ThreadFile", params: parent.params };
-  const prs = { name: "ThreadPullRequests", params: parent.params };
-  const git = { name: "GitOverview", params: parent.params };
+  const pages = [
+    "ThreadFile",
+    "ThreadPullRequests",
+    "GitOverview",
+    "HtmlRender",
+    "NativeChildWork",
+    "McpApp",
+  ].map((name) => ({ name, params: parent.params }));
+  const forkApps = ["McpApp", "ThreadMcpApp"].map((name) => ({
+    name,
+    params: { ...parent.params, threadId: ThreadId.make("source"), conversationThreadId: threadId },
+  }));
+  const inherited = {
+    name: "McpApp",
+    params: { ...parent.params, conversationThreadId: child.params.threadId },
+  };
   const pr = { name: "PullRequest", params: { environmentId, number: 42 } };
-  const stack = [other, parent, child, prs, file, git, pr, parent, parent];
+  const stack = [other, parent, child, ...pages, pr, ...forkApps, inherited, parent, parent];
   const fork = {
     parentThreadId: threadId,
     rootThreadId: threadId,
@@ -102,7 +122,7 @@ it("leaves the removed thread and its pages without losing independent forks", (
   const agent = { ...fork, relationshipToParent: "subagent" as const };
   expect(keep("delete", fork)).toEqual([other, child, pr]);
   expect(keep("delete", agent)).toEqual([other, pr]);
-  expect(keep("archive", agent)).toEqual([other, child, pr]);
+  expect(keep("archive", agent)).toEqual([other, child, pr, inherited]);
   const sideChat = { ...fork, sideChat: true };
   expect(keep("archive", sideChat)).toEqual([other, pr]);
   const nested = { ...agent, parentThreadId: ThreadId.make("side") };
