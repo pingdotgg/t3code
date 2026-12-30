@@ -9997,7 +9997,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
-              sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
+              // A move from before scopes recorded it shows only in the thread's first event, which
+              // is never pruned.
+              sql<PayloadRow>`SELECT CASE
+              WHEN kind = 'root_run' AND EXISTS (
+                SELECT 1
+                FROM orchestration_events AS event INDEXED BY orchestration_events_v2_created_threads_idx
+                WHERE event.stream_id = ${threadId}
+                  AND event.application_event_version = 2
+                  AND event.aggregate_kind = 'thread'
+                  AND event.event_type = 'thread.created'
+                  AND json_extract(event.payload_json, '$.worktreePath') <>
+                    json_extract(scope.payload_json, '$.cwd')
+              ) THEN json_set(scope.payload_json, '$.moved', json('true'))
+              ELSE scope.payload_json
+            END AS payload_json
+            FROM orchestration_v2_projection_checkpoint_scopes AS scope
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
             ]);
             const providerThread =

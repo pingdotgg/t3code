@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -237,6 +238,7 @@ const makeRealGitRollbackLayer = (options: {
   return Layer.mergeAll(
     NodeServices.layer,
     vcsProcessLayer,
+    databaseLayer,
     projectStoreLayer,
     runtimeLayer,
     checkpointsLayer,
@@ -487,6 +489,15 @@ it.live.each(["current", "legacy"] as const)(
         yield* git("update-ref", "-d", turn.ref);
         yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 });
         yield* Effect.flip(restoreTurn);
+        const sql = yield* SqlClient.SqlClient;
+        const recorded = yield* sql<{ moved: number }>`
+          SELECT json_extract(payload_json, '$.moved') AS moved
+          FROM orchestration_v2_projection_checkpoint_scopes WHERE scope_id = ${scopeId}`;
+        assert.deepEqual(recorded, [{ moved: 1 }]);
+        // Moves from before the scope recorded them left only the thread's first folder.
+        if (version === "legacy")
+          yield* sql`UPDATE orchestration_v2_projection_checkpoint_scopes
+            SET payload_json = json_remove(payload_json, '$.moved') WHERE scope_id = ${scopeId}`;
         const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
         const failure = yield* service.execute({ ...target, restoreFiles: true }).pipe(Effect.flip);
         assert.include(
