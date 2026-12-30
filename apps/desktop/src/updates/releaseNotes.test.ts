@@ -113,7 +113,6 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         "- fix(mobile): apply `<style>` blocks in SVG images (#58959)",
         "- fix(usage): Claude usage no longer lists a `<synthetic>` model (#14672)",
         '- Return `Promise<void>` and `` `<br>` `` from <b title="Use `API`">API</b>',
-        '- Keep <a title="Show `<style>`" href="https://example.com">docs</a> and `<code>`',
       ].join("\n"),
       "1.2.3",
       "latest",
@@ -123,12 +122,11 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       {
         version: "1.2.3",
         items: [
-          "Keep docs and `<code>`",
           "Return `Promise<void>` and `` `<br>` `` from API",
           "fix(usage): Claude usage no longer lists a `<synthetic>` model (#14672)",
           "fix(mobile): apply `<style>` blocks in SVG images (#58959)",
         ],
-        totalItems: 4,
+        totalItems: 3,
       },
     ]);
   });

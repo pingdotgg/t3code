@@ -54,8 +54,7 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
-const HTML_TAG_OR_CODE_SPAN =
-  /(?<!`)(`+)(?!`)(?:[^\n]+?)(?<!`)\1(?!`)|<!--[\s\S]*?-->|<(?=[a-z!/])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+const CODE_SPAN_OR_HTML_TAG = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)|<(?=[a-z!/])[^>]*>/gi;
 
 function replaceHtmlTag(tag: string): string {
   if (/^<br\s*\/?>$/i.test(tag)) return "\n";
@@ -68,7 +67,7 @@ function replaceHtmlTag(tag: string): string {
 }
 
 function stripHtmlOutsideCode(input: string): string {
-  return input.replace(HTML_TAG_OR_CODE_SPAN, (match, backticks: string | undefined) =>
+  return input.replace(CODE_SPAN_OR_HTML_TAG, (match, backticks: string | undefined) =>
     backticks ? match : replaceHtmlTag(match),
   );
 }
