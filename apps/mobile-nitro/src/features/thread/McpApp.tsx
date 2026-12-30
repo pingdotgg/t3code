@@ -233,6 +233,7 @@ export function McpAppFrame(props: {
   );
   const awaitingUser =
     conversation?.hasPendingApprovals === true ||
+    conversation?.pendingSubagentRequest === "approval" ||
     // Not hasPendingUserInput: that includes background waits, which have no card to cover.
     conversation?.source.pendingRuntimeRequest?.kind === "user_input";
   const live = {
@@ -750,6 +751,7 @@ export function McpAppScreen() {
   );
   const awaitingUser =
     conversation?.hasPendingApprovals === true ||
+    conversation?.pendingSubagentRequest === "approval" ||
     // Not hasPendingUserInput: that includes background waits, which have no card to cover.
     conversation?.source.pendingRuntimeRequest?.kind === "user_input";
   const exitPending = useRef(false);

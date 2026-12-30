@@ -137,6 +137,7 @@ function McpAppFullscreen({
   const conversation = useThreadShell(scopeThreadRef(environmentId, conversationThreadId));
   const awaitingUser =
     conversation?.hasPendingApprovals === true ||
+    conversation?.pendingSubagentRequest === "approval" ||
     // Not hasPendingUserInput: that includes background waits, which have no card to cover.
     conversation?.source.pendingRuntimeRequest?.kind === "user_input";
   // A request for the user is server state with no local handler to react in.
