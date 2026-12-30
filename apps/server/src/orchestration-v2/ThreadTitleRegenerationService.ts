@@ -61,8 +61,12 @@ const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotF
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
 
+// A refused model does too. Adapters flag it, since many keep the provider's words out of `detail`.
 const isRetryableFailure = (error: unknown) =>
-  !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
+  !(
+    isTextGenerationError(error) &&
+    (error.modelRejected === true || PROVIDER_REFUSAL.test(error.detail))
+  );
 
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);

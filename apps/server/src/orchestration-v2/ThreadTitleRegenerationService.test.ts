@@ -712,30 +712,35 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("retries an initial title after a transient failure", () =>
+  it.effect.each([
+    { key: "timeout", detail: "Codex CLI request timed out.", attempts: 3 },
+    // A status alone names no cause, so only the adapter's flag stops the retries.
+    { key: "status", detail: "The model provider failed the request (HTTP 400).", attempts: 3 },
+    {
+      key: "refused",
+      detail: "The model provider failed the request (HTTP 400).",
+      modelRejected: true,
+      attempts: 1,
+    },
+  ])("tries an initial title $attempts times after a $key failure", ({ key, attempts, ...error }) =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
-          Effect.fail(
-            new TextGenerationError({
-              operation: "generateThreadTitle",
-              detail: "Codex CLI request timed out.",
-            }),
-          ),
+          Effect.fail(new TextGenerationError({ operation: "generateThreadTitle", ...error })),
       });
       yield* Effect.gen(function* () {
         const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
         const threadId = yield* createThread({
-          command: "command:title:timeout:create",
-          thread: "thread:title:timeout",
+          command: `command:title:${key}:create`,
+          thread: `thread:title:${key}`,
         });
         yield* dispatchUserMessage({
-          command: "command:title:timeout:message",
+          command: `command:title:${key}:message`,
           threadId,
           text: "Fix the flaky login test",
         });
-        const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
-        const messageId = MessageId.make("command:title:timeout:message:message");
+        const requestId = yield* armRegeneration({ command: `command:title:${key}`, threadId });
+        const messageId = MessageId.make(`command:title:${key}:message:message`);
 
         const fiber = yield* Effect.forkChild(
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
@@ -743,7 +748,7 @@ describe("ThreadTitleRegenerationService", () => {
         yield* TestClock.adjust("1 minute");
         yield* Fiber.join(fiber);
 
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, attempts);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

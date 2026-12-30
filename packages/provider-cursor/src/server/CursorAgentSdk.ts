@@ -25,6 +25,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { isModelRefusal } from "@t3tools/provider-core/server/textGenerationOperations";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
 export const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
@@ -61,6 +62,14 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
     Reflect.get(error, "status") === 429 ||
     (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
   );
+}
+
+// The SDK refuses a model by message only, when it creates the agent or when the run ends.
+export function isCursorModelRejection(cause: unknown): boolean {
+  const error = isCursorAgentSdkRunnerError(cause) ? cause.cause : cause;
+  if (typeof error !== "object" || error === null) return false;
+  const message = Reflect.get(error, "message");
+  return typeof message === "string" && isModelRefusal(message);
 }
 
 // Sandboxing fails without cursorsandbox or after a process-wide unsupported result.

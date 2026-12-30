@@ -143,6 +143,25 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect.each([
+    { message: "Model not found: removed-model", modelRejected: true },
+    { message: "The model backend dropped the stream", modelRejected: false },
+  ])("reports modelRejected=$modelRejected for the model error $message", (turnError) =>
+    Effect.gen(function* () {
+      const test = fixture((emit) =>
+        emit("turn/completed", {
+          terminal: "failed",
+          error: { kind: "modelError", message: turnError.message, retryable: false },
+        }),
+      );
+      const error = yield* (yield* test.make).generateThreadTitle(titleInput).pipe(Effect.flip);
+      expect(error.detail).toBe(
+        "Muse Code's model request failed. Try again or choose another Muse model.",
+      );
+      expect(error.modelRejected).toBe(turnError.modelRejected);
+    }),
+  );
+
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();

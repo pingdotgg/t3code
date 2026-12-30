@@ -1,4 +1,5 @@
 import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
+import { isModelRefusal } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,7 +18,11 @@ export interface TextGeneratorConnection {
 /** Why a model API call failed, worded for the person who configured it. */
 export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorRequestError>()(
   "TextGeneratorRequestError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.String,
+    modelRejected: Schema.optional(Schema.Boolean),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {}
 
 export interface TextGeneratorDriver {
@@ -99,6 +104,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
     );
     return yield* new TextGeneratorRequestError({
       detail: describeStatus(label, response.status, message),
+      modelRejected: response.status === 404 || isModelRefusal(message),
     });
   }
   return yield* Schema.decodeUnknownEffect(schema)(body).pipe(

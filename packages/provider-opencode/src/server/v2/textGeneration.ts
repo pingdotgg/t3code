@@ -25,7 +25,12 @@ const GENERATION_PERMISSIONS = [{ action: "*", resource: "*", effect: "ask" }] a
 // Provider error text stays in cause, outside detail.
 type Outcome =
   | { readonly _tag: "text"; readonly text: string }
-  | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
+  | {
+      readonly _tag: "failed";
+      readonly detail: string;
+      readonly modelRejected?: boolean;
+      readonly cause?: unknown;
+    };
 
 const USAGE_LIMIT =
   "Your usage limit with the model provider was reached. Switch models or try again later.";
@@ -81,6 +86,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* new TextGenerationError({
       operation: input.operation,
       detail: "OpenCode model selection must use the 'provider/model' format.",
+      modelRejected: true,
     });
   }
   const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
@@ -136,6 +142,10 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
           return Deferred.succeed(outcome, {
             _tag: "failed",
             detail: failedExecutionDetail(event.data.error),
+            modelRejected:
+              event.data.error.type === "provider.no-route" ||
+              event.data.error.status === 404 ||
+              TextGenerationOperations.isModelRefusal(event.data.error.message),
             cause: event.data.error,
           });
         case "session.execution.interrupted":
@@ -217,6 +227,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* new TextGenerationError({
       operation: input.operation,
       detail: result.detail,
+      modelRejected: result.modelRejected,
       ...(result.cause === undefined ? {} : { cause: result.cause }),
     });
   }

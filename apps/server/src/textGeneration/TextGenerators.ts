@@ -102,6 +102,7 @@ export const make = Effect.gen(function* () {
             new TextGenerationError({
               operation: request.operation,
               detail: error.detail,
+              modelRejected: error.modelRejected,
               cause: error,
             }),
         ),

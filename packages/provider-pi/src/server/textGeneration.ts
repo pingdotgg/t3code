@@ -27,11 +27,15 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 
 // Pi's `errorMessage` is the provider's raw response text and can echo
 // credentials, so only a leading HTTP status reaches the error detail.
-const piTurnErrorDetail = (errorMessage: string | undefined) => {
+const piTurnError = (errorMessage: string | undefined) => {
   const status = errorMessage?.match(/^([45]\d\d)\b/)?.[1];
-  return status === undefined
-    ? "Pi could not generate text: the model provider reported an error."
-    : `Pi could not generate text: the model provider returned HTTP ${status}.`;
+  return {
+    detail:
+      status === undefined
+        ? "Pi could not generate text: the model provider reported an error."
+        : `Pi could not generate text: the model provider returned HTTP ${status}.`,
+    modelRejected: status === "404" || TextGenerationOperations.isModelRefusal(errorMessage),
+  };
 };
 
 export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
@@ -102,6 +106,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           return yield* new TextGenerationError({
             operation,
             detail: `Pi model '${modelSelection.model}' must use provider/model format.`,
+            modelRejected: true,
           });
         }
         yield* connection
@@ -117,6 +122,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
                       "If the model comes from a Pi extension or package, text generation cannot use it " +
                       "because it runs Pi with --no-extensions. Pick a built-in Pi model or one defined " +
                       "in Pi's models.json.",
+                    modelRejected: true,
                     cause: error,
                   })
                 : error,
@@ -135,7 +141,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       yield* connection.request({ type: "prompt", message: prompt });
       // Provider failures (bad key, rate limit, 5xx) arrive on the assistant
       // `message_end`. Keep only the latest, since Pi can retry and still answer.
-      let turnError: string | undefined;
+      let turnError: ReturnType<typeof piTurnError> | undefined;
       while (true) {
         const event = yield* Queue.take(connection.events);
         if (event["type"] === "agent_settled") break;
@@ -143,12 +149,12 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
           turnError =
             piRecordString(message, "stopReason") === "error"
-              ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
+              ? piTurnError(piRecordString(message, "errorMessage"))
               : undefined;
         }
       }
       if (turnError !== undefined) {
-        return yield* new TextGenerationError({ operation, detail: turnError });
+        return yield* new TextGenerationError({ operation, ...turnError });
       }
       const data = yield* connection.request({ type: "get_last_assistant_text" });
       const text =

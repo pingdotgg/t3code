@@ -11,7 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { type AcpError, AcpRequestError } from "effect-acp/errors";
+import { type AcpError, AcpRequestError, isInvalidParams } from "effect-acp/errors";
 
 import {
   applyAntigravityAcpModelSelection,
@@ -226,6 +226,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 new TextGenerationError({
                   operation,
                   detail: "Could not select the Antigravity model for text generation.",
+                  modelRejected: isInvalidParams(cause),
                   cause,
                 }),
             });

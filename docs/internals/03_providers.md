@@ -121,5 +121,8 @@ Traps that have broken multiple adapters:
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
   available) rather than generic failures.
+- **Model refusals.** Initial titles retry any failure not marked as final. An adapter that keeps
+  the provider's words out of `TextGenerationError.detail` sets `modelRejected` where it still has
+  them (`isModelRefusal`), or the same refusal is sent three times. A bare 400 is not a refusal.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.

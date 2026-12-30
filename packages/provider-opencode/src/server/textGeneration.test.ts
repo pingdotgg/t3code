@@ -401,6 +401,35 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
   );
 });
 
+it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration provider refusals", (it) => {
+  it.effect.each([
+    { message: "Unsupported model listed", modelRejected: true },
+    { message: "Invalid request body", modelRejected: false },
+  ])("reports modelRejected=$modelRejected for a 400 saying $message", (refusal) =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        runtimeMock.state.promptResult = {
+          data: {
+            info: {
+              error: {
+                name: "APIError",
+                data: { message: refusal.message, statusCode: 400, isRetryable: false },
+              },
+            },
+          },
+        };
+
+        const error = yield* textGeneration
+          .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
+          .pipe(Effect.flip);
+
+        expect(error.detail).toBe("The model provider failed the request (HTTP 400).");
+        expect(error.modelRejected).toBe(refusal.modelRejected);
+      }),
+    ),
+  );
+});
+
 it.layer(layerOpenCodeTextGenerationExistingServerTest)(
   "OpenCodeTextGeneration with configured server URL",
   (it) => {

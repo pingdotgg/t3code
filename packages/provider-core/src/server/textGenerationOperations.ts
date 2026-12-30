@@ -58,6 +58,20 @@ export const investigationUnsupported = (operation: Operation, provider: string)
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
   });
 
+// A status alone does not say this: a 400 has other causes.
+const MODEL_REFUSAL =
+  /\b(?:(?:unsupported|unknown|invalid) model|cannot use this model|issue with the selected model|model[_ ]not[_ ]found|not_found_error\b.{0,40}\bmodel|model(?: \S{1,120})? (?:is not supported|is not available|not found|does not exist))\b/iu;
+
+/** Whether a provider's own error text refuses the selected model. Sets `modelRejected`. */
+export const isModelRefusal = (message: string | undefined) =>
+  message !== undefined && MODEL_REFUSAL.test(message);
+
+/** `isModelRefusal` for CLI output, which can echo the prompt above the error it ends with. */
+export const endsInModelRefusal = (output: string) => {
+  const trimmed = output.trimEnd();
+  return isModelRefusal(trimmed.slice(trimmed.lastIndexOf("\n") + 1));
+};
+
 export type Runner = <S extends Schema.Top>(
   request: Request<S>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;

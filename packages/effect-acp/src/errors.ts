@@ -459,3 +459,7 @@ export const AcpError = Schema.Union([
 ]);
 
 export type AcpError = typeof AcpError.Type;
+
+/** JSON-RPC's answer to a value the agent does not accept, such as an unknown model. */
+export const isInvalidParams = (error: AcpError) =>
+  error._tag === "AcpRequestError" && error.code === -32602;

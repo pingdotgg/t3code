@@ -26,6 +26,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import {
   generatedThreadTitle,
   investigationUnsupported,
+  isModelRefusal,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
@@ -97,9 +98,11 @@ class MuseTurnFailure extends Schema.TaggedError<MuseTurnFailure>()("MuseTurnFai
 }
 const isMuseTurnFailure = Schema.is(MuseTurnFailure);
 
+const museTurnError = (cause: unknown) =>
+  isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
+
 function museFailureDetail(cause: unknown): string {
-  const error =
-    isMuseSdkError(cause) && isMuseTurnFailure(cause.cause) ? cause.cause.turnError : undefined;
+  const error = museTurnError(cause);
   // Muse sends `quota` only for quota exhaustion, which it still labels `modelError`.
   if (error?.quota !== undefined || isMuseUsageLimitFailure(error?.message))
     return "Muse Code usage limit reached. Try again after it resets.";
@@ -312,6 +315,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
           new TextGenerationError({
             operation,
             detail: museFailureDetail(cause),
+            // The detail above is the same for every model error, so the refusal is kept here.
+            modelRejected: isModelRefusal(museTurnError(cause)?.message),
             cause,
           }),
       ),

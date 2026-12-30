@@ -79,6 +79,7 @@ export class OpenCodeTextGenerationPromptResponseError extends Schema.TaggedErro
     providerErrorName: Schema.optional(Schema.String),
     statusCode: Schema.optional(Schema.Int),
     serverFault: Schema.optional(Schema.Boolean),
+    modelRejected: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
@@ -121,6 +122,7 @@ interface OpenCodePromptFailure {
   readonly name?: string;
   readonly statusCode?: number;
   readonly serverFault: boolean;
+  readonly modelRejected: boolean;
 }
 
 interface OpenCodeTextPart {
@@ -146,9 +148,8 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
     "responseBody" in data &&
     typeof data.responseBody === "string" &&
     isServerFault(data.responseBody);
-  const hasMessage =
-    "message" in data && typeof data.message === "string" && data.message.trim().length > 0;
-  if (!name && statusCode === undefined && !hasMessage) {
+  const message = "message" in data && typeof data.message === "string" ? data.message.trim() : "";
+  if (!name && statusCode === undefined && message.length === 0) {
     return null;
   }
 
@@ -156,6 +157,7 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
     ...(name ? { name } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
     serverFault,
+    modelRejected: statusCode === 404 || TextGenerationOperations.isModelRefusal(message),
   };
 }
 
@@ -194,6 +196,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       return yield* new TextGenerationError({
         operation: input.operation,
         detail: "OpenCode model selection must use the 'provider/model' format.",
+        modelRejected: true,
       });
     }
 
@@ -314,6 +317,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               ? { statusCode: promptFailure.statusCode }
               : {}),
             serverFault: promptFailure.serverFault,
+            modelRejected: promptFailure.modelRejected,
             cause: promptError,
           });
         }
@@ -359,6 +363,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             new TextGenerationError({
               operation: cause.operation,
               detail: openCodePromptResponseErrorDetail(cause),
+              modelRejected: cause.modelRejected,
               cause,
             }),
           ),

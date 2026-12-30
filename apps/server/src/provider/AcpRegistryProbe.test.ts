@@ -645,6 +645,28 @@ describe("ACP Registry probe", () => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
+  it.live("reports a custom model the agent refuses as a rejected model", () =>
+    Effect.gen(function* () {
+      const textGeneration = yield* makeAcpRegistryTextGeneration({
+        instanceId,
+        settings: { ...localMockSettings, customModels: ["removed-model"] },
+        environment: {
+          ...process.env,
+          T3_ACP_V2_MANAGEMENT: "1",
+          T3_ACP_REJECT_MODEL: "removed-model",
+        },
+      });
+      const error = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Generate a title",
+          modelSelection: { instanceId, model: "removed-model" },
+        })
+        .pipe(Effect.flip);
+      expect(error.modelRejected).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
   it.live("times only the agent's answer, not its startup, against a response timeout", () =>
     Effect.gen(function* () {
       const generateBranchName = (env: Record<string, string>) =>

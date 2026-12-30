@@ -148,6 +148,21 @@ it.effect("keeps Pi's raw error text out of the error", () =>
   }),
 );
 
+it.effect.each([
+  {
+    errorMessage: '400: {"message":"Unsupported model listed","type":"invalid_request_error"}',
+    modelRejected: true,
+  },
+  { errorMessage: '400: {"message":"Invalid request body"}', modelRejected: false },
+])("reports modelRejected=$modelRejected for $errorMessage", ({ errorMessage, modelRejected }) =>
+  Effect.gen(function* () {
+    const error = yield* generateCommitMessage([failedTurnWith(errorMessage)]).pipe(Effect.flip);
+
+    assert.equal(error.detail, "Pi could not generate text: the model provider returned HTTP 400.");
+    assert.equal(error.modelRejected, modelRejected);
+  }),
+);
+
 it.effect("keeps the reply when Pi answers after a failed attempt", () =>
   Effect.gen(function* () {
     const result = yield* generateCommitMessage(

@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -22,6 +23,8 @@ import {
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
+import { makeCopilotTextGeneration } from "./textGeneration.ts";
+import { CopilotSettings } from "../settings.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -30,6 +33,7 @@ import {
 } from "./sdk.ts";
 
 const CWD = "/work/project";
+const decodeSettings = Schema.decodeEffect(CopilotSettings);
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
 
 const open = (options: {
@@ -1182,6 +1186,32 @@ describe("CopilotAdapter", () => {
           assert.equal(current, "gateway/small");
         }),
       ),
+    );
+
+    it.effect("reports a title model the runtime refuses as a rejected model", () =>
+      Effect.gen(function* () {
+        const model = "gateway/team/large";
+        const client = {
+          ...new FakeCopilotRuntime().client,
+          complete: () =>
+            Promise.reject(
+              new Error(
+                `Request session.create failed with message: session construction failed: Model "${model}" is not available.`,
+              ),
+            ),
+        };
+        const generation = yield* makeCopilotTextGeneration(yield* decodeSettings({}), {}).pipe(
+          Effect.provideService(CopilotSdk, { open: () => Effect.succeed(client) }),
+        );
+        const error = yield* generation
+          .generateThreadTitle({
+            cwd: CWD,
+            message: "Generate a title",
+            modelSelection: { ...MODEL, model },
+          })
+          .pipe(Effect.flip);
+        assert.equal(error.modelRejected, true);
+      }),
     );
 
     it.effect("offers the reasoning levels providers.json gives a saved model", () =>

@@ -434,6 +434,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`
               : `Codex CLI command failed with code ${exitCode}.`,
+          modelRejected: TextGenerationOperations.endsInModelRefusal(detail),
         });
       }
     });

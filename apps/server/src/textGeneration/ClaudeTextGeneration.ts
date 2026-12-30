@@ -448,6 +448,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`
                 : `Claude CLI command failed with code ${exitCode}.`,
+            modelRejected: TextGenerationOperations.endsInModelRefusal(detail),
           }),
         );
       }),
