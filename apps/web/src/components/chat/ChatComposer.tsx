@@ -9,7 +9,6 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
-import { readComposerDraftSelection } from "@t3tools/client-runtime/composer-editor/draft-selection";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
@@ -430,18 +429,9 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   return armed;
 }
 
-/** Starts at the caret the draft was left with, or at its end. */
-function composerStateForDraft(draftKey: string, prompt: string) {
-  const saved = readComposerDraftSelection(draftKey, prompt);
-  if (saved === null) return composerStateAtPromptEnd(prompt);
-  // Coming back to a draft opens no suggestion menu mid-text; typing there does.
-  return { cursor: collapseExpandedComposerCursor(prompt, saved.start), trigger: null };
-}
-
 export interface ChatComposerHandle {
-  /** Focuses the editor where its caret or selection already is. */
-  focus: () => void;
   focusAtEnd: () => void;
+  focusWhereLeft: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
   readonly acceptsNewAttachments: boolean;
@@ -1448,15 +1438,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   })();
 
-  const readShownComposerState = () => {
-    const pendingAnswer = activePendingProgress?.customAnswer;
-    if (typeof pendingAnswer === "string") {
-      return composerStateAtPromptEnd(pendingAnswer, isLiteralPendingAnswer);
-    }
-    return composerStateForDraft(composerDraftTargetKey, prompt);
-  };
-  const [initialComposerState] = useState(readShownComposerState);
-  const [composerCursor, setComposerCursor] = useState(initialComposerState.cursor);
+  const [composerCursor, setComposerCursor] = useState(() => {
+    const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
+    return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
+  });
   const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
     trigger: composerTrigger,
@@ -1467,7 +1452,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     settleTrigger: settleComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
-  } = useComposerTriggerState(() => initialComposerState.trigger);
+  } = useComposerTriggerState(() =>
+    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+  );
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -1921,19 +1908,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // A handoff can fill an empty draft after the composer mounted and took focus; its caret
     // belongs after that text, not at the start where the empty draft left it.
     if (!answeringPendingQuestion && promptRef.current === "" && prompt !== "") {
-      const { cursor, trigger } = composerStateForDraft(composerDraftTargetKey, prompt);
+      const { cursor, trigger } = composerStateAtPromptEnd(prompt);
       setComposerCursor(cursor);
       resetComposerTrigger(trigger);
     }
     promptRef.current = prompt;
-  }, [
-    answeringPendingQuestion,
-    composerDraftTargetKey,
-    isLiteralPendingAnswer,
-    prompt,
-    promptRef,
-    resetComposerTrigger,
-  ]);
+  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -2008,7 +1988,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (typeof nextCustomAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
-        const { cursor, trigger } = composerStateForDraft(composerDraftTargetKey, prompt);
+        const { cursor, trigger } = composerStateAtPromptEnd(prompt);
         setComposerCursor(cursor);
         resetComposerTrigger(trigger);
       }
@@ -2042,7 +2022,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress?.activeQuestion?.id,
     isLiteralPendingAnswer,
     activePendingUserInput?.requestId,
-    composerDraftTargetKey,
     prompt,
     promptRef,
     resetComposerTrigger,
@@ -2056,7 +2035,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);
     setProviderInputSubmissionError(null);
-    const { cursor, trigger } = readShownComposerState();
+    const pendingAnswer = activePendingProgress?.customAnswer;
+    const { cursor, trigger } = composerStateAtPromptEnd(
+      typeof pendingAnswer === "string" ? pendingAnswer : prompt,
+      isLiteralPendingAnswer,
+    );
     setComposerCursor(cursor);
     resetComposerTrigger(trigger);
     setIsDragOverComposer(false);
@@ -3357,7 +3340,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerFocused(true);
     mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
-      composerEditorRef.current?.focus();
+      composerEditorRef.current?.focusWhereLeft();
       mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;
@@ -4687,11 +4670,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
-      focus: () => {
-        composerEditorRef.current?.focus();
-      },
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
+      },
+      focusWhereLeft: () => {
+        composerEditorRef.current?.focusWhereLeft();
       },
       focusAt: (cursor: number) => {
         composerEditorRef.current?.focusAt(cursor);

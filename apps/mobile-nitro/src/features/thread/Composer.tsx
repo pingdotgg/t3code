@@ -16,9 +16,9 @@ import {
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
 import {
-  readComposerDraftSelection,
-  saveComposerDraftSelection,
-} from "@t3tools/client-runtime/composer-editor/draft-selection";
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
 import {
   atomCommandFailureMessage,
   executeAtomQuery,
@@ -825,15 +825,15 @@ export const Composer = memo(function Composer(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
   }, [chipInputsKey, theme, m, locale]);
 
-  const track = (text: string, range: Selection) => {
+  const track = (text: string, range: Selection | null) => {
     selection.current = range;
-    saveComposerDraftSelection(draftKey, text, range);
+    if (range) saveDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
     const next = triggerAt(text, range, previous);
     trackedTrigger.current = {
       draftKey,
-      snapshot: { text, cursor: range.end, trigger: next },
+      snapshot: { text, cursor: range?.end ?? 0, trigger: next },
     };
     setTrigger((current) => (sameComposerTrigger(current, next) ? current : next));
   };
@@ -937,7 +937,7 @@ export const Composer = memo(function Composer(props: {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
     const { text } = readComposerDraft(draftKey);
-    const saved = readComposerDraftSelection(draftKey, text);
+    const saved = readDraftSelection(draftKey, text);
     latestReplaceDraft.current(text, saved?.start, saved?.end);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
@@ -2159,7 +2159,7 @@ export const Composer = memo(function Composer(props: {
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
-                  selection.current ??= readComposerDraftSelection(draftKey, text);
+                  selection.current ??= readDraftSelection(draftKey, text);
                   handle.setDocument(
                     {
                       text,

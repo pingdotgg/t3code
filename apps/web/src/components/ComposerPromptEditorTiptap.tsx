@@ -163,10 +163,6 @@ import {
   saveComposerDraftEditorState,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
 import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
-import {
-  readComposerDraftSelection,
-  saveComposerDraftSelection,
-} from "@t3tools/client-runtime/composer-editor/draft-selection";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
@@ -196,8 +192,9 @@ import {
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
 import {
-  type ComposerSelectionRange,
   didComposerSelectionChangeVisibly,
+  readDraftSelection,
+  saveDraftSelection,
 } from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
@@ -210,6 +207,8 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /** Focuses where this draft's caret or selection was last, or its end. */
+  focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
@@ -1550,6 +1549,7 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
     );
     if (isApplyingControlledUpdateRef.current || transaction.getMeta(SILENT_SELECTION_META)) return;
+    saveDraftSelection(appliedDraftKeyRef.current, nextValue, nextSelectionRange);
     if (!snapshotChanged) {
       if (didComposerSelectionChangeVisibly(previousSelectionRange, nextSelectionRange)) {
         readCallbacks().onVisibleSelectionChange?.();
@@ -2367,14 +2367,9 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
-    const previousRange = selectionRangeRef.current;
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
-    const saved =
-      initialSelection && isPersistentDraftKey(draftKey)
-        ? readComposerDraftSelection(draftKey, value)
-        : null;
-    const range = saved ?? (!draftChanged && requested?.value === value ? requested : null);
+    const range = !draftChanged && requested?.value === value ? requested : null;
     const start =
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
@@ -2438,7 +2433,6 @@ function ComposerPromptEditorTiptapInner(
       );
       if (isPersistentDraftKey(previousDraftKey)) {
         saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
-        saveComposerDraftSelection(previousDraftKey, previousSnapshot.value, previousRange);
       } else if (keepsLocalSetAside) {
         draftSetAsideRef.current = { key: previousDraftKey, state: outgoingState };
       }
@@ -2559,7 +2553,6 @@ function ComposerPromptEditorTiptapInner(
     );
     if (isPersistentDraftKey(outgoingKey)) {
       saveComposerDraftEditorState(outgoingKey, outgoingState, editorMode);
-      saveComposerDraftSelection(outgoingKey, snapshotRef.current.value, selectionRangeRef.current);
     }
   });
 
@@ -2607,7 +2600,7 @@ function ComposerPromptEditorTiptapInner(
     };
   }, [editor, restoreFocusRef]);
 
-  const focusAt = (nextCursor: number, exactRange?: ComposerSelectionRange) => {
+  const focusAt = (nextCursor: number, exactExpandedCursor?: number, exactEnd?: number) => {
     if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
@@ -2618,8 +2611,8 @@ function ComposerPromptEditorTiptapInner(
       literalText,
     );
     const expandedCursor =
-      exactRange?.start ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
-    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor, exactRange?.end);
+      exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
+    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor, exactEnd);
     scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
@@ -2630,7 +2623,7 @@ function ComposerPromptEditorTiptapInner(
     };
     selectionRangeRef.current = {
       start: snapshotRef.current.expandedCursor,
-      end: snapshotRef.current.expandedCursor,
+      end: exactEnd ?? snapshotRef.current.expandedCursor,
     };
     readCallbacks().onChange(
       snapshotRef.current.value,
@@ -2647,8 +2640,8 @@ function ComposerPromptEditorTiptapInner(
     () => ({
       focus: () => {
         // The collapsed cursor cannot say where inside `$name` text a caret
-        // sits, so restoring the selection passes along its exact offsets.
-        focusAt(snapshotRef.current.cursor, selectionRangeRef.current);
+        // sits, so restoring the caret passes along its exact offset.
+        focusAt(snapshotRef.current.cursor, snapshotRef.current.expandedCursor);
       },
       focusAt: (cursor) => focusAt(cursor),
       focusAtEnd: () => {
@@ -2660,6 +2653,14 @@ function ComposerPromptEditorTiptapInner(
                 snapshotRef.current.value.length,
               ),
         );
+      },
+      focusWhereLeft: () => {
+        const { value } = snapshotRef.current;
+        const { start, end } = readDraftSelection(draftKey, value) ?? {
+          start: value.length,
+          end: value.length,
+        };
+        focusAt(collapseExpandedComposerCursor(value, start, literalText), start, end);
       },
       pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;

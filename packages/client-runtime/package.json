@@ -336,7 +336,6 @@
     "./composer-editor/code-block": "./src/composerEditor/codeBlock.ts",
     "./composer-editor/draft-history": "./src/composerEditor/draftHistory.ts",
     "./composer-editor/draft-history-cache": "./src/composerEditor/draftHistoryCache.ts",
-    "./composer-editor/draft-selection": "./src/composerEditor/draftSelection.ts",
     "./composer-editor/undo-grouping": "./src/composerEditor/undoGrouping.ts",
     "./composer-editor/text-direction": "./src/composerEditor/textDirection.ts",
     "./composer-editor/list-paste": "./src/composerEditor/listPaste.ts",

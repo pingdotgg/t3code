@@ -11,7 +11,7 @@ export function useComposerFocus(composerRef: ComposerHandleRef) {
     composerRef.current?.focusAtEnd();
   });
   const restoreComposerFocus = useStableCallback(() => {
-    composerRef.current?.focus();
+    composerRef.current?.focusWhereLeft();
   });
   const scheduleComposerFocus = useStableCallback(() => {
     view.requestAnimationFrame(() => {
