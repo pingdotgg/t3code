@@ -203,7 +203,10 @@ type CommandItem =
 export type ComposerMenuEdit = (
   trigger: ComposerTrigger,
   replacement: string,
-  expectedDraftKey?: string,
+  options?: {
+    readonly expectedDraftKey?: string;
+    readonly trailingBoundary?: boolean;
+  },
 ) => boolean;
 /** Replaces the open trigger once its results settled, unless an edit came first. */
 export type ComposerMenuSettle = (from: ComposerTrigger, to: ComposerTrigger | null) => void;
@@ -502,9 +505,8 @@ function replacementFor(item: CommandItem): string {
     case "thread":
     case "environment":
     case "pull-request":
-      return "";
     case "path":
-      return `${serializeComposerFileLink(item.path)} `;
+      return "";
     case "skill":
       return `$${item.skill.name} `;
     case "provider-slash-command":
@@ -1018,7 +1020,7 @@ function MenuPopover(props: {
       );
       return;
     }
-    props.onEdit(trigger, `${formatComposerContextReference(record)} `);
+    props.onEdit(trigger, formatComposerContextReference(record), { trailingBoundary: true });
   };
   const select = (item: CommandItem) => {
     switch (item.type) {
@@ -1043,6 +1045,9 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
+      case "path":
+        props.onEdit(trigger, serializeComposerFileLink(item.path), { trailingBoundary: true });
+        return;
       case "skill":
         if (props.expandsSkillText) {
           props.onExpandSkill(trigger, item.skill.path);
@@ -1060,7 +1065,7 @@ function MenuPopover(props: {
           readDraftAttachments(draftKey).length === 0 &&
           !draftImportsPending(draftKey) &&
           composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
-          props.onEdit(trigger, "", draftKey),
+          props.onEdit(trigger, "", { expectedDraftKey: draftKey }),
       );
       return;
     }

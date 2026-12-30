@@ -3,7 +3,10 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
-import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import {
+  ComposerCodeExtension,
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
@@ -19,7 +22,8 @@ const image = { kind: "image", contextId: "image_pending", label: "picture.png" 
 function createEditor(content: JSONContent, extensions: Extensions = []) {
   const editor = new Editor({
     extensions: [
-      StarterKit.configure({ trailingNode: false }),
+      StarterKit.configure({ trailingNode: false, code: false }),
+      ComposerCodeExtension,
       Node.create({
         name: "composer-context-reference",
         group: "inline",
@@ -325,6 +329,43 @@ it("keeps bold text bold when replacing styled text with a pasted image", () => 
   }
 });
 
+it("keeps bold text bold when pasting between a nested closing delimiter and the outer closer", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "hi " },
+            { type: "text", text: "use ", marks: [{ type: "bold" }] },
+            { type: "text", text: "npm", marks: [{ type: "bold" }, { type: "code" }] },
+          ],
+        },
+      ],
+    },
+    [ComposerMarkdownSourceExtension],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.commands.setTextSelection(4);
+    // The caret shows `**use `npm`**` as source; place it between closing `` ` `` and closing `**`.
+    editor.commands.setTextSelection(15);
+    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    editor.commands.setTextSelection(1);
+    const ref = formatInlineContextReference(image);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`hi **use \`npm\` ${ref}**`);
+    const styled: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.isInline && node.marks.some((mark) => mark.type.name === "bold"))
+        styled.push(node.isText ? node.text! : node.type.name);
+    });
+    expect(styled).toEqual(["use ", "npm", " ", "composer-context-reference"]);
+  } finally {
+    editor.destroy();
+  }
+});
+
 it("omits the leading space only after paired opening Markdown delimiters", () => {
   const ref = formatInlineContextReference(image);
   expect(insertInlineContextReference("**bold**", 2, image).prompt).toBe(`**${ref} bold**`);
@@ -367,6 +408,16 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     end: 9,
     text: ref,
   });
+  expect(inlineContextReferenceReplacement("**a `code`**", { start: 4, end: 10 }, [image])).toEqual(
+    {
+      start: 4,
+      end: 10,
+      text: ref,
+    },
+  );
+  expect(insertInlineContextReference("**use `npm`**", 11, image).prompt).toBe(
+    `**use \`npm\` ${ref}**`,
+  );
   for (const [prompt, end] of [
     ["(**bold**)", 7],
     ["—**bold**—", 7],
@@ -380,6 +431,17 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     ["**a**`b`", 3],
     ["**a**~~b~~", 3],
     ["**a *b* c**", 6],
+    ["**use `npm`**", 11],
+    ["**a `code`**", 9],
+    ["**a `code`**", 10],
+    ["**bold *it***", 10],
+    ["**bold *it***", 11],
+    ["~~a **b**~~", 9],
+    ["~~a **bold**~~", 12],
+    ["**a ~~strike~~**", 14],
+    ["*a `code`*", 9],
+    ["**`code`**", 8],
+    ["***a** b*", 4],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe("");
   }
@@ -393,9 +455,18 @@ it("omits the trailing space only before paired closing Markdown delimiters", ()
     ["**bold**hi", 6],
     ["**bold**\uFFFC", 6],
     ["```md\n**bold**\n```", 12],
+    ["```md\n**use `npm`**\n```", 17],
     ["**foo ` x `**", 6],
     ["**a *(b)* c**", 4],
     ["**a *`b`***", 4],
+    ["**bold *it***", 12],
+    ["**bold *it***hi", 10],
+    ["**bold *it***hi", 11],
+    ["**a**~~b~~", 5],
+    ["**a**~~*b*~~", 7],
+    ["**a****b**", 3],
+    ["**a****b**", 5],
+    ["***a** b*", 5],
     ["hi **bold**", 11],
   ] as const) {
     expect(trailingBoundary(prompt, end), JSON.stringify([prompt, end])).toBe(" ");

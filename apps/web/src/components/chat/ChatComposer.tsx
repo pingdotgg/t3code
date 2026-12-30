@@ -2721,7 +2721,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!trigger) return;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
-      const replacement = `${serializeComposerFileLink(item.path)} `;
+      const replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2886,7 +2886,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const comment = buildPullRequestReferenceContext(item.pullRequest);
       const replacement = `${formatInlineContextReference(
         reviewCommentContextReference(comment),
-      )} `;
+      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2908,7 +2908,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const shell = readThreadShell(item.thread);
       if (!shell) return;
       const record = threadContextRecord(item.thread, shell.title);
-      const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
+      const replacement = `${formatInlineContextReference(
+        threadContextReference(record),
+      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -2944,7 +2946,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);
-      const replacement = `${formatInlineContextReference(environmentContextReference(record))} `;
+      const replacement = `${formatInlineContextReference(
+        environmentContextReference(record),
+      )}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,

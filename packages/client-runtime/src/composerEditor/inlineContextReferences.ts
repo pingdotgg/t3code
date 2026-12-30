@@ -9,7 +9,12 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
-import { flanksPunctuation, inlineMarkdownUnitMarks, RULE_LINE } from "./richText.ts";
+import {
+  flanksPunctuation,
+  inlineMarkdownClosingDelimiters,
+  inlineMarkdownUnitMarks,
+  RULE_LINE,
+} from "./richText.ts";
 
 export interface ComposerContextReference {
   kind: ComposerContextKind;
@@ -121,27 +126,21 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
 }
 
 export function trailingBoundary(prompt: string, end: number): "" | " " {
-  if (!STYLED_DELIMITER.test(prompt[end] ?? "")) return " ";
+  const delimiter = prompt[end] ?? "";
+  if (!STYLED_DELIMITER.test(delimiter)) return " ";
   const lineStart = prompt.lastIndexOf("\n", end - 1) + 1;
   const lineEnd = prompt.indexOf("\n", end);
   const line = prompt.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
-  const marks = inlineMarkdownUnitMarks(line);
   const at = end - lineStart;
-  const inner = marks[at - 1];
-  if (marks[at] !== null || !inner?.length) return " ";
-  const delimiter = line[at];
+  if (!inlineMarkdownClosingDelimiters(line).has(at)) return " ";
   let runEnd = at;
-  while (marks[runEnd] === null && line[runEnd] === delimiter) runEnd += 1;
-  let after = runEnd;
-  while (marks[after] === null) after += 1;
+  while (line[runEnd] === delimiter) runEnd += 1;
   if (
     delimiter !== "`" &&
     !flanksPunctuation(Array.from(line.slice(runEnd, runEnd + 2))[0] ?? "")
   ) {
     return " ";
   }
-  const outer = marks[after] ?? [];
-  if (!inner.some((mark) => !outer.includes(mark))) return " ";
   return isInsideMarkdownCode(prompt, lineStart) ? " " : "";
 }
 

@@ -69,6 +69,31 @@ describe("mobile slash commands", () => {
     ).toEqual({ text: "/plan ", cursor: 6 });
   });
 
+  it("omits the trailing space when completing a file path before a closing Markdown delimiter", () => {
+    const item = {
+      id: "path:src/app.ts",
+      type: "path" as const,
+      path: "src/app.ts",
+      kind: "file" as const,
+      label: "app.ts",
+      description: "src",
+    };
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "**bold @src**",
+        trigger: { rangeStart: 7, rangeEnd: 11 },
+        item,
+      }),
+    ).toEqual({ text: "**bold [app.ts](src/app.ts)**", cursor: 27 });
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "see @src",
+        trigger: { rangeStart: 4, rangeEnd: 8 },
+        item,
+      }),
+    ).toEqual({ text: "see [app.ts](src/app.ts) ", cursor: 25 });
+  });
+
   it("offers T3's /clear in place of the provider's, only at the message start", () => {
     const claude = {
       driver: ProviderDriverKind.make("claudeAgent"),

@@ -874,10 +874,10 @@ export const Composer = memo(function Composer(props: {
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
+    latestMenuEdit.current = (menuTrigger, replacement, options) => {
       if (
-        expectedDraftKey !== undefined &&
-        (draftKey !== expectedDraftKey ||
+        options?.expectedDraftKey !== undefined &&
+        (draftKey !== options.expectedDraftKey ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -892,11 +892,14 @@ export const Composer = memo(function Composer(props: {
           ))
       )
         return false;
+      const text = options?.trailingBoundary
+        ? `${replacement}${trailingBoundary(draftRef.current, menuTrigger.rangeEnd)}`
+        : replacement;
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
         menuTrigger.rangeEnd,
-        replacement,
+        text,
       );
       replaceDraft(result.text, result.cursor);
       return true;

@@ -20,12 +20,16 @@ vi.mock("../../state/threads", async () => {
     },
   };
 });
+const pullRequestSearchMock = vi.hoisted(() =>
+  vi.fn(() => ({ entries: [] as Array<Record<string, unknown>>, isPending: false, error: null })),
+);
+
 vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({
     entries: [{ path: "Foreign Subsidiaries", kind: "directory" }],
     isPending: false,
   }),
-  useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
+  useComposerPullRequestSearch: pullRequestSearchMock,
   useThreadSearch: () => ({ query: "", isPending: false, isSettled: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
@@ -451,4 +455,91 @@ it.each([
   await act(async () => menu?.onSelect(fork));
   expect(consumed).toBe(false);
   act(() => root.unmount());
+});
+
+it("omits the trailing space when selecting thread, environment, or pull-request mentions before closing Markdown delimiters", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const environmentId = EnvironmentId.make("env-1");
+  const linkedEnvironmentId = EnvironmentId.make("env-2");
+  const projectId = ProjectId.make("proj-1");
+  const now = Date.parse("2026-12-01T00:00:00.000Z");
+  const onChangeDraftMessage = vi.fn();
+  vi.mocked(getComposerDraftSnapshot).mockReturnValue({ text: "", attachments: [] });
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+
+  function Probe({ text }: { readonly text: string }) {
+    menu = useComposerCommandMenu({
+      draftMessage: text,
+      ownerKey: "draft",
+      environmentId,
+      threadShells: [threadShell("t-alpha", "Alpha thread", 10, now)],
+      environments: [
+        { environmentId: linkedEnvironmentId, label: "Alpha host", machine: "desktop" },
+      ],
+      linkedEnvironments: new Map([[linkedEnvironmentId, "Alpha host"]]),
+      projectCwd: "/project",
+      pullRequestProjectId: projectId,
+      pullRequestRepository: "org/repo",
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage,
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  try {
+    const boldAt = "**bold @alpha**";
+    await act(async () => root.render(<Probe text={boldAt} />));
+    await act(async () => menu?.onSelectionChange({ start: 13, end: 13 }));
+    const threadItem = menu?.items.find((item) => item.type === "thread");
+    const envItem = menu?.items.find((item) => item.type === "environment");
+    if (!threadItem || !envItem) throw new Error("Expected thread and environment items");
+
+    await act(async () => menu?.onSelect(threadItem));
+    expect(onChangeDraftMessage).toHaveBeenLastCalledWith(
+      "**bold [Alpha thread](t3-context://v1/thread/thread_t-alpha)**",
+    );
+
+    await act(async () => menu?.onSelectionChange({ start: 13, end: 13 }));
+    await act(async () => menu?.onSelect(envItem));
+    expect(onChangeDraftMessage).toHaveBeenLastCalledWith(
+      "**bold [Alpha host](t3-context://v1/environment/environment_env-2)**",
+    );
+
+    pullRequestSearchMock.mockReturnValue({
+      entries: [
+        {
+          projectId,
+          provider: "github",
+          host: "github.com",
+          repository: "org/repo",
+          number: 42,
+          title: "Fix styling",
+          url: "https://github.com/org/repo/pull/42",
+          headBranch: "fix/styling",
+          baseBranch: "main",
+          state: "open",
+          isDraft: false,
+        },
+      ],
+      isPending: false,
+      error: null,
+    });
+    const boldPr = "**bold #42**";
+    await act(async () => root.render(<Probe text={boldPr} />));
+    await act(async () => menu?.onSelectionChange({ start: 10, end: 10 }));
+    const prItem = menu?.items.find((item) => item.type === "pull-request");
+    if (!prItem) throw new Error("Expected pull-request item");
+
+    await act(async () => menu?.onSelect(prItem));
+    expect(onChangeDraftMessage).toHaveBeenLastCalledWith(
+      "**bold [#42](t3-context://v1/review-comment/context-id)**",
+    );
+  } finally {
+    pullRequestSearchMock.mockReturnValue({ entries: [], isPending: false, error: null });
+    act(() => root.unmount());
+  }
 });
