@@ -4249,39 +4249,59 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect(
-  "preview_open waits for the desktop to show a tab only while a client reads the thread",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker } = yield* ready;
-        const threadViewers = yield* ThreadViewers.ThreadViewers;
-        desktopRendersNext = true;
-        // The test clock never advances, so this returns only if nothing waits for the tab.
-        const unwatched = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "open",
-          input: { reuseExistingTab: false, open: true },
-        });
-        expect(unwatched.visible).toBe(false);
+it.effect("preview_open waits for a desktop tab only while a reader has not declined it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const threadId = scope.thread.threadId;
+      desktopRendersNext = true;
+      // The test clock never advances, so this returns only if nothing waits for the tab.
+      const unread = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: true },
+      });
+      expect(unread.visible).toBe(false);
+      const tabId = PreviewTabId.make(unread.tabId!);
 
-        yield* threadViewers.view(scope.thread.threadId);
-        const watched = yield* broker
+      // Starts a reveal and returns once the server waits for the desktop to show the tab.
+      const reveal = Effect.gen(function* () {
+        const waiting = Promise.withResolvers<void>();
+        desktopDetaches.once("awaitShown", waiting.resolve);
+        const opened = yield* broker
           .invoke<PreviewAutomationStatus>({
             scope,
-            tabId: PreviewTabId.make(unwatched.tabId!),
+            tabId,
             operation: "open",
             input: { open: true },
           })
           .pipe(Effect.forkScoped);
-        const revealed = Promise.withResolvers<void>();
-        desktopDetaches.once("awaitShown", revealed.resolve);
-        yield* Effect.promise(() => revealed.promise);
-        expect(watched.pollUnsafe()).toBeUndefined();
-        shownDesktopTabs.add(unwatched.tabId!);
-        expect((yield* Fiber.join(watched)).visible).toBe(true);
-      }),
-    ).pipe(Effect.provide(layer)),
+        yield* Effect.promise(() => waiting.promise);
+        const { sessions } = yield* manager.list({ threadId });
+        const requestId = sessions.find((session) => session.tabId === tabId)!.revealRequest!.id;
+        return { opened, decline: { threadId, tabId, requestId } };
+      });
+
+      // The desktop keeps a running thread loaded without showing it, and says so.
+      const desktop = {};
+      yield* threadViewers.view(threadId, desktop);
+      const declined = yield* reveal;
+      expect(declined.opened.pollUnsafe()).toBeUndefined();
+      yield* manager.declineReveal(declined.decline, desktop);
+      expect((yield* Fiber.join(declined.opened)).visible).toBe(false);
+
+      // A second reader that never answers, such as an older phone, keeps the wait.
+      yield* threadViewers.view(threadId);
+      const kept = yield* reveal;
+      yield* manager.declineReveal(kept.decline, desktop);
+      yield* Effect.yieldNow;
+      expect(kept.opened.pollUnsafe()).toBeUndefined();
+      shownDesktopTabs.add(tabId);
+      expect((yield* Fiber.join(kept.opened)).visible).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("browser automation stays available without an open tab", () =>

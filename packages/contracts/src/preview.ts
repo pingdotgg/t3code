@@ -217,6 +217,14 @@ export const PreviewReportStatusInput = Schema.Struct({
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
 
+export const PreviewDeclineRevealInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  /** The `revealRequest.id` this client shows nowhere. */
+  requestId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+});
+export type PreviewDeclineRevealInput = typeof PreviewDeclineRevealInput.Type;
+
 export const PreviewResizeInput = Schema.Struct({
   threadId: ThreadId,
   tabId: PreviewTabId,

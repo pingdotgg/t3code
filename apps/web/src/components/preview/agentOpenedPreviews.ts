@@ -11,6 +11,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 import { getClientSettings } from "../../hooks/useSettings";
 import {
@@ -38,7 +39,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
+import { previewEnvironment } from "../../state/preview";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { isPreviewThreadPresented } from "./usePreviewSession";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
@@ -174,6 +177,33 @@ function freshlyRevealedServerTabs(
   });
 }
 
+/**
+ * Tells the server which forced reveals this client shows nowhere, because no chat or browser
+ * panel of the thread is mounted. The desktop keeps running threads loaded, so without this the
+ * agent's call would wait for a tab this client never shows.
+ */
+function declineUnshownReveals(
+  threadRef: ScopedThreadRef,
+  sessions: ReadonlyArray<PreviewSessionSnapshot>,
+): void {
+  if (isPreviewThreadPresented(threadRef) || isPreviewThreadPresented(rightPanelHostRef(threadRef)))
+    return;
+  for (const session of sessions) {
+    const request = session.revealRequest;
+    if (request?.force !== true) continue;
+    // An older server has no such method; it then waits as before.
+    void runAtomCommand(
+      appAtomRegistry,
+      previewEnvironment.declineReveal,
+      {
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, tabId: session.tabId, requestId: request.id },
+      },
+      { reportFailure: false },
+    );
+  }
+}
+
 function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
@@ -186,6 +216,7 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
       revealServerTabs(threadRef, revealed, {
         autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
       });
+      declineUnshownReveals(threadRef, revealed);
     }
     if (
       before.sessions !== next.sessions ||

@@ -2137,12 +2137,13 @@ const make = Effect.gen(function* () {
   const hasActiveViewer = (tab: ServerTab) => tab.viewers.values().some((viewer) => !viewer.paused);
 
   /**
-   * Whether a client reads the thread or streams one of its tabs. Only such a client puts a
-   * revealed tab on screen, so without one a reveal has nothing to wait for.
+   * Whether no client is left that could put a revealed tab on screen. Only a client that reads
+   * the thread or streams one of its tabs can, and `declined` are the readers that said they
+   * will not. A reader that says nothing, such as an older client, keeps the reveal waiting.
    */
-  const hasWatcher = (threadId: string) =>
-    threadViewers.isViewed(threadId) ||
-    tabs.values().some((tab) => tab.threadId === threadId && tab.viewers.size > 0);
+  const revealUnwatched = (threadId: string, declined: ReadonlySet<object>) =>
+    threadViewers.isViewedOnlyBy(threadId, declined) &&
+    !tabs.values().some((tab) => tab.threadId === threadId && tab.viewers.size > 0);
 
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
@@ -3250,7 +3251,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              await runPromise(
+              const requestId = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
@@ -3266,13 +3267,19 @@ const make = Effect.gen(function* () {
                   await runPromise(
                     Effect.timeoutOption(viewer, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
                   );
-                } else if (hasWatcher(tab.threadId)) {
+                } else {
                   await runPromise(
                     Effect.raceFirst(
                       viewer,
-                      desktopChannel.awaitShown(
-                        tab,
-                        Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                      Effect.raceFirst(
+                        desktopChannel.awaitShown(
+                          tab,
+                          Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                        ),
+                        manager.awaitRevealDeclined(
+                          { threadId: tab.threadId, tabId: tab.tabId, requestId },
+                          (declined) => revealUnwatched(tab.threadId, declined),
+                        ),
                       ),
                     ),
                   );

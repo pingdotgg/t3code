@@ -1,5 +1,6 @@
 import {
   type PreviewCloseInput,
+  type PreviewDeclineRevealInput,
   type PreviewEvent,
   type PreviewError,
   type PreviewListInput,
@@ -51,9 +52,20 @@ export class PreviewManager extends Context.Service<
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
+    /** Returns the id of the reveal request clients receive. */
     readonly requestReveal: (
       input: PreviewCloseInput & { readonly tabId: string; readonly force: boolean },
-    ) => Effect.Effect<void, PreviewError>;
+    ) => Effect.Effect<string, PreviewError>;
+    /** Records that `client` shows the tab nowhere for its current reveal request. */
+    readonly declineReveal: (
+      input: PreviewDeclineRevealInput,
+      client: object,
+    ) => Effect.Effect<void>;
+    /** Resolves once `settled` holds for the clients that declined the reveal request. */
+    readonly awaitRevealDeclined: (
+      input: PreviewDeclineRevealInput,
+      settled: (declined: ReadonlySet<object>) => boolean,
+    ) => Effect.Effect<void>;
     readonly resize: (
       input: PreviewResizeInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
@@ -127,6 +139,13 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
   const events: Stream.Stream<PreviewEvent> = Stream.fromPubSub(eventsPubSub);
+  // Each tab's latest reveal request and the clients that declined it. A tab's entry goes
+  // when it closes.
+  const revealDeclines = new Map<
+    string,
+    { readonly requestId: string; readonly clients: Set<object> }
+  >();
+  const declineReports = yield* PubSub.unbounded<string>();
   const beforeClose = new Set<
     (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>
   >();
@@ -406,6 +425,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         let revision = state.revision;
         for (const target of targets) {
           if (!sessions.delete(compositeKey(target.threadId, target.tabId))) continue;
+          revealDeclines.delete(compositeKey(target.threadId, target.tabId));
           revision += 1;
           eventsToEmit.push({
             type: "closed",
@@ -446,17 +466,19 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
-    yield* mutateExistingSession(
+    return yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
+        const id = yield* random.uuidV4();
+        revealDeclines.set(compositeKey(session.threadId, session.tabId), {
+          requestId: id,
+          clients: new Set(),
+        });
         const snapshot = {
           ...session,
           reveal: true,
-          revealRequest: {
-            id: yield* random.uuidV4(),
-            force: input.force,
-          },
+          revealRequest: { id, force: input.force },
           updatedAt: yield* currentIsoTimestamp,
         };
         return {
@@ -468,8 +490,43 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: undefined,
+          result: id,
         };
+      }),
+    );
+  });
+
+  const declinedReveal = (input: PreviewDeclineRevealInput) => {
+    const declined = revealDeclines.get(compositeKey(input.threadId, input.tabId));
+    return declined?.requestId === input.requestId ? declined.clients : undefined;
+  };
+
+  const declineReveal: PreviewManager["Service"]["declineReveal"] = Effect.fn(
+    "PreviewManager.declineReveal",
+  )(function* (input, client) {
+    const clients = declinedReveal(input);
+    if (clients === undefined) return;
+    clients.add(client);
+    yield* PubSub.publish(declineReports, compositeKey(input.threadId, input.tabId));
+  });
+
+  const awaitRevealDeclined: PreviewManager["Service"]["awaitRevealDeclined"] = Effect.fn(
+    "PreviewManager.awaitRevealDeclined",
+  )(function (input, settled) {
+    const key = compositeKey(input.threadId, input.tabId);
+    const isSettled = () => {
+      const clients = declinedReveal(input);
+      return clients !== undefined && settled(clients);
+    };
+    return Effect.scoped(
+      Effect.gen(function* () {
+        // Subscribe before checking so a concurrent report cannot be missed.
+        const subscription = yield* PubSub.subscribe(declineReports);
+        if (isSettled()) return;
+        yield* Stream.fromSubscription(subscription).pipe(
+          Stream.filter((reported) => reported === key && isSettled()),
+          Stream.runHead,
+        );
       }),
     );
   });
@@ -477,6 +534,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   return PreviewManager.of({
     open,
     requestReveal,
+    declineReveal,
+    awaitRevealDeclined,
     reportStatus,
     markHeadless,
     announce,

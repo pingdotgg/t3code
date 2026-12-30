@@ -5,27 +5,36 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+/** The connection whose handlers run, so its thread reads and its answers can be matched. */
+export const Client = Context.Reference<object | undefined>(
+  "t3/orchestration-v2/ThreadViewers/Client",
+  { defaultValue: () => undefined },
+);
+
 export class ThreadViewers extends Context.Service<
   ThreadViewers,
   {
     /** Counts a client viewing `threadId` until the enclosing scope closes. */
-    readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
+    readonly view: (threadId: string, client?: object) => Effect.Effect<void, never, Scope.Scope>;
     readonly whenViewed: (threadId: string) => Effect.Effect<void>;
     readonly isViewed: (threadId: string) => boolean;
+    /** Whether each client reading the thread is one of `clients`. True when nobody reads it. */
+    readonly isViewedOnlyBy: (threadId: string, clients: ReadonlySet<object>) => boolean;
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
     readonly watchPreviewTheme: (threadId: string, theme: HtmlPreviewTheme) => Stream.Stream<true>;
   }
 >()("t3/orchestration-v2/ThreadViewers") {}
 
 export const layer = Layer.sync(ThreadViewers, () => {
-  const viewers = new Map<string, number>();
+  const viewers = new Map<string, Map<object, number>>();
   const waiting = new Map<string, Set<() => void>>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
   return ThreadViewers.of({
-    view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
+    view: Effect.fn("ThreadViewers.view")(function* (threadId: string, client: object = {}) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          viewers.set(threadId, (viewers.get(threadId) ?? 0) + 1);
+          const clients = viewers.get(threadId) ?? new Map<object, number>();
+          viewers.set(threadId, clients.set(client, (clients.get(client) ?? 0) + 1));
           const listeners = waiting.get(threadId);
           if (listeners) {
             waiting.delete(threadId);
@@ -34,9 +43,12 @@ export const layer = Layer.sync(ThreadViewers, () => {
         }),
         () =>
           Effect.sync(() => {
-            const remaining = (viewers.get(threadId) ?? 1) - 1;
-            if (remaining > 0) viewers.set(threadId, remaining);
-            else viewers.delete(threadId);
+            const clients = viewers.get(threadId);
+            if (clients === undefined) return;
+            const remaining = (clients.get(client) ?? 1) - 1;
+            if (remaining > 0) clients.set(client, remaining);
+            else clients.delete(client);
+            if (clients.size === 0) viewers.delete(threadId);
           }),
       );
     }),
@@ -54,6 +66,8 @@ export const layer = Layer.sync(ThreadViewers, () => {
       }),
     ),
     isViewed: (threadId) => viewers.has(threadId),
+    isViewedOnlyBy: (threadId, clients) =>
+      (viewers.get(threadId)?.keys() ?? [].values()).every((client) => clients.has(client)),
     previewTheme: (threadId) => [...(previewThemes.get(threadId) ?? [])].at(-1),
     // Once a viewer leaves, use the previous viewer's palette without persisting device settings.
     watchPreviewTheme: (threadId, theme) =>
