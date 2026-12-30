@@ -2620,17 +2620,6 @@ it.effect.each([
     expected: "broken local ref",
   },
   {
-    name: "symlinked submodule path",
-    stderr:
-      "error: expected 'worktrees' in submodule path 'worktrees/demo' not to be a symbolic link",
-    expected: "inspecting or fetching a submodule",
-  },
-  {
-    name: "submodule fetch failure",
-    stderr: "Errors during submodule fetch:\n\tshared",
-    expected: "inspecting or fetching a submodule",
-  },
-  {
     name: "unknown failure",
     stderr: "fatal: unexpected remote failure",
     expected: "git fetch origin failed",
@@ -2645,13 +2634,7 @@ it.effect.each([
         if (!ChildProcess.isStandardCommand(command))
           return yield* Effect.die("expected Git command");
         if (command.args[0] !== "fetch") return makeNonRepositoryHandle();
-        assert.deepEqual(command.args, [
-          "fetch",
-          "--quiet",
-          "--no-recurse-submodules",
-          "--",
-          "origin",
-        ]);
+        assert.deepEqual(command.args, ["fetch", "--quiet", "--", "origin"]);
         assert.equal(command.options.env?.LANGUAGE, "C");
         assert.equal(command.options.env?.GIT_TERMINAL_PROMPT, "0");
         yield* Ref.update(attempts, (count) => count + 1);
@@ -11999,33 +11982,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
-        const fullFetchRepo = yield* freshRepo();
-        yield* driver.fetchRemote({ cwd: fullFetchRepo, remoteName: "origin" });
-        assert.equal(
-          yield* git(fullFetchRepo, ["rev-parse", `refs/remotes/origin/${initialBranch}`]),
-          remoteHead,
-        );
-
-        const trackingRepo = yield* freshRepo();
-        yield* driver.fetchRemoteTrackingBranch({
-          cwd: trackingRepo,
-          remoteName: "origin",
-          remoteBranch: initialBranch,
-        });
-        assert.equal(
-          yield* git(trackingRepo, ["rev-parse", `refs/remotes/origin/${initialBranch}`]),
-          remoteHead,
-        );
-
-        const branchRepo = yield* freshRepo();
-        yield* driver.fetchRemoteBranch({
-          cwd: branchRepo,
-          remoteName: "origin",
-          remoteBranch: initialBranch,
-          localBranch: "fetched-branch",
-        });
-        assert.equal(yield* git(branchRepo, ["rev-parse", "fetched-branch"]), remoteHead);
-
         const refIntoBranchRepo = yield* freshRepo();
         yield* driver.fetchRefIntoBranch({
           cwd: refIntoBranchRepo,
@@ -12050,6 +12006,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const pullRepo = yield* freshRepo();
         const pullError = yield* driver.pullCurrentBranch(pullRepo).pipe(Effect.flip);
         assert.match(pullError.detail, /^Git failed while inspecting or fetching a submodule\./);
+      }).pipe(withGitFileProtocol),
+    );
+
+    it.effect("switches to a fetched branch that moves a submodule under submodule.recurse", () =>
+      Effect.gen(function* () {
+        const submodule = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(submodule);
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(remote);
+        yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(submodule).href, "shared"]);
+        yield* git(remote, ["commit", "-m", "add submodule"]);
+        const cwd = yield* makeTmpDir();
+        yield* git(cwd, ["clone", "--recurse-submodules", remote, "."]);
+        yield* git(cwd, ["config", "submodule.recurse", "true"]);
+
+        yield* git(submodule, ["commit", "--allow-empty", "-m", "next"]);
+        const submoduleHead = yield* git(submodule, ["rev-parse", "HEAD"]);
+        yield* git(remote, ["checkout", "-b", "feature"]);
+        yield* git(remote, ["update-index", "--cacheinfo", `160000,${submoduleHead},shared`]);
+        yield* git(remote, ["commit", "-m", "move submodule"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.fetchRefIntoBranch({
+          cwd,
+          remoteName: "origin",
+          ref: "refs/heads/feature",
+          branch: "feature",
+        });
+        yield* Effect.scoped(driver.switchRef({ cwd, refName: "feature" }));
+        assert.equal(yield* git(cwd, ["-C", "shared", "rev-parse", "HEAD"]), submoduleHead);
       }).pipe(withGitFileProtocol),
     );
 
