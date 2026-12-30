@@ -1289,6 +1289,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         const log: Array<string> = [];
         const h = yield* makeClaudeHarness({
           runtimePolicy: { cwd },
+          captureUsageLogin: () =>
+            Effect.sync(() => {
+              log.push("read login");
+              return () => Effect.succeed(true);
+            }),
           installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
             execute: (gatedInstanceId, effect) =>
               Effect.sync(() => log.push(`enter ${gatedInstanceId}`)).pipe(
@@ -1312,6 +1317,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         yield* h.startTurn("Hello");
         assert.deepStrictEqual(log, [
           `enter ${ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID}`,
+          "read login",
           "open query",
           "exit",
         ]);
