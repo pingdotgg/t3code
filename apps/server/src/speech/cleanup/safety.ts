@@ -466,6 +466,8 @@ function correctedValue(
     !/^[a-z0-9]+(?:[.:][0-9]+)*[.!?,]?$/i.test(words[to]!)
   )
     return undefined;
+  // "Don't use the old one, sorry, use the new one" must not become "Don't use the new one".
+  if (words.slice(start, from).some((word) => isNegation(apostrophe(word)))) return undefined;
   const last = to + (cue - 1 - from);
   const next = words[last + 1];
   const finishes = next === undefined || endsTerminal(words[last]!);

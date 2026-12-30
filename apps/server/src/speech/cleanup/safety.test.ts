@@ -34,6 +34,10 @@ it.each<[text: string, states: number[]]>([
   ["We had errors on Monday, no errors on Tuesday.", [0, 0, 0, 11, 12, 13, 0, 0, 0]],
   ['"Wait 45 minutes, no, 25 minutes."', [0, 11, 12, 13, 0, 0]],
   ["We got 401, no 403 errors.", [0, 0, 11, 13, 0, 0]],
+  [
+    "Don't use the staging branch, sorry, use the main branch.",
+    [11, 12, 12, 12, 12, 13, 0, 0, 0, 0],
+  ],
   ["Do not deploy on Monday, no, on Tuesday.", [0, 0, 0, 0, 11, 13, 0, 0]],
   ["When asked about Redis, no, Memcached was installed.", [0, 0, 0, 11, 13, 0, 0, 0]],
 ])("keeps a no that negates, answers or is quoted: %s", (text, states) => {
