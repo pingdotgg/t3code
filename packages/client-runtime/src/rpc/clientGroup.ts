@@ -1,20 +1,28 @@
 import {
+  type OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ShellStreamItemBase,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItemBase,
   ORCHESTRATION_V2_WS_METHODS,
   withCompactShellStreamItemWire,
+  withThreadStreamItemIdTable,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   RpcScopeAuthorization,
   WsOrchestrationV2SubscribeShellRpc,
+  WsOrchestrationV2SubscribeThreadRpc,
   WsRpcGroup,
 } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
 
+import { makeJsonRowReader } from "../platform/jsonRowReader.ts";
 import { sameData } from "../state/sameData.ts";
 
 const decodeThreadShell = SchemaParser.decodeUnknownEffect(
@@ -68,11 +76,85 @@ const ShellStreamItem = withCompactShellStreamItemWire(
   ),
 );
 
-/** `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes. */
-export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.subscribeShell)
+const { visibleTurnItems } = OrchestrationV2ThreadProjection.fields;
+const decodeVisibleTurnItems = SchemaParser.decodeUnknownEffect(
+  Schema.toCodecJson(visibleTurnItems),
+);
+const readVisibleTurnItem = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJson);
+
+// Trying the reader first is wasted once most rows need the codec, as when a newer server adds a
+// field to each. The codec then takes the rest of the list at once.
+const MAX_EXCESS_CODEC_ROWS = 8;
+
+const decodeVisibleRows = Effect.fnUntraced(function* (
+  wire: ReadonlyArray<unknown>,
+  options: SchemaAST.ParseOptions,
+) {
+  const rows: Array<OrchestrationV2ProjectedTurnItem> = [];
+  let excessCodecRows = 0;
+  for (const [index, encoded] of wire.entries()) {
+    const row = readVisibleTurnItem(encoded);
+    if (row !== undefined) {
+      excessCodecRows--;
+      rows.push(row);
+      continue;
+    }
+    const takesRest = ++excessCodecRows > MAX_EXCESS_CODEC_ROWS;
+    // Can return fewer rows: the list codec drops item types it does not know.
+    rows.push(
+      ...(yield* decodeVisibleTurnItems(takesRest ? wire.slice(index) : [encoded], options)),
+    );
+    if (takesRest) break;
+  }
+  return rows;
+});
+
+/**
+ * An opening thread waits for all its visible rows, and the codec visits every field of each.
+ * Rows in the form the server encodes skip it.
+ */
+const VisibleTurnItemsReadByRow = Schema.declareConstructor<
+  typeof visibleTurnItems.Type,
+  typeof visibleTurnItems.Encoded
+>()(
+  [],
+  () => (wire, _ast, options) =>
+    Array.isArray(wire)
+      ? // Decoding the whole list reports what is wrong as the contract does.
+        Effect.catch(decodeVisibleRows(wire, options), () => decodeVisibleTurnItems(wire, options))
+      : decodeVisibleTurnItems(wire, options),
+  // As above, the parser receives the JSON undecoded.
+  { toCodecJson: () => undefined },
+);
+
+const ThreadStreamItem = withThreadStreamItemIdTable(
+  OrchestrationV2ThreadStreamItemBase.mapMembers(([synchronized, snapshot, ...others]) => [
+    synchronized,
+    snapshot.mapFields((fields) => ({
+      ...fields,
+      projection: fields.projection.mapFields((projectionFields) => ({
+        ...projectionFields,
+        visibleTurnItems: VisibleTurnItemsReadByRow,
+      })),
+    })),
+    ...others,
+  ]),
+);
+
+/**
+ * `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes, and
+ * thread snapshots read visible rows without the codec.
+ */
+export const WsRpcClientGroup = WsRpcGroup.omit(
+  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+  ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+)
   .add(
     WsOrchestrationV2SubscribeShellRpc.setSuccess(
       RpcSchema.Stream(ShellStreamItem, WsOrchestrationV2SubscribeShellRpc.successSchema.error),
+    ),
+    WsOrchestrationV2SubscribeThreadRpc.setSuccess(
+      RpcSchema.Stream(ThreadStreamItem, WsOrchestrationV2SubscribeThreadRpc.successSchema.error),
     ),
   )
   .middleware(RpcScopeAuthorization);
