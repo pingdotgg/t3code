@@ -170,6 +170,27 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     try data.write(to: url, options: .atomic)
   }
 
+  func readDocumentFile(name: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.documentURL(name)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return try String(contentsOf: url, encoding: .utf8)
+    }
+  }
+
+  func writeDocumentFile(name: String, contents: String) throws -> any Promise<Void> {
+    return .async { try Data(contents.utf8).write(to: try Self.documentURL(name), options: .atomic) }
+  }
+
+  private static func documentURL(_ name: String) throws -> URL {
+    guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else {
+      throw RuntimeError("Invalid document name \(name)")
+    }
+    return try FileManager.default
+      .url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .appendingPathComponent(name)
+  }
+
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
@@ -279,7 +300,7 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func copyText(text: String) throws {
     DispatchQueue.main.async {
       UIPasteboard.general.string = text
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
   }
 

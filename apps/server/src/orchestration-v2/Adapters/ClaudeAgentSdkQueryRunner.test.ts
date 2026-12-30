@@ -963,19 +963,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string) =>
+  const startupFailure = (stderr: string, result?: object) =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`);
+      const output = result === undefined ? "" : `${JSON.stringify(result)}\n`;
+      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nprintf '%s' '${output}'\nexit 1`);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
       const session = yield* openFakeCli(cli);
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(exit));
-      return Exit.isFailure(exit)
-        ? makeProviderFailure({ cause: exit.cause, class: "transport_error" }).message
-        : "";
+      return makeProviderFailure({
+        cause: Exit.isFailure(exit) ? exit.cause : undefined,
+        class: "transport_error",
+      });
     });
+  const startupFailureMessage = (stderr: string, result?: object) =>
+    startupFailure(stderr, result).pipe(Effect.map((failure) => failure.message));
 
   // Startup stderr can carry paths, tokens, or settings, so only the known
   // refusal reaches the failure the client shows.
@@ -993,11 +997,59 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       // The exit status carries no private text and tells the user the CLI itself died.
       assert.include(unknown, "Claude Code process exited with code 1");
 
+      const reported = yield* startupFailureMessage("token=sk-private-123", {
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        // What Claude Code 2.1.326 writes.
+        errors: [
+          'Invalid proxy URL in HTTPS_PROXY: "user:pa ss-private-123@proxy" cannot be parsed',
+        ],
+        startup_failure_reason: "proxy_invalid",
+      });
+      assert.include(reported, "HTTPS_PROXY is not a valid proxy URL");
+      assert.notInclude(reported, "private-123");
+
       const missingConversation = yield* startupFailureMessage(
         "No conversation found with session ID: sk-private-123",
       );
       assert.include(missingConversation, "could not find this conversation");
       assert.notInclude(missingConversation, "sk-private-123");
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
+  const quotaRefusal =
+    "ccswap run: no account has room under the autoswitch threshold; refusing to launch (--fail-closed).";
+
+  it.effect.each([
+    {
+      label: "the soonest reset still ahead, beside an account that needs a login",
+      stderr: `1: 100%, resets 2026-12-26T09:00:00Z\n2: 100%, resets 2026-12-31T09:00:00Z\n3: 99%, resets 2026-12-28T05:30:00+02:00\n4: re-login needed\n${quotaRefusal}`,
+      limited: true,
+      resetAt: "2026-12-28T03:30:00.000Z",
+    },
+    {
+      label: "an undated refusal that names the quota last",
+      stderr: "claude-wrapper: refusing to start: weekly quota exhausted",
+      limited: true,
+    },
+    {
+      label: "accounts that all need a login",
+      stderr: `1: re-login needed\n2: no credentials\n${quotaRefusal}`,
+      limited: false,
+    },
+    {
+      label: "a limit no launcher refused over",
+      stderr: "SessionStart hook: GitHub rate limit exceeded",
+      limited: false,
+    },
+  ])("classifies startup stderr: $label", ({ stderr, limited, resetAt }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-27T12:00:00.000Z"));
+      const failure = yield* startupFailure(stderr);
+      assert.equal(failure.class, limited ? "usage_limit" : "transport_error");
+      assert.equal(failure.resetAt, resetAt);
+      assert.notInclude(failure.message, "ccswap");
     }).pipe(Effect.provide(realQueryRunner)),
   );
 

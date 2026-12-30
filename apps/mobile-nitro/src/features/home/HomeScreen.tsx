@@ -1,5 +1,7 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -21,7 +23,10 @@ import {
   type ThreadListProjectFolders,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
-import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  createThreadGroupDestinationsCache,
+  toggleThreadGroupCollapse,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { threadJumpHintLabels } from "@t3tools/client-runtime/thread-jump-hints";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
@@ -101,7 +106,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useIsFocused } from "../../lib/screenState.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   useAtomValueWhileVisible,
   useSyncExternalStoreWhileVisible,
@@ -129,6 +134,7 @@ import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
+  threadGroupEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -142,6 +148,7 @@ import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  quietThreadSyncAtom,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
@@ -194,7 +201,7 @@ import {
   setActiveThreadSearch,
 } from "./threadSearchHistory.ts";
 import {
-  ENVIRONMENT_MACHINE_SYMBOLS,
+  requestSearchMatchJump,
   ThreadListRow,
   threadRowsEqual,
   type ThreadRowContext,
@@ -404,6 +411,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.canSettle === right.data.canSettle &&
     left.data.canSnooze === right.data.canSnooze &&
     left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
+    left.data.newThreadDestinations === right.data.newThreadDestinations &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -585,7 +593,7 @@ const STATUS_SHOW_DELAY_MS = 800;
 
 /**
  * apps/mobile's WorkspaceConnectionStatusProvider: the connection status, once it has lasted
- * long enough that a brief reconnect does not flash it.
+ * long enough since the app was opened that a brief reconnect does not flash it.
  */
 function useConnectionStatus() {
   const m = useMessages();
@@ -595,8 +603,9 @@ function useConnectionStatus() {
     useAtomValue(workspaceStateAtom),
     m,
     syncingRows,
+    useAtomValue(quietThreadSyncAtom),
   );
-  const hasStatus = presentation !== null;
+  const hasStatus = useAppForeground() && presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
   // oxlint-disable-next-line react/purity -- reads the clock only in the render-phase adjustment that runs when the status appears
   if (hasStatus !== (since !== null)) setSince(hasStatus ? Date.now() : null);
@@ -680,6 +689,10 @@ function ChatsContent() {
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
   const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
+  const threadGroupEnvironmentIds = useAtomValueWhileVisible(
+    threadGroupEnvironmentIdsAtom,
+    focused,
+  );
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
   const changeQuery = useCallback((text: string) => {
@@ -695,11 +708,14 @@ function ChatsContent() {
   );
   const filterEnvironments = useMemo(
     () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
+      orderPinnedEnvironmentsFirst(
+        environments
+          .filter((environment) => environment.isEnabled)
+          .toSorted((left, right) =>
+            labelCollator.compare(left.environmentLabel, right.environmentLabel),
+          ),
+        (environment) => environment.isPinned,
+      ),
     [environments],
   );
   const savedFilters = preferences.threadListFilters;
@@ -759,9 +775,7 @@ function ChatsContent() {
             value: environment.environmentId,
             label: environment.environmentLabel,
             systemImage:
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                machineByEnvironmentId.get(environment.environmentId) ?? "server"
-              ],
+              MACHINE_SYMBOLS[machineByEnvironmentId.get(environment.environmentId) ?? "server"],
           })),
         ],
         environmentFilter,
@@ -803,18 +817,62 @@ function ChatsContent() {
     () => new Map(projects.map((project) => [`${project.environmentId}:${project.id}`, project])),
     [projects],
   );
-  // A search also matches project titles (scratch projects have none worth matching) and, with
-  // several environments, their names. Nothing is built until a search starts.
+  const projectDisplayNameByKey = useMemo(
+    () => homeProjectDisplayNamesByKey(projects, projectScopes),
+    [projects, projectScopes],
+  );
+  const connectedEnvironmentIds = useMemo(
+    () =>
+      new Set(
+        environments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => environment.environmentId),
+      ),
+    [environments],
+  );
+  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
+  const groupDestinationsOf = useMemo(
+    () =>
+      readGroupDestinations({
+        threads,
+        projectLabel: ({ environmentId, projectId }) => {
+          const project = projectByKey.get(`${environmentId}:${projectId}`);
+          return project !== undefined &&
+            project.archivedAt == null &&
+            connectedEnvironmentIds.has(environmentId) &&
+            operateScopes.get(environmentId)?.canOperate === true &&
+            threadGroupEnvironmentIds.has(environmentId)
+            ? (projectDisplayNameByKey.get(`${environmentId}:${projectId}`) ?? project.title)
+            : null;
+        },
+        environmentLabel: (environmentId) => labelByEnvironmentId.get(environmentId) ?? null,
+      }),
+    [
+      readGroupDestinations,
+      threads,
+      projectByKey,
+      projectDisplayNameByKey,
+      connectedEnvironmentIds,
+      operateScopes,
+      threadGroupEnvironmentIds,
+      labelByEnvironmentId,
+    ],
+  );
+  // A search also matches the project names rows show (scratch projects have none worth matching)
+  // and, with several environments, their names. Nothing is built until a search starts.
   const searchProjectTitleByKey = useMemo(
     () =>
       searching
         ? new Map(
             projects
               .filter((project) => !project.isScratch)
-              .map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+              .map((project) => {
+                const key = `${project.environmentId}:${project.id}`;
+                return [key, projectDisplayNameByKey.get(key) ?? project.title] as const;
+              }),
           )
         : NO_PROJECT_TITLES,
-    [projects, searching],
+    [projectDisplayNameByKey, projects, searching],
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
@@ -1207,10 +1265,6 @@ function ChatsContent() {
     };
   }, [listChips, chipsKey, hasVisibleThreads, m, selectionMode, cancelSelection, startMultiSelect]);
 
-  const projectDisplayNameByKey = useMemo(
-    () => homeProjectDisplayNamesByKey(projects, projectScopes),
-    [projects, projectScopes],
-  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
@@ -1504,6 +1558,7 @@ function ChatsContent() {
             snoozePresetSettings: listEnvironments.snoozePresetsByEnvironmentId.get(
               entry.heading.environmentIds[0]!,
             ),
+            newThreadDestinations: groupDestinationsOf(entry.heading.group.id),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
           },
@@ -1650,6 +1705,7 @@ function ChatsContent() {
     preferredFolderProjectRef,
     toggleProjectFolder,
     toggleThreadGroup,
+    groupDestinationsOf,
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
@@ -1698,6 +1754,7 @@ function ChatsContent() {
       );
       return true;
     }
+    requestSearchMatchJump(contextFor(entry).searchMatch);
     rememberActiveThreadSearch();
     openAppLink({
       kind: "thread",

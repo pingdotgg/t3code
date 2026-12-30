@@ -11,9 +11,10 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo } from "react";
+import { useMemo, type ComponentProps } from "react";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -188,6 +189,7 @@ export function useSettingsEnvironmentMenu({
     selectProject,
   } = useSettingsScopeFilter();
 
+  const symbolOf = useEnvironmentSymbol();
   const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
   const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
   const items: NavigationFilter[] = [];
@@ -207,6 +209,7 @@ export function useSettingsEnvironmentMenu({
       items.push({
         id: `env:${entry.environmentId}`,
         title: entry.label,
+        systemImage: symbolOf(entry.environmentId),
         group: envGroup,
         on: selectedIds === null || selectedIds.has(entry.environmentId),
       });
@@ -289,13 +292,18 @@ export function useSettingsEnvironmentMenu({
 }
 
 /** The header of a settings page the filter narrows: its button, and what it is narrowed to. */
-export function SettingsFilterBar(props: { readonly title: string; readonly projects?: boolean }) {
+export function SettingsFilterBar(props: {
+  readonly title: string;
+  readonly projects?: boolean;
+  readonly confirm?: ComponentProps<typeof NavigationBar>["confirm"];
+}) {
   const { filters, scope } = useSettingsEnvironmentMenu(props);
   return (
     <NavigationBar
       itemStyle="standard"
       title={{ text: props.title, ...(scope === null ? {} : { subtitle: scope }) }}
       {...(filters === null ? {} : { filters })}
+      {...(props.confirm === undefined ? {} : { confirm: props.confirm })}
     />
   );
 }
