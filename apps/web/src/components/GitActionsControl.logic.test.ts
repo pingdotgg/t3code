@@ -1,5 +1,7 @@
 import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ReviewDiffFileStat, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
+import * as DateTime from "effect/DateTime";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
@@ -248,11 +250,45 @@ describe("resolveChangesTotals", () => {
     );
   });
 
-  it("uses the status total only when no full comparison is coming", () => {
+  it("skips status and tracked-only totals while the full comparison loads", () => {
     const dirty = status({
       workingTree: { files: [], filesOmitted: true, fileCount: 1, insertions: 7, deletions: 2 },
     });
     assert.isNull(resolveChangesTotals(dirty, { data: null, error: null, isPending: true }));
+    const tracked = { path: "a.ts", previousPath: null, additions: 5, deletions: 2 };
+    const untracked = { path: "new.ts", previousPath: null, additions: 9, deletions: 0 };
+    const preview = (files: ReviewDiffFileStat[]): ReviewDiffPreviewResult => ({
+      cwd: "/repo",
+      generatedAt: DateTime.makeUnsafe(0),
+      sources: [
+        {
+          id: "branch-range",
+          kind: "branch-range",
+          title: "Branch changes",
+          baseRef: "main",
+          headRef: "feature/test",
+          diff: "",
+          diffHash: "hash",
+          truncated: false,
+          files,
+        },
+      ],
+    });
+    assert.isNull(
+      resolveChangesTotals(dirty, {
+        data: { ...preview([tracked]), incomplete: true },
+        error: null,
+        isPending: true,
+      }),
+    );
+    assert.deepInclude(
+      resolveChangesTotals(dirty, {
+        data: preview([tracked, untracked]),
+        error: null,
+        isPending: false,
+      }),
+      { insertions: 14, deletions: 2, baseRef: "main" },
+    );
     assert.equal(
       resolveChangesTotals(dirty, { data: null, error: null, isPending: false })?.insertions,
       7,
