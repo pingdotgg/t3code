@@ -261,6 +261,8 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    /** The version whose install last quit this app without replacing it, so far as is known. */
+    readonly previousInstallTarget: Effect.Effect<string | undefined>;
     readonly setTheHubInstalling: (installing: boolean) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -2016,6 +2018,7 @@ export const make = Effect.gen(function* () {
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
     }),
+    previousInstallTarget: Effect.sync(() => previousInstallTarget),
     setTheHubInstalling: Effect.fn("DesktopUpdates.setTheHubInstalling")(function* (installing) {
       yield* updateState((state) =>
         state.theHub === undefined ? state : { ...state, theHub: { ...state.theHub, installing } },
