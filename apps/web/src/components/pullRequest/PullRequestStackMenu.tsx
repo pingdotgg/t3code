@@ -106,20 +106,19 @@ export function PullRequestStackMenu({
   const staleReason = notice ?? gt`Checking the stack with the host…`;
   const rebaseDisabled = pending || stale || hasUnknownHead || hasClosed || unmerged.length === 0;
   const confirmTarget = confirmation === "update-branch" ? top : selectedLayer;
+  // False without a confirmation, so the button does not dim while the dialog closes.
   const confirmDisabled =
-    pending ||
-    !confirmation ||
-    !confirmTarget?.headSha ||
-    (confirmation === "merge"
-      ? !canMerge || mergeDisabled
-      : confirmation === "enable-auto-merge"
-        ? !canAutoMerge || autoMergeArmed || mergeDisabled
-        : !canRebase || rebaseDisabled);
+    confirmation !== null &&
+    (!confirmTarget?.headSha ||
+      (confirmation === "merge"
+        ? !canMerge || mergeDisabled
+        : confirmation === "enable-auto-merge"
+          ? !canAutoMerge || autoMergeArmed || mergeDisabled
+          : !canRebase || rebaseDisabled));
   const run = async () => {
-    if (confirmDisabled || !confirmation || !confirmTarget?.headSha) return;
+    if (!confirmation || !confirmTarget || confirmDisabled) return;
     const action = confirmation;
     const merging = action !== "update-branch";
-    const target = confirmTarget;
     const actionHeads = (merging ? mergeLayers : unmerged).flatMap((layer) =>
       layer.headSha ? [{ number: layer.number, headSha: layer.headSha }] : [],
     );
@@ -138,7 +137,7 @@ export function PullRequestStackMenu({
       environmentId,
       input: {
         ...reference,
-        number: target.number,
+        number: confirmTarget.number,
         stackNumber: stack.number,
         expectedStackHeads: actionHeads,
         ...mergeHeadPin(action, shownHeadSha),
