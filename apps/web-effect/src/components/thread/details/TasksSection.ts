@@ -90,6 +90,8 @@ export const TasksSection = Html.component({
         ]),
         h.ul
           .attr("data-thread-details-task-list", "")
+          // Space scrolls a long list instead of typing into the draft.
+          .attr("aria-keyshortcuts", "Space Shift+Space")
           .class("flex max-h-48 flex-col overflow-y-auto text-xs")
           .children(
             !model.expanded &&

@@ -1164,6 +1164,22 @@ it.each([
       row._tag === "AssistantMessage" && row.foldId === null ? [row.id] : [],
     );
     assert.deepStrictEqual(shown, ["summary", "status"]);
+    // The wake answers on its own: its notice says why it began, above its own fold.
+    assert.deepStrictEqual(
+      rows.flatMap((row) =>
+        (row._tag === "AssistantMessage" ||
+          row._tag === "Notification" ||
+          row._tag === "TurnFold") &&
+        row.id !== "child-wake-a"
+          ? [row.id]
+          : [],
+      ),
+      ["fold:run-1", "summary", "wake-a-notice", "fold:wake-a", "status"],
+    );
+    const wakeFold = rows.flatMap((row) =>
+      row._tag === "WorkGroup" && row.foldId === "fold:wake-a" ? [row.id] : [],
+    );
+    assert.deepStrictEqual(wakeFold, ["group:check-size"]);
     assert.isFalse(
       rows.some(
         (row) =>

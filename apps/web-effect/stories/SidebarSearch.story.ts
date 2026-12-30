@@ -156,3 +156,26 @@ it.effect(
         .toExist();
     }).pipe(Effect.provide(searchApp)),
 );
+
+it.effect(
+  "holding Enter after the clone URL leaves the proposed destination to confirm, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const palette = HtmlLocator.label("Command palette search");
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(palette, "Add project");
+      yield* play.keydown(palette, "Enter");
+      yield* play.type(palette, "Clone from a remote URL");
+      yield* play.keydown(palette, "Enter");
+      yield* play.expect(Locator.text("Continue")).toExist();
+      yield* play.type(palette, "https://github.com/acme/gadgets.git");
+      yield* play.keydown(palette, "Enter");
+      yield* play.expect(Locator.text("Clone", { exact: true })).toExist();
+      // The key is still down from the URL step; its repeats must not clone into the proposal.
+      yield* play.keydown(palette, "Enter", { repeat: true });
+      yield* play.keydown(palette, "Enter", { repeat: true });
+      yield* play.expect(palette).toExist();
+      yield* play.expect(Locator.text("Clone", { exact: true })).toExist();
+    }).pipe(Effect.provide(makePlayApp({ url: "/" }))),
+);

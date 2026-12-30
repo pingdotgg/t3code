@@ -213,7 +213,6 @@ import { AttachmentImage } from "./AttachmentImage.ts";
 import { previewAnnotationTargetText } from "../preview/previewAnnotation.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { McpSignIn } from "./McpSignIn.ts";
 import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
 import { HandoffRequestCard } from "./ThreadHandoff.ts";
@@ -4860,36 +4859,6 @@ function handoffEndpoint<Msg>(
         .style(color === null ? {} : { color })
         .children(label),
     );
-}
-
-/** apps/web HandoffRow `pending`: the handoff the next message makes, after the timeline's rows. */
-export function pendingHandoffDivider<Msg>(
-  h: Html.H<Msg>,
-  m: M,
-  endpoints: HandoffEndpoints,
-  modelNames: Readonly<Record<string, string>>,
-  instances: DividerInstances,
-) {
-  const endpoint = (value: {
-    readonly instanceId: string;
-    readonly model?: string | undefined;
-  }): DividerModel => ({
-    model: value.model?.trim() ?? "",
-    instanceId: value.instanceId,
-    effort: "",
-  });
-  return systemDivider(h, {
-    icon: "handoff",
-    label: m(msg("Context handoff pending")),
-    detail: handoffEndpoints(
-      h,
-      { from: endpoints.from.map(endpoint), to: endpoint(endpoints.to) },
-      modelNames,
-      instances,
-    ),
-    failed: false,
-    action: null,
-  });
 }
 
 /** apps/web PendingMergeBackRow: a fork's merged context, until the next message takes it along. */

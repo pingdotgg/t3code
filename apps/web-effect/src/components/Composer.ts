@@ -12793,9 +12793,11 @@ export const ComposerNoDeps = ComposerDef.make({
                 return ComposerMessage.DismissedPanels();
               }
             }
-            // apps/web's closesOnEscape: the usage limits card the user opened goes before Stop.
+            // apps/web's closesOnEscape: the usage limits card the user opened goes before Stop. A
+            // held Escape that closed a dialog must not also close it.
             if (
               press.key === "Escape" &&
+              !press.repeat &&
               !press.modal &&
               !press.editable &&
               !press.shift &&

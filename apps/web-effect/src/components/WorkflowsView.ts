@@ -318,8 +318,9 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
   PressedFilterKey: { key: Schema.String },
   ToggledSkipped: {},
   PickedRow: { key: Schema.String },
-  PressedListKey: { key: Schema.String },
-  PressedShortcut: { key: Schema.String },
+  /** `repeat`: a held key, which must not answer a question it did not arm. */
+  PressedListKey: { key: Schema.String, repeat: Schema.Boolean },
+  PressedShortcut: { key: Schema.String, repeat: Schema.Boolean },
   PressedReasonKey: { key: Schema.String },
   UpdatedReason: { key: Schema.String, value: Schema.String },
   PressedChoice: { choice: Schema.String },
@@ -1262,13 +1263,14 @@ const WorkflowsViewBase = Html.component({
       const plan = pick(resolve($.model, $.props, $.queries), key);
       return $.evolve(plan.patch).emit(...plan.events);
     },
-    PressedListKey: ($, { key }) => {
+    PressedListKey: ($, { key, repeat }) => {
       const r = resolve($.model, $.props, $.queries);
       const ask = r.inbox?.ask ?? null;
       const plan = ((): Plan => {
         if (key === "ArrowDown") return move(r, 1);
         if (key === "ArrowUp") return move(r, -1);
-        if (key === "Enter") return confirm(r);
+        // Holding Enter, as after leaving the filter, must not send the armed choice.
+        if (key === "Enter") return repeat ? stay(r) : confirm(r);
         if (key === "r") {
           return r.inbox !== null && r.inbox.askOpen(ask)
             ? withCommands(stay(r), focusReason)
@@ -1282,7 +1284,7 @@ const WorkflowsViewBase = Html.component({
     },
     // apps/web's keys by where focus is: the list takes them all; elsewhere J, K and L move on
     // where they mean nothing else, and Esc goes back a step.
-    PressedShortcut: ($, { key }) => {
+    PressedShortcut: ($, { key, repeat }) => {
       const r = resolve($.model, $.props, $.queries);
       const area = r.model.focusArea;
       const layer = r.model.focusLayer;
@@ -1324,7 +1326,7 @@ const WorkflowsViewBase = Html.component({
                 ? closeRun(r, false)
                 : stay(r);
         }
-        if (key === "Enter") return enterConfirms(r) ? confirm(r) : stay(r);
+        if (key === "Enter") return !repeat && enterConfirms(r) ? confirm(r) : stay(r);
         if (/^[1-9]$/.test(key)) {
           if (!KEY_AREAS.has(area)) return stay(r);
           return arm(r, key, area === "control" || area === "page") ?? stay(r);
@@ -1693,7 +1695,7 @@ const WorkflowsViewBase = Html.component({
               (KEY_AREAS.has(model.focusArea) && arm(r, press.key, false) !== null)
             )
               ? undefined
-              : WorkflowsMessage.PressedShortcut({ key: press.key }),
+              : WorkflowsMessage.PressedShortcut({ key: press.key, repeat: press.repeat }),
           { preventDefault: true },
         ),
       HtmlSubscription.onMediaQuery("(max-width: 767px)", (narrow) =>
@@ -2454,7 +2456,7 @@ const WorkflowsViewBase = Html.component({
                   )
                   .on(
                     "keydown",
-                    ({ key, editable, meta, ctrl, alt }) =>
+                    ({ key, editable, meta, ctrl, alt, repeat }) =>
                       editable || meta || ctrl || alt
                         ? undefined
                         : key === "ArrowDown" ||
@@ -2462,7 +2464,7 @@ const WorkflowsViewBase = Html.component({
                             key === "Enter" ||
                             key === "r" ||
                             /^[1-9]$/.test(key)
-                          ? WorkflowsMessage.PressedListKey({ key })
+                          ? WorkflowsMessage.PressedListKey({ key, repeat })
                           : undefined,
                     { preventDefault: true },
                   )

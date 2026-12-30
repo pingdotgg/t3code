@@ -564,8 +564,9 @@ export const FollowReadAloudTimeline = Mount.makeStream(
               (unregister) =>
                 Effect.sync(() => {
                   unregister();
-                  // Speech follows the displayed thread rather than its virtualized rows.
-                  if (controller.getSnapshot().id?.startsWith(prefix)) controller.stop();
+                  // Speech follows the displayed thread rather than its virtualized rows, and a
+                  // reply still waiting for its words must not start once the thread is gone.
+                  controller.stopMatching((id) => id.startsWith(prefix));
                 }),
             );
           }),
