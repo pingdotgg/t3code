@@ -8,7 +8,7 @@ import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -69,9 +69,9 @@ const CAPABILITIES: IssueCapabilities = {
 const PAGE_SIZE = 50;
 /** How many pages of a listing with no cursor of its own are read before giving up on the rest. */
 const MAX_PAGES = 10;
-const LABELS_CACHE_TTL = Duration.minutes(5);
+const MAX_CURSOR_LABELS_LENGTH = 2_048;
 
-interface CachedScopeLabels {
+interface ScopeLabels {
   readonly names: ReadonlyArray<string>;
   readonly truncated: boolean;
 }
@@ -122,19 +122,57 @@ const commentKey = (comment: typeof ForgejoComment.Type): CommentKey => ({
 
 const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at && a.id < b.id);
 
-/** `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy. */
+const QueryLabelsJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeQueryLabelsJson = Schema.encodeSync(QueryLabelsJson);
+const decodeQueryLabelsJson = Schema.decodeUnknownOption(QueryLabelsJson);
+
+function encodeQueryLabels(queryLabels: ReadonlyArray<string>): string {
+  return Base64Url.encode(encodeQueryLabelsJson(queryLabels));
+}
+
+function decodeQueryLabels(raw: string): ReadonlyArray<string> | null {
+  const decoded = Base64Url.decodeString(raw);
+  if (Result.isFailure(decoded)) return null;
+  return Option.getOrNull(decodeQueryLabelsJson(decoded.success));
+}
+
+/**
+ * `page:rows-before-it` may include issue keys already returned on this page and `:l:<base64url>`
+ * carrying the server-side `labels=` decision made on page 1. A bare page is legacy.
+ */
 function parseIssuesCursor(cursor: string | undefined) {
-  if (cursor === undefined) return { page: 1, seen: 0, emittedKeys: new Set<string>() };
-  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?$/.exec(
-    cursor,
-  );
+  if (cursor === undefined) {
+    return {
+      page: 1,
+      seen: 0,
+      emittedKeys: new Set<string>(),
+      queryLabels: undefined as ReadonlyArray<string> | undefined,
+    };
+  }
+  const match =
+    /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?(?::l:([\w-]+))?$/.exec(
+      cursor,
+    );
   if (match === null) return null;
   const keys = match[3]?.split(",") ?? [];
   const emittedKeys = new Set(keys);
   if (keys.length >= PAGE_SIZE || emittedKeys.size !== keys.length) return null;
+  const queryLabels = match[4] === undefined ? undefined : decodeQueryLabels(match[4]);
+  if (match[4] !== undefined && queryLabels === null) return null;
   const page = Number(match[1]);
   const seen = match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]);
-  return { page, seen, emittedKeys };
+  return { page, seen, emittedKeys, queryLabels: queryLabels ?? undefined };
+}
+
+function formatIssuesCursor(
+  page: number | string,
+  seen: number,
+  emittedKeys: ReadonlyArray<string>,
+  encodedQueryLabels: string | null,
+): string {
+  const base =
+    emittedKeys.length > 0 ? `${page}:${seen}:${emittedKeys.join(",")}` : `${page}:${seen}`;
+  return encodedQueryLabels === null ? base : `${base}:l:${encodedQueryLabels}`;
 }
 
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
@@ -397,7 +435,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     const readScopeLabels = Effect.fn("ForgejoIssueTracker.readScopeLabels")(function* (
       target: Target,
       operation: string,
-    ): Effect.fn.Return<CachedScopeLabels, IssueTrackerError> {
+    ): Effect.fn.Return<ScopeLabels, IssueTrackerError> {
       const repoRows: Array<typeof ForgejoLabel.Type> = [];
       let repoTruncated = false;
       for (let page = 1; page <= MAX_PAGES; page++) {
@@ -430,40 +468,31 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
 
     const labelCacheKey = (target: Target) =>
       JSON.stringify([target.cwd, target.host, target.scope]);
-    // Shares one in-flight label read per scope; only a success replaces the cached label names.
+    // Share one in-flight label read per scope without retaining stale inventories across calls.
     const labelReads = yield* Cache.makeWith(
       (key: string) => {
         const [cwd, host, scope] = JSON.parse(key) as [string, string, string];
-        return readScopeLabels({ cwd, host, scope }, "listIssues").pipe(
-          Effect.tap((labels) => Cache.set(cachedScopeLabels, key, labels)),
-        );
+        return readScopeLabels({ cwd, host, scope }, "listIssues");
       },
-      { capacity: Infinity, timeToLive: () => Duration.zero },
+      { capacity: 256, timeToLive: () => Duration.zero },
     );
-    const cachedScopeLabels: Cache.Cache<string, CachedScopeLabels, IssueTrackerError> =
-      yield* Cache.makeWith((key: string) => Cache.get(labelReads, key), {
-        capacity: 256,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? LABELS_CACHE_TTL : Duration.zero),
-      });
 
     /**
      * Forgejo's `labels` query parameter matches names case-sensitively on SQLite/PostgreSQL and
-     * ANDs them. Narrow server-side only when a complete scope label inventory proves a single
-     * spelling; incomplete inventories and multi-spelling labels fall back to the case-insensitive
-     * row filter so no case variant is dropped.
+     * ANDs them. Narrow server-side only when a live, complete scope label inventory proves a
+     * single spelling; incomplete inventories and multi-spelling labels fall back to the
+     * case-insensitive row filter so no case variant is dropped.
      */
     const resolveFilterLabels = Effect.fn("ForgejoIssueTracker.resolveFilterLabels")(function* (
       target: Target,
       labels: ReadonlyArray<string>,
-      refresh: boolean,
     ): Effect.fn.Return<{
       readonly queryLabels: ReadonlyArray<string>;
       readonly impossible: boolean;
     }> {
-      const key = labelCacheKey(target);
-      const scope = yield* (
-        refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
-      ).pipe(Effect.orElseSucceed(() => null));
+      const scope = yield* Cache.get(labelReads, labelCacheKey(target)).pipe(
+        Effect.orElseSucceed(() => null),
+      );
       if (scope === null || scope.truncated) return { queryLabels: [], impossible: false };
       const byLower = new Map<string, string[]>();
       for (const name of scope.names) {
@@ -621,16 +650,34 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         });
         const labels = input.labels ?? [];
         const wantedLabels = labels.map((label) => label.toLowerCase());
-        if (labels.length > 0) {
-          const resolved = yield* resolveFilterLabels(
-            input,
-            labels,
-            input.cursor === undefined && input.refresh === true,
-          );
-          if (resolved.impossible) return { items: [], nextCursor: null };
-          if (resolved.queryLabels.length > 0) {
-            params.set("labels", resolved.queryLabels.join(","));
+        let queryLabels: ReadonlyArray<string> = [];
+        let encodedQueryLabels: string | null = null;
+        if (labels.length === 0) {
+          if (cursor.queryLabels !== undefined) {
+            return yield* refused("listIssues", "The cursor was not one Forgejo handed out.");
           }
+        } else if (cursor.queryLabels !== undefined) {
+          const uniqueFolded = new Set(cursor.queryLabels.map((label) => label.toLowerCase()));
+          if (
+            uniqueFolded.size !== cursor.queryLabels.length ||
+            cursor.queryLabels.some((label) => !wantedLabels.includes(label.toLowerCase()))
+          ) {
+            return yield* refused("listIssues", "The cursor was not one Forgejo handed out.");
+          }
+          queryLabels = cursor.queryLabels;
+          encodedQueryLabels = encodeQueryLabels(queryLabels);
+        } else {
+          const resolved = yield* resolveFilterLabels(input, labels);
+          if (resolved.impossible) return { items: [], nextCursor: null };
+          queryLabels = resolved.queryLabels;
+          encodedQueryLabels = encodeQueryLabels(queryLabels);
+          if (encodedQueryLabels.length > MAX_CURSOR_LABELS_LENGTH) {
+            queryLabels = [];
+            encodedQueryLabels = encodeQueryLabels(queryLabels);
+          }
+        }
+        if (queryLabels.length > 0) {
+          params.set("labels", queryLabels.join(","));
         }
         const text = input.query?.trim() ?? "";
         if (text.length > 0) params.set("q", text);
@@ -686,12 +733,20 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           }
           return {
             items,
-            nextCursor: `${cursor.page}:${cursor.seen}:${[...emittedKeys].join(",")}`,
+            nextCursor: formatIssuesCursor(
+              cursor.page,
+              cursor.seen,
+              [...emittedKeys],
+              encodedQueryLabels,
+            ),
           };
         }
         return {
           items,
-          nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
+          nextCursor:
+            nextCursor === null
+              ? null
+              : formatIssuesCursor(nextCursor, cursor.seen + rows.length, [], encodedQueryLabels),
         };
       }),
 
@@ -895,14 +950,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.tap(([repo, org]) =>
-            repo.nextCursor === null && org.nextCursor === null
-              ? Cache.set(cachedScopeLabels, labelCacheKey(input), {
-                  names: dedupeLabels([...repo.rows, ...org.rows]).map((label) => label.name),
-                  truncated: org.incomplete,
-                })
-              : Effect.void,
-          ),
           Effect.map(([repo, org, assignees]) => ({
             labels: dedupeLabels([...repo.rows, ...org.rows]).map((label) => ({
               name: label.name,

@@ -144,11 +144,13 @@ describe("TanStackSourceIssueTracker", () => {
         sort: "created",
       });
       assert.deepStrictEqual(missing, { items: [], nextCursor: null });
-      // Labels were cached after the first read and missing did not query /issues.
+      // Each first-page label query reads live labels, and missing did not query /issues.
       assert.deepStrictEqual(paths, [
         "/repos/TanStack/ai/labels",
         "/repos/TanStack/ai/issues?label=docs&state=open",
+        "/repos/TanStack/ai/labels",
         "/repos/TanStack/ai/issues?label=bug&state=open",
+        "/repos/TanStack/ai/labels",
       ]);
 
       // When one repo carries both spellings, skip `?label=` narrowing so neither casing is lost.
@@ -182,6 +184,88 @@ describe("TanStackSourceIssueTracker", () => {
         "/repos/TanStack/ai/labels",
         "/repos/TanStack/ai/issues?state=open",
       ]);
+
+      // Dynamic inventory changes: new labels appear without refresh, and continuations keep the
+      // page-1 `?label=` decision without re-reading `/labels` or ending early.
+      const dynamicPaths: Array<string> = [];
+      let liveLabels: Array<{ name: string; color: string | null; description: null }> = [
+        { name: "bug", color: "d73a4a", description: null },
+      ];
+      const dynamicApi = TanStackSourceApi.TanStackSourceApi.of({
+        request: (input) => {
+          dynamicPaths.push(input.path);
+          if (input.path === "/repos/TanStack/ai/labels") {
+            return Effect.succeed(JSON.stringify(liveLabels));
+          }
+          if (input.path === "/repos/TanStack/ai/issues?label=bug&state=open") {
+            return Effect.succeed(
+              JSON.stringify({ items: [{ ...row(30, "open", 30), labels: ["bug"] }], next: "p2" }),
+            );
+          }
+          if (input.path === "/repos/TanStack/ai/issues?label=bug&state=open&cursor=p2") {
+            return Effect.succeed(
+              JSON.stringify({ items: [{ ...row(31, "open", 20), labels: ["bug"] }], next: null }),
+            );
+          }
+          if (input.path === "/repos/TanStack/ai/issues?label=new&state=open") {
+            return Effect.succeed(
+              JSON.stringify({ items: [{ ...row(32, "open", 10), labels: ["new"] }], next: null }),
+            );
+          }
+          return Effect.die(`unexpected ${input.path}`);
+        },
+        response: () => Effect.die("unused"),
+      });
+      const dynamicTracker = yield* TanStackSourceIssueTracker.make.pipe(
+        Effect.provideService(TanStackSourceApi.TanStackSourceApi, dynamicApi),
+      );
+      const firstPage = yield* dynamicTracker.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["Bug"],
+        limit: 1,
+        sort: "created",
+      });
+      assert.deepStrictEqual(
+        firstPage.items.map((issue) => issue.key),
+        ["30"],
+      );
+      assert.isNotNull(firstPage.nextCursor);
+
+      // Remove `bug` and add `new` between pages: continuation still finishes page 2 with `label=bug`.
+      liveLabels = [{ name: "new", color: "0075ca", description: null }];
+      dynamicPaths.length = 0;
+      const secondPage = yield* dynamicTracker.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["Bug"],
+        limit: 1,
+        sort: "created",
+        cursor: firstPage.nextCursor!,
+      });
+      assert.deepStrictEqual(
+        secondPage.items.map((issue) => issue.key),
+        ["31"],
+      );
+      assert.deepStrictEqual(dynamicPaths, [
+        "/repos/TanStack/ai/issues?label=bug&state=open&cursor=p2",
+      ]);
+
+      // A newly added label is immediately found on page 1 without `refresh: true`.
+      const newlyAdded = yield* dynamicTracker.listIssues({
+        ...target,
+        involvement: "all",
+        state: "open",
+        labels: ["new"],
+        limit: 10,
+        sort: "created",
+      });
+      assert.deepStrictEqual(
+        newlyAdded.items.map((issue) => issue.key),
+        ["32"],
+      );
     });
   });
 

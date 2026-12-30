@@ -401,6 +401,9 @@ describe("GitLabIssueTracker", () => {
         if (path.startsWith("projects/acme%2Fweb/labels?")) {
           return encode([{ name: "bug" }, { name: "needs triage" }]);
         }
+        if (path.includes("labels=")) {
+          return encode([{ ...ISSUE, labels: ["bug", "needs triage"] }]);
+        }
         return encode([ISSUE]);
       });
       const page = yield* api.listIssues({
@@ -448,7 +451,12 @@ describe("GitLabIssueTracker", () => {
         limit: 1,
       });
       expect(missing).toEqual({ items: [], nextCursor: null });
-      expect(paths).toHaveLength(3);
+      expect(paths).toEqual([
+        "projects/acme%2Fweb/issues?state=opened&assignee_username=julius&order_by=updated_at&sort=desc&with_labels_details=true&per_page=1&page=3",
+        "projects/acme%2Fweb/labels?per_page=100&page=1",
+        "projects/acme%2Fweb/issues?state=opened&labels=bug%2Cneeds%20triage&assignee_username=theo&order_by=created_at&sort=desc&with_labels_details=true&per_page=1&page=1",
+        "projects/acme%2Fweb/labels?per_page=100&page=1",
+      ]);
       expect(page.items[0]?.key).toBe("42");
       // A host that ignores with_labels_details still sends names, which keep their chips.
       expect(page.items[0]?.labels).toEqual([{ name: "bug", color: null }]);
@@ -505,6 +513,7 @@ describe("GitLabIssueTracker", () => {
       const combined = yield* api.listIssues({ ...base, labels: ["Bug", "P1"] });
       expect(combined.items.map((item) => item.key)).toEqual(["42", "44"]);
       expect(paths).toEqual([
+        "projects/acme%2Fweb/labels?per_page=100&page=1",
         "projects/acme%2Fweb/issues?state=opened&labels=p1&order_by=created_at&sort=desc&with_labels_details=true&per_page=50&page=1",
       ]);
 
@@ -512,8 +521,94 @@ describe("GitLabIssueTracker", () => {
       paths.length = 0;
       const missing = yield* api.listIssues({ ...base, labels: ["Bug", "missing"] });
       expect(missing).toEqual({ items: [], nextCursor: null });
-      expect(paths).toEqual([]);
+      expect(paths).toEqual(["projects/acme%2Fweb/labels?per_page=100&page=1"]);
     }),
+  );
+
+  it.effect(
+    "revalidates label inventory across new listings and keeps narrowing stable across cursors",
+    () =>
+      Effect.gen(function* () {
+        const paths: string[] = [];
+        let failLabels = true;
+        let projectLabels = [{ name: "bug" }];
+        let issues = [
+          { ...ISSUE, iid: 100, labels: ["other"] },
+          { ...ISSUE, iid: 101, labels: ["bug"] },
+        ];
+        const api = yield* GitLabIssueTracker.make.pipe(
+          Effect.provide(
+            Layer.mock(GitLabCli.GitLabCli)({
+              execute: (input) => {
+                const path = input.args[1]!;
+                paths.push(path);
+                if (path.startsWith("projects/acme%2Fweb/labels?")) {
+                  if (failLabels) {
+                    return Effect.fail(
+                      new GitLabCli.GitLabCliTimeoutError({
+                        operation: "execute",
+                        command: "glab",
+                        cwd: "/w",
+                        timeoutMs: 1_000,
+                        cause: new Error("temporary labels outage"),
+                      }),
+                    );
+                  }
+                  return Effect.succeed(TestSourceControlHost.processOutput(encode(projectLabels)));
+                }
+                const params = new URLSearchParams(path.split("?")[1]);
+                const wanted = params
+                  .get("labels")
+                  ?.split(",")
+                  .filter((name) => name.length > 0);
+                const page = Number(params.get("page") ?? "1");
+                const perPage = Number(params.get("per_page") ?? "50");
+                const matched =
+                  wanted === undefined
+                    ? issues
+                    : issues.filter((issue) => wanted.every((name) => issue.labels.includes(name)));
+                const slice = matched.slice((page - 1) * perPage, page * perPage);
+                return Effect.succeed(TestSourceControlHost.processOutput(encode(slice)));
+              },
+            }),
+          ),
+        );
+        const base = {
+          cwd: "/w",
+          host: "gitlab.com",
+          scope: "acme/web",
+          state: "open",
+          involvement: "all",
+          sort: "created",
+          limit: 1,
+        } as const;
+
+        // Page 1 falls back to unfiltered listing when /labels fails; page 2 keeps unfiltered
+        // pagination even after /labels recovers so the matching issue on page 2 is not skipped.
+        const page1 = yield* api.listIssues({ ...base, labels: ["bug"] });
+        expect(page1.items).toEqual([]);
+        expect(page1.nextCursor).not.toBeNull();
+        failLabels = false;
+        paths.length = 0;
+        const page2 = yield* api.listIssues({
+          ...base,
+          labels: ["bug"],
+          cursor: page1.nextCursor!,
+        });
+        expect(page2.items.map((item) => item.key)).toEqual(["101"]);
+        expect(paths).toEqual([
+          "projects/acme%2Fweb/issues?state=opened&order_by=created_at&sort=desc&with_labels_details=true&per_page=1&page=2",
+        ]);
+
+        // A freshly created label (e.g. written by create/update) is immediately visible on the
+        // next listing without requiring an explicit refresh or cache expiry.
+        const beforeCreate = yield* api.listIssues({ ...base, limit: 10, labels: ["triage"] });
+        expect(beforeCreate).toEqual({ items: [], nextCursor: null });
+        projectLabels = [{ name: "bug" }, { name: "triage" }];
+        issues = [...issues, { ...ISSUE, iid: 102, labels: ["triage"] }];
+        const afterCreate = yield* api.listIssues({ ...base, limit: 10, labels: ["triage"] });
+        expect(afterCreate.items.map((item) => item.key)).toEqual(["102"]);
+      }),
   );
 
   it.effect(
@@ -566,9 +661,9 @@ describe("GitLabIssueTracker", () => {
         paths.length = 0;
         const unseen = yield* api.listIssues({ ...base, labels: ["Bug"] });
         expect(unseen.items.map((item) => item.key)).toEqual(["42", "44"]);
-        expect(paths).toEqual([
+        expect(paths.at(-1)).toBe(
           "projects/acme%2Fweb/issues?state=opened&order_by=created_at&sort=desc&with_labels_details=true&per_page=50&page=1",
-        ]);
+        );
       }),
   );
 

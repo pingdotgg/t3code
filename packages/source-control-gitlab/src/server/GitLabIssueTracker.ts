@@ -6,7 +6,8 @@
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -55,9 +56,9 @@ const KIND = IssueTrackerKind.make("gitlab");
 /** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
 const MAX_LABEL_PAGES = 10;
-const LABELS_CACHE_TTL = Duration.minutes(5);
+const MAX_CURSOR_LABELS_LENGTH = 2_048;
 
-interface CachedScopeLabels {
+interface ScopeLabels {
   readonly names: ReadonlyArray<string>;
   readonly truncated: boolean;
 }
@@ -107,10 +108,34 @@ function parseNumber(key: string): number | null {
   return /^[1-9]\d*$/.test(key) ? Number(key) : null;
 }
 
-/** A page cursor this tracker handed out, or null for anything it could not have issued. */
-function parsePage(cursor: string | undefined): number | null {
-  if (cursor === undefined) return 1;
-  return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
+const QueryLabelsJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeQueryLabelsJson = Schema.encodeSync(QueryLabelsJson);
+const decodeQueryLabelsJson = Schema.decodeUnknownOption(QueryLabelsJson);
+
+function encodeQueryLabels(queryLabels: ReadonlyArray<string>): string {
+  return Base64Url.encode(encodeQueryLabelsJson(queryLabels));
+}
+
+function decodeQueryLabels(raw: string): ReadonlyArray<string> | null {
+  const decoded = Base64Url.decodeString(raw);
+  if (Result.isFailure(decoded)) return null;
+  return Option.getOrNull(decodeQueryLabelsJson(decoded.success));
+}
+
+/**
+ * A page cursor this tracker handed out, or null for anything it could not have issued.
+ * Label-filtered listings carry `:l:<base64url>` so continuation pages keep the server-side
+ * `labels=` decision made on page 1. Bare page numbers remain valid legacy cursors.
+ */
+function parseIssuesCursor(
+  cursor: string | undefined,
+): { readonly page: number; readonly queryLabels: ReadonlyArray<string> | undefined } | null {
+  if (cursor === undefined) return { page: 1, queryLabels: undefined };
+  const match = /^([1-9]\d{0,6})(?::l:([\w-]+))?$/.exec(cursor);
+  if (match === null) return null;
+  const queryLabels = match[2] === undefined ? undefined : decodeQueryLabels(match[2]);
+  if (match[2] !== undefined && queryLabels === null) return null;
+  return { page: Number(match[1]), queryLabels: queryLabels ?? undefined };
 }
 
 /**
@@ -496,7 +521,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly cwd: string;
       readonly host: string;
       readonly scope: string;
-    }): Effect.fn.Return<CachedScopeLabels, IssueTrackerError> {
+    }): Effect.fn.Return<ScopeLabels, IssueTrackerError> {
       const names: string[] = [];
       let page = 1;
       let truncated = false;
@@ -528,39 +553,31 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly host: string;
       readonly scope: string;
     }) => JSON.stringify([input.cwd, input.host, input.scope]);
+    // Share one in-flight label read per scope without retaining stale inventories across calls.
     const labelReads = yield* Cache.makeWith(
       (key: string) => {
         const [cwd, host, scope] = JSON.parse(key) as [string, string, string];
-        return readScopeLabels({ cwd, host, scope }).pipe(
-          Effect.tap((labels) => Cache.set(cachedScopeLabels, key, labels)),
-        );
+        return readScopeLabels({ cwd, host, scope });
       },
-      { capacity: Infinity, timeToLive: () => Duration.zero },
+      { capacity: 256, timeToLive: () => Duration.zero },
     );
-    const cachedScopeLabels: Cache.Cache<string, CachedScopeLabels, IssueTrackerError> =
-      yield* Cache.makeWith((key: string) => Cache.get(labelReads, key), {
-        capacity: 256,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? LABELS_CACHE_TTL : Duration.zero),
-      });
 
     /**
      * GitLab's `labels` query parameter matches titles case-sensitively on PostgreSQL and ANDs
-     * them. Narrow server-side only when a complete scope label inventory proves a single
+     * them. Narrow server-side only when a live, complete scope label inventory proves a single
      * spelling; incomplete inventories and multi-spelling labels fall back to the case-insensitive
      * row filter so no case variant is dropped.
      */
     const resolveFilterLabels = Effect.fn("GitLabIssueTracker.resolveFilterLabels")(function* (
       input: { readonly cwd: string; readonly host: string; readonly scope: string },
       labels: ReadonlyArray<string>,
-      refresh: boolean,
     ): Effect.fn.Return<{
       readonly queryLabels: ReadonlyArray<string>;
       readonly impossible: boolean;
     }> {
-      const key = labelCacheKey(input);
-      const scope = yield* (
-        refresh ? Cache.get(labelReads, key) : Cache.get(cachedScopeLabels, key)
-      ).pipe(Effect.orElseSucceed(() => null));
+      const scope = yield* Cache.get(labelReads, labelCacheKey(input)).pipe(
+        Effect.orElseSucceed(() => null),
+      );
       if (scope === null || scope.truncated) return { queryLabels: [], impossible: false };
       const byLower = new Map<string, string[]>();
       for (const name of scope.names) {
@@ -589,8 +606,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       getViewer: (input) => viewer({ cwd: input.cwd, host: input.host, operation: "getViewer" }),
 
       listIssues: Effect.fn("GitLabIssueTracker.listIssues")(function* (input) {
-        const page = parsePage(input.cursor);
-        if (page === null) {
+        const cursor = parseIssuesCursor(input.cursor);
+        if (cursor === null) {
           return yield* refused("listIssues", "The cursor was not one GitLab handed out.");
         }
         const perPage = Math.min(Math.max(input.limit, 1), PAGE_SIZE);
@@ -598,14 +615,30 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         const labels = input.labels ?? [];
         const wantedLabels = labels.map((label) => label.toLowerCase());
         let queryLabels: ReadonlyArray<string> = [];
-        if (labels.length > 0) {
-          const resolved = yield* resolveFilterLabels(
-            input,
-            labels,
-            input.cursor === undefined && input.refresh === true,
-          );
+        let encodedQueryLabels: string | null = null;
+        if (labels.length === 0) {
+          if (cursor.queryLabels !== undefined) {
+            return yield* refused("listIssues", "The cursor was not one GitLab handed out.");
+          }
+        } else if (cursor.queryLabels !== undefined) {
+          const uniqueFolded = new Set(cursor.queryLabels.map((label) => label.toLowerCase()));
+          if (
+            uniqueFolded.size !== cursor.queryLabels.length ||
+            cursor.queryLabels.some((label) => !wantedLabels.includes(label.toLowerCase()))
+          ) {
+            return yield* refused("listIssues", "The cursor was not one GitLab handed out.");
+          }
+          queryLabels = cursor.queryLabels;
+          encodedQueryLabels = encodeQueryLabels(queryLabels);
+        } else {
+          const resolved = yield* resolveFilterLabels(input, labels);
           if (resolved.impossible) return { items: [], nextCursor: null };
           queryLabels = resolved.queryLabels;
+          encodedQueryLabels = encodeQueryLabels(queryLabels);
+          if (encodedQueryLabels.length > MAX_CURSOR_LABELS_LENGTH) {
+            queryLabels = [];
+            encodedQueryLabels = encodeQueryLabels(queryLabels);
+          }
         }
         const alsoAssignedTo =
           input.involvement === "assigned" && input.assignee !== undefined
@@ -629,7 +662,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             ["sort", "desc"],
             ["with_labels_details", "true"],
             ["per_page", String(perPage)],
-            ["page", String(page)],
+            ["page", String(cursor.page)],
           ])}`,
           decode: decodeIssueListJson,
         }).pipe(
@@ -642,7 +675,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 (alsoAssignedTo === null ||
                   issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
             ),
-            nextCursor: list.rawCount < perPage ? null : String(page + 1),
+            nextCursor:
+              list.rawCount < perPage
+                ? null
+                : encodedQueryLabels === null
+                  ? String(cursor.page + 1)
+                  : `${cursor.page + 1}:l:${encodedQueryLabels}`,
           })),
         );
       }),
@@ -999,14 +1037,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.tap(([labels]) =>
-            labels.length < PAGE_SIZE
-              ? Cache.set(cachedScopeLabels, labelCacheKey(input), {
-                  names: labels.map((label) => label.name),
-                  truncated: false,
-                })
-              : Effect.void,
-          ),
           Effect.map(([labels, assignees]) => ({
             labels,
             assignees,
