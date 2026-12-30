@@ -257,6 +257,7 @@ export const make = Effect.gen(function* () {
         yield* bubbles
           .launch({
             goal: effect.goal,
+            screen: yield* Ref.get(screenLine),
             finished: finished || effect.approved !== undefined,
             ...(effect.approved === undefined ? {} : { approved: effect.approved }),
           })
@@ -562,13 +563,12 @@ export const make = Effect.gen(function* () {
     Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
-    let { board } = yield* SubscriptionRef.get(state);
+    const before = (yield* SubscriptionRef.get(state)).board.path;
     // Only with a new request: the thread may already work on the start of this one.
-    if (board.path === "thread" && (yield* Ref.get(speech)).id !== words.id) {
-      if (yield* source.recovered)
-        yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
-      ({ board } = yield* SubscriptionRef.get(state));
-    }
+    const isNew = (yield* Ref.get(speech)).id !== words.id;
+    const back = before === "thread" && isNew && (yield* source.recovered);
+    if (back) yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+    const { board } = yield* SubscriptionRef.get(state);
     if (yield* isOld(words, board.path)) return true;
     // Asleep, nothing said goes any further, not even into memory.
     if (!words.typed && board.listening === "sleeping") return true;

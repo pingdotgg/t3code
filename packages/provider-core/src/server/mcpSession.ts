@@ -11,12 +11,36 @@ import * as Effect from "effect/Effect";
  * freeze their toolbox per turn).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
-/** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
+/**
+ * Splits T3's tools over two MCP registrations of one session. `1` lists only Codex's direct pair;
+ * `bubble` only what a Tandem bubble starts with, and `not-bubble` the rest.
+ */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
 export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
-export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
-  CODEX_DIRECT_ONLY_T3_TOOLS,
-);
+const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(CODEX_DIRECT_ONLY_T3_TOOLS);
+/** What nearly every Tandem bubble uses, so its model has them without searching first. */
+const BUBBLE_DIRECT_T3_TOOLS: ReadonlySet<string> = new Set([
+  "desktop_observe",
+  "desktop_act",
+  "tandem_read_screen",
+  "tandem_speak_reply",
+  "t3_messaging_contacts",
+  "t3_messaging_send",
+]);
+
+/** Whether the registration that sent this `MCP_DIRECT_TOOLS_HEADER` lists the tool. */
+export function isListedForDirectTools(header: string | undefined, tool: string): boolean {
+  switch (header?.trim()) {
+    case "1":
+      return CODEX_DIRECT_ONLY_T3_TOOL_SET.has(tool);
+    case "bubble":
+      return BUBBLE_DIRECT_T3_TOOLS.has(tool);
+    case "not-bubble":
+      return !BUBBLE_DIRECT_T3_TOOLS.has(tool);
+    default:
+      return true;
+  }
+}
 
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 

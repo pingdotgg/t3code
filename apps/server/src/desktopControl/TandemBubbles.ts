@@ -129,6 +129,8 @@ export class TandemBubbles extends Context.Service<
       readonly finished: boolean;
       /** What it may do that can't be undone. */
       readonly approved?: string;
+      /** What the session knows is on screen. */
+      readonly screen?: string | undefined;
     }) => Effect.Effect<ThreadId, TandemBubbleError>;
     readonly send: (input: {
       readonly threadId: ThreadId;
@@ -393,7 +395,7 @@ const make = Effect.gen(function* () {
 
   return TandemBubbles.of({
     warm,
-    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished, approved }) {
+    launch: Effect.fn("TandemBubbles.launch")(function* ({ goal, finished, approved, screen }) {
       const wanted = yield* setup();
       const threadId = yield* Effect.gen(function* () {
         const ready = yield* takeSpare(wanted);
@@ -418,7 +420,12 @@ const make = Effect.gen(function* () {
           threadId,
           projectId,
           text: goal,
-          notes: [rules, TANDEM_BUBBLE_RULES, ...(approved === undefined ? [] : [approved])],
+          notes: [
+            rules,
+            TANDEM_BUBBLE_RULES,
+            ...(screen === undefined ? [] : [`[On my screen as I said this] ${screen}`]),
+            ...(approved === undefined ? [] : [approved]),
+          ],
           commandId,
           messageId: ids.messageId,
           mode: "auto",
