@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  readUsageWindowKey,
   refreshUsage,
   usageSummaryInput,
+  usageWindowKey,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
@@ -48,7 +50,7 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
-    const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const { input, accessOnly } = readUsageWindowKey(windowKey);
     const statuses: EnvironmentUsageStatus[] = [];
     for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
       const label = presentation.entry.target.label;
@@ -63,7 +65,14 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         // English: useUsage resolves it, and this atom outlives a language switch.
         mSource,
       );
-      if (!access.canReadDiagnostics) {
+      const canAnswer = sessionHasScope(sessionResult, AuthProvidersManageScope);
+      if (
+        !access.canReadDiagnostics ||
+        (accessOnly &&
+          !(
+            canAnswer && mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
+          ))
+      ) {
         statuses.push({
           environmentId,
           label,
@@ -94,7 +103,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
-                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                canAnswer,
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
@@ -154,22 +163,12 @@ export function useUsage(
   input: UsageSummaryInput | null,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
-  enabled = true,
+  accessOnly = false,
 ): UsageView {
-  const active = enabled && input !== null;
-  const windowKey = active
-    ? JSON.stringify({
-        sinceDay: input.sinceDay,
-        untilDay: input.untilDay,
-        timeZone: input.timeZone,
-        resolution: input.resolution,
-        sinceTime: input.sinceTime,
-        untilTime: input.untilTime,
-      })
-    : "";
+  const active = input !== null;
   const messages = useMessages();
   const markedEnvironments = useAtomValue(
-    active ? usageByWindowAtom(windowKey) : usageEnvironmentsOnlyAtom,
+    active ? usageByWindowAtom(usageWindowKey(input, accessOnly)) : usageEnvironmentsOnlyAtom,
   );
   const environments = useMemo(
     () =>

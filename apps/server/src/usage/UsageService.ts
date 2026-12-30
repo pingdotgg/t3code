@@ -2017,9 +2017,8 @@ export const make = Effect.gen(function* () {
     }
 
     yield* ensureScanCacheLoaded;
-    const maxStaleMs = provisional ? undefined : input.maxStaleMs;
-    if (maxStaleMs !== undefined && maxStaleMs > 0) {
-      yield* loadSavedRates;
+    const maxStaleMs = input.maxStaleMs;
+    if (maxStaleMs !== undefined && maxStaleMs > 0 && summaryCache.size > 0) {
       const cachedSummary = summaryCache.get(
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
@@ -2094,7 +2093,7 @@ export const make = Effect.gen(function* () {
             fromMemory,
             provisional,
             startedAtMs,
-            maxStaleMs,
+            provisional ? undefined : maxStaleMs,
           ),
         ],
         { concurrency: 2 },
@@ -2713,7 +2712,7 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
-      !provisional ? (input.maxStaleMs ?? 0) : 0,
+      input.maxStaleMs ?? 0,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

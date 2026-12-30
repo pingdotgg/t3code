@@ -2,8 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
-import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import {
+  readUsageWindowKey,
+  refreshUsage,
+  usageSummaryInput,
+  usageWindowKey,
+} from "@t3tools/client-runtime/state/usage";
+import {
+  mayAskForUsageAccess,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -24,7 +30,7 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "./ses
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
-    const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const { input, accessOnly } = readUsageWindowKey(windowKey);
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
@@ -39,7 +45,14 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         },
         mSource,
       );
-      if (!access.canReadDiagnostics) {
+      const canAnswer = sessionHasScope(sessionResult, AuthProvidersManageScope);
+      if (
+        !access.canReadDiagnostics ||
+        (accessOnly &&
+          !(
+            canAnswer && mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
+          ))
+      ) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
@@ -71,7 +84,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
-                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                canAnswer,
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
@@ -113,15 +126,9 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  accessOnly = false,
 ): UsageView {
-  const windowKey = JSON.stringify({
-    sinceDay: input.sinceDay,
-    untilDay: input.untilDay,
-    timeZone: input.timeZone,
-    resolution: input.resolution,
-    sinceTime: input.sinceTime,
-    untilTime: input.untilTime,
-  });
+  const windowKey = usageWindowKey(input, accessOnly);
   const atom = usageByWindowAtom(windowKey);
   const marked = useAtomValue(atom);
   const m = useMessages();
@@ -163,7 +170,7 @@ export function useUsage(
             readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
         )
         .map(({ environmentId }) => environmentId),
-      input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
+      input: nextInput ?? input,
     });
 
   const answeredCount = selectedEnvironments.filter(

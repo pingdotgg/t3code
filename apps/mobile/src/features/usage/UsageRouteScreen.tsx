@@ -157,6 +157,7 @@ function UsageScreen(props: {
     });
   }
   const { view } = selection;
+  const showingLimits = view === "limits";
   const setView = (view: UsageView) => setSelection({ params: props.tabParam, view });
   const [measuredWidth, setWidth] = useState(0);
   // A workspace pane knows its width in the render that resizes it; measuring lags a frame.
@@ -177,7 +178,7 @@ function UsageScreen(props: {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !headerOnly,
+    headerOnly ? "none" : showingLimits ? "access" : "history",
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
@@ -215,7 +216,6 @@ function UsageScreen(props: {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,

@@ -132,10 +132,10 @@ export function UsageScreen() {
     () => new Set(),
   );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
-    window,
+    loadsUsage ? window : null,
     selectedEnvironmentIds,
     hiddenProviders,
-    loadsUsage,
+    showingLimits,
   );
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map(({ instanceId, driver }) => ({

@@ -28,6 +28,23 @@ export function usageSummaryInput(
   return modelFilter === undefined ? input : { ...input, modelFilter };
 }
 
+export function usageWindowKey(
+  { sinceDay, untilDay, timeZone, resolution, sinceTime, untilTime }: UsageSummaryInput,
+  accessOnly: boolean,
+): string {
+  return JSON.stringify({
+    input: { sinceDay, untilDay, timeZone, resolution, sinceTime, untilTime },
+    accessOnly,
+  });
+}
+
+export function readUsageWindowKey(key: string): {
+  readonly input: UsageSummaryInput;
+  readonly accessOnly: boolean;
+} {
+  return JSON.parse(key);
+}
+
 export function withoutUsageProviders<E extends { readonly summary: UsageSummary | null }>(
   environments: readonly E[],
   hiddenProviders: ReadonlySet<UsageProviderKind>,

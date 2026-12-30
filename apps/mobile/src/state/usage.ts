@@ -8,11 +8,14 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import {
+  readUsageWindowKey,
   refreshUsage,
   usageSummaryInput,
+  usageWindowKey,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
+  mayAskForUsageAccess,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
@@ -43,7 +46,7 @@ export interface EnvironmentUsageStatus {
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
-    const input = JSON.parse(windowKey) as UsageSummaryInput;
+    const { input, accessOnly } = readUsageWindowKey(windowKey);
     const presentations = get(environmentPresentations.presentationsAtom);
 
     const statuses: EnvironmentUsageStatus[] = [];
@@ -58,7 +61,14 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         // English: the screen resolves it, and this atom outlives a language switch.
         mSource,
       );
-      if (!access.canReadDiagnostics) {
+      const canAnswer = sessionHasScope(sessionResult, AuthProvidersManageScope);
+      if (
+        !access.canReadDiagnostics ||
+        (accessOnly &&
+          !(
+            canAnswer && mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
+          ))
+      ) {
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
@@ -89,7 +99,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
-                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                canAnswer,
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),
@@ -130,33 +140,14 @@ export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
-  /** Off, it lists the environments without loading their usage. */
-  load = true,
+  load: "history" | "access" | "none" = "history",
 ): UsageView {
-  const windowKey = useMemo(
-    () =>
-      JSON.stringify({
-        sinceDay: input.sinceDay,
-        untilDay: input.untilDay,
-        timeZone: input.timeZone,
-        resolution: input.resolution,
-        sinceTime: input.sinceTime,
-        untilTime: input.untilTime,
-      }),
-    [
-      input.sinceDay,
-      input.untilDay,
-      input.timeZone,
-      input.resolution,
-      input.sinceTime,
-      input.untilTime,
-    ],
-  );
+  const windowKey = useMemo(() => usageWindowKey(input, load === "access"), [input, load]);
   const messages = useMessages();
   // Reads each environment's config, which every provider check rewrites; a retained, hidden
   // Usage tab holds its last value until shown.
   const markedEnvironments = useAtomValueWhileVisible(
-    load ? usageByWindowAtom(windowKey) : usageEnvironmentsAtom,
+    load === "none" ? usageEnvironmentsAtom : usageByWindowAtom(windowKey),
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
   );
   const environments = useMemo(
@@ -193,9 +184,9 @@ export function useUsage(
               readEnvironmentScope(environment.environmentId, AuthDiagnosticsReadScope),
           )
           .map(({ environmentId }) => environmentId),
-        input: nextInput ?? (JSON.parse(windowKey) as UsageSummaryInput),
+        input: nextInput ?? input,
       }),
-    [selectedEnvironments, windowKey],
+    [selectedEnvironments, input],
   );
 
   const merged = useMemo(() => {
