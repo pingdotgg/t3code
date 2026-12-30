@@ -415,13 +415,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
     let stopped = false;
     let died = false;
-    let limited = false;
+    let conclusive = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
-        limited = result.usageLimited === true;
+        conclusive = result.usageLimited === true || result.refused === true;
         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
         break;
       }
@@ -497,8 +497,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // A turn that died is not the job's fault the first time: once more, on a thread of its own,
     // or on the same thread for a step that continues one, since only that thread has its project.
     // Anything else is not tried again behind a person's back: one they stopped, one that never
-    // started, one a usage limit ended, or one that did its work and would not give its result.
-    if (round % 2 === 0 && died && !lingers && !limited) continue;
+    // started, one a usage limit or a refusal ended, or one that did its work but gave no result.
+    if (round % 2 === 0 && died && !lingers && !conclusive) continue;
     if (onFailure === "return") {
       yield* journaled(
         run,
@@ -530,7 +530,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       true,
     );
     // Odd rounds are retries. Skip the unused one so a manual resume gets its own retry.
-    if (limited && round % 2 === 0) round++;
+    if (conclusive && round % 2 === 0) round++;
   }
 });
 
