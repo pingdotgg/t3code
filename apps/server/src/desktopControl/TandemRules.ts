@@ -111,6 +111,7 @@ const WHO = {
   user: "They said",
   tandem: "Tandem answered",
   since: "They said to you since, and it was dealt with",
+  heard: "They said at this point, in the words you hear below",
 };
 
 const CALLED_OFF =
