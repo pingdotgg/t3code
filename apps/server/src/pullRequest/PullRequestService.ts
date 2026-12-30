@@ -164,7 +164,7 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
-// Threads keep hundreds of merged pull requests linked, and every row reads its detail again.
+// Threads keep hundreds of merged pull requests linked, and every row reads detail and checks again.
 const MERGED_DETAIL_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
@@ -4139,8 +4139,10 @@ const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: MERGED_DETAIL_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
+      // Finished checks of a merged pull request are held as long as its detail: every turn asks
+      // for them again, and the refresh button and a rerun change the key.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
           ? Duration.zero
@@ -4150,7 +4152,14 @@ const make = Effect.gen(function* () {
                 Math.max(
                   0,
                   (exit.value[checksAskedAt] ?? exit.value.observedAt) +
-                    Duration.toMillis(CHECKS_CACHE_TTL) -
+                    Duration.toMillis(
+                      exit.value.state === "merged" &&
+                        exit.value.checks.every(
+                          ({ status }) => status !== "pending" && status !== "action-required",
+                        )
+                        ? MERGED_DETAIL_CACHE_TTL
+                        : CHECKS_CACHE_TTL,
+                    ) -
                     clock.currentTimeMillisUnsafe(),
                 ),
               ),
@@ -4227,22 +4236,54 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
-  // A turn empties detailCache for the pull requests it may have edited. Merged ones do not follow
-  // turns (see noteMerged), so their answers are held here, where a turn leaves them alone.
-  const mergedDetailCache = yield* Cache.makeWith((key: string) => Cache.get(detailCache, key), {
-    capacity: MERGED_DETAIL_CACHE_CAPACITY,
-    // Expire with the read itself: an answer detailCache already held keeps its age.
-    timeToLive: (exit) =>
-      Exit.isSuccess(exit) && exit.value.state === "merged"
-        ? Duration.millis(
-            Math.max(
-              0,
-              (exit.value.observedAt ?? clock.currentTimeMillisUnsafe()) +
-                Duration.toMillis(MERGED_DETAIL_CACHE_TTL) -
-                clock.currentTimeMillisUnsafe(),
-            ),
-          )
-        : Duration.zero,
+  // A turn empties detailCache, because its agent may have edited any pull request on the host.
+  // Threads link hundreds of merged ones and those are rarely edited, so a finished merged answer
+  // is kept here. After a turn one summary read, which hosts batch, tells whether it still stands.
+  const mergedDetails = new Map<
+    string,
+    { readonly value: PullRequestDetail; readonly at: number; turn: number }
+  >();
+  let turns = 0;
+  const holdMergedDetail = (key: string, value: PullRequestDetail, turn: number) => {
+    mergedDetails.delete(key);
+    if (mergedDetails.size >= MERGED_DETAIL_CACHE_CAPACITY) {
+      const oldest = mergedDetails.keys().next().value;
+      if (oldest !== undefined) mergedDetails.delete(oldest);
+    }
+    mergedDetails.set(key, {
+      value,
+      at: value.observedAt ?? clock.currentTimeMillisUnsafe(),
+      turn,
+    });
+  };
+  const heldMergedDetail = Effect.fn("PullRequestService.heldMergedDetail")(function* (
+    key: string,
+  ) {
+    const held = mergedDetails.get(key);
+    if (held === undefined) return undefined;
+    const turn = turns;
+    if (clock.currentTimeMillisUnsafe() - held.at < Duration.toMillis(MERGED_DETAIL_CACHE_TTL)) {
+      if (held.turn === turn) return held.value;
+      const ref = refOfCacheKey(key);
+      const project = yield* requireProject(ref);
+      const readSummary = project.api.getChangeRequestSummary;
+      // A failed summary read leaves the answer to the detail read, which reports the failure.
+      const summary =
+        readSummary === undefined
+          ? undefined
+          : yield* readSummary({
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: ref.number,
+            }).pipe(Effect.option, Effect.map(Option.getOrUndefined));
+      if (summary?.state === "merged" && summary.updatedAt === held.value.updatedAt) {
+        held.turn = Math.max(held.turn, turn);
+        return held.value;
+      }
+    }
+    if (mergedDetails.get(key) === held) mergedDetails.delete(key);
+    return undefined;
   });
   const summaryFromDetail = (
     detail: PullRequestDetail,
@@ -4344,7 +4385,18 @@ const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(mergedDetailCache, key).pipe(
+    const read = heldMergedDetail(key).pipe(
+      Effect.flatMap((held) => {
+        if (held !== undefined) return Effect.succeed(held);
+        const turn = turns;
+        return Cache.get(detailCache, key).pipe(
+          Effect.tap((value) =>
+            Effect.sync(() => {
+              if (value.state === "merged") holdMergedDetail(key, value, turn);
+            }),
+          ),
+        );
+      }),
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4939,6 +4991,7 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
+    turns++;
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
