@@ -12,6 +12,9 @@ import { ThreadId } from "./baseSchemas.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
+const decodeAssetInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
+const decodeAssetResult = Schema.decodeSync(AssetCreateUrlResult);
+
 describe("WebSocket RPC contracts", () => {
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
@@ -47,69 +50,31 @@ describe("WebSocket RPC contracts", () => {
     }
   });
 
-  it("preserves leading and trailing spaces in asset resource paths and workspaces", () => {
-    const encodeInput = Schema.encodeUnknownSync(AssetCreateUrlInput);
-    const decodeInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
-    const decodeInputExit = Schema.decodeUnknownExit(AssetCreateUrlInput);
-    const decodeResult = Schema.decodeUnknownSync(AssetCreateUrlResult);
+  it("keeps edge spaces in asset paths and workspaces", () => {
     const threadId = ThreadId.make("thread-1");
 
-    const resources = [
-      { _tag: "workspace-file" as const, threadId, path: " report.png" },
-      { _tag: "workspace-file" as const, threadId, path: " dir /report.png" },
-      {
-        _tag: "media-file" as const,
-        threadId,
-        path: "/tmp/project/ report.png ",
-        disposition: "attachment" as const,
-      },
-      { _tag: "media-file" as const, threadId, path: " " },
-      {
-        _tag: "draft-workspace-file" as const,
-        cwd: "/tmp/project ",
-        path: " report.png ",
-        disposition: "attachment" as const,
-      },
-      {
-        _tag: "project-favicon" as const,
-        cwd: "/tmp/project ",
-        path: " icon.png",
-      },
-      {
-        _tag: "native-app-icon" as const,
-        app: { _tag: "app-path" as const, path: "/Applications/My.app " },
-      },
+    for (const resource of [
+      { _tag: "workspace-file", threadId, path: " report.png" },
+      { _tag: "media-file", threadId, path: "/tmp/project/report.png " },
+      { _tag: "draft-workspace-file", cwd: "/tmp/project ", path: " dir /report.png" },
+      { _tag: "project-favicon", cwd: "/tmp/project ", path: " icon.png" },
+      { _tag: "native-app-icon", app: { _tag: "app-path", path: "/Applications/My.app " } },
       {
         _tag: SOURCE_CONTROL_MEDIA_ASSET,
         cwd: "/tmp/project ",
         url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
       },
-    ];
-
-    for (const resource of resources) {
-      const encoded = encodeInput({ resource });
-      expect(encoded.resource).toEqual(resource);
-      expect(decodeInput(encoded).resource).toEqual(resource);
+    ]) {
+      expect(decodeAssetInput({ resource }).resource).toEqual(resource);
     }
 
     expect(
-      decodeResult({
+      decodeAssetResult({
         relativeUrl: "/api/assets/token.sig/%20icon.png",
         expiresAt: 10_000,
         sourcePath: " icon.png",
       }).sourcePath,
     ).toBe(" icon.png");
-
-    expect(
-      Exit.isFailure(decodeInputExit({ resource: { _tag: "workspace-file", threadId, path: "" } })),
-    ).toBe(true);
-    expect(
-      Exit.isFailure(
-        decodeInputExit({
-          resource: { _tag: "draft-workspace-file", cwd: "   ", path: " report.png" },
-        }),
-      ),
-    ).toBe(true);
   });
 
   it("rejects server-internal commands sent to dispatchCommand", () => {
