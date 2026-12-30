@@ -49,15 +49,16 @@ final class ShareViewController: UIViewController {
         )
         continue
       }
-      for (index, provider) in providers.enumerated() {
-        if let record = await Self.extractPayload(from: provider, batchId: batchId, index: index) {
+      for provider in providers {
+        // Copies are named by index, so it counts across every item of the share.
+        if let record = await Self.extractPayload(from: provider, batchId: batchId, index: payloads.count) {
           payloads.append(record)
         }
       }
     }
 
-    // The app fills its free attachment slots in order, so files it cannot read go last.
-    payloads = payloads.filter { $0.sizeBytes >= 0 } + payloads.filter { $0.sizeBytes < 0 }
+    // The app fills its free attachment slots in order, so empty files and files it cannot read go last.
+    payloads = payloads.filter { $0.sizeBytes > 0 } + payloads.filter { $0.sizeBytes <= 0 }
 
     if !payloads.isEmpty,
       let defaults = UserDefaults(suiteName: Self.appGroupId),
