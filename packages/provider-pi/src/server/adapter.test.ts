@@ -3741,235 +3741,49 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "keeps copy-unsupported models quiet across session respawns and discovery snapshots",
+    "does not retry an extension's model in a copy after the session respawns",
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const dir = yield* fs.makeTempDirectoryScoped();
       const sessionFile = `${dir}/live.jsonl`;
-      yield* fs.writeFileString(
-        sessionFile,
-        `${[
-          JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
-          JSON.stringify(sessionMessage("u1", null, "user", 1)),
-          JSON.stringify(sessionMessage("a1", "u1", "assistant", 2)),
-        ].join("\n")}\n`,
-      );
-
-      const supportState = yield* Ref.make<{
-        readonly generation: number;
-        readonly supported: ReadonlySet<string>;
-        readonly unsupported: ReadonlySet<string>;
-      }>({
-        generation: 1,
-        supported: new Set(),
-        unsupported: new Set(["extension/model-y"]),
-      });
-      const compactData = {
-        summary: "Recovered summary",
-        firstKeptEntryId: "a1",
-        tokensBefore: 24_000,
-        estimatedTokensAfter: 6_000,
-      };
-      let rejectModelX = true;
+      const entries = [
+        { type: "session", version: 3, id: "s", cwd: dir },
+        sessionMessage("u1", null, "user", 1),
+      ];
+      yield* fs.writeFileString(sessionFile, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
       const fake = yield* makeFakePi();
       const forkFake = yield* makeFakePi({
         override: (req, res) =>
           Effect.succeed(
-            req["type"] === "compact"
-              ? { ...res, data: compactData }
-              : req["type"] === "set_model" && req["provider"] === "transient"
-                ? { ...res, success: false, error: "Provider temporarily busy" }
-                : req["type"] === "set_model" &&
-                    req["provider"] === "extension" &&
-                    (req["modelId"] !== "model-x" || rejectModelX)
-                  ? {
-                      ...res,
-                      success: false,
-                      error: `Model not found: ${req["provider"]}/${req["modelId"]}`,
-                    }
-                  : res,
+            req["type"] === "set_model"
+              ? { ...res, success: false, error: "Model not found: extension/model-x" }
+              : res,
           ),
       });
-      const adapter = yield* makeFakePiAdapter(fake, {
-        forkFake,
-        getCopyModelSupport: (modelKey) =>
-          Ref.get(supportState).pipe(
-            Effect.map((state) => ({
-              generation: state.generation,
-              status: state.unsupported.has(modelKey)
-                ? ("unsupported" as const)
-                : state.supported.has(modelKey)
-                  ? ("supported" as const)
-                  : ("unknown" as const),
-            })),
-          ),
-      });
-
-      const transientModel = { provider: "transient", id: "model-t", contextWindow: 32_000 };
-      const extModelX = { provider: "extension", id: "model-x", contextWindow: 32_000 };
-      const extModelY = { provider: "extension", id: "model-y", contextWindow: 32_000 };
-      const reportPointAndDrain = Effect.fn("PiTest.reportPointAndDrain")(function* (
-        harness: AdapterHarness.AdapterHarness,
-        point: { readonly model: string; readonly tokens: number },
-        totalTokens: number,
-      ) {
-        const fresh = afterEvents(harness);
-        yield* fake.emit(pi.status(PI_T3_COMPACTION_POINT_STATUS, JSON.stringify(point)));
-        yield* fake.emit({
-          type: "message_end",
-          message: { role: "assistant", content: [], usage: { input: 1, totalTokens } },
+      const adapter = yield* makeFakePiAdapter(fake, { forkFake });
+      const model = { provider: "extension", id: "model-x", contextWindow: 32_000 };
+      const prepareInNewSession = Effect.fn("PiTest.prepareInNewSession")(function* (id: string) {
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: THREAD_ID,
+          providerSessionId: ProviderSessionId.make(id),
+          modelSelection: sel("default"),
+          runtimePolicy: BASE_POLICY,
+          backgroundCompaction: Effect.succeed(true),
         });
-        yield* harness.awaitEventOf(
-          "provider_turn.updated",
-          (e) => fresh(e) && e.providerTurn.tokenUsage?.usedTokens === totalTokens,
-        );
+        fake.queueState({ sessionFile, model });
+        const thread = yield* harness.ensureThread();
+        fake.queueState({ sessionFile, model });
+        return yield* harness.session.prepareCompaction!({
+          providerThread: thread.currentProviderThread(),
+          modelSelection: sel("default"),
+        }).pipe(Effect.flip);
+      }, Effect.scoped);
+
+      yield* prepareInNewSession("provider-session-pi-first");
+      assert.deepInclude(yield* prepareInNewSession("provider-session-pi-respawned"), {
+        detail: "Pi cannot load extension/model-x without extensions",
       });
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const harness = yield* AdapterHarness.open(adapter, {
-            threadId: THREAD_ID,
-            providerSessionId: ProviderSessionId.make("provider-session-pi-respawn-1"),
-            modelSelection: sel("default"),
-            runtimePolicy: BASE_POLICY,
-            backgroundCompaction: Effect.succeed(true),
-          });
-          fake.queueState({ sessionFile, model: transientModel });
-          const thread = yield* harness.ensureThread();
-          yield* beginTurn(thread, fake);
-
-          yield* reportPointAndDrain(
-            harness,
-            { model: "transient/model-t", tokens: 32_000 - 16_384 },
-            11_000,
-          );
-          fake.queueState({ sessionFile, model: transientModel });
-          yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: sel("default"),
-          }).pipe(Effect.flip);
-          assert.equal(yield* harness.session.compactionThreshold!(sessionFile), 32_000 - 16_384);
-          fake.queueState({ sessionFile, model: transientModel });
-          yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: sel("default"),
-          }).pipe(Effect.flip);
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-t"),
-            2,
-          );
-
-          yield* reportPointAndDrain(
-            harness,
-            { model: "extension/model-x", tokens: 32_000 - 16_384 },
-            12_000,
-          );
-          assert.equal(yield* harness.session.compactionThreshold!(sessionFile), 32_000 - 16_384);
-
-          fake.queueState({ sessionFile, model: extModelX });
-          yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: sel("default"),
-          }).pipe(Effect.flip);
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-x"),
-            1,
-          );
-        }),
-      );
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const harness = yield* AdapterHarness.open(adapter, {
-            threadId: THREAD_ID,
-            providerSessionId: ProviderSessionId.make("provider-session-pi-respawn-2"),
-            modelSelection: sel("default"),
-            runtimePolicy: BASE_POLICY,
-            backgroundCompaction: Effect.succeed(true),
-          });
-          fake.queueState({ sessionFile, model: extModelX });
-          const thread = yield* harness.ensureThread();
-          yield* beginTurn(thread, fake);
-          yield* reportPointAndDrain(
-            harness,
-            { model: "extension/model-x", tokens: 32_000 - 16_384 },
-            13_000,
-          );
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-
-          fake.queueState({ sessionFile, model: extModelX });
-          assert.deepInclude(
-            yield* harness.session.prepareCompaction!({
-              providerThread: thread.currentProviderThread(),
-              modelSelection: sel("default"),
-            }).pipe(Effect.flip),
-            { detail: "Pi cannot load extension/model-x without extensions" },
-          );
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-x"),
-            1,
-          );
-
-          yield* reportPointAndDrain(
-            harness,
-            { model: "extension/model-y", tokens: 32_000 - 16_384 },
-            14_000,
-          );
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-          fake.queueState({ sessionFile, model: extModelY });
-          assert.deepInclude(
-            yield* harness.session.prepareCompaction!({
-              providerThread: thread.currentProviderThread(),
-              modelSelection: sel("default"),
-            }).pipe(Effect.flip),
-            { detail: "Pi cannot load extension/model-y without extensions" },
-          );
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-y"),
-            0,
-          );
-
-          yield* reportPointAndDrain(
-            harness,
-            { model: "extension/model-x", tokens: 32_000 - 16_384 },
-            15_000,
-          );
-          yield* Ref.set(supportState, {
-            generation: 1,
-            supported: new Set<string>(["extension/model-x"]),
-            unsupported: new Set<string>(),
-          });
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-
-          yield* Ref.set(supportState, {
-            generation: 2,
-            supported: new Set<string>(),
-            unsupported: new Set<string>(),
-          });
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-
-          rejectModelX = false;
-          yield* Ref.set(supportState, {
-            generation: 3,
-            supported: new Set<string>(["extension/model-x"]),
-            unsupported: new Set<string>(),
-          });
-          assert.equal(yield* harness.session.compactionThreshold!(sessionFile), 32_000 - 16_384);
-
-          fake.queueState({ sessionFile, model: extModelX });
-          fake.queueState({ sessionFile, model: extModelX });
-          const recovered = yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: sel("default"),
-          });
-          assert.isNotNull(recovered);
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-x"),
-            2,
-          );
-        }),
-      );
+      assert.lengthOf(forkFake.requestsOf("set_model"), 1);
     }),
   );
 

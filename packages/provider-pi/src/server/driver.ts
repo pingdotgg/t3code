@@ -19,7 +19,7 @@ import {
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
-import type { PiAdapterDriverEnv } from "./adapter.ts";
+import type { PiAdapterDriverEnv, PiExtensionFreeModels } from "./adapter.ts";
 import { PiProviderCapabilities } from "./capabilities.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
@@ -130,6 +130,27 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     );
 
+    const extensionFreeModels = yield* Ref.make<PiExtensionFreeModels>({
+      listed: undefined,
+      rejected: new Set(),
+    });
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("./adapter.ts"),
+      create: ({ createPiAdapter }) =>
+        createPiAdapter({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config: effectiveConfig,
+          extensionFreeModels,
+        }),
+    });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
@@ -139,23 +160,22 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       ),
     });
 
-    const extensionFreeCatalog = yield* Ref.make<
-      { readonly generation: number; readonly slugs: ReadonlySet<string> } | undefined
-    >(undefined);
-
-    const checkProvider = fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
-      Effect.ignore,
-      Effect.andThen(
-        checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility, (slugs) =>
-          Ref.update(extensionFreeCatalog, (previous) => ({
-            generation: (previous?.generation ?? 0) + 1,
-            slugs,
-          })),
+    const checkProvider = fileSystem
+      .makeDirectory(probeCwd, { recursive: true })
+      .pipe(
+        Effect.ignore,
+        Effect.andThen(
+          checkPiProviderStatus(
+            effectiveConfig,
+            processEnv,
+            probeCwd,
+            host.compatibility,
+            (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
+          ),
         ),
-      ),
-      Effect.map(stampIdentity),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+        Effect.map(stampIdentity),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
@@ -191,43 +211,6 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           }),
       ),
     );
-
-    const getCopyModelSupport = (modelKey: string) =>
-      Effect.all([snapshot.getSnapshot, Ref.get(extensionFreeCatalog)]).pipe(
-        Effect.map(([current, catalog]) => {
-          const generation = catalog?.generation ?? 0;
-          if (
-            current.supportsTextGeneration === false ||
-            current.models.some(
-              (model) => model.slug === modelKey && model.supportsTextGeneration === false,
-            )
-          ) {
-            return { status: "unsupported" as const, generation };
-          }
-          if (catalog !== undefined && catalog.slugs.has(modelKey)) {
-            return { status: "supported" as const, generation };
-          }
-          return { status: "unknown" as const, generation };
-        }),
-      );
-
-    const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      instanceId,
-      driver: DRIVER_KIND,
-      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      loadModule: () => import("./adapter.ts"),
-      create: ({ createPiAdapter }) =>
-        createPiAdapter({
-          instanceId,
-          displayName,
-          accentColor,
-          environment,
-          enabled,
-          config: effectiveConfig,
-          getCopyModelSupport,
-        }),
-    });
 
     return {
       instanceId,

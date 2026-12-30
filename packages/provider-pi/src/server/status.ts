@@ -84,6 +84,7 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly unavailableActiveModel: { readonly provider: string; readonly id: string } | undefined;
   /** Pi without extensions can load no model, so text generation fails for every entry. */
   readonly textGenerationUnavailable: boolean;
+  /** Undefined when the probe without extensions gave no answer. */
   readonly extensionFreeModelSlugs: ReadonlySet<string> | undefined;
 }
 
@@ -242,9 +243,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
       (error) =>
-        error._tag === "PiRpcError" &&
-        error.operation === "read" &&
-        error.detail?.startsWith("pi process exited with code ") === true,
+        error._tag === "PiRpcError" && (error.operation === "read" || error.operation === "exit"),
       () => Effect.succeed(new Set<string>()),
     ),
     Effect.orElseSucceed(() => undefined),

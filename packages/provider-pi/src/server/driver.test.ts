@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
@@ -21,13 +20,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
 import { PiDriver } from "./driver.ts";
-import { PI_T3_COMPACTION_POINT_STATUS } from "./mcpExtensionSource.ts";
-import { makeFakePi, pi, sessionMessage } from "./fakePi.testkit.ts";
 
 const layerTest = Layer.mergeAll(
   TestProviderHost.layer({
@@ -38,7 +33,6 @@ const layerTest = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  ProviderContinuationRequests.layer,
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("Unexpected HTTP")),
@@ -56,11 +50,7 @@ const personalSkill = {
 };
 
 const makePiSpawner = Effect.fnUntraced(function* (
-  discovery: {
-    readonly state?: unknown;
-    readonly models?: ReadonlyArray<unknown>;
-    readonly noExtensionsModels?: () => ReadonlyArray<unknown>;
-  } = {},
+  discovery: { readonly state?: unknown; readonly models?: ReadonlyArray<unknown> } = {},
 ) {
   const pendingCommand = yield* Deferred.make<void>();
   const launches: Array<ChildProcess.StandardCommand> = [];
@@ -109,13 +99,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
                   ],
                 }
               : request.type === "get_available_models"
-                ? {
-                    models:
-                      command.args.includes("--no-extensions") &&
-                      discovery.noExtensionsModels !== undefined
-                        ? discovery.noExtensionsModels()
-                        : (discovery.models ?? [{ provider: "test", id: "model" }]),
-                  }
+                ? { models: discovery.models ?? [{ provider: "test", id: "model" }] }
                 : request.type === "get_state"
                   ? (discovery.state ?? {})
                   : {};
@@ -245,206 +229,6 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         ],
       );
     }),
-  );
-
-  it.effect.each([
-    {
-      label: "single extension-only model",
-      models: [
-        { provider: "builtin", id: "model-a" },
-        { provider: "ext", id: "model-x" },
-      ],
-      noExtensionsModels: [{ provider: "builtin", id: "model-a" }],
-      checkedModel: { provider: "builtin", id: "model-a", contextWindow: 200_000 },
-      checkedThreshold: 200_000 - 16_384,
-      refreshSupported: true,
-    },
-    {
-      label: "provider with no models loadable without extensions",
-      models: [{ provider: "ext", id: "model-x" }],
-      noExtensionsModels: [],
-      checkedModel: { provider: "uncatalogued", id: "model-z", contextWindow: 200_000 },
-      checkedThreshold: undefined,
-      refreshSupported: false,
-    },
-  ])(
-    "skips background compaction copies from discovery snapshot ($label)",
-    ({ models, noExtensionsModels, checkedModel, checkedThreshold, refreshSupported }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped();
-        const sessionFile = `${dir}/live.jsonl`;
-        yield* fs.writeFileString(
-          sessionFile,
-          `${[
-            JSON.stringify({ type: "session", version: 3, id: "s", cwd: dir }),
-            JSON.stringify(sessionMessage("u1", null, "user", 1)),
-            JSON.stringify(sessionMessage("a1", "u1", "assistant", 2)),
-          ].join("\n")}\n`,
-        );
-
-        let currentNoExtensionsModels: ReadonlyArray<unknown> = noExtensionsModels;
-        const { spawner: discoverySpawner } = yield* makePiSpawner({
-          models,
-          noExtensionsModels: () => currentNoExtensionsModels,
-        });
-        let rejectBuiltinOnce = true;
-        const liveFake = yield* makeFakePi();
-        const forkFake = yield* makeFakePi({
-          override: (req, res) =>
-            Effect.succeed(
-              req["type"] === "compact"
-                ? {
-                    ...res,
-                    data: {
-                      summary: "Refreshed summary",
-                      firstKeptEntryId: "a1",
-                      tokensBefore: 24_000,
-                      estimatedTokensAfter: 6_000,
-                    },
-                  }
-                : req["type"] === "set_model" &&
-                    req["provider"] === "builtin" &&
-                    req["modelId"] === "model-a" &&
-                    rejectBuiltinOnce
-                  ? { ...res, success: false, error: "Model not found: builtin/model-a" }
-                  : res,
-            ),
-        });
-        const combinedSpawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command)) {
-            if (command.args.includes("--fork")) {
-              return forkFake.spawner.spawn(command);
-            }
-            if (!command.args.includes("--version") && !command.args.includes("--no-session")) {
-              return liveFake.spawner.spawn(command);
-            }
-          }
-          return discoverySpawner.spawn(command);
-        });
-
-        const instance = yield* create().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, combinedSpawner),
-        );
-        yield* instance.snapshot.refresh;
-
-        const extModel = { provider: "ext", id: "model-x", contextWindow: 32_000 };
-        liveFake.queueState({ sessionFile, model: extModel });
-        const harness = yield* AdapterHarness.open(instance.orchestrationAdapter, {
-          threadId: ThreadId.make("thread-driver-compaction"),
-          providerSessionId: ProviderSessionId.make("session-driver-compaction"),
-          modelSelection: { instanceId: instance.instanceId, model: "default" },
-          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: dir },
-          backgroundCompaction: Effect.succeed(true),
-        });
-        const thread = yield* harness.ensureThread();
-        yield* thread.startTurn("Hello pi");
-        yield* liveFake.takeRequest("prompt");
-        yield* liveFake.emit(pi.agentStart);
-
-        const emitPoint = (modelKey: string, tokens: number, totalTokens: number) =>
-          Effect.gen(function* () {
-            const seen = new Set(harness.events());
-            yield* liveFake.emit(
-              pi.status(PI_T3_COMPACTION_POINT_STATUS, JSON.stringify({ model: modelKey, tokens })),
-            );
-            yield* liveFake.emit({
-              type: "message_end",
-              message: { role: "assistant", content: [], usage: { input: 1, totalTokens } },
-            });
-            yield* harness.awaitEventOf(
-              "provider_turn.updated",
-              (e) => !seen.has(e) && e.providerTurn.tokenUsage?.usedTokens === totalTokens,
-            );
-          });
-
-        yield* emitPoint("ext/model-x", 32_000 - 16_384, 12_000);
-        assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-
-        liveFake.queueState({ sessionFile, model: extModel });
-        assert.deepInclude(
-          yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: { instanceId: instance.instanceId, model: "default" },
-          }).pipe(Effect.flip),
-          { detail: "Pi cannot load ext/model-x without extensions" },
-        );
-        assert.isEmpty(forkFake.lastSpawn().args);
-        assert.isEmpty(forkFake.requestsOf("set_model"));
-
-        const checkedKey = `${checkedModel.provider}/${checkedModel.id}`;
-        yield* emitPoint(checkedKey, checkedModel.contextWindow - 16_384, 13_000);
-        assert.equal(yield* harness.session.compactionThreshold!(sessionFile), checkedThreshold);
-        if (checkedThreshold === undefined) {
-          liveFake.queueState({ sessionFile, model: checkedModel });
-          assert.deepInclude(
-            yield* harness.session.prepareCompaction!({
-              providerThread: thread.currentProviderThread(),
-              modelSelection: { instanceId: instance.instanceId, model: "default" },
-            }).pipe(Effect.flip),
-            { detail: `Pi cannot load ${checkedKey} without extensions` },
-          );
-          assert.isEmpty(forkFake.lastSpawn().args);
-          assert.isEmpty(forkFake.requestsOf("set_model"));
-        }
-
-        if (refreshSupported) {
-          liveFake.queueState({ sessionFile, model: checkedModel });
-          yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: { instanceId: instance.instanceId, model: "default" },
-          }).pipe(Effect.flip);
-          assert.isUndefined(yield* harness.session.compactionThreshold!(sessionFile));
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === checkedModel.id),
-            1,
-          );
-
-          liveFake.queueState({ sessionFile, model: checkedModel });
-          assert.deepInclude(
-            yield* harness.session.prepareCompaction!({
-              providerThread: thread.currentProviderThread(),
-              modelSelection: { instanceId: instance.instanceId, model: "default" },
-            }).pipe(Effect.flip),
-            { detail: `Pi cannot load ${checkedKey} without extensions` },
-          );
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === checkedModel.id),
-            1,
-          );
-
-          rejectBuiltinOnce = false;
-          currentNoExtensionsModels = models;
-          yield* instance.snapshot.refresh;
-          assert.equal(yield* harness.session.compactionThreshold!(sessionFile), checkedThreshold);
-
-          liveFake.queueState({ sessionFile, model: checkedModel });
-          liveFake.queueState({ sessionFile, model: checkedModel });
-          const recoveredBuiltin = yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: { instanceId: instance.instanceId, model: "default" },
-          });
-          assert.isNotNull(recoveredBuiltin);
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === checkedModel.id),
-            2,
-          );
-
-          yield* emitPoint("ext/model-x", 32_000 - 16_384, 14_000);
-          assert.equal(yield* harness.session.compactionThreshold!(sessionFile), 32_000 - 16_384);
-          liveFake.queueState({ sessionFile, model: extModel });
-          liveFake.queueState({ sessionFile, model: extModel });
-          const prepared = yield* harness.session.prepareCompaction!({
-            providerThread: thread.currentProviderThread(),
-            modelSelection: { instanceId: instance.instanceId, model: "default" },
-          });
-          assert.isNotNull(prepared);
-          assert.lengthOf(
-            forkFake.requestsOf("set_model").filter((r) => r["modelId"] === "model-x"),
-            1,
-          );
-        }
-      }).pipe(Effect.scoped),
   );
 });
 
