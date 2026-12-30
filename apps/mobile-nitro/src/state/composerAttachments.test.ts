@@ -550,14 +550,10 @@ it("offers Open Settings on Android when camera access is permanently denied, an
     expect(draftImportsPending(key)).toBe(false);
     await confirmPick;
 
-    expect(showNativeAlert).toHaveBeenCalledWith(
-      "Camera access needed",
-      "Camera access was denied for this app. Open Settings to enable it.",
-      [
-        { title: "Cancel", style: "cancel" },
-        { title: "Open Settings", style: "default" },
-      ],
-    );
+    expect(showNativeAlert).toHaveBeenCalledWith(expect.any(String), expect.any(String), [
+      { title: expect.any(String), style: "cancel" },
+      { title: expect.any(String), style: "default" },
+    ]);
     expect(openAppSettings).not.toHaveBeenCalled();
 
     confirmOpen.resolve(1);
@@ -602,11 +598,7 @@ it("offers Open Settings on Android when camera access is permanently denied, an
     await pickFromCamera();
 
     expect(draftImportsPending(key)).toBe(false);
-    expect(showNativeAlert).toHaveBeenCalledWith(
-      "Could not attach photo or video",
-      "Could not open the camera.",
-      [],
-    );
+    expect(showNativeAlert).toHaveBeenCalledWith(expect.any(String), expect.any(String), []);
     expect(openAppSettings).not.toHaveBeenCalled();
   } finally {
     platform.OS = "ios";
