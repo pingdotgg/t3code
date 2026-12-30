@@ -186,7 +186,7 @@ describe("ServerBrowserContexts", () => {
     const { configuration, release } = withLauncher();
     const pool = new ServerBrowserContexts({
       ...configuration,
-      env: { NO_PROXY: "dev.example,.lan.example" },
+      env: { NO_PROXY: "", no_proxy: "dev.example,.lan.example" },
       egressRelay: async () => ({ port: 4321 }),
     });
     const persistent = await pool.contextFor("work/team");

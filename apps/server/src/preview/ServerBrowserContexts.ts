@@ -297,7 +297,7 @@ export class ServerBrowserContexts {
       executable,
       env,
       args: [
-        ...(egressRelay ? egressRelayArgs(egressRelay.port, env.NO_PROXY ?? env.no_proxy) : []),
+        ...(egressRelay ? egressRelayArgs(egressRelay.port, env.NO_PROXY || env.no_proxy) : []),
         ...(egressRelay && relayedCache ? [`--disk-cache-dir=${relayedCache}`] : []),
         "--disable-gpu",
         "--force-device-scale-factor=2",
