@@ -13974,7 +13974,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }) {
                   const squash = (text: string) => text.replace(/\s+/gu, " ").trim();
                   const sent = (turn.requestTexts ?? []).map(squash);
-                  const request = sent.pop()?.slice(0, 200) ?? "";
+                  const request = sent.pop() ?? "";
                   const nativeId = turn.providerThread.nativeThreadRef?.nativeId;
                   if (
                     nativeId !== replayedSessionId ||
@@ -13996,7 +13996,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // Otherwise only a replay that ends at an earlier request proves this one is missing.
                   const last = replayed.at(-1);
                   return (
-                    !last || !sent.includes(last) || replayed.some((text) => text.includes(request))
+                    !last ||
+                    !sent.includes(last) ||
+                    // An earlier request can contain the same words.
+                    replayed.some(
+                      (text) =>
+                        text === request ||
+                        (!sent.includes(text) && text.includes(request.slice(0, 200))),
+                    )
                   );
                 }),
               }
