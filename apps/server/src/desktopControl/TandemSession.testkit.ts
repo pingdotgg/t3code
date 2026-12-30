@@ -47,6 +47,8 @@ export const makeSession = (
 ) =>
   Effect.gen(function* () {
     const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
+    /** A new chat of the model's asks by itself, with nothing new said. */
+    const asker = yield* Deferred.make<Effect.Effect<void>>();
     const events = yield* Queue.unbounded<SourceEvent>();
     /** The source had no model when it failed, and has one now. */
     const recovered = yield* Ref.make(false);
@@ -85,6 +87,7 @@ export const makeSession = (
             chat: () => Effect.die("Only a yes from the call is asked about."),
             open: (situation, decide) =>
               Deferred.succeed(decider, decide).pipe(
+                Effect.andThen(Deferred.succeed(asker, Effect.asVoid(situation(true)))),
                 Effect.as({
                   path: "fallback" as const,
                   warm: Effect.void,
@@ -138,6 +141,7 @@ export const makeSession = (
           TestClock.adjust("1 milli").pipe(Effect.andThen(session.hear(words))),
       },
       decide: yield* Deferred.await(decider),
+      asksAgain: yield* Deferred.await(asker),
       events,
       recovered,
       fresh,

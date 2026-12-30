@@ -388,6 +388,26 @@ it.effect("takes no words while asleep, until the source hears the user call it 
   }).pipe(Effect.scoped),
 );
 
+it.effect("stays awake when an answer from before the user woke it says to sleep", () =>
+  Effect.gen(function* () {
+    const { session, decide, asksAgain, reads } = yield* makeSession();
+    const sleep = decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+    yield* session.hear(said("go to sleep", true));
+    yield* sleep;
+    yield* asksAgain;
+    yield* session.listens("listening");
+    yield* sleep;
+    assert.strictEqual((yield* session.board).listening, "listening");
+    yield* Queue.takeAll(reads);
+    yield* session.hear({ ...said("open the dashboard"), id: "u2" });
+    assert.lengthOf(yield* Queue.takeAll(reads), 1);
+
+    // Asked since, so it is about what they say now.
+    yield* sleep;
+    assert.strictEqual((yield* session.board).listening, "sleeping");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("has the pill sleep, wake or go off at once, and turns no microphone on", () =>
   Effect.gen(function* () {
     const { session, decide } = yield* makeSession();

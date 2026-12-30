@@ -2,7 +2,11 @@
  * How far each source of decisions has read the words, in the session's own count of them. A word
  * the session holds has one number from the start of the session on, whichever source heard it.
  */
-import type { TandemHeard, TandemIrreversibleAction } from "@t3tools/contracts/tandemSession";
+import type {
+  TandemHeard,
+  TandemIrreversibleAction,
+  TandemListeningState,
+} from "@t3tools/contracts/tandemSession";
 
 import type { HeardByCall } from "./TandemCallSource.ts";
 import type { Answer } from "./TandemDecisionSource.ts";
@@ -47,6 +51,8 @@ export interface Asked extends Basis {
   readonly about: "all" | "typed" | "news";
   /** The last Stop before it. */
   readonly stoppedAt: number;
+  /** Whether Tandem was awake then. */
+  readonly listening: TandemListeningState;
   /** How many messages had been typed. */
   readonly typedCount: number;
   readonly knows: Knows;

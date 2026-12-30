@@ -282,6 +282,7 @@ export const make = Effect.gen(function* () {
       changedFrom: null,
       about,
       stoppedAt: stopNow.at,
+      listening: (yield* SubscriptionRef.get(state)).board.listening,
       typedCount: yield* Ref.get(typedCount),
       knows,
     });
@@ -613,7 +614,14 @@ export const make = Effect.gen(function* () {
         ? (yield* SubscriptionRef.get(state)).board.listening === "sleeping"
         : byCall.slept && byCall.rev < from.heard.rev);
     const { slip } = input;
-    const actions = unheard ? decided.filter(({ kind }) => kind !== "approved") : decided;
+    // Woken or put to sleep since the question: its answer rests on words from before that.
+    const switched =
+      from === undefined &&
+      fromFallback !== undefined &&
+      fromFallback.listening !== (yield* SubscriptionRef.get(state)).board.listening;
+    const actions = decided.filter(
+      ({ kind }) => !(unheard && kind === "approved") && !(switched && kind === "listen"),
+    );
     if (from === undefined) {
       if (fromFallback !== undefined)
         yield* Ref.update(unread, (all) => TandemUnread.read(all, "mac", fromFallback));
