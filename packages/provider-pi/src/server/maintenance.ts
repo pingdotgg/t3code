@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
+  normalizeCommandPath,
   readWrapperScript,
   type ProviderMaintenanceCapabilitiesResolver,
   type ProviderMaintenanceResolutionContext,
@@ -52,25 +53,31 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
 );
 
 /**
- * Whether a wrapper does nothing before it `exec`s the Pi in a project's node_modules, which
- * `pi update --self` refuses. Anything else keeps the native action: interpreter arguments, zsh's
- * ~/.zshenv or an earlier command can configure Pi's updater, and Pi does update global installs
- * (npm's `lib/node_modules`, a `global` folder for pnpm, bun and Yarn).
+ * The Pi a wrapper `exec`s when it does nothing else. Anything else keeps the native action:
+ * interpreter arguments, zsh's ~/.zshenv or an earlier command can configure Pi's updater.
  */
-const launchesProjectInstall = (script: string) => {
+const wrappedNodeModulesTarget = (script: string) => {
   const launch =
-    /^#![ \t]*\/(?:[\w.-]+\/)*(?:env[ \t]+)?(?:ba|da)?sh[ \t]*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))/.exec(
+    /^#![ \t]*\/(?:[\w.-]+\/)*(?:env[ \t]+)?(?:ba|da)?sh[ \t]*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"(\/[^"\n$`]+)"|'(\/[^'\n]+)'|(\/[^\s"'$`]+))/.exec(
       script,
     );
-  const target = launch?.[1] ?? launch?.[2] ?? launch?.[3] ?? "";
-  const [, root = "", folder = ""] =
-    /^(?:\$HOME|\$\{HOME\})?((?:\/[^/$`]+)*)\/([^/$`]+)\/node_modules\/(?:@earendil-works\/pi-coding-agent\/|\.bin\/pi$)/.exec(
-      target,
-    ) ?? [];
+  const target = launch?.[1] ?? launch?.[2] ?? launch?.[3];
+  return target?.includes("/node_modules/") ? target : null;
+};
+
+/**
+ * Whether Pi's real location is a project's node_modules, which `pi update --self` refuses. Pi
+ * does update global installs: npm's `lib/node_modules`, a `global` folder for pnpm, bun and Yarn,
+ * and pnpm's layout folder (`5`, `v11`) under a custom global-dir.
+ */
+const isProjectInstallPath = (realPath: string) => {
+  const root = /^(.*?)\/node_modules\/(?:.*\/)?@earendil-works\/pi-coding-agent\//.exec(
+    normalizeCommandPath(realPath),
+  )?.[1];
   return (
-    folder !== "" &&
-    !/^(?:lib|\.{1,2})$/.test(folder) &&
-    !/\/(?:global|pnpm)(?:\/|$)/i.test(`${root}/${folder}`)
+    root !== undefined &&
+    !root.endsWith("/lib") &&
+    !root.split("/").some((segment) => /^(?:global|pnpm|v?\d+)$/.test(segment))
   );
 };
 
@@ -98,7 +105,12 @@ const selfUpdateRefusingInstall = Effect.fn("PiMaintenance.selfUpdateRefusingIns
   if (direct !== null) return direct;
   const script = yield* readWrapperScript(commandPath);
   if (!script.startsWith("#!")) return null;
-  if (launchesProjectInstall(script)) return { releaseDir: null };
+  const wrapped = wrappedNodeModulesTarget(script);
+  if (wrapped !== null) {
+    // A project's node_modules entry can link to a global install, so judge where it resolves.
+    const real = yield* fileSystem.realPath(wrapped).pipe(Effect.orElseSucceed(() => null));
+    if (real !== null && isProjectInstallPath(real)) return { releaseDir: null };
+  }
   const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
   const target = match?.[1] ?? match?.[2] ?? match?.[3];
   return target === undefined ? null : yield* releaseDir(target);

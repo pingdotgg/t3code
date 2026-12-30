@@ -60,26 +60,42 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
         });
         const cli = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
-        const projectWrapper = `#!/bin/sh\nexec node "/work/my app/${cli}"`;
+        const install = Effect.fn(function* (...folder: ReadonlyArray<string>) {
+          const file = path.join(root, ...folder, cli);
+          yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fileSystem.writeFileString(file, "");
+          return file;
+        });
+        const projectCli = yield* install("my app");
+        const projectWrapper = `#!/bin/sh\nexec node "${projectCli}"`;
 
         const project = yield* resolve(projectWrapper);
         assert.isNull(project.update);
         assert.equal(project.packageName, "@earendil-works/pi-coding-agent");
         assert.equal(project.installPath, yield* fileSystem.realPath(binaryPath));
+        const projectShim = path.join(root, "my app", "node_modules", ".bin", "pi");
+        yield* fileSystem.makeDirectory(path.dirname(projectShim));
+        yield* fileSystem.symlink(projectCli, projectShim);
         assert.isNull(
-          (yield* resolve("#!/usr/bin/env bash\n# pinned\nexec $HOME/app/node_modules/.bin/pi"))
-            .update,
+          (yield* resolve(`#!/usr/bin/env bash\n# pinned\nexec '${projectShim}'`)).update,
         );
+
+        const globalCli = yield* install("prefix", "lib");
+        const linkedShim = path.join(root, "linked", "node_modules", ".bin", "pi");
+        yield* fileSystem.makeDirectory(path.dirname(linkedShim), { recursive: true });
+        yield* fileSystem.symlink(globalCli, linkedShim);
 
         const selfUpdate = ["update", "--self"];
         const fromEnv = yield* resolve(projectWrapper, { PI_SELF_UPDATE_COMMAND: "my-updater" });
         assert.deepEqual(fromEnv.update?.args, selfUpdate);
         for (const script of [
-          `#!/usr/bin/env -S PI_SELF_UPDATE_COMMAND=my-updater sh\nexec node /work/app/${cli}`,
-          `#!/bin/sh\nexport PI_SELF_UPDATE_COMMAND=my-updater\nexec node "/work/my app/${cli}"`,
-          `#!/bin/zsh\nexec node /work/app/${cli}`,
-          `#!/bin/sh\nexec node /opt/node/lib/${cli}`,
-          `#!/bin/sh\nexec bun "$HOME/.bun/install/global/${cli}"`,
+          `#!/usr/bin/env -S PI_SELF_UPDATE_COMMAND=my-updater sh\nexec node "${projectCli}"`,
+          `#!/bin/sh\nexport PI_SELF_UPDATE_COMMAND=my-updater\nexec node "${projectCli}"`,
+          `#!/bin/zsh\nexec node "${projectCli}"`,
+          `#!/bin/sh\nexec node "${globalCli}"`,
+          `#!/bin/sh\nexec "${linkedShim}"`,
+          `#!/bin/sh\nexec node "${yield* install("pnpm-packages", "5")}"`,
+          `#!/bin/sh\nexec bun "${yield* install(".bun", "install", "global")}"`,
           `#!/bin/sh\nexec node "$PI_ROOT/${cli}"`,
         ]) {
           assert.deepEqual((yield* resolve(script)).update?.args, selfUpdate, script);
