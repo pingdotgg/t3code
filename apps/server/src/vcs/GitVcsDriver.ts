@@ -3194,6 +3194,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           cwd: input.cwd,
           args: [
             ...durableWrite,
+            // Any other encoding would change the skipped paths when they are read back.
+            "-c",
+            "i18n.commitEncoding=UTF-8",
             "commit-tree",
             treeOid,
             ...(headExists ? ["-p", parentHead || "HEAD"] : []),
@@ -3494,6 +3497,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "log.showSignature=false",
         "log",
         "--no-walk",
+        "--encoding=UTF-8",
         "--format=%ct%n%B",
         checkpointRef,
       ],
