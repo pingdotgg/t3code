@@ -824,6 +824,82 @@ do {
     cut.allSatisfy { $0 == 0 } && next.contains { $0 > 0.1 },
     "talking over a reply drops the rest of it, and the next one plays")
 
+  var overs: [String] = []
+  /// What was over since it was last asked.
+  func over() -> [String] {
+    // Playing out, or Apple's voice being done, is told of through these two queues.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    return voiceAudioQueue.sync {
+      defer { overs = [] }
+      return overs
+    }
+  }
+  func numbered(_ engine: AVAudioEngine) -> ReplyPlayer {
+    let player = ReplyPlayer(engine: engine, played: .dataRendered)
+    player.turn.over = { id, cut in overs.append("\(id.map(String.init) ?? "none") \(cut?.rawValue ?? "played")") }
+    return player
+  }
+  let speakers = silentEngine()
+  let numberedPlayer = numbered(speakers)
+  numberedPlayer.begin(1)
+  numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  _ = render(speakers, 2_000)
+  let between = over()
+  numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: false)
+  numberedPlayer.end(1, cut: false) {}
+  let playing = over()
+  _ = render(speakers, 2_000)
+  check(
+    between.isEmpty && playing.isEmpty && over() == ["1 played"],
+    "a reply is over once all its pieces have played, not between two of them")
+
+  numberedPlayer.begin(2)
+  numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  numberedPlayer.talkedOver()
+  let talked = over()
+  numberedPlayer.begin(3)
+  numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  numberedPlayer.stop(by: .stop)
+  numberedPlayer.stop()
+  let stopped = over()
+  numberedPlayer.end(3, cut: false) {}
+  check(
+    talked == ["2 user"] && stopped == ["3 stop", "none user"] && over() == ["3 played"],
+    "a reply that is cut off is over at once, by whoever did it first, and its late end is answered")
+
+  numberedPlayer.begin(4)
+  numberedPlayer.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  numberedPlayer.end(4, cut: false) {}
+  voiceAudioQueue.sync { speakers.stop() }
+  NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: speakers)
+  check(
+    over() == ["4 played"],
+    "a reply whose sound device went away is over")
+
+  numberedPlayer.talkedOver()
+  numberedPlayer.stop()
+  let betweenReplies = over()
+  numberedPlayer.stop(by: .stop)
+  numberedPlayer.stop(by: .next)
+  check(
+    betweenReplies == ["none user", "none user"] && over().isEmpty,
+    "the user talking or pressing the key between two replies is told of, and Stop or the next one isn't")
+
+  let turn = SpokenTurn()
+  turn.over = { id, cut in overs.append("\(id.map(String.init) ?? "none") \(cut?.rawValue ?? "played")") }
+  let said = AVSpeechUtterance(string: "One.")
+  voiceAudioQueue.sync {
+    turn.begin(5, speech: said)
+    turn.end(5)
+  }
+  let speaking = over()
+  turn.spoke(AVSpeechUtterance(string: "An older one."))
+  let older = over()
+  turn.spoke(said)
+  check(
+    speaking.isEmpty && older.isEmpty && over() == ["5 played"],
+    "Apple's voice is over when it says so itself, for that reply")
+
   var talk = TalkOver()
   let click = talk.hears(0.5, for: 0.04) || talk.hears(0.02, for: 0.04) || talk.hears(0.5, for: 0.04)
   let speech = [0.3, 0.3, 0.3, 0.3].map { talk.hears($0, for: 0.04) }

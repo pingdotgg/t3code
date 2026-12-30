@@ -1,7 +1,7 @@
 /**
  * Reads a Tandem reply aloud in the chosen voice. Kokoro's pieces go to the speaker as each is
  * synthesized, so the first sentence plays while the rest are still being made, and a new reply
- * cuts off the old one.
+ * cuts off the old one. In the live session `TandemReplyTurns.ts` has each wait for the last.
  */
 import type { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import type { TandemVoicePreviewInput } from "@t3tools/contracts/tandemVoice";
@@ -31,9 +31,13 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     pcm: Int16Array,
     rate: number,
     first: boolean,
+    turn?: number,
   ) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** Apple's voice, which also cuts off whatever is playing. */
-  readonly speak: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+  readonly speak: (
+    text: string,
+    turn?: number,
+  ) => Effect.Effect<void, DesktopControlUnavailableError>;
 }) {
   const scope = yield* Effect.scope;
   const recordTandem = yield* TandemTelemetry.recorder;
@@ -47,12 +51,14 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     text: string,
     aloud: boolean,
     choice?: TandemVoicePreviewInput,
+    /** Names it where it plays, which then says when it is over. */
+    turn?: number,
   ): Effect.fn.Return<SaidAloud> {
     const speaker = yield* sink.speaker(aloud, choice);
     if (speaker === null) return SILENT;
     yield* stopPlaying;
     if (speaker.engine === "apple") {
-      return yield* sink.speak(text).pipe(
+      return yield* sink.speak(text, turn).pipe(
         Effect.as<SaidAloud>({ spoken: true }),
         Effect.orElseSucceed(() => SILENT),
         Effect.tap(({ spoken }) =>
@@ -66,7 +72,7 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     let first = true;
     const fiber = yield* sink.kokoro(text, speaker.voice, speaker.speed).pipe(
       Stream.runForEach((audio) =>
-        sink.play(audio.pcm, audio.rate, first).pipe(
+        sink.play(audio.pcm, audio.rate, first, turn).pipe(
           Effect.andThen(
             first
               ? Clock.currentTimeMillis.pipe(
@@ -83,7 +89,8 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       ),
       Effect.ignore,
       Effect.ensuring(Deferred.succeed(firstSound, undefined)),
-      Effect.forkIn(scope),
+      // Stopped before its first step, it would never tell of a first sound.
+      Effect.forkIn(scope, { startImmediately: true }),
     );
     yield* Ref.set(playing, fiber);
     const firstSoundMs = yield* Deferred.await(firstSound);

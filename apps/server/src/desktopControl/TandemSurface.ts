@@ -252,16 +252,21 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       return steps.some(usesPointer) ? passing("pointer-passthrough", typed) : typed;
     },
     // Played by the app, so that its microphone knows Tandem's own voice.
-    play: (pcm, rate, first) =>
+    play: (pcm, rate, first, turn) =>
       choose(
         ask({
           op: "play",
           pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
           rate,
           first,
+          ...(turn === undefined ? {} : { turn }),
         }),
         helper.play(pcm, rate, first),
       ),
+    replies: {
+      end: (turn, cut) => ask({ op: "reply-end", turn, cut }),
+      over: surface.events.pipe(Stream.filter((event) => event.event === "reply-over")),
+    },
     // The app sends nothing twice.
     ack: (id, rev, outcome) => choose(Effect.void, helper.ack(id, rev, outcome)),
     call: (line) => ask({ op: "call", line }).pipe(Effect.ignore),

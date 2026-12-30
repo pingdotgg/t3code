@@ -3,7 +3,12 @@
 import * as Schema from "effect/Schema";
 
 import { TandemCallClientFrame, TandemCallRefusal } from "./tandemCall.ts";
-import { TandemCard, TandemListeningState, TandemSessionHelperEvent } from "./tandemSession.ts";
+import {
+  TandemCard,
+  TandemListeningState,
+  TandemReplyOver,
+  TandemSessionHelperEvent,
+} from "./tandemSession.ts";
 
 /** A gesture made with the Control key alone (native/desktop-control-win/src/gesture.rs). */
 export const TandemControlKey = Schema.Literals([
@@ -70,7 +75,11 @@ export const TandemSurfaceOp = Schema.Union([
     pcm: Schema.Uint8ArrayFromBase64,
     rate: Schema.Number,
     first: Schema.Boolean,
+    /** With `first`: names the reply for `reply-end` and `reply-over`. */
+    turn: Schema.optionalKey(Schema.Int),
   }),
+  /** Nothing more of this reply comes; `cut` also silences it. A `reply-over` always follows. */
+  Schema.Struct({ op: Schema.Literal("reply-end"), turn: Schema.Int, cut: Schema.Boolean }),
   /** Opens the pill's composer. */
   Schema.Struct({ op: Schema.Literal("launcher") }),
   /** The agent has the pointer, so its clicks must go to what is under the pill. */
@@ -132,6 +141,7 @@ export const TandemSurfaceEvent = Schema.Union([
   }),
   /** The pill's Stop. */
   Schema.Struct({ event: Schema.Literal("stop") }),
+  TandemReplyOver,
   TandemSessionHelperEvent,
 ]);
 export type TandemSurfaceEvent = typeof TandemSurfaceEvent.Type;

@@ -236,6 +236,23 @@ user talks on, can't be told apart from new ones and count as new.
   existing piece to reuse. With echo cancellation on, macOS turns down everything played outside the
   microphone's own audio engine, so replies play inside it while it listens (`ReplyPlayer.swift`). The
   text filter (`TandemRelevance.ts`) is the same rule as the call's `relevance.py`; change both.
+- **One voice (decided).** Tandem finishes the reply it is saying and then says the next, in the
+  order they became ready, whoever they are from. The queue is in the server
+  (`TandemReplyTurns.ts`), for the subscription and the call alike. The Mac's helper and, on Windows,
+  the desktop app only play: they tell the server when a reply is over (`reply-over`), and must also
+  tell it when one was cut off, couldn't play or lost its sound device, as nothing else ends the wait
+  and there is no timeout. While replies wait:
+  - a bubble's newer reply replaces its older one, and what a popped bubble had to say is dropped;
+    Tandem's own thread keeps all of its replies;
+  - the user cutting off the one being said puts the others on cards, and Stop drops them
+    (`WAITING_ONCE_CUT`); they stay readable in their threads. Talking in the pause before the next
+    one, while it is still being made, does the same to that one: the player then has no reply to
+    name, so it sends a `reply-over` without a number;
+  - a bubble's question isn't said any more once its step was answered, as from its card;
+  - what the thread asks counts as asked once it is heard or shown, so no earlier yes answers it. The
+    session reads what a bubble says at once, as an approval card doesn't wait for the voice.
+
+  With the live session off a new reply still cuts off the one before.
 
 ## Irreversible steps and approval (decided)
 

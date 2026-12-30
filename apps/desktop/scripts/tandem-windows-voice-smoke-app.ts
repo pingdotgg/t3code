@@ -160,7 +160,17 @@ async function main() {
   // A reply plays while the microphone is open.
   const pcm = new Int16Array(24_000).map((_, at) => Math.sin(at / 9) * 8000);
   const piece = new Uint8Array(pcm.buffer);
-  check("a reply plays", tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true }).ok);
+  const isOver = (turn: number) =>
+    events.some((event) => event.event === "reply-over" && event.turn === turn);
+  check(
+    "a reply plays",
+    tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 1 }).ok,
+  );
+  tandem.handle({ op: "reply-end", turn: 1, cut: false });
+  await until("and says when it is over", () => isOver(1));
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 2 });
+  tandem.handle({ op: "reply-end", turn: 2, cut: true });
+  await until("also when the server cuts it off", () => isOver(2));
 
   tandem.handle({ op: "call", line: { microphone: "sleeping" } });
   const asleep = first.bytes;
@@ -212,7 +222,9 @@ async function main() {
   const second = await connect("b");
   await until("which hears it", () => second.bytes > 0);
 
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 3 });
   voicePage()!.webContents.forcefullyCrashRenderer();
+  await until("a reply that was playing is over", () => isOver(3));
   await until("a crashed page turns it off", () => state()?.state === "off");
   await quiet("and sends nothing", second);
   tandem.handle({ op: "listening", on: true, sleeping: false });

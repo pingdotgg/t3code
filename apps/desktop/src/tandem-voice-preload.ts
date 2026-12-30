@@ -3,6 +3,7 @@
 import { ipcRenderer } from "electron";
 
 import { TANDEM_VOICE_CHANNEL } from "./ipc/channels.ts";
+import { SpokenTurn } from "./tandem/SpokenTurn.ts";
 import type {
   TandemVoiceFailure,
   TandemVoiceMessage,
@@ -85,9 +86,18 @@ let playing: AudioScheduledSourceNode[] = [];
 let endsAt = 0;
 /** Hushed, the rest of a reply is dropped until the next one starts. */
 let accepting = false;
+const spoken = new SpokenTurn((reply, cut) => send({ type: "reply-over", reply, cut }));
 
 function speakers() {
-  speaker ??= new AudioContext();
+  if (speaker === undefined) {
+    speaker = new AudioContext();
+    // Its device went away: what is queued never ends, and the next reply needs another.
+    speaker.addEventListener("error", () => {
+      hush(null);
+      speaker = undefined;
+      spoken.lost();
+    });
+  }
   void speaker.resume();
   return speaker;
 }
@@ -98,16 +108,18 @@ function rest(node: AudioScheduledSourceNode) {
   if (playing.length === 0) void speaker?.suspend();
 }
 
-function hush() {
+function hush(by: "stop" | "user" | "next" | null) {
   accepting = false;
+  if (by !== null) spoken.cut(by);
   for (const node of playing) node.stop();
   endsAt = 0;
 }
 
-function play(pcm: Uint8Array, rate: number, first: boolean) {
+function play(pcm: Uint8Array, rate: number, first: boolean, reply?: number) {
   if (first) {
-    hush();
+    hush("next");
     accepting = true;
+    spoken.begin(reply);
   }
   const count = pcm.byteLength >> 1;
   if (!accepting || count === 0) return;
@@ -119,7 +131,11 @@ function play(pcm: Uint8Array, rate: number, first: boolean) {
   const node = context.createBufferSource();
   node.buffer = buffer;
   node.connect(context.destination);
-  node.addEventListener("ended", () => rest(node));
+  const played = spoken.queued();
+  node.addEventListener("ended", () => {
+    rest(node);
+    played();
+  });
   playing.push(node);
   const at = Math.max(endsAt, context.currentTime);
   node.start(at);
@@ -151,9 +167,12 @@ ipcRenderer.on(TANDEM_VOICE_CHANNEL, (_event, update: TandemVoiceUpdate) => {
     case "capture":
       return update.turn === null ? stop() : start(update.turn, update.rate);
     case "play":
-      return play(update.pcm, update.rate, update.first);
+      return play(update.pcm, update.rate, update.first, update.reply);
+    case "reply-end":
+      if (update.cut && spoken.is(update.reply)) return hush("stop");
+      return spoken.end(update.reply);
     case "hush":
-      return hush();
+      return hush(update.by);
     case "chime":
       return chime(update.which);
   }

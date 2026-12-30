@@ -592,16 +592,26 @@ func handle(_ line: RequestLines.Line) async {
     answer([:])
   case "speak":
     let text = request["text"] as? String ?? ""
-    onMain { launcher.speak(text) }
+    let turn = request["turn"] as? Int
+    onMain { launcher.speak(text, turn: turn) }
     answer([:])
   case "play":
     // Kokoro's reply audio, one sentence or clause at a time; `first` cuts off what was playing.
     let pcm = Data(base64Encoded: request["pcm"] as? String ?? "") ?? Data()
     let rate = request["rate"] as? Double ?? 24_000
     let first = request["first"] as? Bool ?? false
+    let turn = request["turn"] as? Int
     onMain {
-      if first { launcher.hush() }
+      if first {
+        launcher.hush(by: .next)
+        if let turn { replyPlayer.begin(turn) }
+      }
       replyPlayer.play(pcm, rate: rate, first: first)
+    }
+    answer([:])
+  case "reply-end":
+    replyPlayer.end(request["turn"] as? Int ?? 0, cut: request["cut"] as? Bool ?? false) {
+      launcher.hush(by: .stop)
     }
     answer([:])
   case "answer":
@@ -718,6 +728,12 @@ struct DesktopControlHelper {
       KeyboardLayout.shared.rebuild()
     }
     menuBar.refresh()
+    replyPlayer.turn.over = { id, cut in
+      var event: [String: Any] = ["event": "reply-over"]
+      event["turn"] = id
+      event["cut"] = cut?.rawValue
+      reply(event)
+    }
 
     let lines = RequestLines(stopping: stopSignal) { request in
       DispatchQueue.main.async { launcher.callLine(request) }

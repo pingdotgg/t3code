@@ -1,4 +1,5 @@
 import { TANDEM_CALL_SAMPLE_RATE } from "@t3tools/contracts/tandemCall";
+import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as Electron from "electron";
 
 import { TANDEM_VOICE_CHANNEL } from "../ipc/channels.ts";
@@ -42,17 +43,22 @@ export class TandemVoiceWindow {
   private readonly preload: string;
   private readonly onAudio: (turn: number, pcm: Uint8Array) => void;
   private readonly onFailure: (turn: number, why: TandemVoiceFailure) => void;
+  private readonly onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void;
+  /** The numbered reply the page has. */
+  private reply: number | undefined;
 
   constructor(
     create: CreateTandemWindow,
     preload: string,
     onAudio: (turn: number, pcm: Uint8Array) => void,
     onFailure: (turn: number, why: TandemVoiceFailure) => void,
+    onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void,
   ) {
     this.create = create;
     this.preload = preload;
     this.onAudio = onAudio;
     this.onFailure = onFailure;
+    this.onReplyOver = onReplyOver;
   }
 
   /** Ahead of the first press, whose first words would wait for it. */
@@ -81,6 +87,7 @@ export class TandemVoiceWindow {
       if (this.window !== window || event.sender !== window.webContents) return;
       if (event.senderFrame !== window.webContents.mainFrame) return;
       if (message.type === "audio") this.onAudio(message.turn, message.pcm);
+      else if (message.type === "reply-over") this.replyOver(message.reply, message.cut);
       else if (message.turn === this.turn) this.fail(message.why);
     };
     Electron.ipcMain.on(TANDEM_VOICE_CHANNEL, listener);
@@ -89,6 +96,7 @@ export class TandemVoiceWindow {
       if (this.window !== window) return;
       this.window = undefined;
       this.fail("failed");
+      if (this.reply !== undefined) this.replyOver(this.reply);
     });
     window.webContents.once("render-process-gone", () => window.destroy());
     window.webContents.once("did-finish-load", () => {
@@ -106,13 +114,22 @@ export class TandemVoiceWindow {
     this.send({ type: "capture", turn, rate: TANDEM_CALL_SAMPLE_RATE });
   }
 
-  play(pcm: Uint8Array, rate: number, first: boolean) {
+  play(pcm: Uint8Array, rate: number, first: boolean, reply?: number) {
     this.open();
-    this.send({ type: "play", pcm, rate, first });
+    if (first) this.reply = reply;
+    this.send({ type: "play", pcm, rate, first, reply });
   }
 
-  hush() {
-    this.send({ type: "hush" });
+  endReply(reply: number, cut: boolean) {
+    // A page that crashed or never opened has nothing left to say.
+    if (this.window === undefined) this.replyOver(reply);
+    else this.send({ type: "reply-end", reply, cut });
+  }
+
+  hush(by: NonNullable<TandemReplyOver["cut"]>) {
+    if (this.window !== undefined) this.send({ type: "hush", by });
+    // The first reply can be on its way here before there is a page.
+    else if (by === "user") this.replyOver(undefined, by);
   }
 
   chime(which: "start" | "end") {
@@ -125,6 +142,12 @@ export class TandemVoiceWindow {
     this.window = undefined;
     this.turn = null;
     window?.destroy();
+    if (this.reply !== undefined) this.replyOver(this.reply);
+  }
+
+  private replyOver(reply: number | undefined, cut?: TandemReplyOver["cut"]) {
+    if (reply === this.reply) this.reply = undefined;
+    this.onReplyOver(reply, cut);
   }
 
   private fail(why: TandemVoiceFailure) {

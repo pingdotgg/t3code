@@ -108,13 +108,19 @@ export class TandemWindows {
       preloads.voice,
       (turn, pcm) => this.microphone.hears(turn, pcm),
       (turn, why) => this.microphone.captureFailed(turn, m(VOICE_FAILURES[why])),
+      (turn, cut) =>
+        emit({
+          event: "reply-over",
+          ...(turn === undefined ? {} : { turn }),
+          ...(cut === undefined ? {} : { cut }),
+        }),
     );
     this.microphone = new TandemMicrophone({
       capture: (turn) => this.voice.capture(turn),
       openSocket: openTandemCallSocket,
       emit,
       chime: (which) => this.voice.chime(which),
-      hush: () => this.voice.hush(),
+      hush: () => this.voice.hush("user"),
       problem: (text) =>
         this.cards?.show({
           id: "problem",
@@ -187,7 +193,10 @@ export class TandemWindows {
         this.microphone.line(op.line);
         return DONE;
       case "play":
-        this.voice.play(op.pcm, op.rate, op.first);
+        this.voice.play(op.pcm, op.rate, op.first, op.turn);
+        return DONE;
+      case "reply-end":
+        this.voice.endReply(op.turn, op.cut);
         return DONE;
       case "launcher":
         this.compose();
@@ -382,7 +391,7 @@ export class TandemWindows {
       case "mic":
         return this.microphone.toggle();
       case "stop":
-        this.voice.hush();
+        this.voice.hush("stop");
         return this.emit({ event: "stop" });
       case "drag":
         return this.dragPill(message.phase);
@@ -483,7 +492,7 @@ export class TandemWindows {
       case "submit":
         // It stays open for the server until the work is over, so a follow-up joins it.
         this.stopComposing();
-        this.voice.hush();
+        this.voice.hush("user");
         return this.emit({
           event: "prompt",
           text: message.text,

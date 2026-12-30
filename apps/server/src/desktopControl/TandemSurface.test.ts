@@ -172,12 +172,13 @@ it.effect("what the call hears is the pill's words, and replies play where the m
       },
     ]);
 
-    const playing = yield* Effect.forkChild(tandem.play(new Int16Array([1, -2]), 24_000, true));
+    const playing = yield* Effect.forkChild(tandem.play(new Int16Array([1, -2]), 24_000, true, 7));
     expect(yield* app.next).toEqual({
       op: "play",
       pcm: new Uint8Array([1, 0, 254, 255]),
       rate: 24_000,
       first: true,
+      turn: 7,
     });
     yield* Fiber.join(playing);
   }).pipe(Effect.scoped),

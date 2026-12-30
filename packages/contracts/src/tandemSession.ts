@@ -272,6 +272,18 @@ export const TandemSessionHelperOp = Schema.Union([
 export type TandemSessionHelperOp = typeof TandemSessionHelperOp.Type;
 
 /** Helper to server. `at` is the helper's monotonic clock in ms. */
+/**
+ * A spoken reply with this turn is over: played out, cut off, or it could not play. Without a turn,
+ * the user talked while the player had no reply, as the next can still be on its way there.
+ */
+export const TandemReplyOver = Schema.Struct({
+  event: Schema.Literal("reply-over"),
+  turn: Schema.optionalKey(Schema.Int),
+  /** What cut it off: Stop, or the user talking, typing or closing the pill. */
+  cut: Schema.optionalKey(Schema.Literals(["stop", "user"])),
+});
+export type TandemReplyOver = typeof TandemReplyOver.Type;
+
 export const TandemSessionHelperEvent = Schema.Union([
   /** A card, or a new version of an approval, is on screen. */
   Schema.Struct({

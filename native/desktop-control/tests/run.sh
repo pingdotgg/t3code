@@ -18,7 +18,7 @@ xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/RequestLines.swift" "$root/CursorStyle.swift" \
   "$root/FrameTiling.swift" "$root/SessionPill.swift" "$root/ControlKeyGesture.swift" \
   "$root/CursorSprites.swift" "$root/NamedPointerSprite.swift" "$root/TandemGeometry.swift" \
-  "$root/TandemCardPlacement.swift" "$root/ReplyPlayer.swift" \
+  "$root/TandemCardPlacement.swift" "$root/ReplyPlayer.swift" "$root/SpokenTurn.swift" \
   "$root/TandemCallHearing.swift" "$root/TandemCall.swift" "$root/SpeechRelay.swift" \
   "$root/ScreenLock.swift" \
   "$root/tests/CursorStyleTests.swift" "$root/tests/TandemCallTests.swift" \

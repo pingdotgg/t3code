@@ -98,3 +98,18 @@ it.effect("reports nothing spoken when Kokoro fails before its first sound", () 
     ]);
   }),
 );
+
+it.effect("Stop at any moment of a reply's start still ends it", () =>
+  Effect.gen(function* () {
+    for (let steps = 0; steps < 30; steps++) {
+      const { reply } = yield* setup({ engine: "kokoro", voice: "af_heart", speed: 1 }, () =>
+        Stream.make(piece(1)),
+      );
+      const saying = yield* Effect.forkChild(reply.say("Hi.", false));
+      for (let step = 0; step < steps; step++) yield* Effect.yieldNow;
+      yield* reply.stop;
+      yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
+      expect(saying.pollUnsafe(), `Stop after ${steps} steps`).toBeDefined();
+    }
+  }),
+);

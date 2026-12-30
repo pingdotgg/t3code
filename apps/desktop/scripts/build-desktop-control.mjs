@@ -39,6 +39,7 @@ if (hostPlatform !== "darwin") {
     "ConfirmPill.swift",
     "ReaderPanel.swift",
     "ReplyPlayer.swift",
+    "SpokenTurn.swift",
     "Launcher.swift",
     "SessionPill.swift",
     "ControlKeyGesture.swift",

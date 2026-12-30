@@ -1651,7 +1651,11 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   // MARK: Speaking
 
-  private let speaker = AVSpeechSynthesizer()
+  private let speaker = {
+    let speaker = AVSpeechSynthesizer()
+    speaker.delegate = replyPlayer.turn
+    return speaker
+  }()
   /// Which reply Apple's voice is on; audio still being made for an older one is dropped.
   private var speechTurn = 0
   /// Replies are read aloud in the live session, so its microphone has to leave them out.
@@ -1673,23 +1677,28 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
-  func hush() {
+  func hush(by cause: SpokenTurn.Cut = .user) {
     speechTurn += 1
     speaker.stopSpeaking(at: .immediate)
-    replyPlayer.stop()
+    replyPlayer.stop(by: cause)
   }
 
-  /// Reads a reply aloud, cutting off the one before. Empty only cuts it off.
-  func speak(_ text: String) {
-    hush()
+  /// Reads a reply aloud, cutting off the one before. Empty only cuts it off, for Stop.
+  func speak(_ text: String, turn id: Int? = nil) {
+    hush(by: text.isEmpty ? .stop : .next)
     if liveListening, live.isActive { return live.speak(text) }
     if text.isEmpty { return }
-    guard cancelsEcho else { return speaker.speak(AVSpeechUtterance(string: text)) }
+    let utterance = AVSpeechUtterance(string: text)
+    if let id { replyPlayer.begin(id, speech: utterance) }
+    guard cancelsEcho else { return speaker.speak(utterance) }
     // Spoken directly, it would play outside the microphone's engine and be heard.
     let turn = speechTurn
     var first = true
-    speaker.write(AVSpeechUtterance(string: text)) { [weak self] audio in
-      guard let audio = (audio as? AVAudioPCMBuffer).flatMap(floatMono) else { return }
+    speaker.write(utterance) { [weak self] audio in
+      guard let audio = (audio as? AVAudioPCMBuffer).flatMap(floatMono) else {
+        // The last buffer is empty.
+        return replyPlayer.turn.spoke(utterance)
+      }
       DispatchQueue.main.async {
         guard let self, self.speechTurn == turn else { return }
         replyPlayer.play(audio, first: first)

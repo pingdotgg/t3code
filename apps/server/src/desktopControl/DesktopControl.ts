@@ -37,6 +37,7 @@ import type {
 import {
   type TandemCard,
   TandemListeningState,
+  TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
 import { TandemControlKey } from "@t3tools/contracts/tandemSurface";
@@ -76,6 +77,7 @@ import * as LiveVoiceBridge from "./LiveVoiceBridge.ts";
 import { ANSWER_CALLOUT, pillTitle } from "./PillAnswer.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
+import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemCards from "./TandemCards.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import * as TandemReading from "./TandemReading.ts";
@@ -85,7 +87,8 @@ import { sendOnce } from "./SendOnce.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemTurns from "./TandemTurns.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
-import { makeReplyVoice } from "./TandemReplyVoice.ts";
+import * as TandemReplyTurns from "./TandemReplyTurns.ts";
+import { makeReplyVoice, type SaidAloud } from "./TandemReplyVoice.ts";
 import * as TandemVoice from "./TandemVoice.ts";
 import * as TandemSurface from "./TandemSurface.ts";
 import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
@@ -463,13 +466,28 @@ export class MacHelper extends Context.Service<
      */
     readonly answer: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Reads `text` aloud on the Mac, cutting off what it was saying. */
-    readonly speak: (text: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+    readonly speak: (
+      text: string,
+      turn?: number,
+    ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */
     readonly play: (
       pcm: Int16Array,
       rate: number,
       first: boolean,
+      turn?: number,
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
+    /** Tells when a reply with a `turn` is over; absent where nothing does. */
+    readonly replies?: {
+      /** Nothing more of it comes; `cut` also silences it. `over` always follows. */
+      readonly end: (
+        turn: number,
+        cut: boolean,
+      ) => Effect.Effect<void, DesktopControlUnavailableError>;
+      readonly over: Stream.Stream<TandemReplyOver>;
+      /** What plays them is gone; absent where that isn't the helper. */
+      readonly gone?: Stream.Stream<void>;
+    };
     /** The scrollable reader card on the active display; empty text takes it away. */
     readonly reader: (
       input: TandemCards.ReaderInput,
@@ -1357,9 +1375,50 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? placed
       : undefined;
   });
+  const isBubble = (threadId: ThreadId | undefined) =>
+    threadId === undefined || Option.isNone(liveSession)
+      ? Effect.succeed(false)
+      : Effect.map(liveSession.value.board, ({ bubbles }) =>
+          bubbles.some((bubble) => bubble.threadId === threadId),
+        );
+  const replyTurns = yield* TandemReplyTurns.make({
+    voice: replyVoice,
+    player: helper.replies,
+    wanted: Effect.fn("DesktopControl.wantsReply")(function* (reply) {
+      if ((yield* cardsNow) === undefined) return false;
+      return !reply.isBubble || (yield* isBubble(reply.threadId));
+    }),
+    card: (text, threadId) =>
+      Effect.flatMap(cardsNow, (cards) => cards?.answer(text, threadId) ?? Effect.void),
+  });
+  if (Option.isSome(liveSession)) {
+    /** The threads of bubbles that wait for a yes. */
+    const asking = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+    yield* liveSession.value.boards.pipe(
+      Stream.runForEach(({ bubbles }) =>
+        Effect.gen(function* () {
+          const now = new Set(
+            bubbles.flatMap((bubble) =>
+              bubble.threadId !== null && TandemBoardLogic.asksUser(bubble)
+                ? [bubble.threadId]
+                : [],
+            ),
+          );
+          const before = yield* Ref.getAndSet(asking, now);
+          yield* Effect.forEach(
+            [...before].filter((threadId) => !now.has(threadId)),
+            replyTurns.answered,
+            { discard: true },
+          );
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
   const isLive = Option.isSome(liveSession) ? liveSession.value.on : Effect.succeed(false);
   const screenTurns = yield* TandemTurns.make(helper, isLive);
   const onStop = Effect.fn("DesktopControl.onStop")(function* (reason: StopReason, live: boolean) {
+    if (live) yield* replyTurns.stop;
     const session = Option.getOrUndefined(liveSession);
     const bubbles = session === undefined ? [] : yield* session.workingThreads;
     const threads = new Set([
@@ -2920,6 +2979,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         : yield* live.resolveHandoff(caller.threadId, text);
     // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
     const liveTalking = call !== null || (yield* live?.isActive ?? Effect.succeed(false));
+    // Read first, as Stop can come and another turn begin before the user has the whole reply.
+    const requestedAt =
+      before !== undefined || caller.threadId === undefined || Option.isNone(liveSession)
+        ? undefined
+        : yield* turns.requestedAt?.(caller.threadId) ?? Effect.undefined;
+    const ofBubble = yield* isBubble(caller.threadId);
+    const report =
+      caller.threadId === undefined || Option.isNone(liveSession)
+        ? Effect.void
+        : liveSession.value.reported(caller.threadId, text, requestedAt);
+    const mentioned = (aloud: boolean) =>
+      Option.isNone(liveSession) ? Effect.void : liveSession.value.told(text, aloud);
+    /** The user hears or can read it now, so a yes from here on can answer it. */
+    const told = (aloud: boolean) =>
+      Effect.andThen(mentioned(aloud), ofBubble ? Effect.void : report);
     const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
       const cards = yield* cardsNow;
@@ -2932,32 +3006,46 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         // A reply the session is still thinking of would cut this one off.
         if (aloud) yield* liveSession.value.telling?.(caller.threadId, text) ?? Effect.void;
       }
-      // The live session with voice on says things instead of writing them, unless it can't.
-      const said = cards !== undefined && enabled ? yield* replyVoice.say(text, true) : undefined;
-      if (cards !== undefined) {
-        if (said?.spoken !== true) yield* cards.answer(text, caller.threadId);
-        // The callout the agent drew to answer in; the card has its place now.
-        yield* helper.answer("");
-      } else if (pill) yield* helper.answer(text);
       let spoken = true;
-      if (call !== null) yield* helper.liveResult(call.callId, call.summary);
-      else if (liveTalking) yield* helper.speak(text);
-      else spoken = (said ?? (yield* replyVoice.say(text, input.aloud === true))).spoken;
-      if (!pill && !spoken) yield* helper.answer(text);
+      let shown = pill;
+      if (cards !== undefined && !liveTalking && (enabled || input.aloud === true)) {
+        // The live session with voice on says things instead of writing them, unless it can't.
+        shown = !enabled;
+        if (shown) {
+          yield* cards.answer(text, caller.threadId);
+          yield* told(false);
+        }
+        const turn = yield* replyTurns.say({
+          text,
+          threadId: caller.threadId,
+          isBubble: ofBubble,
+          aloud: input.aloud === true,
+          onCard: enabled,
+          told: shown ? mentioned : told,
+        });
+        yield* helper.answer("");
+        // A turn doesn't wait for its reply to be said, which can take as long as those before it.
+        if (!turn.waits) spoken = (yield* turn.outcome).spoken;
+        shown ||= !spoken;
+      } else {
+        if (cards !== undefined) {
+          yield* cards.answer(text, caller.threadId);
+          // The callout the agent drew to answer in; the card has its place now.
+          yield* helper.answer("");
+        } else if (pill) yield* helper.answer(text);
+        if (call !== null) yield* helper.liveResult(call.callId, call.summary);
+        else if (liveTalking) yield* helper.speak(text);
+        else spoken = (yield* replyVoice.say(text, input.aloud === true)).spoken;
+        if (!pill && !spoken) yield* helper.answer(text);
+        yield* told(spoken);
+      }
       // Words the user can read end any wait for the rest of their request.
       if (caller.threadId !== undefined) yield* setWait(caller.threadId, () => undefined);
-      if (Option.isSome(liveSession)) yield* liveSession.value.told(text, spoken);
-      return { spoken, shown: pill && said?.spoken !== true };
+      return { spoken, shown };
     });
-    // Read first, as Stop can come and another turn begin before the user has the whole reply.
-    const requestedAt =
-      before !== undefined || caller.threadId === undefined || Option.isNone(liveSession)
-        ? undefined
-        : yield* turns.requestedAt?.(caller.threadId) ?? Effect.undefined;
     const result = before ?? (yield* deliver);
-    if (before === undefined && caller.threadId !== undefined && Option.isSome(liveSession)) {
-      yield* liveSession.value.reported(caller.threadId, text, requestedAt);
-    }
+    // The session reads what a bubble says at once, as a step in it can need the user's yes.
+    if (before === undefined && ofBubble) yield* report;
     if (key !== undefined) {
       yield* Ref.update(spokenReplies, (all) => new Map(all).set(key, result));
     }
@@ -2991,9 +3079,23 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               : "Choose Kokoro as Tandem's voice to download it.",
       };
     }
-    const said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
-    if (said.spoken && Option.isSome(liveSession)) {
-      yield* liveSession.value.told(VOICE_PREVIEW, true);
+    const told = Option.isSome(liveSession)
+      ? liveSession.value.told(VOICE_PREVIEW, true)
+      : Effect.void;
+    let said: SaidAloud;
+    if ((yield* cardsNow) === undefined) {
+      said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
+      if (said.spoken) yield* told;
+    } else {
+      const turn = yield* replyTurns.say({
+        text: VOICE_PREVIEW,
+        isBubble: false,
+        aloud: true,
+        onCard: false,
+        choice,
+        told: () => told,
+      });
+      said = yield* turn.outcome;
     }
     return {
       spoken: said.spoken,
@@ -3116,6 +3218,7 @@ const isHelperControlKey = Schema.is(
   Schema.Struct({ event: Schema.Literal("control-key"), action: TandemControlKey }),
 );
 const isCardEvent = Schema.is(TandemSessionHelperEvent);
+const isReplyOver = Schema.is(TandemReplyOver);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const usageOf = ({
@@ -3157,6 +3260,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const live = yield* PubSub.unbounded<LiveVoiceBridge.LiveVoiceEvent>();
   const frames = yield* PubSub.unbounded<StreamEvent>();
   const cardEvents = yield* PubSub.unbounded<TandemSessionHelperEvent>();
+  const repliesOver = yield* PubSub.unbounded<TandemReplyOver>();
   const controlKeys = yield* PubSub.unbounded<TandemControlKey>();
   let nextId = 1;
 
@@ -3324,7 +3428,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                   ? PubSub.publish(cardEvents, value)
                                   : isHelperControlKey(value)
                                     ? PubSub.publish(controlKeys, value.action)
-                                    : Queue.offer(replies, Option.some(value)),
+                                    : isReplyOver(value)
+                                      ? PubSub.publish(repliesOver, value)
+                                      : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
       Effect.ensuring(Queue.offer(replies, Option.none())),
@@ -3499,10 +3605,16 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
     request({ op: "answer", name: ANSWER_CALLOUT, text }, undefined).pipe(Effect.flatMap(done));
-  const speak = (text: string) =>
-    request({ op: "speak", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
+  const speak = (text: string, turn?: number) =>
+    request({ op: "speak", text, turn }, Duration.seconds(5)).pipe(Effect.flatMap(done));
+  const replies: NonNullable<MacHelper["Service"]["replies"]> = {
+    end: (turn, cut) =>
+      request({ op: "reply-end", turn, cut }, Duration.seconds(5)).pipe(Effect.flatMap(done)),
+    over: Stream.fromPubSub(repliesOver),
+    gone: Stream.fromPubSub(gone),
+  };
   const windowsPlayer = windows ? yield* makeWindowsVoicePlayer() : undefined;
-  const play = (pcm: Int16Array, rate: number, first: boolean) =>
+  const play = (pcm: Int16Array, rate: number, first: boolean, turn?: number) =>
     windowsPlayer === undefined
       ? request(
           {
@@ -3510,6 +3622,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString("base64"),
             rate,
             first,
+            turn,
           },
           Duration.seconds(5),
         ).pipe(Effect.flatMap(done))
@@ -3616,7 +3729,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     listening,
     cursor,
     ack,
-    ...(platform === "darwin" ? { cards, sessionPill, call } : {}),
+    ...(platform === "darwin" ? { cards, sessionPill, call, replies } : {}),
     ...(windows ? { controlKeys: Stream.fromPubSub(controlKeys) } : {}),
   });
   const surface = windows ? yield* TandemSurface.attached : undefined;
