@@ -229,6 +229,7 @@ async function odfHtml(
   symbol = false,
   caps = false,
   subLists = new Map<string, OdfSubEnds>(),
+  boxLists = new Map<string, OdfSubEnds>(),
 ): Promise<string> {
   const decorate = (value: string) =>
     decorations.reduceRight(
@@ -439,7 +440,9 @@ async function odfHtml(
       childDecorations,
       childSymbol,
       childCaps,
-      subLists,
+      // Writer counts the lists in text boxes and shapes apart from those in the body.
+      node.name.startsWith("draw:") ? boxLists : subLists,
+      boxLists,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild

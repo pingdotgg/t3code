@@ -1269,6 +1269,19 @@ describe("document preview contents", () => {
     );
   });
 
+  it("counts an ODT sub-list on past a text box whose list has the same style", async () => {
+    const list = (name: string, style = "") =>
+      `<text:list${style} text:continue-numbering="true"><text:list-item><text:p>${name}</text:p></text:list-item></text:list>`;
+    const box = `<draw:frame><draw:text-box>${list("boxed", ' text:style-name="LFO2"')}</draw:text-box></draw:frame>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><text:list-style style:name="LFO2"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="i"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="LFO2"><text:list-item><text:p>One</text:p>${list("a")}<text:p>Note${box}</text:p>${list("b")}</text:list-item></text:list></office:text></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toContain('<ol start="2" type="i"><li><p>b</p></li></ol>');
+  });
+
   it("hides markers on an ODT list level whose number format is empty, but not on its sub-levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
