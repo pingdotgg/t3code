@@ -112,6 +112,13 @@ export function canEditPullRequestComment(
   return sameLogin(detail.viewer, comment.author?.login);
 }
 
+export function isPullRequestEditValueValid(
+  field: "title" | "body" | "comment",
+  value: string,
+): boolean {
+  return field === "body" || value.trim().length > 0;
+}
+
 export function canResolvePullRequestThread(
   detail: Pick<PullRequestDetail, "viewerPermissions">,
   thread: Pick<PullRequestReviewThread, "canResolve">,
