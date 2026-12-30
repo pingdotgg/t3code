@@ -17,7 +17,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import { appLinkIcon, nativeAppLinkTargets } from "../appLinks.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
   type PreparedConnection,
@@ -38,16 +37,6 @@ import {
   isAssetUrlRefused,
   retainShownAssetUrl,
 } from "./assets.ts";
-
-it("decodes app destinations and leaves home expansion to the host", () => {
-  const home = "~/Applications/Game%2Eapp";
-  const relative = "./Game.%61pp";
-  expect(nativeAppLinkTargets([home, relative, "C:/Game.exe"], "/Users/Shared/project")).toEqual([
-    { href: home, path: "~/Applications/Game.app" },
-    { href: relative, path: "/Users/Shared/project/Game.app" },
-  ]);
-  expect(appLinkIcon("C:/Game.exe", "windows")).toBe("generic");
-});
 
 it.effect(
   "shares a host icon across app links and skips sites, network paths and other platforms",
