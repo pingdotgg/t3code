@@ -1215,9 +1215,10 @@ export function shellStreamItemFromThreadShell(input: {
 const nextInWalk = (thread: OrchestrationV2ThreadShell) =>
   isListedThreadLineage(thread.lineage) ? null : thread.lineage.parentThreadId;
 
-/** A live child row's walk must reach its listed ancestor to show what it is doing there. */
+/** Live children need their ancestors for badges, and pinned children inherit their tag visibility. */
 const needsChain = (thread: OrchestrationV2ThreadShell) =>
-  !isListedThreadLineage(thread.lineage) && isLiveSubagentShell(thread);
+  !isListedThreadLineage(thread.lineage) &&
+  (thread.pinnedAt != null || isLiveSubagentShell(thread));
 
 function firstMissingAncestor(
   thread: OrchestrationV2ThreadShell,
@@ -1242,7 +1243,7 @@ interface ShellChainState {
   /** The latest snapshot's sequence; items at or below it are already in it. */
   coveredThrough: number;
   /**
-   * Ancestors the latest snapshot left out of its own live chains. They are archived or deleted,
+   * Ancestors missing from live or pinned chains in the latest snapshot. They are archived or deleted,
    * so another snapshot would not hold them either.
    */
   absent: ReadonlySet<string>;
@@ -1261,9 +1262,9 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 }
 
 /**
- * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
- * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
- * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ * Clients commit a cursor per delta, so a live or pinned child needs its ancestors first.
+ * Runs after the live buffer, which can move a parent after its child. On resume we assume
+ * the root is present except for pins, which can reveal a child of a trimmed settled root.
  */
 export const guardShellChains =
   <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
@@ -1300,7 +1301,9 @@ export const guardShellChains =
                   if (
                     missing !== undefined &&
                     !state.absent.has(missing) &&
-                    (state.complete || missing !== thread.lineage.rootThreadId)
+                    (state.complete ||
+                      thread.pinnedAt != null ||
+                      missing !== thread.lineage.rootThreadId)
                   ) {
                     const snapshot = yield* loadSnapshot;
                     holdSnapshot(state, snapshot);

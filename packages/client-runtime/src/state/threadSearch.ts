@@ -203,6 +203,11 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
   );
 }
 
+// The sidebar already filtered by lineage and pin. Keep those rows in title search.
+export function filterSearchableThreadRows(threads: readonly EnvironmentThreadShell[]) {
+  return filterWithoutMovedCopies(threads, (thread) => thread.delegatedFrom == null);
+}
+
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
