@@ -65,6 +65,22 @@ func checkTandemCall() {
   check(
     followed == 300 && talked.quietMs(after: 500) == 800,
     "words that come after the key was let go are as old as the wait for them")
+  clock += 2.2
+  talked.hold()
+  _ = talked.hears(pcm(100, 2))
+  let pressed = talked.quietMs(after: 500)
+  talked.toCall(fresh: false) { _ in }
+  clock += 0.1
+  _ = talked.hears(pcm(100, 3))
+  check(
+    pressed == 3000 && talked.quietMs(after: 500) == 3100 && talked.quietMs(after: 600) == 100,
+    "they are no newer once the key is pressed again")
+  talked.hold()
+  clock += 1
+  _ = talked.hears(pcm(100, 4))
+  clock += 1
+  talked.toCall(fresh: true) { _ in }
+  check(talked.quietMs(after: 100) == 1000, "what was held for a new call is as old there")
 
   // An endpoint that is no address ends the call at once, on its own queue.
   let call = TandemCall()

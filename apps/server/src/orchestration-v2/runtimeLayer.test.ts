@@ -5929,6 +5929,19 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
     }),
   );
 
+  it.effect("stop leaves the turns of a bubble the user made a thread", () =>
+    Effect.gen(function* () {
+      const bubbles = yield* TandemBubbles.TandemBubbles;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* bubbles.launch({ goal: "Plan the garden", finished: true });
+      yield* bubbles.promote(threadId);
+      // Stop had read the board just before.
+      yield* bubbles.interrupt(threadId, "The user stopped Tandem.");
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(runs.filter(ThreadManagementService.isActiveRun), 1);
+    }),
+  );
+
   it.effect("words one thread took are not taken for delivered to another", () =>
     Effect.gen(function* () {
       const bubbles = yield* TandemBubbles.TandemBubbles;

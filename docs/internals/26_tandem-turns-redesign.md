@@ -257,26 +257,32 @@ before the handler):
   changed is a new version of the one being asked about. A further recipient is a step of its own:
   one answer names both, or adds to the bubble's work along with it. Anything else is asked about
   after it, and a yes only reaches a question that was on the board.
-- **The same words approve a step once.** An approval remembers the words it rested on, also after
-  the bubble moved on to other work, so reading them again does nothing and asking again does. An
-  approval that quotes no words of theirs counts as asking again only when something said since can
-  mean that step.
+- **A yes has to be said after the last Stop, and after that step was last done** (the same kind of
+  action to the same recipient, whichever bubble did it). The approval quotes the user's words, and
+  the session looks up when they were spoken. When everything the decision read is newer than that
+  moment, there is no old yes to mistake for this one, so it counts without a quote as well.
+  Otherwise an approval with no quote, a reworded one or an older one becomes the question. It is
+  never dropped, and no list of words decides it, so it works in any language.
 - **A refused call asks.** The orchestrator hears what the bubble wanted, and approves it from what
   was already said or shows the question. Without an orchestrator there is no one to approve, so the
   step stays undone and the bubble says what is ready. A bubble from before the server restarted is
   on no board: its step is refused, nobody is asked, and it is told so.
 - **A yes on tentative words waits** until those words settle, and is dropped if they change. An
   instruction rests on everything the model had read, and while the user goes on it also waits for
-  the model to read on, so it is approved as it ended. Words whose answer can't be read stay unread:
-  the next question holds them, however long ago they were said, and an instruction the user had gone
-  on about goes back to being a question at once.
-- **Stop calls off whatever still waits:** a bubble's running or starting turn, the messages queued
-  behind it, and approvals that were not used yet. Words said before Stop are done with on either
-  path, also the last ones, which speech recognition brings after it: no model reads them again, not
-  even as context. The call and the fallback's chat still remember them, so the session drops an
-  approval that quotes them. A start quotes nothing, so it is dropped when only the words before Stop
-  explain it (`TandemEvidence.ts`). The call hears of Stop as a report on a bubble; with none on the
-  board it has no message for that.
+  the model to read on, so it is approved as it ended. When an answer
+  can't be read, an instruction the user had gone on about goes back to being a question at once, and
+  the next question to a model holds those words, however long ago they were said. Then they are
+  over: they hold back nothing that is asked for later.
+- **Stop is one moment, and it counts at once.** It is noted before anything else, and the check on a
+  step compares with it, so no approval from before it is valid, whatever the board shows or a
+  decision still holds up. Then the messages queued behind a bubble's turn are cancelled, and only
+  then the turn itself, or the next one would start. That goes for every bubble, as a finished one
+  can have a turn queued, but not for one that became a normal thread. Questions on screen go too.
+  The pill's Stop and the session's are the same path. Words said before it are done with on either
+  path, also the last ones, which speech recognition brings after it: no model reads them again. The
+  call and the fallback's chat still remember them, are told of Stop, and decide themselves what to
+  start, add or steer after it. The call hears of it as a report on a bubble; with none on the board
+  it has no message for that.
 - **No more words.** When Tandem falls asleep or loses its model, no more words come, so what has
   settled counts then and the rest never does. An instruction the user had gone on about by then
   goes back to being a question, as no model read the rest. The same goes for words whose end was lost, as in a

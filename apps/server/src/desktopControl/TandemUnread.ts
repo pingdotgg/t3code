@@ -1,8 +1,9 @@
 /**
- * The words somebody still has to decide on, and those whose answer nobody could read. Pure; the
- * session keeps one. An approval waits for all of them.
+ * The words somebody still has to decide on, which an approval waits for, and those whose answer
+ * nobody could read. Pure; the session keeps one.
  */
-import { type Asked, type Basis, leastOf } from "./TandemReading.ts";
+import { type Basis, leastOf } from "./TandemReading.ts";
+import { keepFrom, type Kept, type Transcript } from "./TandemTranscript.ts";
 
 /** The newest version of an utterance with words that are worth a decision. */
 export interface Waiting {
@@ -16,11 +17,11 @@ export interface Waiting {
   readonly from: number;
 }
 
-export interface Missed {
-  readonly rev: number;
-  readonly from: number;
-  /** A call has them in its recent words, so its next decision reads them. */
-  readonly told: boolean;
+/** Words whose answer nobody could read. One more question holds them, and then they are over. */
+export interface Lost extends Kept {
+  /** When the last of them was said. */
+  readonly at: number;
+  readonly asked: boolean;
 }
 
 export interface Unread {
@@ -28,15 +29,14 @@ export interface Unread {
   readonly mac?: Waiting | undefined;
   /** For the cluster call to decide on. */
   readonly call?: Waiting | undefined;
-  /** Nobody is deciding on these any more: their answer could not be read. */
-  readonly missed?: Missed | undefined;
+  readonly lost?: Lost | undefined;
 }
 
 export const NOTHING_UNREAD: Unread = {};
 
 /** The first word the next question has to hold, however long ago it was said. */
-export const firstOf = ({ mac, call, missed }: Unread): number | undefined => {
-  const froms = [mac, call, missed].flatMap((one) => (one === undefined ? [] : [one.from]));
+export const firstOf = ({ mac, call }: Unread): number | undefined => {
+  const froms = [mac, call].flatMap((one) => (one === undefined ? [] : [one.from]));
   return froms.length === 0 ? undefined : Math.min(...froms);
 };
 
@@ -64,34 +64,31 @@ const after = (one: Waiting | undefined, { heard: { rev }, words, changedFrom }:
   return { ...one, from: changedFrom === null ? to : Math.min(to, changedFrom) };
 };
 
-/** The fallback decided on a question that held every word from `from` on. */
-export const readByFallback = (unread: Unread, read: Asked): Unread => ({
+/** Somebody decided on these words. */
+export const read = (unread: Unread, by: "mac" | "call", basis: Basis): Unread => ({
   ...unread,
-  mac: unread.mac && read.from <= unread.mac.from ? after(unread.mac, read) : unread.mac,
-  missed:
-    unread.missed && read.from <= unread.missed.from && read.heard.rev >= unread.missed.rev
-      ? undefined
-      : unread.missed,
-});
-
-/** The call decided on its words, and on the recent ones it was given as it began. */
-export const readByCall = (unread: Unread, read: Basis): Unread => ({
-  ...unread,
-  call: after(unread.call, read),
-  missed: unread.missed?.told === true ? undefined : unread.missed,
+  [by]: after(unread[by], basis),
 });
 
 /** The fallback's answer could not be read, so nobody is deciding on its words. */
-export const unreadable = ({ mac, missed, ...others }: Unread): Unread => ({
-  ...others,
-  missed:
-    mac === undefined
-      ? missed
-      : { rev: mac.rev, from: leastOf(missed?.from ?? null, mac.from), told: false },
-});
+export const unreadable = ({ mac, ...others }: Unread, transcript: Transcript): Unread =>
+  mac === undefined
+    ? others
+    : {
+        ...others,
+        lost: {
+          // A call may have decided on what was spoken meanwhile.
+          ...keepFrom(transcript, mac.from, (id) => !mac.typed || id.startsWith("typed:")),
+          at: transcript.words.findLast(({ source }) => source === mac.id)?.at ?? 0,
+          asked: false,
+        },
+      };
 
-export const toldToCall = (unread: Unread): Unread =>
-  unread.missed === undefined ? unread : { ...unread, missed: { ...unread.missed, told: true } };
+/** What the next question has to hold besides the last half minute. */
+export const owed = ({ lost }: Unread) => (lost?.asked === false ? lost : undefined);
+
+export const asked = (unread: Unread): Unread =>
+  unread.lost === undefined ? unread : { ...unread, lost: { ...unread.lost, asked: true } };
 
 /** The call ended, so the fallback decides on what it left. */
 export const leftByCall = ({ call, ...unread }: Unread): Unread =>

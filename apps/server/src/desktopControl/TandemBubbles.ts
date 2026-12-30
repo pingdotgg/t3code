@@ -141,6 +141,7 @@ export class TandemBubbles extends Context.Service<
       /** What the bubble works on from now, where that changed. */
       readonly goal?: string;
     }) => Effect.Effect<void, TandemBubbleError>;
+    /** Ends every turn the bubble has, also those that wait; nothing once it is a normal thread. */
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Makes the bubble's thread a normal one; nothing if it already is. */
     readonly promote: (threadId: ThreadId) => Effect.Effect<void, TandemBubbleError>;
@@ -193,26 +194,25 @@ const make = Effect.gen(function* () {
   const interrupt: TandemBubbles["Service"]["interrupt"] = Effect.fn("TandemBubbles.interrupt")(
     function* (threadId, reason) {
       const shell = yield* shellOf(threadId);
-      if (shell === null) return;
+      if (shell === null || !isBubbleThread(shell)) return;
       const { projectId } = shell;
-      const waiting = yield* threads
-        .getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"] })
-        .pipe(
-          Effect.map(({ runs }) => runs.map(({ id }) => id)),
-          Effect.orElseSucceed((): ReadonlyArray<RunId> => []),
-        );
-      // Those that wait first, or the next would start as the turn before it ends.
+      const { runs } = yield* threads
+        .getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued", ...ThreadManagementService.ACTIVE_RUN_STATUSES],
+        })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+      const waits = (status: string) => status === "queued";
+      // Those that wait first, or the next would start as the turn before it ends. By their ids, so
+      // a turn the user starts once this is a normal thread is not among them.
       yield* Effect.forEach(
-        [...waiting, undefined],
-        Effect.fnUntraced(function* (runId) {
+        [
+          ...runs.filter(({ status }) => waits(status)),
+          ...runs.filter(({ status }) => !waits(status)),
+        ],
+        Effect.fnUntraced(function* ({ id: runId }) {
+          const commandId = yield* uniqueId("stop");
           yield* threads
-            .interruptThread({
-              projectId,
-              threadId,
-              commandId: yield* uniqueId("stop"),
-              reason,
-              ...(runId === undefined ? {} : { runId }),
-            })
+            .interruptThread({ projectId, threadId, commandId, reason, runId })
             .pipe(warn("stop", threadId));
         }),
         { discard: true },

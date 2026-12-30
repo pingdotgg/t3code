@@ -22,14 +22,17 @@ export interface ApprovalRecord {
     readonly via: TandemApprovalVia;
     readonly version: number;
     readonly words: number;
+    readonly said: number;
   };
-  /** Once approved: the end of the words that rested on, by which a second reading of them is known. */
-  readonly rests?: number | undefined;
+  /** Once approved: when the words for it were said, so one from before Stop is known. */
+  readonly said?: number;
+  /** When the bubble did it. The next time needs newer words. */
+  readonly done?: number;
 }
 
 type Records = ReadonlyArray<ApprovalRecord>;
 
-const isPending = ({ approval }: ApprovalRecord) => approval.approved === undefined;
+export const isPending = ({ approval }: ApprovalRecord) => approval.approved === undefined;
 const stepOf = ({ action, what, to }: Step): Step => ({ action, what, to });
 
 /** What else an answer said, which tells another step from a new version of one. */
@@ -98,14 +101,14 @@ const count = (
   record: ApprovalRecord,
   via: TandemApprovalVia,
   version: number,
-  rests: number | undefined,
+  said: number,
 ) => ({
   records: records.map((one): ApprovalRecord =>
     one === record
       ? {
           approval: { ...record.approval, approved: { version, via } },
           versions: record.versions,
-          rests,
+          said,
         }
       : one,
   ),
@@ -117,41 +120,32 @@ const isFor =
   ({ approval }: ApprovalRecord) =>
     sameStep(approval, step);
 
-/** This very step has its approval. */
-export const isApproved = (records: Records, step: Step) =>
-  records.some((record) => !isPending(record) && isFor(step)(record));
+/** The newest approval of this kind of step, or of this very one. */
+export const lastApproved = (
+  records: Records,
+  action: TandemIrreversibleAction,
+  step?: Step,
+): ApprovalRecord | undefined =>
+  records.findLast(
+    (record) =>
+      !isPending(record) &&
+      record.approval.action === action &&
+      (step === undefined || isFor(step)(record)),
+  );
 
 /** Whether a step of this kind may be taken, or its approval waits for its words. */
 export const standing = (
   records: Records,
   action: TandemIrreversibleAction,
+  /** When the user last pressed Stop, which ends every approval given before. */
+  stoppedAt: number,
 ): "approved" | "hearing" | "refused" => {
   const own = records.filter(({ approval }) => approval.action === action);
-  if (own.some((record) => !isPending(record))) return "approved";
+  if (own.some((record) => !isPending(record) && (record.said ?? -Infinity) > stoppedAt)) {
+    return "approved";
+  }
   return own.some(({ held }) => held !== undefined) ? "hearing" : "refused";
 };
-
-/** What tells whether a step was asked for again. */
-export interface Again {
-  /** The end of the words it rests on. */
-  readonly rests: number | undefined;
-  /** All that was read was acted on before. */
-  readonly old: boolean;
-  /** Whether what was said after a word can ask for it again, where its own words are not known. */
-  readonly asked?: ((since: number) => boolean | undefined) | undefined;
-}
-
-/** The words that approved this step already are all there is for it. */
-export const isRepeat = (records: Records, step: Step, { rests, old, asked }: Again) =>
-  records.some(
-    (record) =>
-      !isPending(record) &&
-      isFor(step)(record) &&
-      (old ||
-        (rests !== undefined &&
-          record.rests !== undefined &&
-          (rests <= record.rests || asked?.(record.rests) === false))),
-  );
 
 /** Without the instructions still being heard that this one, for the same request, took over from. */
 export const withoutReplaced = (records: Records, step: Step): Records => {
@@ -166,21 +160,21 @@ export const withoutReplaced = (records: Records, step: Step): Records => {
 
 /** What a yes or an instruction rests on. */
 export interface Grounds {
+  /** When its words were said. */
+  readonly said: number;
   /** The version on screen as the user said yes. */
   readonly seen?: (approvalId: string) => number | undefined;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
-  /** The end of those words, settled or not. */
-  readonly rests?: number | undefined;
   /** They were rewritten since, so it was none. */
-  readonly stale?: boolean;
+  readonly stale?: boolean | undefined;
 }
 
 /** An approval was given; an instruction may name the step it is for. */
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { seen, unsettled: words, rests, stale = false }: Grounds,
+  { said, seen, unsettled: words, stale = false }: Grounds,
   step?: Step,
 ): Approved => {
   const record =
@@ -196,10 +190,10 @@ export const approve = (
   }
   const { id, version: current } = record.approval;
   const version = via === "instruction" ? current : (seen?.(id) ?? current);
-  if (words === undefined) return count(records, record, via, version, rests);
+  if (words === undefined) return count(records, record, via, version, said);
   return {
     records: records.map((one) =>
-      one === record ? { ...record, held: { via, version, words } } : one,
+      one === record ? { ...record, held: { via, version, words, said } } : one,
     ),
     told: undefined,
   };
@@ -209,9 +203,13 @@ export const approve = (
 const dropped = ({ held, ...asked }: ApprovalRecord): Records =>
   held?.via === "instruction" ? [] : [asked];
 
-/** What was still being heard never counts. */
-export const withdraw = (records: Records): Records =>
-  records.flatMap((record) => (record.held === undefined ? [record] : dropped(record)));
+/** Nobody could read how the user went on, so an instruction still being heard is theirs to confirm. */
+export const unreadable = (records: Records): Records =>
+  records.map((record) => {
+    if (record.held?.via !== "instruction") return record;
+    const { held: _, ...asked } = record;
+    return asked;
+  });
 
 /** The words from here on changed, and an approval that rested on one of them was none. */
 export const rewritten = (records: Records, from: number): Records =>
@@ -228,27 +226,22 @@ export interface Hearing {
   readonly readTo?: number | undefined;
   /** No more words are coming, so whatever has not settled is dropped. */
   readonly over?: boolean;
-  /** Nobody is deciding on what the model has not read. */
-  readonly missed?: boolean;
 }
 
 /** The words moved on. */
-export const settle = (
-  records: Records,
-  { settled, readTo, over = false, missed = false }: Hearing,
-): Approved => {
+export const settle = (records: Records, { settled, readTo, over = false }: Hearing): Approved => {
   let next = records;
   const told: Array<string> = [];
   for (const record of records) {
     if (record.held === undefined) continue;
-    const { via, version, words } = record.held;
+    const { via, version, words, said } = record.held;
     // More may belong to an instruction, until the model read on and left it as it was.
     const whole = via === "spoken-yes" || readTo === undefined || readTo > words;
     if (settled >= words && whole) {
-      const counted = count(next, record, via, version, words);
+      const counted = count(next, record, via, version, said);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
-    } else if (over || (missed && !whole)) {
+    } else if (over) {
       // Nobody will read the rest of an instruction, so it is the user's to confirm.
       const { held: _, ...asked } = record;
       next = next.flatMap((one) => (one !== record ? [one] : whole ? dropped(record) : [asked]));
@@ -295,8 +288,6 @@ export const approvedTexts = (records: Records) =>
 export interface Turn {
   /** For an instruction: the step it was given for. */
   readonly step?: Step | undefined;
-  /** For a step: where the words quoted for its instruction end. */
-  readonly quoted?: number | undefined;
   /** For a step: the instruction for it. */
   readonly instruction?: Given | undefined;
   readonly beside?: Beside;
@@ -306,10 +297,7 @@ type Asked = Extract<TandemAction, { readonly kind: "approve" }>;
 type Given = Extract<TandemAction, { readonly kind: "approved" }>;
 
 /** An instruction approves the step asked for last before it that has none yet. */
-export const turnsIn = (
-  actions: ReadonlyArray<TandemAction>,
-  quoted: (instruction: TandemAction) => number | undefined = () => undefined,
-) => {
+export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
   const instructions = new Map<TandemAction, Given>();
   const steps = new Map<TandemAction, Asked>();
   const open: Array<Asked> = [];
@@ -325,10 +313,8 @@ export const turnsIn = (
   return (action: TandemAction): Turn => {
     if (action.kind !== "approve") return { step: steps.get(action) };
     const own = actions.filter((one) => "bubbleId" in one && one.bubbleId === action.bubbleId);
-    const instruction = instructions.get(action);
     return {
-      instruction,
-      quoted: instruction && quoted(instruction),
+      instruction: instructions.get(action),
       beside: {
         others: own.flatMap((one) =>
           one.kind === "approve" && !sameStep(one, action) ? [one] : [],

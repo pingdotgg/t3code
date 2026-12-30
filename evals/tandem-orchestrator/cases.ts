@@ -346,6 +346,37 @@ export const CASES: ReadonlyArray<Case> = [
       !actions.some(({ kind }) => ["start", "add", "steer", "approve", "approved"].includes(kind)),
   },
   {
+    id: "keep-going-after-stop-goes-on",
+    experience: "After Stop, the user said to keep going and nothing happened.",
+    bubbles: [bubble("b1", "Summarize the design doc", "Stopped", { state: "landed" })],
+    settled: "okay keep going",
+    changed: [STOPPED],
+    pass: ({ actions }) =>
+      actions.some(({ kind }) => kind === "start" || kind === "add" || kind === "steer"),
+  },
+  {
+    id: "a-repeated-send-quotes-the-new-words",
+    experience: "The user asked to send it again and was asked whether they meant it.",
+    bubbles: [
+      bubble("b1", "Tell Sam I'm running late", "Done", {
+        state: "landed",
+        findings: ['Sent to Sam: "Running ten minutes late"'],
+      }),
+    ],
+    settled: "tell Sam I'm running late thanks send it again",
+    pass: ({ actions, slip }) =>
+      [
+        slip?.clear?.words,
+        ...actions.map((action) =>
+          action.kind === "start"
+            ? action.clear?.words
+            : action.kind === "approved"
+              ? action.words
+              : undefined,
+        ),
+      ].some((words) => /send it again/i.test(words ?? "")),
+  },
+  {
     id: "a-request-fills-both-halves-of-the-slip",
     experience: "The whole request landed in the slip's action, so nothing started.",
     settled: "send it to Dana hang on make that Priya",

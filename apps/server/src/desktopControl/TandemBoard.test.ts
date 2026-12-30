@@ -6,7 +6,11 @@ import * as TandemBoard from "./TandemBoard.ts";
 
 const now = "2026-12-29T12:00:00.000Z";
 const thread = (id: string) => ThreadId.make(`thread:${id}`);
-const context = (...rewritten: ReadonlyArray<string>) => ({ now, rewritten: new Set(rewritten) });
+const context = (...rewritten: ReadonlyArray<string>): TandemBoard.ApplyContext => ({
+  now,
+  rewritten: new Set(rewritten),
+  ground: () => ({ words: 1, said: 1, at: 1 }),
+});
 const decision = (
   id: string,
   actions: ReadonlyArray<TandemAction>,

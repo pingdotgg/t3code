@@ -136,7 +136,7 @@ export class TandemApprovals extends Context.Service<
     /** A version of an approval is on screen. */
     readonly shown: (approvalId: string, version: number) => Effect.Effect<void>;
     /** The version of each approval that was on screen at a time, in ms since the epoch. */
-    readonly seenAt: (at: number) => Effect.Effect<(approvalId: string) => number | undefined>;
+    readonly seen: Effect.Effect<(approvalId: string, at: number) => number | undefined>;
   }
 >()("t3/desktopControl/TandemApprovals") {}
 
@@ -161,13 +161,11 @@ const make = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(sightings, (all) => [...all.slice(-200), { approvalId, version, at }]);
     }),
-    seenAt: Effect.fn("TandemApprovals.seenAt")((at) =>
-      Effect.map(Ref.get(sightings), (all) => (approvalId: string) => {
-        const own = all.filter((one) => one.approvalId === approvalId);
-        // A yes from just before the first one appeared can only mean that one.
-        return (own.findLast((one) => one.at <= at) ?? own[0])?.version;
-      }),
-    ),
+    seen: Effect.map(Ref.get(sightings), (all) => (approvalId: string, at: number) => {
+      const own = all.filter((one) => one.approvalId === approvalId);
+      // A yes from just before the first one appeared can only mean that one.
+      return (own.findLast((one) => one.at <= at) ?? own[0])?.version;
+    }),
   });
 });
 
