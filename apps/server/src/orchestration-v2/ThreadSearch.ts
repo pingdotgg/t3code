@@ -92,7 +92,7 @@ const SearchRequest = Schema.Struct({
   match: Schema.NullOr(Schema.String),
   /** The CJK pair index's FTS5 query, or null. With both null, search scans messages instead. */
   cjkMatch: Schema.NullOr(Schema.String),
-  /** Tokens every hit must contain, as typed or as their GLOB folding case, Latin and Greek accents. */
+  /** Tokens every hit must contain, as typed or as their GLOB folding case and Latin accents. */
   substrings: Schema.fromJsonString(
     Schema.Array(
       Schema.Struct({
@@ -100,12 +100,13 @@ const SearchRequest = Schema.Struct({
         asciiToken: Schema.optional(Schema.String),
         accentInsensitive: Schema.String,
         needsGlob: Schema.Boolean,
-        greek: Schema.optional(Schema.Literal(true)),
       }),
     ),
   ),
-  /** For each short word `substrings` does not check, the spellings a hit must contain one of. */
+  /** For each short word no other filter here checks, the spellings a hit must contain one of. */
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
+  /** A GLOB every hit must match for each short modern Greek word, folding case and accents. */
+  shortGreekGlobs: Schema.optional(TokenList),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
   projectIds: Schema.NullOr(TokenList),
@@ -192,34 +193,13 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
 
-// Each modern Greek vowel with every form of it. Polytonic forms would triple the GLOB's time.
-const greekVowelForms = new Map(
-  ["αΑάΆ", "εΕέΈ", "ηΗήΉ", "ιΙίΊϊΪΐ", "οΟόΌ", "υΥύΎϋΫΰ", "ωΩώΏ"].flatMap((forms) =>
-    Array.from(forms, (char) => [char, forms] as const),
-  ),
-);
-const hasGreekVowel = (token: string) =>
-  Array.from(token).some((char) => greekVowelForms.has(char));
-// Any other accented letter, as in "οἱ", needs the plain spellings `shortTokenSpellings` lists.
-const isGreekSubstringToken = (token: string) =>
-  hasGreekVowel(token) &&
-  Array.from(token).every(
-    (char) => greekVowelForms.has(char) || char === "ς" || foldSearchQuery(char) === char,
-  );
-
-// Modern Greek letters start with one of these UTF-8 bytes, so other messages skip the slower GLOB.
-const MESSAGE_HOLDS_GREEK =
-  "(instr(CAST(message.text AS BLOB), x'ce') > 0 OR instr(CAST(message.text AS BLOB), x'cf') > 0)";
-
-/** A GLOB pattern for `token` anywhere, in any case and with or without Latin or modern Greek accents. */
+/** A GLOB pattern for `token` anywhere, in any case and with or without Latin accents. */
 function accentInsensitiveGlob(token: string): string {
   const pattern = Array.from(token, (char) => {
     const letter = foldSearchQuery(char);
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
-    const greekForms = greekVowelForms.get(char);
-    if (greekForms !== undefined) return `[${greekForms}]`;
     if (char === "σ" || char === "ς") return "[σςΣ]";
     const upper = char.toUpperCase();
     if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
@@ -227,6 +207,25 @@ function accentInsensitiveGlob(token: string): string {
   });
   return `*${pattern.join("")}*`;
 }
+
+// Each modern Greek vowel with every form of it. Polytonic forms would triple the GLOB's time.
+const greekVowelForms = new Map(
+  ["αΑάΆ", "εΕέΈ", "ηΗήΉ", "ιΙίΊϊΪΐ", "οΟόΌ", "υΥύΎϋΫΰ", "ωΩώΏ"].flatMap((forms) =>
+    Array.from(forms, (char) => [char, forms] as const),
+  ),
+);
+// Any other accent, as in "οἱ" or a separate mark, needs the plain spellings `shortTokenSpellings` lists.
+const isModernGreekToken = (token: string) =>
+  !/\p{M}/u.test(token) &&
+  Array.from(token).some((char) => greekVowelForms.has(char)) &&
+  Array.from(token).every(
+    (char) => greekVowelForms.has(char) || char === "ς" || foldSearchQuery(char) === char,
+  );
+const modernGreekGlob = (token: string) =>
+  `*${Array.from(token, (char) => {
+    const forms = greekVowelForms.get(char);
+    return forms === undefined ? accentInsensitiveGlob(char).slice(1, -1) : `[${forms}]`;
+  }).join("")}*`;
 
 /**
  * The SQL inputs for a message search, or null when the query has no token
@@ -251,9 +250,8 @@ function buildMessageSearch(
   const cjkPairs = cjkWords.flatMap((word) =>
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
-  // Two Greek vowels have up to 49 spellings, so one GLOB checks them faster than a list.
-  const usesGlob = (token: string) => isLatinSubstringToken(token) || isGreekSubstringToken(token);
-  const narrowing = short.filter(usesGlob);
+  const narrowing = short.filter(isLatinSubstringToken);
+  const shortGreek = short.filter(isModernGreekToken);
   const phrases = quoted(long);
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
@@ -283,9 +281,12 @@ function buildMessageSearch(
       needsGlob: Array.from(token).some(
         (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
       ),
-      greek: hasGreekVowel(token) ? true : undefined,
     })),
-    shortSpellings: short.filter((token) => !usesGlob(token)).map(shortTokenSpellings),
+    shortSpellings: short
+      .filter((token) => !isLatinSubstringToken(token) && !isModernGreekToken(token))
+      .map(shortTokenSpellings),
+    // Two Greek vowels have up to 49 spellings, too many to look for one by one.
+    shortGreekGlobs: shortGreek.length === 0 ? undefined : shortGreek.map(modernGreekGlob),
   };
 }
 
@@ -506,6 +507,7 @@ export const messageHitsQuery = (
     cjkMatch,
     substrings,
     shortSpellings,
+    shortGreekGlobs,
     hitLimit,
     projectIds,
     excludedThreadIds,
@@ -515,14 +517,10 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
-  const greekGate = substrings.includes('"greek":')
-    ? sql`AND (json_extract(substring.value, '$.greek') IS NULL OR ${sql.literal(MESSAGE_HOLDS_GREEK)})`
-    : sql``;
   const substringMissWithGlob = sql`
     instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
       AND NOT (
         (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-        ${greekGate}
         AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
       )
   `;
@@ -685,6 +683,23 @@ export const messageHitsQuery = (
                 SELECT 1 FROM json_each(token.value) AS spelling
                 WHERE instr(message.text, spelling.value) > 0
               )
+            )
+          `
+      }
+      ${
+        shortGreekGlobs === undefined
+          ? sql``
+          : sql`
+            -- Modern Greek letters start with these UTF-8 bytes. The stored columns are checked
+            -- because every read of message.text extracts and normalizes the message again.
+            AND (
+              instr(CAST(COALESCE(messages.search_text, messages.payload_json) AS BLOB), x'ce') > 0
+              OR instr(CAST(COALESCE(messages.search_text, messages.payload_json) AS BLOB), x'cf') > 0
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+                json_each(${shortGreekGlobs}) AS word
+              WHERE message.text NOT GLOB word.value
             )
           `
       }
