@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
-  dictationEnabled: true,
 }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
@@ -48,9 +47,7 @@ vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
 }));
 vi.mock("../../state/preferences", () => ({
-  mobilePreferencesAtom: Atom.make(() =>
-    AsyncResult.success({ dictationEnabled: mocks.dictationEnabled }),
-  ),
+  mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: {
@@ -141,6 +138,9 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    // Its keys cannot be read while it is offline, which must not hide the mic.
+    chooseVoiceDestination(EnvironmentId.make("offline"), "openai");
+    expect(appAtomRegistry.get(disconnectedVoiceDestinationAtom)).toBe("offline");
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
     const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
@@ -240,20 +240,6 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
     unmount();
-    appAtomRegistry.reset();
-  }
-});
-
-it.each([
-  [true, "offline"],
-  [false, null],
-])("names an offline cloud destination only while dictation is on: %s", (enabled, label) => {
-  mocks.dictationEnabled = enabled;
-  try {
-    chooseVoiceDestination(EnvironmentId.make("offline"), "openai");
-    expect(appAtomRegistry.get(disconnectedVoiceDestinationAtom)).toBe(label);
-  } finally {
-    mocks.dictationEnabled = true;
     appAtomRegistry.reset();
   }
 });

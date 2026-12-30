@@ -612,10 +612,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   );
 
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
-      return;
+    if (session && voiceInputBlocksSubmission(session.state)) return;
     if (!rawAudio && destination.disconnectedLabel !== undefined) {
       // Never another machine: that would send audio somewhere the person did not choose.
+      // Shown even while disabled: a thread on that same machine disables its composer.
       const notice = toastManager.add({
         id: "voice-destination-disconnected",
         type: "error",
@@ -633,6 +633,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       });
       return;
     }
+    if (latestRef.current.input.disabled) return;
     if (session !== destinationSession && session?.state.phase === "error") session.cancel();
     if (rawAudio) {
       if (destinationSession) await destinationSession.start(createTarget());
@@ -778,7 +779,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
-    ...(destination.disconnectedLabel !== undefined ? { destinationDisconnected: true } : {}),
+    /** A press only explains that the chosen machine is not connected; it never records. */
+    ...(!rawAudio && destination.disconnectedLabel !== undefined
+      ? { destinationDisconnected: true }
+      : {}),
     setup: {
       ...setupState,
       open: setup.open && !rawAudio,

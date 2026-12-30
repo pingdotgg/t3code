@@ -314,6 +314,7 @@ function Probe(props: {
   readonly persistent?: boolean;
   readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
   readonly acceptsAudio?: boolean;
+  readonly disabled?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -322,6 +323,7 @@ function Probe(props: {
     cleanup: props.cleanup,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
+    disabled: props.disabled,
     attachAudio: mocks.committed,
     persistentDraft: props.persistent
       ? {
@@ -422,7 +424,8 @@ it.each([
     setup({ destination: "env-a" });
     vi.mocked(toastManager.add).mockClear();
     breakDestination();
-    await using _screen = await render(<Probe />);
+    // A thread on the disconnected machine disables its composer, and the press must still explain.
+    await using _screen = await render(<Probe disabled={notices.length > 0} />);
     await act(() => mocks.voice.start());
     expectNoAudioSent();
     // A mic that vanished with its machine left no way to learn why.
