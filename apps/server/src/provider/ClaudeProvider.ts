@@ -839,6 +839,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   resolveOAuthUsage?: (version: string) => Effect.Effect<
     | {
         readonly resetCredits: ServerProviderResetCredits | undefined;
+        readonly checkedAt: string;
         readonly rateLimits: SDKControlGetUsageResponse["rate_limits"];
       }
     | undefined
@@ -1066,7 +1067,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
-  const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
   const oauth =
     resolveOAuthUsage &&
     capabilities.subscriptionType &&
@@ -1076,6 +1076,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveOAuthUsage(parsedVersion)
       : undefined;
+  const usageCheckedAt =
+    !capabilities.usage?.rate_limits && oauth?.rateLimits
+      ? oauth.checkedAt
+      : (capabilities.usageCheckedAt ?? checkedAt);
   const usage =
     capabilities.usage && !capabilities.usage.rate_limits && oauth
       ? { ...capabilities.usage, rate_limits: oauth.rateLimits }

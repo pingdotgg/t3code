@@ -288,7 +288,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           // Only fresh usage earns the TTL; failures, fallbacks and usage-less probes retry.
           Exit.isSuccess(exit) &&
           exit.value._tag === "fresh" &&
-          exit.value.capabilities.usage !== undefined
+          exit.value.capabilities.usage !== undefined &&
+          // A later OAuth read can belong to a different login. Re-probe the identity first.
+          (!exit.value.capabilities.usage.rate_limits_available ||
+            exit.value.capabilities.usage.rate_limits !== null)
             ? CAPABILITIES_PROBE_TTL
             : Duration.zero,
       },
@@ -404,7 +407,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           !capabilities.usage.rate_limits && oauth
             ? { ...capabilities.usage, rate_limits: oauth.rateLimits }
             : capabilities.usage,
-        checkedAt: capabilities.usageCheckedAt ?? checkedAt,
+        checkedAt:
+          !capabilities.usage.rate_limits && oauth?.rateLimits
+            ? oauth.checkedAt
+            : (capabilities.usageCheckedAt ?? checkedAt),
       });
       const resetCredits = usageLimits.unavailable ? undefined : oauth?.resetCredits;
       return {

@@ -232,16 +232,15 @@ export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
     const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
+    const now = yield* DateTime.now;
     return {
+      checkedAt: DateTime.formatIso(now),
       rateLimits:
         typeof body.five_hour?.utilization === "number" ||
         typeof body.seven_day?.utilization === "number"
           ? { five_hour: body.five_hour ?? null, seven_day: body.seven_day ?? null }
           : null,
-      resetCredits: claudeResetCreditsToContract(
-        body.cedar_ember,
-        DateTime.toEpochMillis(yield* DateTime.now),
-      ),
+      resetCredits: claudeResetCreditsToContract(body.cedar_ember, DateTime.toEpochMillis(now)),
     };
   },
   Effect.timeout("10 seconds"),

@@ -3961,6 +3961,7 @@ it.layer(
             claudeCapabilities({ apiKeySource: "none", subscriptionType: "pro" })().pipe(
               Effect.map((caps) => ({
                 ...caps,
+                usageCheckedAt: "2026-06-10T00:00:00.000Z",
                 usage: { rate_limits_available: true, rate_limits: null },
               })),
             ),
@@ -3970,6 +3971,7 @@ it.layer(
           undefined,
           () =>
             Effect.succeed({
+              checkedAt: "2026-06-10T00:04:00.000Z",
               resetCredits: undefined,
               rateLimits: {
                 five_hour: { utilization: 100, resets_at: null },
@@ -3977,6 +3979,7 @@ it.layer(
               },
             }),
         );
+        assert.strictEqual(status.usageLimits?.checkedAt, "2026-06-10T00:04:00.000Z");
         assert.deepStrictEqual(
           status.usageLimits?.windows.map((window) => window.usedPercent),
           [100, 14],
