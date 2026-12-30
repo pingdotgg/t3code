@@ -225,7 +225,7 @@ it.effect("stops an interrupted scan and skips a canceled read queued behind it"
   ),
 );
 
-it.effect("coalesces transaction controls with queries and preserves nested rollback", () =>
+it.effect("coalesces savepoints with queries and preserves nested rollback", () =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;
     yield* Effect.gen(function* () {
@@ -235,12 +235,7 @@ it.effect("coalesces transaction controls with queries and preserves nested roll
       yield* sql.withTransaction(
         Effect.forEach(Array.from({ length: 53 }), () => sql.withTransaction(Effect.void)),
       );
-      assert.equal(messages.mock.calls.length, 0);
-
-      yield* sql.withTransaction(sql`UPDATE counters SET value = 1 WHERE id = 1`);
       assert.equal(messages.mock.calls.length, 2);
-      assert.deepEqual(messages.mock.calls[0]?.[0].savepoints, ["BEGIN IMMEDIATE"]);
-      assert.equal(messages.mock.calls[1]?.[0].sql, "COMMIT");
 
       yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -285,78 +280,40 @@ it.effect("coalesces transaction controls with queries and preserves nested roll
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("pipelines read-only transaction endings without pinning snapshots", () =>
-  withReaderClient((sql) =>
-    Effect.gen(function* () {
-      yield* countEntries(sql).pipe(SqliteClient.readOnly);
-      const reader = startedWorkers.at(-1)!;
-      using messages = vi.spyOn(reader, "postMessage");
-      const replies: Array<unknown> = [];
-      const recordReply = (reply: unknown) => {
-        replies.push(reply);
-      };
-      reader.prependListener("message", recordReply);
-      yield* Effect.gen(function* () {
-        assert.equal(
-          yield* sql.withTransaction(Effect.void).pipe(SqliteClient.readOnly),
-          undefined,
-        );
-        assert.equal(messages.mock.calls.length, 0);
+it.effect(
+  "coalesces read-only BEGIN and pipelines idle read endings without pinning snapshots",
+  () =>
+    withReaderClient((sql) =>
+      Effect.gen(function* () {
+        yield* countEntries(sql).pipe(SqliteClient.readOnly);
+        const reader = startedWorkers.at(-1)!;
+        using messages = vi.spyOn(reader, "postMessage");
+        const replies: Array<unknown> = [];
+        const recordReply = (reply: unknown) => {
+          replies.push(reply);
+        };
+        reader.prependListener("message", recordReply);
+        yield* Effect.gen(function* () {
+          assert.equal(
+            yield* sql.withTransaction(Effect.void).pipe(SqliteClient.readOnly),
+            undefined,
+          );
+          assert.equal(messages.mock.calls.length, 0);
 
-        const first = yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly);
-        assert.equal(first, 1);
-        assert.equal(messages.mock.calls.length, 2);
-        assert.deepEqual(messages.mock.calls[0]?.[0].savepoints, ["BEGIN"]);
-        assert.equal(messages.mock.calls[1]?.[0].fireAndForget, true);
-        assert.equal(replies.length, 1);
+          const first = yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly);
+          assert.equal(first, 1);
+          assert.equal(messages.mock.calls.length, 2);
+          assert.deepEqual(messages.mock.calls[0]?.[0].savepoints, ["BEGIN"]);
+          assert.equal(messages.mock.calls[1]?.[0].fireAndForget, true);
+          assert.equal(replies.length, 1);
 
-        yield* sql`INSERT INTO entries VALUES ('second')`;
-        // FIFO ordering on the reader port ensures the pipelined COMMIT runs before the next BEGIN.
-        const second = yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly);
-        assert.equal(second, 2);
-      }).pipe(Effect.ensuring(Effect.sync(() => reader.off("message", recordReply))));
-    }),
-  ),
-);
-
-it.effect("recovers cleanly when a deferred BEGIN IMMEDIATE fails on a lock", () =>
-  Effect.gen(function* () {
-    const { filename, other } = yield* makeTempDatabase;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`PRAGMA busy_timeout = 0`;
-      yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
-
-      // Nested savepoint must not die with "no such savepoint" when deferred BEGIN IMMEDIATE fails.
-      const nestedExit = yield* sql
-        .withTransaction(sql.withTransaction(sql`UPDATE counters SET value = 1 WHERE id = 1`))
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.hasFails(nestedExit));
-      assert.isFalse(Exit.hasDies(nestedExit));
-
-      // A concurrent sibling queued in the same transaction (even in a nested savepoint)
-      // must not autocommit or die with "no such savepoint" after BEGIN fails.
-      const concurrentExit = yield* sql
-        .withTransaction(
-          Effect.all(
-            [
-              sql`UPDATE counters SET value = 2 WHERE id = 1`,
-              sql.withTransaction(sql`UPDATE counters SET value = 3 WHERE id = 1`),
-            ],
-            { concurrency: 2 },
-          ),
-        )
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.hasFails(concurrentExit));
-      assert.isFalse(Exit.hasDies(concurrentExit));
-
-      yield* Effect.sync(() => other.exec("COMMIT"));
-      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[0]]);
-
-      yield* sql.withTransaction(sql`UPDATE counters SET value = 7 WHERE id = 1`);
-      assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`.values, [[7]]);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+          yield* sql`INSERT INTO entries VALUES ('second')`;
+          // FIFO ordering on the reader port ensures the pipelined COMMIT runs before the next BEGIN.
+          const second = yield* sql.withTransaction(countEntries(sql)).pipe(SqliteClient.readOnly);
+          assert.equal(second, 2);
+        }).pipe(Effect.ensuring(Effect.sync(() => reader.off("message", recordReply))));
+      }),
+    ),
 );
 
 it.effect("reuses a worker query after an iterator constraint failure", () =>

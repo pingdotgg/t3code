@@ -175,7 +175,6 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 // incremental_vacuum yields one zero-column row per freed page. run() stops at the first.
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
-const beginTransactionControl = /^\s*BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?\s*$/i;
 
 // Settings that belong to a connection, so a replacement writer needs them again. Values stored in
 // the file (journal_mode, user_version) and pragmas that run a command must not be replayed.
@@ -267,8 +266,6 @@ const prepare = (sql, cached) => {
   statements.set(sql, entry);
   return entry;
 };
-let failedTxId;
-let failedTxError;
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -298,38 +295,20 @@ parentPort.on("message", (request) => {
     }
     return;
   }
-  const { id, values, raw, safeIntegers, savepoints, batch, txId } = request;
+  const { id, values, raw, safeIntegers, savepoints, batch } = request;
   const received = request.received ?? workerData.received;
   let sql = request.sql;
   let operation = "open";
   let iterator;
   let atomic = false;
-  let controlsApplied = 0;
   try {
     if (db === undefined) throw new Error("database connection is unavailable");
-    if (txId !== undefined && txId === failedTxId) {
-      parentPort.postMessage({
-        id,
-        error: {
-          ...failedTxError,
-          ...(savepoints.length > 0 ? { unappliedControls: savepoints.length } : {}),
-        },
-      });
-      return;
-    }
-    if (txId !== undefined && failedTxId !== undefined) {
-      failedTxId = undefined;
-      failedTxError = undefined;
-    }
     operation = "execute";
     if (request.atomic) {
       db.exec("BEGIN IMMEDIATE");
       atomic = true;
     }
-    for (const control of savepoints) {
-      db.exec(control);
-      controlsApplied++;
-    }
+    for (const savepoint of savepoints) db.exec(savepoint);
     const canceled = () => workerData.readOnly && Atomics.load(received, 1);
     let rows = [];
     let bytes = 0;
@@ -409,22 +388,7 @@ parentPort.on("message", (request) => {
     }
     // A failed iterator can report its previous SQLite error when the statement is reused.
     statements.delete(sql);
-    const unappliedControls = savepoints.length - controlsApplied;
-    const failure = {
-      operation,
-      ...describe(error),
-      ...(unappliedControls > 0 ? { unappliedControls } : {}),
-    };
-    if (
-      controlsApplied === 0 &&
-      savepoints.length > 0 &&
-      ${beginTransactionControl}.test(savepoints[0]) &&
-      txId !== undefined
-    ) {
-      failedTxId = txId;
-      failedTxError = { operation, ...describe(error) };
-    }
-    parentPort.postMessage({ id, error: failure });
+    parentPort.postMessage({ id, error: { operation, ...describe(error) } });
   }
 });
 `;
@@ -479,7 +443,6 @@ interface WorkerFailure {
   readonly code?: unknown;
   readonly errcode?: unknown;
   readonly errstr?: unknown;
-  readonly unappliedControls?: number;
 }
 
 type WorkerStartup =
@@ -546,7 +509,6 @@ const quietRollback = (
 
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
-const beginsTransaction = (sql: string) => beginTransactionControl.test(sql);
 const endsTransactionControl = (sql: string) => /^\s*(?:COMMIT|ROLLBACK)\s*$/i.test(sql);
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
@@ -681,10 +643,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
       worker.postMessage(message);
     };
-    // Materialize BEGIN and nested savepoints with the first statement; empty transactions need no round trip.
-    const pendingControls: string[] = [];
-    let nextTxId = 0;
-    let currentTxId: number | undefined;
+    // Materialize read-only BEGIN and nested savepoints with the next statement; empty jobs need no round trip.
+    const pendingSavepoints: string[] = [];
+    let inReadTransaction = false;
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -695,15 +656,14 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       {
         readonly endsTransaction: boolean;
         readonly received: Int32Array;
-        readonly sentControls: ReadonlyArray<string>;
         readonly rows: Array<unknown>;
         readonly resume: (reply: WorkerReply) => void;
       }
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
-      pendingControls.length = 0;
-      currentTxId = undefined;
+      pendingSavepoints.length = 0;
+      inReadTransaction = false;
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -739,22 +699,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
-      if (
-        "error" in reply &&
-        reply.error.unappliedControls !== undefined &&
-        reply.error.unappliedControls > 0
-      ) {
-        const restored = request.sentControls.slice(
-          request.sentControls.length - reply.error.unappliedControls,
-        );
-        if (restored.length > 0 && beginsTransaction(restored[0]!)) {
-          pendingControls.unshift(...restored);
-          // Advance txId so already-queued sibling requests stay failed, while a caught retry starts fresh.
-          currentTxId = ++nextTxId;
-        } else {
-          pendingControls.push(...restored);
-        }
-      }
       options.onReply?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
@@ -784,11 +728,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           const received =
             sharedReceived ??
             new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
-          const sentControls = [...pendingControls];
           pending.set(id, {
             endsTransaction,
             received,
-            sentControls,
             rows: [],
             resume: (reply) => {
               if ("error" in reply)
@@ -808,17 +750,13 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           });
           if (pending.size === 1) worker.ref();
           const cached = "sql" in input && input.cached && !hasLargeBinding(input.params);
-          const isOuterEnd = "sql" in input && endsTransactionControl(input.sql);
           const message = {
             id,
             safeIntegers,
             ...input,
             cached,
             ...(sharedReceived ? {} : { received }),
-            savepoints: sentControls,
-            ...(currentTxId !== undefined && !isOuterEnd && !("atomic" in input && input.atomic)
-              ? { txId: currentTxId }
-              : {}),
+            savepoints: [...pendingSavepoints],
           };
           try {
             post(message);
@@ -827,8 +765,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             if (pending.size === 0) worker.unref();
             throw error;
           }
-          // An unsent control must stay queued, or its rollback would target an older sibling's.
-          pendingControls.length = 0;
+          // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
+          pendingSavepoints.length = 0;
           if (options.role === "writer") return;
           return Effect.sync(() => {
             Atomics.store(received, 1, 1);
@@ -890,14 +828,15 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const noParams = params === undefined || params.length === 0;
         const effect = Effect.suspend(() => {
           if (
+            readOnly &&
             stoppedMessage === undefined &&
             noParams &&
-            currentTxId === undefined &&
-            pendingControls.length === 0 &&
-            beginsTransaction(statement)
+            !inReadTransaction &&
+            pendingSavepoints.length === 0 &&
+            statement === "BEGIN"
           ) {
-            currentTxId = ++nextTxId;
-            pendingControls.push(statement);
+            inReadTransaction = true;
+            pendingSavepoints.push(statement);
             return Effect.succeed([]);
           }
           if (
@@ -905,61 +844,36 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             noParams &&
             /^SAVEPOINT effect_sql_\d+$/.test(statement)
           ) {
-            pendingControls.push(statement);
+            pendingSavepoints.push(statement);
             return Effect.succeed([]);
           }
           const rollback = /^ROLLBACK TO SAVEPOINT (effect_sql_\d+)$/.exec(statement);
           if (rollback !== null && noParams) {
-            const index = pendingControls.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
+            const index = pendingSavepoints.lastIndexOf(`SAVEPOINT ${rollback[1]}`);
             if (index !== -1) {
-              pendingControls.splice(index);
+              pendingSavepoints.splice(index);
               return Effect.succeed([]);
             }
           }
           if (noParams && endsTransactionControl(statement)) {
-            const isCommit = /^\s*COMMIT\s*$/i.test(statement);
-            if (
-              pendingControls.length > 0 &&
-              beginsTransaction(pendingControls[0]!) &&
-              (stoppedMessage === undefined || readOnly || !isCommit)
-            ) {
-              pendingControls.length = 0;
-              currentTxId = undefined;
+            if (readOnly && pendingSavepoints[0] === "BEGIN") {
+              pendingSavepoints.length = 0;
+              inReadTransaction = false;
               return Effect.succeed([]);
             }
-            pendingControls.length = 0;
-            if (readOnly && pending.size === 0) {
-              currentTxId = undefined;
+            pendingSavepoints.length = 0;
+            if (readOnly) {
+              inReadTransaction = false;
               if (stoppedMessage !== undefined) return Effect.succeed([]);
-              try {
-                post({ id: 0, fireAndForget: true, sql: statement });
-              } catch {
-                // The worker is closing; read-only cleanup is moot.
+              if (pending.size === 0) {
+                try {
+                  post({ id: 0, fireAndForget: true, sql: statement });
+                } catch {
+                  // The worker is closing; read-only cleanup is moot.
+                }
+                return Effect.succeed([]);
               }
-              return Effect.succeed([]);
             }
-            const end = quietRollback(
-              statement,
-              request({
-                sql: statement,
-                params: [],
-                cached: false,
-                values: false,
-                raw: false,
-              }),
-            );
-            return isCommit
-              ? Effect.tap(end, () =>
-                  Effect.sync(() => {
-                    currentTxId = undefined;
-                  }),
-                )
-              : Effect.ensuring(
-                  end,
-                  Effect.sync(() => {
-                    currentTxId = undefined;
-                  }),
-                );
           }
           return quietRollback(
             statement,
