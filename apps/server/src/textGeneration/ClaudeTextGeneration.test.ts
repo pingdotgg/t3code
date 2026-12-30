@@ -383,7 +383,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ["API Error: 400 Model blocked by guardrail: 4 endpoints excluded", false],
     ["You've hit your session limit · resets 11:10am (Australia/Sydney)", true],
     ["You're out of extra usage", true],
-  ] as const)("reports the Claude result over a stderr notice: %s", (apiError, usageLimit) => {
+  ] as const)("reports the Claude result over a stderr notice: %s", ([apiError, usageLimit]) => {
     const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
     return withFakeClaudeEnv(
       {

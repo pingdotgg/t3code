@@ -189,18 +189,17 @@ export const make = Effect.gen(function* () {
     const other = yield* fallback(selection, false);
     if (!other) return yield* result.failure;
     // Only the extra attempt has a wall-clock cap. The primary may exclude cold startup.
+    const remaining =
+      responseTimeout === undefined
+        ? undefined
+        : Duration.toMillis(Duration.fromInputUnsafe(responseTimeout)) -
+          (DateTime.toEpochMillis(yield* DateTime.now) - now);
+    if (remaining !== undefined && remaining <= 0) return yield* result.failure;
     const backup = run(other);
-    if (responseTimeout !== undefined) {
-      const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - now;
-      const remaining = Duration.toMillis(Duration.fromInputUnsafe(responseTimeout)) - elapsed;
-      if (remaining <= 0) return yield* result.failure;
-      return yield* backup.pipe(
-        Effect.timeout(remaining),
-        Effect.catch(() => Effect.fail(result.failure)),
-      );
-    }
     // Retain the original reset guidance and never repeat the pair on a transient backup failure.
-    return yield* backup.pipe(Effect.catch(() => Effect.fail(result.failure)));
+    return yield* (remaining === undefined ? backup : backup.pipe(Effect.timeout(remaining))).pipe(
+      Effect.mapError(() => result.failure),
+    );
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {

@@ -256,7 +256,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       "user\nQuota exceeded\nERROR: exceeded retry limit, last status: 429 Too Many Requests",
       false,
     ],
-  ] as const)("classifies the final Codex diagnostic: %s", (failure, expected) =>
+  ] as const)("classifies the final Codex diagnostic: %s", ([failure, expected]) =>
     withFakeCodexEnv({ output: "", failure }, (textGeneration) =>
       Effect.gen(function* () {
         const error = yield* Effect.flip(

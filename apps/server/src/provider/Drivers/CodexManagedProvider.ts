@@ -403,9 +403,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           new TextGenerationError({
             operation,
             detail: "detail" in cause ? cause.detail : "Codex text generation failed.",
-            ...(cause instanceof TextGenerationError && cause.usageLimit
-              ? { usageLimit: true }
-              : {}),
+            ...("usageLimit" in cause && cause.usageLimit ? { usageLimit: true } : {}),
           }),
       ),
     );
