@@ -1,5 +1,4 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -18,6 +17,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
@@ -1884,13 +1884,6 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.screenBg;
   const rowContent = (
     <>
-      {outline?.color ? (
-        <ThreadGroupTint
-          color={outline.color}
-          end={item.item.groupEnd === true}
-          inset={sidebarPane ? 0 : 8}
-        />
-      ) : null}
       {grouped ? (
         <ThreadGroupRail
           end={item.item.groupEnd === true}
@@ -2205,10 +2198,24 @@ function threadRowMenu(input: {
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
+  const settle: RowMenuAction = {
+    id: "settle",
+    title: m(msg({ context: "verb, thread action" })`Settle`),
+    image: "checkmark",
+  };
   if (input.snoozed) {
     return layout({
       ...shared,
-      direct: [{ id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }, ...quickTail],
+      direct: [
+        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        ...(canSettleSnoozedThread({
+          settledOverride: thread.settledOverride,
+          settlementSupported: context.settlementSupported,
+        })
+          ? [settle]
+          : []),
+        ...quickTail,
+      ],
       organize: organizeBase,
       trailing: trailingWithArchive,
     });
@@ -2251,16 +2258,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
-    direct: [
-      {
-        id: "settle",
-        title: m(msg({ context: "verb, thread action" })`Settle`),
-        image: "checkmark",
-      },
-      ...snooze,
-      ...pin,
-      ...quickTail,
-    ],
+    direct: [settle, ...snooze, ...pin, ...quickTail],
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

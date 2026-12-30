@@ -163,6 +163,12 @@ describe("modelMentionLinkPattern", () => {
     expect(link(text, ["model:codex/team"])).toBe(expected);
   });
 
+  it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
+    const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(["model:codex/team"])) ?? [];
+    expect(first).toBeDefined();
+    expect(first).not.toMatch(/[*+{]/u);
+  });
+
   it("links a saved model whose name ends in a curly quote or ’s before the shorter one", () => {
     const sources = ["model:codex/team", "model:codex/team’s", "model:codex/team”"];
     expect(link("model:codex/team’s please", sources)).toBe("model:codex/team’s");

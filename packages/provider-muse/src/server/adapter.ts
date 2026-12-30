@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
 import type { NodeId, PlanId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { MUSE_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -1243,18 +1244,26 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ...base,
                 type: "user_input_request",
                 requestId,
-                questions: native.value.questions.map((question) => ({
-                  id: question.id,
-                  header: question.header || "Question",
-                  question: question.question,
-                  options: question.options.map((option) => ({
-                    label: option.label,
-                    description: option.description || option.label,
-                  })),
-                  multiSelect: question.selection.mode === "multiple",
-                  allowCustomAnswer: true,
-                  required: true,
-                })),
+                questions: native.value.questions.map((question) => {
+                  const { mode, maxSelections = 0 } = question.selection;
+                  return {
+                    id: question.id,
+                    header: question.header || "Question",
+                    question: question.question,
+                    options: question.options.map((option) => ({
+                      label: option.label,
+                      description: option.description || option.label,
+                    })),
+                    multiSelect: mode === "multiple",
+                    ...(mode === "multiple" &&
+                    maxSelections > 0 &&
+                    maxSelections < question.options.length
+                      ? { maxSelections }
+                      : {}),
+                    allowCustomAnswer: true,
+                    required: true,
+                  };
+                }),
               };
         // Muse does not propagate allowAll to workflow children; T3 answers for them.
         const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
@@ -1755,6 +1764,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
+            [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
           },
           mcpSession,
         );
