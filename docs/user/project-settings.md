@@ -34,7 +34,7 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 - **Submodules** (under Advanced): Defaults to recursive checkout; set to **Top level only** or **Skip** (or `"worktreeSubmodules"` in `t3.json`) for repos with heavy nested submodules.
 - **Sparse checkout**: Set `"worktreeSparsePatternsPath"` in `t3.json` to a repo-relative file of Git sparse-checkout patterns (non-cone syntax; requires Git 2.35+; enables `extensions.worktreeConfig`). Set Submodules to **Skip** if you don't want submodules initialized under excluded paths.
 - **Worktree location** (per machine): Set an absolute path (e.g. `D:\worktrees` or `~/worktrees`) to store new worktrees elsewhere. Existing worktrees stay where they are; cleanup covers both folders.
-- **Fast worktree checkout (beta)**: Turn on **Fast worktree checkout** in **Settings → Labs**. On Windows and Linux, T3 Code prepares a worktree as you type your first message. If you do not send it within five minutes, T3 Code deletes the worktree.
+- **Fast worktree checkout**: Enable **Settings → Worktrees → Fast worktree checkout** (under **Advanced** on web and desktop) to start new threads sooner. On Windows and Linux, the worktree is prepared while you type the first message, and deleted after five minutes if you don’t send.
 
   With Git 2.42 or later, T3 Code caches a clean checkout on APFS on macOS and on Linux volumes that support GNU `cp` reflinks, such as Btrfs and XFS. Later worktrees on the same volume share disk space until you edit the files. Git handles sparse checkouts, unsupported volumes, and repositories that use filters such as Git LFS. Turn off the setting to delete the cache.
 
