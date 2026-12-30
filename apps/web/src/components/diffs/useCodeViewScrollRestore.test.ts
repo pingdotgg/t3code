@@ -81,7 +81,14 @@ describe("createCodeViewScrollRestore", () => {
     const again = viewer(10_160);
     mount("line-scope", again);
     expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+      {
+        type: "line",
+        id: "notes.txt",
+        lineNumber: 18,
+        side: "additions",
+        offset: 4,
+        align: "start",
+      },
     ]);
   });
 
@@ -100,7 +107,14 @@ describe("createCodeViewScrollRestore", () => {
     const again = viewer(10_500);
     mount("below-header", again);
     expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 42, side: "additions", align: "start" },
+      {
+        type: "line",
+        id: "notes.txt",
+        lineNumber: 42,
+        side: "additions",
+        offset: 44,
+        align: "start",
+      },
     ]);
   });
 });

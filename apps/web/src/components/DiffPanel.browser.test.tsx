@@ -1033,7 +1033,9 @@ it("reopens a sheet at the line it was left on in a file past the first batch", 
   const metadata = preview();
   const lines = Array.from(
     { length: 1000 },
-    (_, index) => `SELECT ${index + 1}${", wrapped".repeat((index % 6) * 6)};`,
+    // The last line is taller than the panel.
+    (_, index) =>
+      `SELECT ${index + 1}${", wrapped".repeat(index === 999 ? 650 : (index % 6) * 6)};`,
   );
   const files = Array.from({ length: 6 }, (_, index) => ({
     path: `file-${index}.sql`,
@@ -1076,7 +1078,7 @@ it("reopens a sheet at the line it was left on in a file past the first batch", 
     const file = [...document.querySelectorAll("diffs-container")].find((item) =>
       item.shadowRoot?.querySelector("[data-title]")?.textContent?.includes("file-5.sql"),
     );
-    return file?.shadowRoot?.querySelector('[data-line="990"]') ?? null;
+    return file?.shadowRoot?.querySelector('[data-line="1000"]') ?? null;
   };
   // From the edge of the sticky file header, or null while the line is not drawn.
   const lineOffset = () => {
@@ -1090,8 +1092,8 @@ it("reopens a sheet at the line it was left on in a file past the first batch", 
     await vi.waitFor(() => {
       const offset = lineOffset();
       if (offset === null) scroller().scrollTop = scroller().scrollHeight;
-      else if (offset !== 0) scroller().scrollTop += offset;
-      expect(offset).toBe(0);
+      else if (offset !== -40) scroller().scrollTop += offset + 40;
+      expect(offset).toBe(-40);
     });
   }
   await using _reopened = await render(panel());

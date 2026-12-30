@@ -4,11 +4,15 @@ import { useEffect, useState } from "react";
 // StyledDiffCodeView's diffHeaderHeight.
 const STICKY_HEADER_HEIGHT = 32;
 
+interface ViewerRow {
+  readonly lineNumber: number;
+  readonly top: number;
+  readonly side?: TopLine["side"];
+}
+
 interface ViewerFile {
-  /** The first row at or below an offset into the file. */
-  getNumericScrollAnchor(
-    top: number,
-  ): { lineNumber: number; top: number; side?: TopLine["side"] } | undefined;
+  /** The first row that starts at or below an offset into the file. */
+  getNumericScrollAnchor(top: number): ViewerRow | undefined;
 }
 
 interface Viewer {
@@ -28,6 +32,8 @@ interface TopLine {
   readonly id: string;
   readonly lineNumber: number;
   readonly side: "additions" | "deletions";
+  /** From the sticky header's edge down to the line. */
+  readonly offset: number;
 }
 
 interface SavedPosition {
@@ -40,22 +46,47 @@ interface SavedPosition {
 // Session-only, like the panel's folds.
 const positionByScopeKey = new Map<string, SavedPosition>();
 
-// The first line under the sticky file header, from the viewer's layout: a closing sheet has
-// already removed the rows from the document.
+const toTopLine = (id: string, row: ViewerRow, offset: number): TopLine => ({
+  id,
+  lineNumber: row.lineNumber,
+  side: row.side ?? "additions",
+  offset,
+});
+
+// The last row that starts above an offset into the file. A review thread belongs to its row.
+function rowAcross(file: ViewerFile, edge: number) {
+  let row = file.getNumericScrollAnchor(0);
+  if (!row || row.top >= edge) return null;
+  let from = row.top + 1;
+  let to = edge;
+  while (from < to) {
+    const middle = Math.floor((from + to) / 2);
+    const next = file.getNumericScrollAnchor(middle);
+    if (next && next.top < edge) {
+      row = next;
+      from = next.top + 1;
+    } else to = middle;
+  }
+  return row;
+}
+
+// The first line that starts in view, or the one that fills the view. Read from the viewer's
+// layout: a closing sheet has already removed the rows from the document.
 function topLine(viewer: Viewer, scrollTop: number): TopLine | null {
+  const edge = scrollTop + STICKY_HEADER_HEIGHT;
+  let across: { id: string; instance: ViewerFile; edge: number } | null = null;
   for (const { id, instance } of viewer.getRenderedItems()) {
     const fileTop = viewer.getTopForItem(id);
     if (fileTop === undefined) return null;
-    // Scroll positions round to device pixels, so a line can start just above the header's edge.
-    const line = instance.getNumericScrollAnchor(scrollTop + STICKY_HEADER_HEIGHT - 1 - fileTop);
-    if (line) {
-      if (fileTop + line.top >= scrollTop + viewer.getHeight()) return null;
-      return { id, lineNumber: line.lineNumber, side: line.side ?? "additions" };
+    const row = instance.getNumericScrollAnchor(edge - fileTop);
+    if (row && fileTop + row.top < scrollTop + viewer.getHeight()) {
+      return toTopLine(id, row, fileTop + row.top - edge);
     }
-    // A file without lines, such as a folded one, is what the user left at the top.
-    if (fileTop >= scrollTop) return null;
+    if (fileTop < edge) across = { id, instance, edge: edge - fileTop };
   }
-  return null;
+  const row = across && rowAcross(across.instance, across.edge);
+  // The viewer cannot hold a place inside a row while it measures the ones above.
+  return across && row ? toTopLine(across.id, row, 0) : null;
 }
 
 /**
