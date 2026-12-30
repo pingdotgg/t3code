@@ -3958,7 +3958,7 @@ it.layer(
         const status = yield* checkClaudeProviderStatus(
           defaultClaudeSettings,
           () =>
-            claudeCapabilities({ subscriptionType: "pro" })().pipe(
+            claudeCapabilities({ apiKeySource: "none", subscriptionType: "pro" })().pipe(
               Effect.map((caps) => ({
                 ...caps,
                 usage: { rate_limits_available: true, rate_limits: null },

@@ -184,7 +184,7 @@ function formatClaudeSubscriptionAuthLabel(subscriptionType: string): string {
   return `Claude ${subscriptionLabel} Subscription`;
 }
 
-function hasApiKey(apiKeySource: string | undefined): boolean {
+export function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
@@ -1070,7 +1070,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const oauth =
     resolveOAuthUsage &&
     capabilities.subscriptionType &&
-    !capabilities.apiKeySource &&
+    !hasApiKey(capabilities.apiKeySource) &&
     !resolvedEnvironment.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
     capabilities.usage?.rate_limits_available &&
     parsedVersion
