@@ -181,7 +181,16 @@ Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has st
 Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
 steps, not on the fallback. The pause question is closed as not needed, and how often the
 orchestrator decides is a tuning detail for the spike. The one place that still detects the end of
-speech is the last-resort path, today's Tandem thread, which is kept unchanged.
+speech is the last-resort path, today's Tandem thread, which is kept unchanged. The pill leaves that
+path once a signed-in provider offers such a model or the pill is opened again, at the first new
+request that finds the thread with no turn at work and nothing it asks: "yes" and "also add" are for
+the work the thread has. An utterance the thread was given any part of stays the thread's.
+
+Neither side knows what the other did, so each move tells it. To the session goes what was last said
+in the thread, the user's request and Tandem's answer, until a decision has read it: a "yes" to a
+question asked there is the user's own word for that step. To the thread goes every finished request
+nobody decided on, with what bubbles already did or are doing from the same words, as the thread gets
+an utterance whole.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
@@ -778,6 +787,13 @@ reach them) recorded as thread events:
 **The warm spare** always saves creating the thread. It saves the provider's startup only where a
 provider runs several threads in one process, such as Codex; Claude starts its process with the
 first turn.
+
+**What a bubble has from the start.** Its goal, the line about the screen if it was read for this
+very request, and the tools nearly every bubble uses. Claude keeps MCP tools behind a search, which
+costs a model round each time, so the server marks that small set in a bubble's own tool list for
+Claude to load at once (`BubbleTools.ts`). The mark is in the list and nowhere else: whatever
+changes a thread's Claude process on promotion would refuse the user's next message while the
+bubble still has background work, and other names would slip past the user's own rules for them.
 
 **Lists filter on the server**, not in each client, so an older client never shows a bubble either.
 A bubble's own subagents carry an ordinary kind and are hidden through their root thread. A promoted

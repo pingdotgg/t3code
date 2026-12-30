@@ -213,6 +213,8 @@ export type PillEvent =
       readonly timing?: VoiceTiming.PromptTiming;
       /** The live voice call that waits for this request's answer. */
       readonly liveCallId?: string;
+      /** What the live session's bubbles already did from these words, or are doing. */
+      readonly already?: string;
     }
   | {
       readonly kind: "utterance";
@@ -227,6 +229,7 @@ export type PillEvent =
       readonly timing?: VoiceTiming.PromptTiming;
       readonly quietMs?: number;
       readonly call?: TandemCallSource.HeardByCall | undefined;
+      readonly already?: string;
     }
   | {
       readonly kind: "transcript";
@@ -601,9 +604,12 @@ export class Turns extends Context.Service<
   Turns,
   {
     /** The thread's active run, else its latest; null when the thread is gone or unreadable. */
-    readonly current: (
-      threadId: ThreadId,
-    ) => Effect.Effect<{ readonly run: RunId | null; readonly running: boolean } | null>;
+    readonly current: (threadId: ThreadId) => Effect.Effect<{
+      readonly run: RunId | null;
+      readonly running: boolean;
+      /** It has a turn that waits to start, or a question or approval that is open. */
+      readonly waits?: boolean;
+    } | null>;
     readonly interrupt: (threadId: ThreadId, reason: string) => Effect.Effect<void>;
     /** Asks an agent that waited for the rest of a pill request, which never came, to ask for it. */
     readonly nudge: (threadId: ThreadId) => Effect.Effect<void>;
@@ -616,6 +622,7 @@ export class Turns extends Context.Service<
       text: string,
       revises?: boolean,
       utterance?: UtteranceRevision,
+      already?: string,
     ) => Effect.Effect<Delivery, DesktopControlUnavailableError>;
     /** Whether a message sent into a running turn is still waiting for the agent to read it. */
     readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
@@ -628,6 +635,7 @@ export class Turns extends Context.Service<
       text: string,
       like: ThreadId | undefined,
       utterance?: UtteranceRevision,
+      already?: string,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
     /** The thread's title; null when it is gone or archived. */
     readonly titleOf: (threadId: ThreadId) => Effect.Effect<string | null>;
@@ -750,7 +758,11 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       const shell = yield* shellOf(threadId);
       return shell === null
         ? null
-        : { run: shell.activeRunId ?? shell.latestRunId, running: shell.activeRunId !== null };
+        : {
+            run: shell.activeRunId ?? shell.latestRunId,
+            running: shell.activeRunId !== null,
+            waits: shell.status === "queued" || shell.pendingRuntimeRequest !== null,
+          };
     }),
     titleOf: Effect.fn("Turns.titleOf")(function* (threadId) {
       const shell = yield* shellOf(threadId);
@@ -774,7 +786,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ),
       );
     }),
-    send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance) {
+    send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance, already) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
       const id = yield* random.uuidV4().pipe(Effect.mapError(couldNot("send")));
@@ -793,7 +805,13 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
             commandId,
             threadId,
             messageId,
-            ...pillMessage({ text, utterance, revises, tasks: yield* ledger.summaryForPrompt }),
+            ...pillMessage({
+              text,
+              utterance,
+              revises,
+              already,
+              tasks: yield* ledger.summaryForPrompt,
+            }),
             attachments: [],
             mode,
             createdBy: "user",
@@ -852,7 +870,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       }
       return false;
     }),
-    launch: Effect.fn("Turns.launch")(function* (text, like, utterance) {
+    launch: Effect.fn("Turns.launch")(function* (text, like, utterance, already) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(couldNot("start a thread for")),
       );
@@ -907,7 +925,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
-            ...pillMessage({ text, utterance, rules }),
+            ...pillMessage({ text, utterance, already, rules }),
             attachments: [],
           },
           createdBy: "user",
@@ -1591,6 +1609,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         if (!onPill) return;
         const realtime = yield* isRealtime;
         if (word === undefined) return yield* show(true, (yield* Ref.get(title)) || "Thinking");
+        if (Option.isSome(liveSession)) yield* liveSession.value.turnEnded ?? Effect.void;
         if (realtime) {
           const state = (yield* Ref.get(delivered)).get(threadId);
           // A run that only saw drafts is not the end of the request.
@@ -1747,6 +1766,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     interrupt,
     timing,
     liveCallId,
+    already,
   }: Extract<PillEvent, { readonly kind: "prompt" }>) {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
@@ -1756,7 +1776,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, text, revises === true).pipe(
+        : yield* turns.send(target, text, revises === true, undefined, already).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1770,7 +1790,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (
         sent !== undefined && target !== undefined
           ? Effect.succeed(sent)
-          : turns.launch(text, yield* Ref.get(pillThread))
+          : turns.launch(text, yield* Ref.get(pillThread), undefined, already)
       )
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
@@ -1819,7 +1839,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, event.text, false, revision).pipe(
+        : yield* turns.send(target, event.text, false, revision, event.already).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1831,7 +1851,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const deliveredResult = yield* (
       sent !== undefined && target !== undefined
         ? Effect.succeed(sent)
-        : turns.launch(event.text, yield* Ref.get(pillThread), revision)
+        : turns.launch(event.text, yield* Ref.get(pillThread), revision, event.already)
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
@@ -2201,6 +2221,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ),
       ),
     );
+  /** Words on their way to the pill's thread, which can be one that is still being made. */
+  const handing = yield* Ref.make(0);
   const sessionPill = yield* TandemSessionPill.make({
     show,
     screen: helper.info.pipe(
@@ -2222,16 +2244,35 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             : Effect.void,
         ),
       ),
-    toThread: Effect.fnUntraced(function* (text) {
-      yield* onPill({ kind: "prompt", text, generation: yield* Ref.get(routed) });
+    toThread: Effect.fnUntraced(function* (text, already) {
+      yield* Ref.update(handing, (count) => count + 1);
+      yield* onPill({
+        kind: "prompt",
+        text,
+        generation: yield* Ref.get(routed),
+        ...(already === undefined ? {} : { already }),
+      }).pipe(Effect.ensuring(Ref.update(handing, (count) => count - 1)));
     }),
+    thread: {
+      isFree: Effect.gen(function* () {
+        if ((yield* Ref.get(handing)) > 0) return false;
+        const target = yield* Ref.get(session);
+        if (target === undefined) return true;
+        if ((yield* Ref.get(waiting)).has(target)) return false;
+        const current = yield* turns.current(target);
+        return current === null || !(current.running || current.waits === true);
+      }),
+      id: Ref.get(pillThread),
+    },
     call: helper.call && { send: helper.call, gone: helper.gone ?? helper.exits },
   });
   yield* helper.prompts.pipe(
     Stream.runForEach((event) =>
       sessionPill === undefined
         ? onPill(event)
-        : Effect.flatMap(sessionPill.take(event), (taken) => (taken ? Effect.void : onPill(event))),
+        : Effect.flatMap(sessionPill.take(event), (taken) =>
+            taken ? Effect.void : Effect.flatMap(sessionPill.passOn(event), onPill),
+          ),
     ),
     Effect.forkScoped,
   );

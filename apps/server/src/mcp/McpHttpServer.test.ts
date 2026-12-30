@@ -73,6 +73,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -2046,6 +2047,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const bubbleToken = yield* issueFor("bubble");
+      const layerBubble = Layer.effect(
+        ProjectionStore.ProjectionStoreV2,
+        Effect.map(ProjectionStore.ProjectionStoreV2, (real) => ({
+          ...real,
+          getThreadShell: (id: ThreadId) =>
+            Effect.succeed({
+              ...McpToolAccessTestkit.liveThreadShell(id),
+              kind: id === "thread-bubble" ? ("bubble" as const) : ("thread" as const),
+            }),
+        })),
+      );
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2080,6 +2093,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("desktop_observe", "Looks."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -2128,6 +2142,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              desktop_observe: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2139,6 +2154,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(layerDevice),
         Layer.provide(layerLiveThreadShell),
+        Layer.provide(layerBubble),
+        Layer.provide(
+          ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
+        ),
         Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
         Layer.provide(Layer.succeedContext(registryContext)),
       );
@@ -2186,6 +2205,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               ),
             );
           return {
+            loadedAtOnce: rpc("tools/list", {}).pipe(
+              Effect.map((body) =>
+                (
+                  body as { result: { tools: ReadonlyArray<{ name: string; _meta?: object }> } }
+                ).result.tools.flatMap(({ name, _meta }) =>
+                  _meta !== undefined && "anthropic/alwaysLoad" in _meta ? [name] : [],
+                ),
+              ),
+            ),
             listed: rpc("tools/list", {}).pipe(
               Effect.map((body) =>
                 (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
@@ -2223,6 +2251,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "desktop_observe",
         "device_close",
         "device_list",
         "device_open",
@@ -2232,6 +2261,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      // A Tandem bubble has the same tools, and Claude loads its usual ones without a search.
+      const bubble = yield* session(bubbleToken);
+      expect(yield* bubble.listed).toEqual(yield* other.listed);
+      expect(yield* bubble.loadedAtOnce).toEqual(["desktop_observe"]);
+      expect(yield* other.loadedAtOnce).toEqual([]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,
@@ -2344,6 +2378,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "desktop_observe",
         "device_close",
         "device_list",
         "device_open",

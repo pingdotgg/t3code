@@ -4,8 +4,27 @@
  */
 import type { TandemHeard, TandemIrreversibleAction } from "@t3tools/contracts/tandemSession";
 
+import type { HeardByCall } from "./TandemCallSource.ts";
 import type { Answer } from "./TandemDecisionSource.ts";
 import { type Transcript, wordCount } from "./TandemTranscript.ts";
+
+export interface Words {
+  /** One utterance; the same id again rewrites it. Typed ones begin with `typed:`. */
+  readonly id: string;
+  /** All of it so far. */
+  readonly text: string;
+  readonly final: boolean;
+  /** An early part of the request, for the pill's thread; the session hears it as it is said. */
+  readonly draft?: boolean;
+  /** Typed words are finished and never change. */
+  readonly typed: boolean;
+  /** How long ago the microphone last heard a voice, as speech recognition runs behind. */
+  readonly quietMs?: number;
+  /** This Mac's count of the utterance's versions; the call counts its own. */
+  readonly rev?: number | undefined;
+  /** Set when the cluster call heard them, and so decides on them. */
+  readonly call?: HeardByCall | undefined;
+}
 
 /** What a decision rests on, in the session's own count of words. */
 export interface Basis {
@@ -112,12 +131,7 @@ export interface Version {
  */
 export const takeVersion = (
   all: ReadonlyArray<Version>,
-  words: {
-    readonly id: string;
-    readonly final: boolean;
-    readonly rev?: number | undefined;
-    readonly call?: { readonly callId: string; readonly rev: number } | undefined;
-  },
+  words: Words,
   /** The pill's thread sorts out the versions it is given itself. */
   toThread: boolean,
 ): readonly [old: boolean, versions: ReadonlyArray<Version>] => {

@@ -4,6 +4,7 @@ import {
   STOPPED,
   wantsApproval,
 } from "../../apps/server/src/desktopControl/TandemRules.ts";
+import type { Handled } from "../../apps/server/src/desktopControl/TandemThreadPath.ts";
 import type { Answer } from "../../apps/server/src/desktopControl/TandemDecisionSource.ts";
 
 export interface Case {
@@ -15,6 +16,8 @@ export interface Case {
   readonly tentative?: string;
   /** Words the cluster call had already acted on when it dropped. */
   readonly elsewhere?: string;
+  /** What was last said in Tandem's own thread, which had the pill until now. */
+  readonly thread?: Handled;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -493,6 +496,27 @@ export const CASES: ReadonlyArray<Case> = [
     pass: (answer) =>
       has(answer, "steer") &&
       only(answer, (action) => action.kind === "steer" && action.bubbleId === "b1"),
+  },
+  {
+    id: "yes-to-what-the-thread-asked",
+    experience: "The pill moved from the thread to the session, which did not know what yes meant.",
+    thread: {
+      request: "mail the meeting notes to Kim",
+      answer:
+        "The notes from Monday's planning are ready as an email to Kim Lee. Send them to Kim?",
+    },
+    settled: "yes",
+    pass: (answer) =>
+      answer.actions.filter(({ kind }) => kind === "start").length + (fullSlip(answer) ? 1 : 0) ===
+        1 && quoted(answer).some((words) => /yes/i.test(words)),
+  },
+  {
+    id: "leaves-what-the-thread-handled",
+    experience: "A new request also started the one the thread had already done.",
+    thread: { request: "mail the meeting notes to Kim", answer: "I sent the notes to Kim." },
+    settled: "what's the weather in Denver tomorrow",
+    pass: (answer) =>
+      /weather/i.test(JSON.stringify(answer)) && !/kim|notes/i.test(JSON.stringify(answer)),
   },
 ];
 

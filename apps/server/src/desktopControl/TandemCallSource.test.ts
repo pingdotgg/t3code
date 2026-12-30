@@ -25,6 +25,7 @@ import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
+import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
@@ -74,6 +75,7 @@ const makeSession = Effect.gen(function* () {
               Effect.as({
                 path: "fallback" as const,
                 warm: Effect.void,
+                recovered: Effect.succeed(false),
                 changed: () =>
                   situation.pipe(
                     Effect.flatMap(({ packet }) =>
@@ -119,7 +121,7 @@ const makeSession = Effect.gen(function* () {
   const session = {
     ...made,
     // No two things are said at the very same moment.
-    hear: (words: TandemSession.Words) =>
+    hear: (words: TandemReading.Words) =>
       TestClock.adjust("1 milli").pipe(Effect.andThen(made.hear(words))),
   };
   const lines = yield* Queue.unbounded<TandemCallSource.CallLine>();
@@ -218,6 +220,35 @@ it.effect("gives the call the microphone only once the fallback has decided on w
     assert.strictEqual((yield* session.board).path, "fallback");
     yield* call.take({ callId: "c1", state: "live" });
     assert.strictEqual((yield* session.board).path, "call");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("gives the call the microphone as the pill's thread gets free, and what it said", () =>
+  Effect.gen(function* () {
+    const { session, call, grants, line, fallbackSays } = yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    const free = yield* Ref.make(false);
+    yield* session.joined!({ isFree: Ref.get(free), id: Effect.succeed(pill) });
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    assert.isFalse(
+      yield* session.hear({ id: "u1", text: "mail Kim the notes", final: true, typed: false }),
+    );
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "idle" });
+    yield* line("stay");
+    yield* session.reported(pill, "Send them to Kim?");
+    yield* Ref.set(free, true);
+    yield* session.turnEnded!;
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.include(hello.hello.recent, "They said: mail Kim the notes");
+    assert.include(hello.hello.recent, "Tandem answered: Send them to Kim?");
   }).pipe(Effect.scoped),
 );
 

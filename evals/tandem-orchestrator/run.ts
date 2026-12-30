@@ -94,6 +94,7 @@ const runCases = Effect.gen(function* () {
             tentative: one.tentative ?? "",
             ...(one.elsewhere === undefined ? {} : { elsewhere: one.elsewhere }),
             screen: one.screen,
+            thread: one.thread,
             changed: one.changed ?? [],
           }),
         );
@@ -144,6 +145,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
       })),
       Effect.provideContext(services),
     ),
+    Effect.succeed(true),
   );
 
   const session = yield* TandemSession.make.pipe(
