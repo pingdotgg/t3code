@@ -340,6 +340,8 @@ import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
 import {
   escapeTakenBeforeDictation,
+  openEscapeLayer,
+  queryOnScreen,
   shouldTypeToFocusComposer,
 } from "./composer/promptEditor/typeToFocus.ts";
 import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
@@ -3155,7 +3157,7 @@ const questionOptionForKey = (
   press: Pick<Html.KeyPayload, "key" | "code" | "meta" | "ctrl" | "alt" | "shift" | "editable"> & {
     readonly modal: boolean;
   },
-  model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
+  model: Pick<ComposerModel, "questionDraft" | "shownQuestion" | "panel">,
   props: ComposerProps,
   inAnswerBox = false,
 ): string | null => {
@@ -3175,8 +3177,13 @@ const questionOptionForKey = (
     question.draft.collapsed === question.question.id ||
     (!inAnswerBox &&
       activeElementMatches(
-        '[role="dialog"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
-      ))
+        '[role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]',
+      )) ||
+    // apps/web: an open menu, dialog, the stash drawer or a fullscreen app keeps the digit, even
+    // when focus stayed in the answer box.
+    model.panel === "stash" ||
+    openEscapeLayer() !== null ||
+    queryOnScreen("[data-mcp-app-fullscreen]") !== null
   ) {
     return null;
   }
