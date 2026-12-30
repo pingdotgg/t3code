@@ -1,4 +1,5 @@
 import {
+  machineTargetVersion,
   machineUnavailableReason,
   managedMachineUpdateDenial,
   serverUpdateSkipReason,
@@ -37,8 +38,6 @@ export interface UpdateEverythingMachine extends UpdatableMachine {
     readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
   } | null;
   readonly hostedByThisApp: boolean;
-  /** The browser loaded this app from this server, so the app moves only when it does. */
-  readonly servesThisApp?: boolean;
 }
 
 export interface RestartingMachine {
@@ -89,10 +88,9 @@ export function resolveFleetTargetVersion(
     : appTarget;
 }
 
-/** Skip current servers and app-hosted ones, which update with the app and would relaunch mid-run.
- * Desktop-managed servers use their own feed. A managed server's update mirror can trail the
- * registry, so it moves only to `appVersion`. Every other server does the same when the one serving
- * this app refuses `targetVersion`, so none moves ahead of the app. */
+/** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
+ * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
+ * release before it restarts, so no registry precheck runs here. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
@@ -107,17 +105,11 @@ export function collectServerUpdateTargets(
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
   let hasRefusal = false;
-  const appCannotFollow = machines.some(
-    (machine) =>
-      machine.servesThisApp === true &&
-      refusedUpdateReason(machine.serverConfig, targetVersion) !== null,
-  );
+  const targetVersionOf = machineTargetVersion(machines, targetVersion, appVersion);
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
-    const staysOnAppVersion =
-      config?.managedPolicy !== undefined || (appCannotFollow && machine.servesThisApp !== true);
-    const machineTarget = staysOnAppVersion ? appVersion : targetVersion;
+    const machineTarget = targetVersionOf(machine);
     if (
       config !== null &&
       resolveVersionMismatch(config.environment.serverVersion, machineTarget) === null

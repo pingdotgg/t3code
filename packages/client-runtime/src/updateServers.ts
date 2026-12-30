@@ -25,6 +25,8 @@ export interface UpdatableMachine {
   readonly connectionError?: string | null;
   /** The saved connection is switched off in Settings, so it never connects. */
   readonly turnedOff?: boolean;
+  /** The browser loaded this app from this server, so the app moves only when it does. */
+  readonly servesThisApp?: boolean;
   readonly canMaintain: boolean;
   readonly updateState: ServerUpdateState;
 }
@@ -88,6 +90,26 @@ export function managedMachineUpdateDenial(
       ? managedNightlyDeniedMessage(policy.organization, resolve)
       : undefined)
   );
+}
+
+/**
+ * Picks the version each machine moves to. A managed server's update mirror can trail the registry,
+ * so it moves only to `appVersion`. Every other server does the same when the one serving this app
+ * refuses `targetVersion`, so none moves ahead of the app.
+ */
+export function machineTargetVersion(
+  machines: ReadonlyArray<UpdatableMachine>,
+  targetVersion: string,
+  appVersion: string,
+): (machine: UpdatableMachine) => string {
+  const appCannotFollow = machines.some(
+    ({ servesThisApp, serverConfig }) =>
+      servesThisApp === true && refusedUpdateReason(serverConfig, targetVersion) !== null,
+  );
+  return ({ servesThisApp, serverConfig }) =>
+    serverConfig?.managedPolicy !== undefined || (appCannotFollow && servesThisApp !== true)
+      ? appVersion
+      : targetVersion;
 }
 
 /** Why this machine's server can't be moved to `targetVersion` from here, or null. */
