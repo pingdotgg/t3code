@@ -643,6 +643,18 @@ describe("document preview contents", () => {
                     "application/json": "a".repeat(256_001),
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": { type: "Point", coordinates: [90.4, 23.8] },
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.display.GeoJSON object>",
+                    "application/geo+json": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "application/json": ["a", "b"] } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
@@ -717,6 +729,8 @@ describe("document preview contents", () => {
             { kind: "text", text: "$$\\frac{a}{b}$$" },
             { kind: "text", text: '{"rows":["a","b"]}' },
             { kind: "text", text: "<IPython.core.display.JSON object>" },
+            { kind: "text", text: '{"type":"Point","coordinates":[90.4,23.8]}' },
+            { kind: "text", text: "<IPython.display.GeoJSON object>" },
             { kind: "text", text: '["a","b"]' },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
