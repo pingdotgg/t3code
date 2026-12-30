@@ -822,6 +822,7 @@ do {
 }
 checkTandemCall()
 checkTandemDrops()
+checkScreenLock()
 checkSpeechParts()
 try await checkSpeechRelay()
 if failures > 0 {

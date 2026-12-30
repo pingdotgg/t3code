@@ -751,6 +751,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private let stop = PillButton(symbol: "stop")
   private let close = PillButton(symbol: "xmark")
   let history = LauncherHistory()
+  var screenLock = ScreenLock()
 
   /// Tandem's live session listens: it gets every change of the words and decides what they mean.
   /// Its pill is one size and stays up.
@@ -1707,6 +1708,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
 
   func toggleListening() {
+    if screenLock.isLocked { return }
     if asleep {
       sessionMood.sleeping = false
     } else if listening {
@@ -1820,6 +1822,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Control-key gestures (live session)
 
   func controlKey(_ action: ControlKeyGesture.Action) {
+    if screenLock.isLocked { return }
     switch action {
     case .pressed:
       guard !listening, !hiddenForMissionControl else { return }
@@ -1972,6 +1975,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
   /// whether it is listening now, or nil when the pill can't show it.
   func setListening(_ on: Bool, sleeping: Bool = false) -> Bool? {
+    if screenLock.isLocked { return screenLock.sets(on ? sleeping ? .sleeping : .listening : .off) }
     if sleeping, talk == .holding || closing {
       // A held key opened it, so it goes back to off and not to waiting for its name.
       resetHeard()

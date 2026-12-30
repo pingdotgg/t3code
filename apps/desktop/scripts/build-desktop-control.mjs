@@ -42,6 +42,8 @@ if (hostPlatform !== "darwin") {
     "Launcher.swift",
     "SessionPill.swift",
     "ControlKeyGesture.swift",
+    "ScreenLock.swift",
+    "ScreenLockPill.swift",
     "SessionPillMark.swift",
     "SpeechRelay.swift",
     "VoiceEndpointing.swift",
