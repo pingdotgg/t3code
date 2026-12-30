@@ -35,7 +35,7 @@ export const NonBlankString = Schema.String.pipe(
 
 // The CLI tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
 // become a token. A trailing backslash-escaped space stays part of the last argument.
-export function trimUnescapedCliArgEdges(launchArgs: string): string {
+function trimUnescapedCliArgEdges(launchArgs: string): string {
   const start = launchArgs.trimStart();
   const trimmed = start.trimEnd();
   return trimmed.length < start.length && trimmed.endsWith("\\")
@@ -334,10 +334,6 @@ export const RunAttemptId = makeEntityId("RunAttemptId");
 export type RunAttemptId = typeof RunAttemptId.Type;
 export const NodeId = makeEntityId("NodeId");
 export type NodeId = typeof NodeId.Type;
-export const GuestShareId = makeEntityId("GuestShareId");
-export type GuestShareId = typeof GuestShareId.Type;
-export const GuestMessageId = makeEntityId("GuestMessageId");
-export type GuestMessageId = typeof GuestMessageId.Type;
 export const AuthSessionId = makeEntityId("AuthSessionId");
 export type AuthSessionId = typeof AuthSessionId.Type;
 export const RpcClientId = NonNegativeInt.pipe(Schema.brand("RpcClientId"));

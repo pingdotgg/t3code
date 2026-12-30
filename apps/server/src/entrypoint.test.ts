@@ -72,7 +72,7 @@ describe("t3 CLI", () => {
     const baseDir = NodePath.join(dir, "t3-home");
     const stateDir = NodePath.join(baseDir, "userdata");
     const binDir = NodePath.join(dir, "bin");
-    const unitPath = NodePath.join(dir, ".config", "systemd", "user", "t3code.service");
+    const unitPath = NodePath.join(dir, ".config", "systemd", "user", "navcode.service");
     const calls = NodePath.join(dir, "calls.log");
     for (const path of [stateDir, binDir, NodePath.dirname(unitPath)]) {
       NodeFS.mkdirSync(path, { recursive: true });

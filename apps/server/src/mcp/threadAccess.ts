@@ -391,7 +391,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   return { ...context, projection };
 });
 
-// Return recoverable handles before common MCP client timeouts and T3 Connect's ~100 s idle drop.
+// Return recoverable handles before common MCP client timeouts.
 export const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 export const MAX_WAIT_TIMEOUT_MS = 45_000;
 

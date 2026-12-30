@@ -10,7 +10,6 @@ import {
   createIssuePageRereader,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
-import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -206,10 +205,7 @@ function hostOptionsFor(
       ...(tracker.configured
         ? {}
         : {
-            unavailable:
-              tracker.detail === null
-                ? resolve(msg("Unavailable"))
-                : issueTrackerDetailText(tracker.detail, resolve),
+            unavailable: tracker.detail === null ? resolve(msg("Unavailable")) : tracker.detail,
           }),
     })),
   ];
@@ -704,7 +700,7 @@ export function IssuesPage() {
               <p className="px-3 text-sm text-muted-foreground">
                 {group.tracker.detail === null
                   ? gt`This tracker cannot be read right now.`
-                  : issueTrackerDetailText(group.tracker.detail, resolve)}
+                  : group.tracker.detail}
               </p>
             ) : null}
             {group.errors.map((error) => (
@@ -954,14 +950,12 @@ export function IssuesPage() {
             onAddFiles={() => undefined}
             onAddPullRequest={() => undefined}
             onAddPullRequests={() => undefined}
-            onAddDevice={() => undefined}
             browserAvailable={false}
             terminalAvailable={false}
             diffAvailable={false}
             filesAvailable={false}
             pullRequestAvailable={false}
             pullRequestsAvailable={false}
-            deviceAvailable={false}
           >
             <PullRequestMarkdownPanelContext value={rightPanelRef}>
               {renderedSurface.kind === "issue" ? (

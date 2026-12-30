@@ -1,14 +1,11 @@
 import { T } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-import { createContext, type ReactNode, use, useState } from "react";
+import { createContext, type ReactNode, useState } from "react";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { useSettingsSearchTargetId } from "./settingsLayout";
 
 const AdvancedSettingsOpenContext = createContext(true);
-
-/** False inside a collapsed fold that keeps its rows mounted, so a row can pause background work. */
-export const useAdvancedSettingsOpen = () => use(AdvancedSettingsOpenContext);
 
 /**
  * Folds power-user rows at the end of a section. `targetIds` names the search targets inside, so a

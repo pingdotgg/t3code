@@ -15,7 +15,6 @@ import {
   type TaskFolder,
   type WorkspaceFolder,
 } from "@t3tools/contracts/workspaceFolders";
-import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
 type ChangedFiles = OrchestrationV2Checkpoint["files"];
@@ -310,14 +309,6 @@ export function turnChanges(turn: TurnChangesSource): TurnChanges {
     totals.deletions += repositoryTotals.deletions;
   }
   return { rootFiles: turn.files, repositories, totals };
-}
-
-/**
- * Whether a turn has changes to show. The thread folder's own checkpoint need not be ready: a
- * plain folder holding repositories never has one, and its turns still change those repositories.
- */
-export function turnHasChanges(turn: TurnChangesSource): boolean {
-  return turn.files.length > 0 || (turn.repositories?.length ?? 0) > 0;
 }
 
 /** A repository file's path from the thread's folder, as the turn diff sections name it. */
@@ -750,115 +741,4 @@ export function repositorySectionSummary(
     deletions: status.workingTree.deletions,
     pullRequest: status.pr,
   };
-}
-
-const TRUNCATION_MARKER = /(?:\r?\n){1,2}\[truncated\]\s*$/;
-const QUOTED_PATH = String.raw`"(?:[^"\\]|\\.)*"`;
-const GIT_HEADER_PATHS = new RegExp(`^(${QUOTED_PATH}|a/.*?) (${QUOTED_PATH}|b/.*)$`);
-const HEADER_PATH_LINES = [
-  ["--- ", "a/"],
-  ["+++ ", "b/"],
-  ["rename from ", ""],
-  ["rename to ", ""],
-  ["copy from ", ""],
-  ["copy to ", ""],
-] as const;
-
-function pathInFolder(token: string, folder: string, side: "a/" | "b/" | ""): string {
-  const quoted = token.length >= 2 && token.startsWith('"') && token.endsWith('"');
-  const path = quoted ? unquoteGitPatchPath(token) : token;
-  if (path === "/dev/null" || !path.startsWith(side)) return token;
-  return quoteGitPatchPath(`${side}${folder}/${path.slice(side.length)}`);
-}
-
-function gitHeaderPaths(
-  paths: string,
-  lines: readonly string[],
-  index: number,
-): readonly [string, string] | null {
-  // An unchanged name is repeated, which settles where a name holding " b/" ends.
-  const middle = (paths.length - 1) / 2;
-  if (
-    Number.isInteger(middle) &&
-    paths.startsWith("a/") &&
-    paths.startsWith(" b/", middle) &&
-    paths.slice(2, middle) === paths.slice(middle + 3)
-  ) {
-    return [paths.slice(0, middle), paths.slice(middle + 1)];
-  }
-  // A renamed source may itself contain " b/". Its metadata gives the exact boundary.
-  if (paths.startsWith("a/") && paths.includes(" b/")) {
-    for (let i = index + 1; i < lines.length; i++) {
-      const line = lines[i]!;
-      if (line.startsWith("diff --git ") || line.startsWith("@@") || line === "GIT binary patch")
-        break;
-      const from = /^(?:rename|copy) from (.+)$/.exec(line);
-      if (!from) continue;
-      const source = `a/${from[1]}`;
-      if (paths.startsWith(`${source} `)) return [source, paths.slice(source.length + 1)];
-      break;
-    }
-  }
-  const match = GIT_HEADER_PATHS.exec(paths);
-  return match ? [match[1]!, match[2]!] : null;
-}
-
-function patchInFolder(patch: string, folder: string): string {
-  let inHeader = false;
-  let paths: readonly [string, string] | null = null;
-  return patch
-    .split("\n")
-    .map((line, index, lines) => {
-      if (line.startsWith("diff --git ")) {
-        inHeader = true;
-        paths = gitHeaderPaths(line.slice("diff --git ".length), lines, index);
-        return paths === null
-          ? line
-          : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
-      }
-      if (!inHeader) return line;
-      if (line.startsWith("@@") || line === "GIT binary patch") {
-        inHeader = false;
-        return line;
-      }
-      for (const [lead, side] of HEADER_PATH_LINES) {
-        if (!line.startsWith(lead)) continue;
-        const tab = line.endsWith("\t") ? "\t" : "";
-        const token = line.slice(lead.length, line.length - tab.length);
-        return `${lead}${pathInFolder(token, folder, side)}${tab}`;
-      }
-      if (!paths || !line.startsWith("Binary files ")) return line;
-      // A filename can contain " and ". Use the paths from this file's diff header.
-      const before =
-        line === `Binary files /dev/null and ${paths[1]} differ` ? "/dev/null" : paths[0];
-      const after =
-        line === `Binary files ${paths[0]} and /dev/null differ` ? "/dev/null" : paths[1];
-      return line === `Binary files ${before} and ${after} differ`
-        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
-          `Binary files ${pathInFolder(before, folder, "a/")} and ${pathInFolder(after, folder, "b/")} differ`
-        : line;
-    })
-    .join("\n");
-}
-
-/**
- * A turn diff as the one patch review shows. Each tracked repository's files are renamed from
- * the thread's folder, so the same path in two repositories stays two files and a review comment
- * names a path the agent can open.
- */
-export function reviewTurnDiffText(diff: Parameters<typeof turnDiffSections>[0]): string {
-  const sections = turnDiffSections(diff, "");
-  if (sections.every((section) => section.repositoryPath === null)) return diff.diff;
-  let truncated = false;
-  const patches = sections.map((section) => {
-    const marker = TRUNCATION_MARKER.exec(section.diff);
-    truncated ||= marker !== null;
-    const text = marker === null ? section.diff : section.diff.slice(0, marker.index);
-    const patch =
-      section.relativePath === "" || section.relativePath === "."
-        ? text
-        : patchInFolder(text, section.relativePath);
-    return patch.endsWith("\n") ? patch : `${patch}\n`;
-  });
-  return `${patches.join("")}${truncated ? "\n[truncated]" : ""}`;
 }

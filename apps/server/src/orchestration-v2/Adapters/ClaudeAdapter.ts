@@ -179,11 +179,7 @@ import type {
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimitReason } from "@t3tools/contracts/server";
-import {
-  type AgentFeedbackMode,
-  ClaudeSettings,
-  resolveIdleCompaction,
-} from "@t3tools/contracts/settings";
+import { ClaudeSettings, resolveIdleCompaction } from "@t3tools/contracts/settings";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
@@ -205,7 +201,6 @@ import * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -286,7 +281,6 @@ import {
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -3133,12 +3127,8 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
-  readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `preview` capability. */
   readonly browserToolsAvailable?: boolean;
-  /** The thread's T3 MCP session holds the `device` capability. */
-  readonly deviceToolsAvailable?: boolean;
-  readonly homeWidgetsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3248,12 +3238,10 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const environment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
-  const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3309,41 +3297,26 @@ export function makeClaudeQueryOptions(input: {
       append: [
         buildRuntimeInstructions({
           harness: "Claude Code",
-          agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
           CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
-            : t3CodeOrchestrationInstructions({
-                widgetRouting: input.homeWidgetsAvailable === true,
-              }) +
+            : t3CodeOrchestrationInstructions() +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
+              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "")),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(browserInstructions || input.onStop !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions || browserInstructions
+            ...(browserInstructions
               ? {
                   SubagentStart: [
                     {
-                      hooks: [
-                        subagentInstructions(
-                          [
-                            ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
-                            ...(deviceInstructions
-                              ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH]
-                              : []),
-                          ].join("\n\n"),
-                        ),
-                      ],
+                      hooks: [subagentInstructions(CLAUDE_BROWSER_INSTRUCTIONS)],
                     },
                   ],
                 }
@@ -3437,7 +3410,6 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_environment_links",
   "mcp__t3-code__t3_mcp_servers_read",
   "mcp__t3-code__t3_theme_read",
-  "mcp__t3-code__t3_widget_list",
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
@@ -17566,7 +17538,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpOverrides.sdkSettings,
           );
           const queryOptions = makeClaudeQueryOptions({
-            agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
             nativeThreadId,
@@ -17600,11 +17571,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             browserToolsAvailable: mcpSession?.capabilities?.has("preview") === true,
-            deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            homeWidgetsAvailable: Option.exists(
-              yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
-              (flags) => flags.homeWidgets,
-            ),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

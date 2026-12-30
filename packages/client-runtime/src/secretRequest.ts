@@ -624,16 +624,6 @@ export function pastedSecretNameProblem(name: string, taken: readonly string[]) 
   return taken.includes(name) ? "taken" : null;
 }
 
-/** `name`, or `name_2`, `name_3`… trimmed to stay within the 64 characters a reference allows. */
-export function uniquePastedSecretName(name: string, taken: ReadonlySet<string>) {
-  let candidate = name;
-  for (let index = 2; taken.has(candidate); index += 1) {
-    const suffix = `_${index}`;
-    candidate = name.slice(0, 64 - suffix.length) + suffix;
-  }
-  return candidate;
-}
-
 /** What `secrets.storePasted` saves: a typed key, or one read through a secret provider. */
 export type PastedSecretSource =
   | { readonly value: string }

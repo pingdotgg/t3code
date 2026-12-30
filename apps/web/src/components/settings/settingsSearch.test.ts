@@ -95,7 +95,7 @@ describe("searchSettings", () => {
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
     expect(ids("display")).toEqual(
-      expect.arrayContaining(["usage-limits-show-used", "language", "time-format"]),
+      expect.arrayContaining(["usage-limits-show-used", "time-format"]),
     );
     expect(ids("updates")).toEqual(
       expect.arrayContaining(["provider-update-checks", "continue-threads-after-server-update"]),
@@ -109,16 +109,6 @@ describe("searchSettings", () => {
         "git-fetch-interval",
       ]);
     }
-    expect(ids("microphone shortcut")).toContain("dictation-shortcut-mode");
-    expect(ids("recognition")).toEqual(
-      expect.arrayContaining([
-        "speech-translate-to-english",
-        "speech-silence-filtering",
-        "remove-filler-words",
-        "speech-streaming",
-        "speech-hardware",
-      ]),
-    );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
     expect(ids("checkouts")).toContain("project-overview");
     expect(ids("browsing")).toEqual(
@@ -148,7 +138,6 @@ describe("searchSettings", () => {
 
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
       hasEnvironment: false,
       hasProviderSettingsEnvironment: false,
       canManageLocalBackend: false,
@@ -160,21 +149,17 @@ describe("searchSettings", () => {
       "follow-change-request-templates",
       "git-fetch-interval",
       "network-access",
-      "publish-agent-activity",
       "provider-health-check-interval",
       "source-control-writer-model",
       "review-guide-model",
       "review-guide-instructions",
       "source-control-writing-style",
-      "t3-connect",
-      "hold-webhooks-while-offline",
       "tailscale-https",
       "wsl-backend",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
       "days-before-auto-settle",
       "linked-environments",
-      "agent-feedback",
       "fold-background-updates",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
@@ -192,19 +177,15 @@ describe("searchSettings", () => {
 
   it("opens Labs search results under All environments", () => {
     const labsItems = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: true,
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
       canManageLocalBackend: true,
       isWslSettingsRowVisible: true,
       hasThreadAutoSettlement: true,
       hasPrimaryEnvironment: true,
-      managedTunnelActive: true,
       hasPeerLinkHost: true,
       hasFastWorktreeCheckoutEnvironment: true,
-      hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
-      hasSecretProvidersEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
@@ -229,7 +210,6 @@ describe("searchSettings", () => {
       searchSettings(
         "fold background updates",
         filterAvailableSettingsSearchItems({
-          hasCloudPublicConfig: false,
           hasEnvironment: false,
           hasProviderSettingsEnvironment: false,
           canManageLocalBackend: false,

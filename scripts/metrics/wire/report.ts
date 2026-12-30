@@ -192,21 +192,17 @@ export function normalizeWireSnapshot(raw: unknown): WireSnapshot | null {
   return null;
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1_024) return `${bytes.toLocaleString("en-US")} B`;
   if (bytes >= 1_024 * 1_024) return `${(bytes / (1_024 * 1_024)).toFixed(2)} MiB`;
   return `${(bytes / 1_024).toFixed(1)} KiB`;
 }
 
-export function formatValue(value: number, unit: "count" | "bytes"): string {
+function formatValue(value: number, unit: "count" | "bytes"): string {
   return unit === "bytes" ? formatBytes(value) : value.toLocaleString("en-US");
 }
 
-export function formatDelta(
-  after: number,
-  before: number | undefined,
-  unit: "count" | "bytes",
-): string {
+function formatDelta(after: number, before: number | undefined, unit: "count" | "bytes"): string {
   if (before === undefined) return "—";
   const delta = after - before;
   const sign = delta > 0 ? "+" : delta < 0 ? "-" : "";

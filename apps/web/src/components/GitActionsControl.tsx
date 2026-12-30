@@ -3,7 +3,7 @@ import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-l
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
-import { useDiffTotalFormat } from "./chat/DiffStatLabel";
+import { diffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -138,7 +138,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
 
@@ -1034,8 +1034,8 @@ function CheckoutGitActionsControl({
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
-  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
-  const formatDiffTotal = useDiffTotalFormat();
+  const formatDiffCount = new Intl.NumberFormat(getFormattingLocale()).format;
+  const formatDiffTotal = diffTotalFormat();
   const messages = useMessages();
   const progressLabelId = useId();
   const gitCwd = target?.cwd ?? null;

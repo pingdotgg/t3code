@@ -21,7 +21,6 @@ import {
   ScheduledTaskError,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts/scheduledTask";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1264,7 +1263,6 @@ it.effect.each([
   { name: "is dropped by a save", next: "save" },
   { name: "is dropped once the thread's own Retry prepares the run", next: "retry" },
   { name: "is dropped with the thread", next: "delete" },
-  { name: "launches nothing when the thread's own Retry wins as it comes due", next: "race" },
 ] as const)("a one-time run's retry after an unreachable remote $name", ({ next }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
@@ -1278,7 +1276,6 @@ it.effect.each([
       () => Effect.void,
     );
     const prepareAgain = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-    const duringOriginRead = yield* Ref.make<Effect.Effect<unknown>>(Effect.void);
     const layer = makeScheduledTaskServiceLayer({
       sql,
       decorateLaunch: (real) => ({
@@ -1296,14 +1293,7 @@ it.effect.each([
             Effect.as({ sequence: 0, storedEvents: [] }),
           ),
       }),
-    }).pipe(
-      Layer.provide(
-        Layer.succeed(
-          ScheduledTaskService.ScheduledTaskWebhookOrigin,
-          Ref.get(duringOriginRead).pipe(Effect.flatten, Effect.as({ relayHookBaseUrl: null })),
-        ),
-      ),
-    );
+    });
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1426,27 +1416,6 @@ it.effect.each([
         // The retried run is still the task's run: finishing it uses the task up.
         yield* setRunStatus("completed");
         yield* Fiber.join(removed);
-      } else if (next === "race") {
-        // The scheduler has read the due row and reads the origin before it claims the retry.
-        const dueAt = Date.parse(armed!.nextRunAt!);
-        yield* Ref.set(
-          duringOriginRead,
-          Effect.gen(function* () {
-            if ((yield* Clock.currentTimeMillis) < dueAt) return;
-            yield* Ref.set(duringOriginRead, Effect.void);
-            yield* setRunStatus("preparing").pipe(Effect.orDie);
-            yield* service.subscribeList().pipe(
-              Stream.filter(({ tasks }) => tasks[0]?.nextRunAt === null),
-              Stream.runHead,
-              Effect.orDie,
-            );
-          }),
-        );
-        yield* TestClock.adjust("2 minutes");
-        assert.deepEqual(yield* Ref.get(retries), []);
-        const [current] = (yield* service.list()).tasks;
-        assert.equal(current?.lastRunStatus, "succeeded");
-        assert.isNull(current?.nextRunAt);
       } else {
         const dropped = yield* taskWhen((_, nextRunAt) => nextRunAt === null);
         if (next === "save") yield* service.upsert({ ...input, prompt: "Draft the changelog" });

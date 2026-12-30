@@ -128,10 +128,9 @@ export function editIssueCommentDraft(
 export function beginIssueCommentPost(
   registry: AtomRegistry.AtomRegistry,
   atom: IssueCommentDraftAtom,
-  dictatedBody?: string,
 ) {
   const draft = registry.get(atom);
-  const body = dictatedBody ?? draft.body;
+  const { body } = draft;
   if (draft.posting || body.trim().length === 0) return null;
   const pending = { ...draft, body, posting: true };
   registry.set(atom, pending);
@@ -280,15 +279,8 @@ export function createIssueCommentPager<E>(
 
 const SIDEBAR_PENDING_DETAILS = 4;
 
-const summaryCapabilities = {
-  github: "gitHubIssueSummaries",
-  gitlab: "gitLabIssueSummaries",
-} as const;
-
 export function linkedIssueSummaryTrackers(capabilities: ExecutionEnvironmentCapabilities) {
-  return Object.entries(summaryCapabilities).flatMap(([tracker, capability]) =>
-    capabilities[capability] === true ? [tracker] : [],
-  );
+  return capabilities.gitHubIssueSummaries === true ? ["github"] : [];
 }
 
 type SummaryTrackers = ReadonlyArray<string>;
@@ -395,7 +387,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (!Object.hasOwn(summaryCapabilities, target.input.tracker)) return;
+        if (target.input.tracker !== "github") return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -482,7 +474,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (Object.hasOwn(summaryCapabilities, input.tracker)) registry.refresh(summary(target));
+      if (input.tracker === "github") registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;

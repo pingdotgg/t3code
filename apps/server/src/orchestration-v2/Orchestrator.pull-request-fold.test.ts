@@ -22,10 +22,10 @@ const link = (
   repository: string,
   overrides: Partial<ThreadPullRequestLink> = {},
 ): ThreadPullRequestLink => ({
-  host: "source.tanstack.com",
+  host: "github.com",
   repository,
   number: 49038,
-  url: `https://source.tanstack.com/@${repository}/pull/49038`,
+  url: `https://github.com/${repository}/pull/49038`,
   source: "manual",
   linkedAt: at,
   snapshot: null,
@@ -33,10 +33,10 @@ const link = (
   ...overrides,
 });
 
-it("keeps a visible, watched companion duplicate over a dismissed first link", () => {
-  const dismissed = link("pingdotgg/t3code.private", { source: "stack-dismissed" });
-  const visible = link("pingdotgg/t3code", { watch });
-  const other = link("pingdotgg/other");
+it("keeps a visible, watched duplicate over a dismissed first link", () => {
+  const dismissed = link("Acme/Web", { source: "stack-dismissed" });
+  const visible = link("acme/web", { watch });
+  const other = link("acme/other");
 
   const folded = foldDuplicatesInto(dismissed, [dismissed, other, visible]);
 
@@ -45,8 +45,8 @@ it("keeps a visible, watched companion duplicate over a dismissed first link", (
 });
 
 it("moves a duplicate's watch onto the first visible link", () => {
-  const first = link("pingdotgg/t3code.private");
-  const watched = link("pingdotgg/t3code", { watch });
+  const first = link("Acme/Web");
+  const watched = link("acme/web", { watch });
 
   const folded = foldDuplicatesInto(first, [first, watched]);
 

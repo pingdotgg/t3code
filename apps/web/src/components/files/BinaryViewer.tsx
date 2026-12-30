@@ -7,7 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { textDirection } from "~/textDirection";
 
@@ -126,7 +126,7 @@ export default function BinaryViewer(props: {
   const messages = useMessages();
   const resolve = useStableCallback(messages);
   const handleLoad = useEffectEvent(() => props.onLoad?.());
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [archive, setArchive] = useState<Archive | null>(null);
   const [database, setDatabase] = useState<Database | null>(null);

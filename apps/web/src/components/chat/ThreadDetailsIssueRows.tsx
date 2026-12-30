@@ -6,7 +6,7 @@ import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useThreadIssueLinks } from "~/state/entities";
@@ -48,7 +48,7 @@ function LinkedIssueRow({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const formattingLocale = useFormattingLocale();
+  const formattingLocale = getFormattingLocale();
   const offersIssues = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,

@@ -272,15 +272,6 @@ export function upsertProviderWorkspaceSnapshot(
 }
 
 const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean => {
-  if (provider.driver === ProviderDriverKind.make("pi")) {
-    // Pi auth becomes known only after inventory discovery: empty means unauthenticated; failed/interactive discovery preserves unknown auth and cached models.
-    return !(
-      provider.installed &&
-      (provider.status === "ready" || provider.status === "warning") &&
-      provider.auth.status !== "unknown"
-    );
-  }
-
   if (provider.driver === ProviderDriverKind.make("acpRegistry")) {
     // Only completed ACP discovery provides nativeSessions and inventory; placeholder probes cannot establish auth for agents without sign-in.
     return !(
@@ -288,12 +279,6 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
       provider.status === "ready" &&
       provider.nativeSessions !== undefined
     );
-  }
-
-  if (provider.driver === ProviderDriverKind.make("kiro")) {
-    // Kiro is ready once `whoami` confirms the account, even when `--list-models` failed and
-    // the snapshot fell back to the built-in list.
-    return true;
   }
 
   if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
@@ -359,9 +344,6 @@ const mergeProviderModels = (
   }
 
   const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
-  // Copilot loads models and their options together, so a ready model without options has none.
-  const optionsAreComplete =
-    provider.driver === ProviderDriverKind.make("githubCopilot") && provider.status === "ready";
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
@@ -370,7 +352,7 @@ const mergeProviderModels = (
       return model;
     }
     const capabilities =
-      !optionsAreComplete && !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;

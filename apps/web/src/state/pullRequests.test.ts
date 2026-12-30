@@ -11,7 +11,6 @@ import { it as effectIt } from "@effect/vitest";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import * as Cause from "effect/Cause";
-import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -448,45 +447,6 @@ describe("pull request list answers across a reload", () => {
       expect(shown(47)).toBe("pending");
       yield* list(47, 40, "passing");
       expect(shown(47)).toBe("passing");
-    }),
-  );
-
-  effectIt.effect("uses arrival order for an Azure checkout row without server timestamps", () =>
-    Effect.gen(function* () {
-      const provider = SourceControlProviderKind.make("azure-devops");
-      const repository = "contoso/payments/_git/checkout";
-      const row = { ...listEntry(43), provider, host: "dev.azure.com", repository: "checkout" };
-      const projectLookup = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
-        Atom.make({
-          ...project,
-          environmentId: local,
-          repositoryIdentity: {
-            provider,
-            canonicalKey: row.host + "/" + repository,
-            displayName: repository,
-            locator: {
-              source: "git-remote",
-              remoteName: "origin",
-              remoteUrl: "https://dev.azure.com/" + repository,
-            },
-          },
-        }),
-      );
-      try {
-        const handlers = observations.handlers!;
-        yield* handlers.list!({ environmentId: local, input }, answer([row], row.host), registry);
-        yield* TestClock.adjust("1 millis");
-        yield* handlers.detail!(
-          { environmentId: local, input: { ...row, repository } },
-          { ...openMergeRequest, ...row, repository, mergeability: "conflicting" },
-          registry,
-        );
-        expect(
-          withObservedMergeability((atom) => registry.get(atom), local, row).mergeability,
-        ).toBe("conflicting");
-      } finally {
-        projectLookup.mockRestore();
-      }
     }),
   );
 

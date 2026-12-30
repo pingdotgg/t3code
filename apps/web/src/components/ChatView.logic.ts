@@ -175,17 +175,12 @@ export function shouldRenderPreviewMiniPlayer(
   source: PreviewMiniPlayerSource | null,
   renderedRightPanelSurface: RightPanelSurface | null,
 ): boolean {
-  if (source === null) return false;
-  if (source.kind === "browser") {
-    return !(
+  return (
+    source !== null &&
+    !(
       renderedRightPanelSurface?.kind === "preview" &&
       renderedRightPanelSurface.resourceId === source.tabId
-    );
-  }
-  return !(
-    renderedRightPanelSurface?.kind === "device" &&
-    renderedRightPanelSurface.target?.hostId === source.hostId &&
-    renderedRightPanelSurface.target.deviceId === source.deviceId
+    )
   );
 }
 

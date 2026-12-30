@@ -3,7 +3,7 @@ import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -36,7 +36,7 @@ function PullRequestBaseFreshnessWarning({
   readonly children?: ReactNode;
 }) {
   const gt = useGT();
-  const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const countFormat = new Intl.NumberFormat(getFormattingLocale());
   const [open, setOpen] = useState(false);
   if (hidden && open) setOpen(false);
   const summary =

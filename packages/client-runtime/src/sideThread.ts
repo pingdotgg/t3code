@@ -86,10 +86,3 @@ export function sideThreadOpenIntentOf(
   if (event.button === 1) return "alternate";
   return (mac ? event.metaKey : event.ctrlKey) ? "alternate" : "primary";
 }
-
-/** Where a side thread opens on mobile: the inspector pane where the layout has one. */
-export function resolveMobileSideThreadPresentation(input: {
-  readonly inspectorAvailable: boolean;
-}): "inspector" | "full-screen" {
-  return input.inspectorAvailable ? "inspector" : "full-screen";
-}

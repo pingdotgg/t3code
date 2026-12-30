@@ -467,7 +467,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
-    readonly feedbackModes?: Array<string | undefined>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
@@ -622,18 +621,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ),
               Effect.as(threadInput.providerThread),
             ),
-          startTurn: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
-          resumeTurn: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
-          compactThread: (input) =>
-            Effect.sync(() => options.feedbackModes?.push(input.agentFeedback)).pipe(
-              Effect.andThen(options.startTurn ?? Effect.void),
-            ),
+          startTurn: () => options.startTurn ?? Effect.void,
+          resumeTurn: () => options.startTurn ?? Effect.void,
+          compactThread: () => options.startTurn ?? Effect.void,
           ...(options.prepareCompaction === undefined
             ? {}
             : {
@@ -728,7 +718,6 @@ function layerTest(input: {
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
-  readonly feedbackModes?: Array<string | undefined>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
@@ -802,7 +791,6 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
-      ...(input.feedbackModes === undefined ? {} : { feedbackModes: input.feedbackModes }),
       ...(input.prepareCompaction === undefined
         ? {}
         : { prepareCompaction: input.prepareCompaction }),
@@ -998,9 +986,6 @@ const unreadableSettings =
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
   readonly projectOverride: boolean;
-  readonly deviceOverride?: boolean;
-  readonly enableAgentDeviceAccess?: boolean;
-  readonly enableDeviceSupport?: boolean;
   readonly createThread?: boolean;
   readonly projectExists?: boolean;
   readonly delegatedBy?: ThreadId;
@@ -1064,18 +1049,9 @@ function runBrowserAccessScenario(input: {
               ...(input.disabledAgentMcpServers === undefined
                 ? {}
                 : { disabledAgentMcpServers: input.disabledAgentMcpServers }),
-              ...(input.enableAgentDeviceAccess === undefined
-                ? {}
-                : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
-              ...(input.enableDeviceSupport === undefined
-                ? {}
-                : { enableDeviceSupport: input.enableDeviceSupport }),
               projectSettingsOverrides: {
                 [projectId]: {
                   enableAgentBrowserAccess: input.projectOverride,
-                  ...(input.deviceOverride === undefined
-                    ? {}
-                    : { enableAgentDeviceAccess: input.deviceOverride }),
                   ...(input.projectMcpServers === undefined
                     ? {}
                     : { mcpServers: input.projectMcpServers }),
@@ -3381,42 +3357,6 @@ it.effect("rejects a workspace on a disconnected drive before opening a provider
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>
-  Effect.gen(function* () {
-    const global = yield* runBrowserAccessScenario({
-      enableAgentBrowserAccess: false,
-      projectOverride: false,
-      enableAgentDeviceAccess: true,
-      enableDeviceSupport: false,
-    });
-    assert.isFalse(
-      global?.capabilities?.has("device"),
-      "global agent device access granted device tools with device support off",
-    );
-    const project = yield* runBrowserAccessScenario({
-      enableAgentBrowserAccess: false,
-      projectOverride: false,
-      deviceOverride: true,
-      enableDeviceSupport: false,
-    });
-    assert.isFalse(
-      project?.capabilities?.has("device"),
-      "project agent device access granted device tools with device support off",
-    );
-    const missingProject = yield* runBrowserAccessScenario({
-      enableAgentBrowserAccess: false,
-      projectOverride: false,
-      enableAgentDeviceAccess: true,
-      enableDeviceSupport: false,
-      projectExists: false,
-    });
-    assert.isFalse(
-      missingProject?.capabilities?.has("device"),
-      "agent device access granted device tools with device support off for a missing project",
-    );
-  }),
-);
-
 // regression: #49432 the four-hour idle pin cap killed background work that dies with its process
 it.effect(
   "ProviderSessionManagerV2 defers idle release while an attached thread has a listening agent server, and releases on stop or detach",
@@ -4099,67 +4039,6 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
     }),
-);
-
-it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it submits", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const feedbackModes: Array<string | undefined> = [];
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-feedback-mode");
-      const providerSessionId = idAllocator.derive.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const runtime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
-      const messageId = yield* idAllocator.allocate.message({ threadId, ordinal: 1 });
-      const turn = {
-        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
-        threadId,
-        runId,
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
-        rootNodeId: idAllocator.derive.rootNode({ runId }),
-        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-        modelSelection,
-        runtimePolicy,
-      };
-      const message = {
-        createdBy: "user",
-        creationSource: "web",
-        messageId,
-        text: "start",
-        attachments: [],
-      } as const;
-      yield* runtime.startTurn({ ...turn, message });
-      yield* runtime.resumeTurn!({ ...turn, messageId });
-      yield* runtime.compactThread!({ ...turn, message });
-      assert.deepEqual(feedbackModes, ["auto", "auto", "auto"]);
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          feedbackModes,
-          serverSettingsLayer: ServerSettings.layerTest({ agentFeedback: { mode: "auto" } }),
-        }),
-      ),
-      Effect.scoped,
-    );
-  }),
 );
 
 it.effect(

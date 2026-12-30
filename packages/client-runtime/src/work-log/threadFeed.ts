@@ -104,7 +104,6 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
   compactDynamicToolOutput,
-  homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -221,13 +220,6 @@ type RawThreadFeedEntry = (
       readonly render: HtmlRenderReference;
     }
   | {
-      readonly type: "home-widget";
-      readonly id: string;
-      readonly createdAt: string;
-      readonly runId: RunId | null;
-      readonly widgetId: string;
-    }
-  | {
       readonly type: "sent-message";
       readonly id: string;
       readonly createdAt: string;
@@ -254,7 +246,7 @@ export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly historyEndOrdinal?: number | undefined;
 };
 
-export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
+function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
   if (entry.type === "message") return entry.message.projectedItem?.item.ordinal;
   if (entry.type === "activity-group") {
     return entry.activities.at(-1)?.projectedItem.item.ordinal;
@@ -268,10 +260,7 @@ export interface ThreadFeedStreamingTextSource {
 }
 
 type ThreadFeedEntryContent =
-  | Extract<
-      RawThreadFeedEntry,
-      { type: "message" | "html-render" | "home-widget" | "sent-message" | "mcp-app" }
-    >
+  | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
       readonly type: "activity-group";
       readonly agentToggle?: {
@@ -299,7 +288,7 @@ type ThreadFeedEntryContent =
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
       readonly toolSourceKey?: string;
-      readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request";
+      readonly summaryToolIcon?: "browser" | "t3-code" | "pull-request";
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
@@ -478,7 +467,7 @@ const runFoldRowsCache = new WeakMap<
 >();
 let cachedThinkingRow: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
 
-export function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "compaction"
   );
@@ -530,36 +519,9 @@ function isResumeCompactionAnswerGroup(entry: ThreadFeedActivityGroup): boolean 
   });
 }
 
-export function isContextHandoffActivityGroup(entry: ThreadFeedActivityGroup): boolean {
+function isContextHandoffActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "handoff"
-  );
-}
-
-export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 &&
-    entry.activities[0]?.projectedItem.item.type === "secret_request"
-  );
-}
-
-export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 &&
-    entry.activities[0]?.projectedItem.item.type === "feedback_request"
-  );
-}
-
-export function isHandoffRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 &&
-    entry.activities[0]?.projectedItem.item.type === "handoff_request"
-  );
-}
-
-export function isLinkRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 && entry.activities[0]?.projectedItem.item.type === "link_request"
   );
 }
 
@@ -990,7 +952,7 @@ function toWorkLogEntry(
   }
 }
 
-export function formatItemFullDetail(
+function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
   resolve: M = mSource,
@@ -1417,9 +1379,7 @@ function unsettledRunId(latestRun: ThreadFeedLatestRun | null): RunId | null {
   return threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
 }
 
-export function threadFeedRunIsUnsettled(
-  run: ThreadFeedLatestRun | null,
-): run is ThreadFeedLatestRun {
+function threadFeedRunIsUnsettled(run: ThreadFeedLatestRun | null): run is ThreadFeedLatestRun {
   if (run === null || run.status === "queued") return false;
   return (
     run.completedAt === null ||
@@ -1452,7 +1412,7 @@ interface ThreadFeedRunFold {
   readonly label: string;
 }
 
-export function failedFeedRunIds(
+function failedFeedRunIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
   cache?: ThreadFeedCache,
@@ -1574,7 +1534,6 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
-    entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
     ? (entry.runId ?? runlessKey)
@@ -1810,22 +1769,6 @@ function isAsyncFeedMessage(message: ThreadFeedMessage): boolean {
     message.projectedItem?.item.type === "assistant_message" &&
     message.projectedItem.item.delivery === "async"
   );
-}
-
-/** The last reply of each response. Replies with no run, as in imported threads, answer the prompt above them. */
-export function terminalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
-  const lastAnswerByResponse = new Map<string, MessageId>();
-  let runlessKey = "runless";
-  for (const entry of feed) {
-    if (entry.type !== "message") continue;
-    const { message } = entry;
-    if (message.role === "user") {
-      runlessKey = `runless:${message.id}`;
-    } else if (!isAsyncFeedMessage(message)) {
-      lastAnswerByResponse.set(message.runId ?? runlessKey, message.id);
-    }
-  }
-  return new Set(lastAnswerByResponse.values());
 }
 
 /** Whether a reply's response is still being written, so its footer has to wait. */
@@ -2124,7 +2067,6 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
-    entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
     (entry.type === "activity-group" &&
@@ -3054,7 +2996,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
   );
 }
 
-export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
+const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 /** Reads the feed before tool visibility filters it, so hidden newer parent work still counts. */
 function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: RunId): number {
@@ -3747,24 +3689,6 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         render,
-      };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
-      entries.push(entry);
-      entryRows.push(index);
-      continue;
-    }
-    const homeWidgetId =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? homeWidgetIdFromToolItem(item)
-        : undefined;
-    if (homeWidgetId !== undefined) {
-      const entry: RawThreadFeedEntry = {
-        type: "home-widget",
-        id: `home-widget:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
-        historyEndOrdinal: item.ordinal,
-        createdAt,
-        runId: item.runId,
-        widgetId: homeWidgetId,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);

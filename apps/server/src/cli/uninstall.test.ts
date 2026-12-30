@@ -58,9 +58,9 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
       yield* fs.writeFileString(
         unitPath,
         BootService.renderBootServiceUnit({
-          program: ["/home/me/.t3/runtime/versions/1.0.0/t3", "__service-launcher"],
-          baseDir: "/home/me/.t3",
-          logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+          program: ["/home/me/.navcode/runtime/versions/1.0.0/t3", "__service-launcher"],
+          baseDir: "/home/me/.navcode",
+          logPath: "/home/me/.navcode/userdata/logs/boot-service.log",
           unitPath,
         }),
       );
@@ -96,7 +96,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           ),
         ),
       );
-      assert.include(output, "--base-dir '/home/me/.t3'");
+      assert.include(output, "--base-dir '/home/me/.navcode'");
     }),
   );
 
@@ -107,7 +107,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-        const baseDir = path.join(home, ".t3");
+        const baseDir = path.join(home, ".navcode");
         const entry = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
         const installed = entry("0.1.0");
         for (const executable of [installed, entry(packageJson.version)]) {

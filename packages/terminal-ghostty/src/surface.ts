@@ -145,7 +145,7 @@ function shouldBlinkTerminalCursor(state: {
   return state.focused && state.cursorBlinking && state.cursorVisible && !state.reducedMotion;
 }
 
-export function terminalContentOriginY(
+function terminalContentOriginY(
   mountHeight: number,
   padding: number,
   rows: number,
@@ -397,7 +397,7 @@ export function isTerminalCopyShortcut(
 }
 
 /** Primes native and Electron menu copy from the focused textarea; canvas has no DOM selection. */
-export function primeTerminalCopyInput(
+function primeTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value" | "select">,
   selection: string,
 ): void {
@@ -406,7 +406,7 @@ export function primeTerminalCopyInput(
   input.select();
 }
 
-export function clearPrimedTerminalCopyInput(
+function clearPrimedTerminalCopyInput(
   input: Pick<HTMLTextAreaElement, "value">,
   primedSelection: string,
 ): void {
@@ -458,7 +458,7 @@ function isTerminalCompositionCommitInput(event: Pick<InputEvent, "inputType">):
   );
 }
 
-export function isTerminalCompositionKey(
+function isTerminalCompositionKey(
   event: Pick<KeyboardEvent, "isComposing" | "key" | "keyCode">,
   composing: boolean,
 ): boolean {
@@ -556,11 +556,7 @@ function terminalWheelNotches(event: WheelEvent, zoomFactor: number): number {
 const SELECTION_AUTOSCROLL_RAMP_PX = 50;
 const SELECTION_AUTOSCROLL_MAX_ROWS = 15;
 
-export function terminalSelectionAutoscrollRows(
-  clientY: number,
-  top: number,
-  bottom: number,
-): number {
+function terminalSelectionAutoscrollRows(clientY: number, top: number, bottom: number): number {
   const distance = clientY < top ? clientY - top : clientY > bottom ? clientY - bottom : 0;
   if (distance === 0) return 0;
   const ramp = Math.max(-1, Math.min(1, distance / SELECTION_AUTOSCROLL_RAMP_PX));
@@ -817,7 +813,6 @@ export class GhosttyTerminalSurface {
     metrics: GhosttyCellMetrics,
     fontFamily: string,
     options: GhosttyTerminalSurfaceOptions,
-    private readonly stopObservingI18n: () => void,
   ) {
     this.mount = mount;
     this.view = mount.ownerDocument.defaultView ?? window;
@@ -909,57 +904,45 @@ export class GhosttyTerminalSurface {
     if (!context) throw new Error("Canvas 2D is unavailable");
     context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    const stopObservingI18n = host.subscribeLabels(updateAccessibleNames);
+    await updateAccessibleNames();
+    const fontSize = terminalFontSize(options.font?.size);
     try {
-      await updateAccessibleNames();
-      const fontSize = terminalFontSize(options.font?.size);
-      try {
-        // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
-        await ensureTerminalSymbolsFont(mount.ownerDocument);
-      } catch {}
-      const fontFamily = await loadTerminalFontFamily(
-        host,
-        mount.ownerDocument.fonts,
-        options.font?.family,
-        fontSize,
-      );
-      const metrics = measureGhosttyCell(context, fontSize, fontFamily);
-      const grid = terminalGridSize(
-        mount.clientWidth,
-        mount.clientHeight,
-        metrics,
-        CONTENT_PADDING,
-      );
-      const core = await GhosttyTerminalCore.create(
-        grid.cols,
-        grid.rows,
-        metrics.width,
-        metrics.height,
-        options.theme,
-        options.onReply,
-      );
-      const surface = new GhosttyTerminalSurface(
-        mount,
-        canvas,
-        input,
-        accessibleOutput,
-        accessibleLine,
-        lineAnnouncement,
-        scrollbar,
-        scrollbarThumb,
-        context,
-        core,
-        metrics,
-        fontFamily,
-        options,
-        stopObservingI18n,
-      );
-      surface.fit();
-      return surface;
-    } catch (error) {
-      stopObservingI18n();
-      throw error;
-    }
+      // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
+      await ensureTerminalSymbolsFont(mount.ownerDocument);
+    } catch {}
+    const fontFamily = await loadTerminalFontFamily(
+      host,
+      mount.ownerDocument.fonts,
+      options.font?.family,
+      fontSize,
+    );
+    const metrics = measureGhosttyCell(context, fontSize, fontFamily);
+    const grid = terminalGridSize(mount.clientWidth, mount.clientHeight, metrics, CONTENT_PADDING);
+    const core = await GhosttyTerminalCore.create(
+      grid.cols,
+      grid.rows,
+      metrics.width,
+      metrics.height,
+      options.theme,
+      options.onReply,
+    );
+    const surface = new GhosttyTerminalSurface(
+      mount,
+      canvas,
+      input,
+      accessibleOutput,
+      accessibleLine,
+      lineAnnouncement,
+      scrollbar,
+      scrollbarThumb,
+      context,
+      core,
+      metrics,
+      fontFamily,
+      options,
+    );
+    surface.fit();
+    return surface;
   }
 
   setVisible(visible: boolean): void {
@@ -1376,7 +1359,6 @@ export class GhosttyTerminalSurface {
     this.disposed = true;
     this.clearHoveredLink();
     this.stopObservingResize();
-    this.stopObservingI18n();
     this.mount.ownerDocument.fonts.removeEventListener("loadingdone", this.onFontsLoaded);
     this.dprMedia?.removeEventListener("change", this.onDevicePixelRatioChange);
     this.dprMedia = null;

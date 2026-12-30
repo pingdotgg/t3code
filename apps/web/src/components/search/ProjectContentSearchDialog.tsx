@@ -6,7 +6,7 @@ import { plural, T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
@@ -169,7 +169,7 @@ function OpenContentSearchDialog(props: {
 }) {
   const { target } = props;
   const gt = useGT();
-  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatCount = new Intl.NumberFormat(getFormattingLocale()).format;
   const messages = useMessages();
   const resultsId = useId();
   const { resolvedTheme } = useTheme();
@@ -252,7 +252,6 @@ function OpenContentSearchDialog(props: {
             label={gt`Match case`}
             onClick={() => setCaseSensitive((current) => !current)}
           >
-            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
             {"Aa"}
           </SearchOptionButton>
           <SearchOptionButton

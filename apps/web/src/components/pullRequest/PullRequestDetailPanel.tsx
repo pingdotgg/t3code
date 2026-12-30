@@ -55,7 +55,7 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -464,7 +464,7 @@ export function PullRequestDetailPanel({
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatCount = new Intl.NumberFormat(getFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(

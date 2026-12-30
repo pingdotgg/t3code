@@ -7,9 +7,18 @@
       "t3CodeRange": ">=0.0.44",
       "recommendedRange": ">=0.159.0",
       "ranges": [
-        { "range": ">=0.156.0", "status": "supported" },
-        { "range": ">=0.149.0 <0.156.0", "status": "unsupported" },
-        { "range": "<0.149.0", "status": "broken" }
+        {
+          "range": ">=0.156.0",
+          "status": "supported"
+        },
+        {
+          "range": ">=0.149.0 <0.156.0",
+          "status": "unsupported"
+        },
+        {
+          "range": "<0.149.0",
+          "status": "broken"
+        }
       ]
     },
     {
@@ -17,9 +26,18 @@
       "t3CodeRange": ">=0.0.42 <0.0.44",
       "recommendedRange": ">=0.156.0",
       "ranges": [
-        { "range": ">=0.156.0", "status": "supported" },
-        { "range": ">=0.149.0 <0.156.0", "status": "unsupported" },
-        { "range": "<0.149.0", "status": "broken" }
+        {
+          "range": ">=0.156.0",
+          "status": "supported"
+        },
+        {
+          "range": ">=0.149.0 <0.156.0",
+          "status": "unsupported"
+        },
+        {
+          "range": "<0.149.0",
+          "status": "broken"
+        }
       ]
     },
     {
@@ -27,19 +45,18 @@
       "t3CodeRange": ">=0.0.42",
       "recommendedRange": ">=2.1.301",
       "ranges": [
-        { "range": ">=2.1.280", "status": "supported" },
-        { "range": ">=2.1.111 <2.1.280", "status": "graceful" },
-        { "range": "<2.1.111", "status": "unsupported" }
-      ]
-    },
-    {
-      "driver": "cursor",
-      "t3CodeRange": ">=0.0.42",
-      "versionPattern": "^(\\d{4}\\.\\d{2}\\.\\d{2})-[a-f0-9]+$",
-      "recommendedRange": ">=2026.05.09",
-      "ranges": [
-        { "range": ">=2026.05.09", "status": "supported" },
-        { "range": "<2026.05.09", "status": "unknown" }
+        {
+          "range": ">=2.1.280",
+          "status": "supported"
+        },
+        {
+          "range": ">=2.1.111 <2.1.280",
+          "status": "graceful"
+        },
+        {
+          "range": "<2.1.111",
+          "status": "unsupported"
+        }
       ]
     },
     {
@@ -48,9 +65,18 @@
       "recommendedRange": ">=1.14.19 <2.0.0",
       "recommendedVersion": "1.14.19",
       "ranges": [
-        { "range": ">=2.0.0", "status": "broken" },
-        { "range": ">=1.14.19 <2.0.0", "status": "supported" },
-        { "range": "<1.14.19", "status": "broken" }
+        {
+          "range": ">=2.0.0",
+          "status": "broken"
+        },
+        {
+          "range": ">=1.14.19 <2.0.0",
+          "status": "supported"
+        },
+        {
+          "range": "<1.14.19",
+          "status": "broken"
+        }
       ]
     },
     {
@@ -59,10 +85,22 @@
       "versionPattern": "^(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=2.0.18",
       "ranges": [
-        { "range": ">=2.0.18", "status": "supported" },
-        { "range": ">=2.0.0 <2.0.18", "status": "unsupported" },
-        { "range": ">=1.14.19 <2.0.0", "status": "graceful" },
-        { "range": "<1.14.19", "status": "broken" }
+        {
+          "range": ">=2.0.18",
+          "status": "supported"
+        },
+        {
+          "range": ">=2.0.0 <2.0.18",
+          "status": "unsupported"
+        },
+        {
+          "range": ">=1.14.19 <2.0.0",
+          "status": "graceful"
+        },
+        {
+          "range": "<1.14.19",
+          "status": "broken"
+        }
       ]
     },
     {
@@ -71,10 +109,22 @@
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": "=1.4.5 || =1.4.1",
       "ranges": [
-        { "range": "=1.4.5", "status": "supported" },
-        { "range": "=1.4.1", "status": "supported" },
-        { "range": "=1.3.0", "status": "supported" },
-        { "range": "=1.1.1", "status": "supported" }
+        {
+          "range": "=1.4.5",
+          "status": "supported"
+        },
+        {
+          "range": "=1.4.1",
+          "status": "supported"
+        },
+        {
+          "range": "=1.3.0",
+          "status": "supported"
+        },
+        {
+          "range": "=1.1.1",
+          "status": "supported"
+        }
       ]
     },
     {
@@ -83,42 +133,14 @@
       "versionPattern": "^(?:agy_acp_server_)?(\\d+\\.\\d+\\.\\d+)(?:-[0-9A-Za-z.-]+)?$",
       "recommendedRange": ">=1.5.22 <2",
       "ranges": [
-        { "range": ">=1.5.1 <2", "status": "supported" },
-        { "range": "<1.5.1", "status": "broken" }
-      ]
-    },
-    {
-      "driver": "kiro",
-      "t3CodeRange": ">=0.0.46",
-      "recommendedRange": ">=2.27.0",
-      "ranges": [{ "range": ">=2.27.0", "status": "supported" }]
-    },
-    {
-      "driver": "pi",
-      "t3CodeRange": ">=0.0.46",
-      "recommendedRange": ">=1.0.0",
-      "ranges": [
-        { "range": ">=0.84.3", "status": "supported" },
-        { "range": "<0.84.3", "status": "broken" }
-      ]
-    },
-    {
-      "driver": "muse",
-      "t3CodeRange": ">=0.0.46",
-      "versionPattern": "^(\\d+\\.\\d+\\.\\d+)-R\\d+(?:\\.\\d+)?$",
-      "recommendedRange": ">=1.4.2",
-      "ranges": [
-        { "range": ">=1.4.2", "status": "supported" },
-        { "range": "<1.4.2", "status": "unknown" }
-      ]
-    },
-    {
-      "driver": "fx",
-      "t3CodeRange": ">=0.0.46",
-      "recommendedRange": ">=0.0.13",
-      "ranges": [
-        { "range": ">=0.0.13", "status": "supported" },
-        { "range": "<0.0.13", "status": "unsupported" }
+        {
+          "range": ">=1.5.1 <2",
+          "status": "supported"
+        },
+        {
+          "range": "<1.5.1",
+          "status": "broken"
+        }
       ]
     }
   ],
@@ -152,36 +174,92 @@
           "slug": "gpt-6.3-astra",
           "name": "GPT-6.3 Astra",
           "status": "current",
-          "adapter": { "codex": { "minVersion": "0.177.3" } }
+          "adapter": {
+            "codex": {
+              "minVersion": "0.177.3"
+            }
+          }
         },
-        { "slug": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "status": "current" },
-        { "slug": "gpt-6.1-terra", "name": "GPT-6.1 Terra", "status": "current" },
+        {
+          "slug": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "status": "current"
+        },
+        {
+          "slug": "gpt-6.1-terra",
+          "name": "GPT-6.1 Terra",
+          "status": "current"
+        },
         {
           "slug": "gpt-6-luna",
           "name": "GPT-6 Luna",
           "status": "current",
-          "adapter": { "codex": { "minVersion": "0.155.0" } }
+          "adapter": {
+            "codex": {
+              "minVersion": "0.155.0"
+            }
+          }
         },
-        { "slug": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "status": "legacy" },
+        {
+          "slug": "gpt-6.2-astra",
+          "name": "GPT-6.2 Astra",
+          "status": "legacy"
+        },
         {
           "slug": "gpt-6.1-sol",
           "name": "GPT-6.1 Sol",
           "status": "legacy",
-          "adapter": { "codex": { "minVersion": "0.153.0" } }
+          "adapter": {
+            "codex": {
+              "minVersion": "0.153.0"
+            }
+          }
         },
         {
           "slug": "gpt-6-astra",
           "name": "GPT-6 Astra",
           "status": "legacy",
-          "adapter": { "codex": { "minVersion": "0.153.0" } }
+          "adapter": {
+            "codex": {
+              "minVersion": "0.153.0"
+            }
+          }
         },
-        { "slug": "gpt-6-sol", "name": "GPT-6 Sol", "status": "legacy" },
-        { "slug": "gpt-5.6-sol", "name": "GPT-5.6 Sol", "status": "legacy" },
-        { "slug": "gpt-5.6-terra", "name": "GPT-5.6 Terra", "status": "legacy" },
-        { "slug": "gpt-5.6-luna", "name": "GPT-5.6 Luna", "status": "legacy" },
-        { "slug": "gpt-5.5", "name": "GPT-5.5", "status": "legacy" },
-        { "slug": "gpt-5.4-mini", "name": "GPT-5.4 Mini", "status": "legacy" },
-        { "slug": "gpt-5.3-codex-spark", "name": "GPT-5.3 Codex Spark", "status": "legacy" }
+        {
+          "slug": "gpt-6-sol",
+          "name": "GPT-6 Sol",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.6-sol",
+          "name": "GPT-5.6 Sol",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.6-terra",
+          "name": "GPT-5.6 Terra",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.6-luna",
+          "name": "GPT-5.6 Luna",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.5",
+          "name": "GPT-5.5",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.4-mini",
+          "name": "GPT-5.4 Mini",
+          "status": "legacy"
+        },
+        {
+          "slug": "gpt-5.3-codex-spark",
+          "name": "GPT-5.3 Codex Spark",
+          "status": "legacy"
+        }
       ]
     },
     "claudeAgent": {
@@ -308,17 +386,36 @@
                 "label": "Reasoning",
                 "type": "select",
                 "options": [
-                  { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium", "isDefault": true },
-                  { "id": "high", "label": "High" },
-                  { "id": "xhigh", "label": "Extra High" },
-                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "low",
+                    "label": "Low"
+                  },
+                  {
+                    "id": "medium",
+                    "label": "Medium",
+                    "isDefault": true
+                  },
+                  {
+                    "id": "high",
+                    "label": "High"
+                  },
+                  {
+                    "id": "xhigh",
+                    "label": "Extra High"
+                  },
+                  {
+                    "id": "max",
+                    "label": "Max"
+                  },
                   {
                     "id": "ultracode",
                     "label": "Ultracode",
                     "description": "xhigh effort plus multi-agent workflow orchestration"
                   },
-                  { "id": "ultrathink", "label": "Ultrathink" }
+                  {
+                    "id": "ultrathink",
+                    "label": "Ultrathink"
+                  }
                 ],
                 "promptInjectedValues": ["ultrathink"]
               }
@@ -326,7 +423,10 @@
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
+              "effortMap": {
+                "ultracode": "xhigh",
+                "ultrathink": null
+              },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -339,17 +439,36 @@
                 "label": "Reasoning",
                 "type": "select",
                 "options": [
-                  { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium", "isDefault": true },
-                  { "id": "high", "label": "High" },
-                  { "id": "xhigh", "label": "Extra High" },
-                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "low",
+                    "label": "Low"
+                  },
+                  {
+                    "id": "medium",
+                    "label": "Medium",
+                    "isDefault": true
+                  },
+                  {
+                    "id": "high",
+                    "label": "High"
+                  },
+                  {
+                    "id": "xhigh",
+                    "label": "Extra High"
+                  },
+                  {
+                    "id": "max",
+                    "label": "Max"
+                  },
                   {
                     "id": "ultracode",
                     "label": "Ultracode",
                     "description": "xhigh effort plus multi-agent workflow orchestration"
                   },
-                  { "id": "ultrathink", "label": "Ultrathink" }
+                  {
+                    "id": "ultrathink",
+                    "label": "Ultrathink"
+                  }
                 ],
                 "promptInjectedValues": ["ultrathink"]
               }
@@ -357,7 +476,10 @@
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
+              "effortMap": {
+                "ultracode": "xhigh",
+                "ultrathink": null
+              },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -370,26 +492,52 @@
                 "label": "Reasoning",
                 "type": "select",
                 "options": [
-                  { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium", "isDefault": true },
-                  { "id": "high", "label": "High" },
-                  { "id": "xhigh", "label": "Extra High" },
-                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "low",
+                    "label": "Low"
+                  },
+                  {
+                    "id": "medium",
+                    "label": "Medium",
+                    "isDefault": true
+                  },
+                  {
+                    "id": "high",
+                    "label": "High"
+                  },
+                  {
+                    "id": "xhigh",
+                    "label": "Extra High"
+                  },
+                  {
+                    "id": "max",
+                    "label": "Max"
+                  },
                   {
                     "id": "ultracode",
                     "label": "Ultracode",
                     "description": "xhigh effort plus multi-agent workflow orchestration"
                   },
-                  { "id": "ultrathink", "label": "Ultrathink" }
+                  {
+                    "id": "ultrathink",
+                    "label": "Ultrathink"
+                  }
                 ],
                 "promptInjectedValues": ["ultrathink"]
               },
-              { "id": "fastMode", "label": "Fast Mode", "type": "boolean" }
+              {
+                "id": "fastMode",
+                "label": "Fast Mode",
+                "type": "boolean"
+              }
             ]
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultracode": "xhigh", "ultrathink": null },
+              "effortMap": {
+                "ultracode": "xhigh",
+                "ultrathink": null
+              },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -669,7 +817,9 @@
             ]
           },
           "adapter": {
-            "claudeCode": { "fixedContextWindowTokens": 200000 }
+            "claudeCode": {
+              "fixedContextWindowTokens": 200000
+            }
           }
         },
         "sonnet-5": {
@@ -764,7 +914,9 @@
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultrathink": null },
+              "effortMap": {
+                "ultrathink": null
+              },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -844,17 +996,36 @@
                 "label": "Reasoning",
                 "type": "select",
                 "options": [
-                  { "id": "low", "label": "Low" },
-                  { "id": "medium", "label": "Medium", "isDefault": true },
-                  { "id": "high", "label": "High" },
-                  { "id": "xhigh", "label": "Extra High" },
-                  { "id": "max", "label": "Max" },
+                  {
+                    "id": "low",
+                    "label": "Low"
+                  },
+                  {
+                    "id": "medium",
+                    "label": "Medium",
+                    "isDefault": true
+                  },
+                  {
+                    "id": "high",
+                    "label": "High"
+                  },
+                  {
+                    "id": "xhigh",
+                    "label": "Extra High"
+                  },
+                  {
+                    "id": "max",
+                    "label": "Max"
+                  },
                   {
                     "id": "ultracode",
                     "label": "Ultracode",
                     "description": "xhigh effort plus multi-agent workflow orchestration"
                   },
-                  { "id": "ultrathink", "label": "Ultrathink" }
+                  {
+                    "id": "ultrathink",
+                    "label": "Ultrathink"
+                  }
                 ],
                 "promptInjectedValues": ["ultrathink"]
               }
@@ -862,7 +1033,9 @@
           },
           "adapter": {
             "claudeCode": {
-              "effortMap": { "ultrathink": null },
+              "effortMap": {
+                "ultrathink": null
+              },
               "fixedContextWindowTokens": 1000000
             }
           }
@@ -879,7 +1052,9 @@
             ]
           },
           "adapter": {
-            "claudeCode": { "fixedContextWindowTokens": 200000 }
+            "claudeCode": {
+              "fixedContextWindowTokens": 200000
+            }
           }
         }
       },
@@ -904,7 +1079,11 @@
           "aliases": ["opus-5.5", "claude-opus-5.5"],
           "status": "current",
           "profile": "opus-5-5",
-          "adapter": { "claudeCode": { "minVersion": "2.1.280" } }
+          "adapter": {
+            "claudeCode": {
+              "minVersion": "2.1.280"
+            }
+          }
         },
         {
           "slug": "claude-sonnet-5-5",
@@ -912,7 +1091,11 @@
           "aliases": ["sonnet-5.5", "claude-sonnet-5.5"],
           "status": "current",
           "profile": "sonnet-5-5",
-          "adapter": { "claudeCode": { "minVersion": "2.1.284" } }
+          "adapter": {
+            "claudeCode": {
+              "minVersion": "2.1.284"
+            }
+          }
         },
         {
           "slug": "claude-fable-5-2",
@@ -920,7 +1103,11 @@
           "aliases": ["fable", "fable-5.2", "claude-fable-5.2"],
           "status": "current",
           "profile": "fable-5-2",
-          "adapter": { "claudeCode": { "minVersion": "2.1.321" } }
+          "adapter": {
+            "claudeCode": {
+              "minVersion": "2.1.321"
+            }
+          }
         },
         {
           "slug": "claude-fable-5-1",
@@ -1015,7 +1202,11 @@
           "status": "current",
           "releasedAt": "2026-10-07",
           "profile": "haiku-5-5",
-          "adapter": { "claudeCode": { "minVersion": "2.1.293" } }
+          "adapter": {
+            "claudeCode": {
+              "minVersion": "2.1.293"
+            }
+          }
         },
         {
           "slug": "claude-haiku-4-5",
@@ -1038,8 +1229,16 @@
           "status": "current",
           "releasedAt": "2026-11-10"
         },
-        { "slug": "gemini-4-argon", "name": "Gemini 4 Argon", "status": "current" },
-        { "slug": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "status": "current" },
+        {
+          "slug": "gemini-4-argon",
+          "name": "Gemini 4 Argon",
+          "status": "current"
+        },
+        {
+          "slug": "gemini-3.8-flash",
+          "name": "Gemini 3.8 Flash",
+          "status": "current"
+        },
         {
           "slug": "gemini-3.8-flash-high",
           "name": "Gemini 3.8 Flash (High)",
@@ -1055,22 +1254,46 @@
           "name": "Gemini 3.8 Flash (Low)",
           "status": "current"
         },
-        { "slug": "gemini-3.7-flash-high", "name": "Gemini 3.7 Flash (High)", "status": "legacy" },
+        {
+          "slug": "gemini-3.7-flash-high",
+          "name": "Gemini 3.7 Flash (High)",
+          "status": "legacy"
+        },
         {
           "slug": "gemini-3.7-flash-medium",
           "name": "Gemini 3.7 Flash (Medium)",
           "status": "legacy"
         },
-        { "slug": "gemini-3.7-flash-low", "name": "Gemini 3.7 Flash (Low)", "status": "legacy" },
-        { "slug": "gemini-3.6-flash-high", "name": "Gemini 3.6 Flash (High)", "status": "legacy" },
+        {
+          "slug": "gemini-3.7-flash-low",
+          "name": "Gemini 3.7 Flash (Low)",
+          "status": "legacy"
+        },
+        {
+          "slug": "gemini-3.6-flash-high",
+          "name": "Gemini 3.6 Flash (High)",
+          "status": "legacy"
+        },
         {
           "slug": "gemini-3.6-flash-medium",
           "name": "Gemini 3.6 Flash (Medium)",
           "status": "legacy"
         },
-        { "slug": "gemini-3.6-flash-low", "name": "Gemini 3.6 Flash (Low)", "status": "legacy" },
-        { "slug": "gemini-pro-agent", "name": "Gemini 3.1 Pro (High)", "status": "legacy" },
-        { "slug": "gemini-3.1-pro-low", "name": "Gemini 3.1 Pro (Low)", "status": "legacy" }
+        {
+          "slug": "gemini-3.6-flash-low",
+          "name": "Gemini 3.6 Flash (Low)",
+          "status": "legacy"
+        },
+        {
+          "slug": "gemini-pro-agent",
+          "name": "Gemini 3.1 Pro (High)",
+          "status": "legacy"
+        },
+        {
+          "slug": "gemini-3.1-pro-low",
+          "name": "Gemini 3.1 Pro (Low)",
+          "status": "legacy"
+        }
       ]
     }
   }

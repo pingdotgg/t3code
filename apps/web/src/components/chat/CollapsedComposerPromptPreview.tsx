@@ -3,8 +3,6 @@ import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSk
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   CircleDashedIcon,
@@ -16,7 +14,7 @@ import {
   QuoteIcon,
   TerminalIcon,
 } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement } from "react";
 
 import { splitPromptIntoComposerSegments } from "@t3tools/client-runtime/composer-editor/mentions";
 import { composerFileNeedsReattach } from "~/composerDraftStore";
@@ -68,13 +66,6 @@ export function CollapsedComposerPromptPreview(props: {
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
-  return renderSegments(props, useMessages());
-}
-
-function renderSegments(
-  props: Parameters<typeof CollapsedComposerPromptPreview>[0],
-  m: ReturnType<typeof useMessages>,
-): ReactNode[] {
   let offset = 0;
   return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
     const key = offset;
@@ -112,11 +103,7 @@ function renderSegments(
             key={key}
             kind={entry.kind}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
-            label={
-              entry.kind === "file" && voiceMessageDuration(entry.record) !== null
-                ? m(msg("Voice"))
-                : segment.label
-            }
+            label={segment.label}
           />
         ) : (
           <ContextChipShell

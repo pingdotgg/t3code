@@ -4,21 +4,6 @@ import { composerFileLinkPath } from "./composerTrigger.ts";
 import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
-// A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
-export function resolveComposerChipRange(
-  original: string,
-  current: string,
-  { source, start, end }: { readonly source: string; readonly start: number; readonly end: number },
-) {
-  if (original.slice(start, end) !== source) return null;
-  if (current === original) return { current, start, end };
-  const before = current.startsWith(original.slice(0, end));
-  const after = current.endsWith(original.slice(start));
-  if (before === after) return null;
-  const offset = after ? current.length - original.length : 0;
-  return { current, start: start + offset, end: end + offset };
-}
-
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
   text: string,
@@ -48,9 +33,9 @@ export interface CollectComposerInlineTokensOptions {
   readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
 
-export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
+const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
 const SKILL_TRAILING_END = String.raw`\s|$|${SCRIPT_PUNCTUATION.source}`;
-export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
+const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SKILL_TRAILING_PUNCTUATION.replace("]", "\\]")}]+(?=${SKILL_TRAILING_END}))`;
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
 const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.

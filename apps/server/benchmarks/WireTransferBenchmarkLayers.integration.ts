@@ -55,7 +55,6 @@ import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
-import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as Keybindings from "../src/keybindings.ts";
 import * as EventLoopMonitor from "../src/observability/EventLoopMonitor.ts";
@@ -105,7 +104,6 @@ import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
-import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
@@ -275,7 +273,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       readHistory: () => Effect.succeed(input.telemetrySnapshots),
     }),
     ResourceAttribution.layer,
-    layerTestAnalytics,
     Layer.effect(
       ProviderRegistry.ProviderRegistry,
       Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
@@ -405,7 +402,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Layer.succeed(
       DirectEndpoints.DirectEndpoints,
       DirectEndpoints.DirectEndpoints.of({
-        subscribeChanges: Effect.succeed(Stream.empty),
         resolveAvailable: Effect.fn("wireBench.DirectEndpoints.resolveAvailable")(() =>
           Effect.succeed([{ kind: "lan" as const, httpBaseUrl: "http://127.0.0.1:3773/" }]),
         ),
@@ -471,7 +467,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
       ),
     ).pipe(Layer.provide(EnvironmentTheme.layer)),
-    HomeWidgets.layer,
     Layer.effect(
       EnvironmentAuth.EnvironmentAuth,
       Effect.map(EnvironmentAuth.EnvironmentAuth, (base) =>

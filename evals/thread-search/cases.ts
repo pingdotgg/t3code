@@ -1,5 +1,5 @@
 /** About what the command palette shows before it scrolls. */
-export const VISIBLE_ROWS = 5;
+const VISIBLE_ROWS = 5;
 
 export interface SearchThread {
   readonly title: string;

@@ -1,11 +1,4 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
-import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
-import {
-  clearReadAloudHover,
-  hoverReadAloudWord,
-  jumpReadAloudOnClick,
-  readAloudHighlightRoot,
-} from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -18,7 +11,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, ReplyIcon } from "lucide-react";
 import {
   captureAssistantMessageOpening,
   type AssistantCitationSourceAnchor,
@@ -50,7 +43,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
-  const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
 
@@ -58,17 +50,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     <>
       <div className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-        <div
-          data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
-          onClick={(event) => {
-            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
-            if (reading)
-              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
-          }}
-        >
+        <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
@@ -78,8 +60,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           >
             <ChatMarkdown
               text={messageText}
-              // Adding offsets only at completion replaces static list HTML and clears selections.
-              speechOffsets={ctx.readAloudEnabled && !emptyResponse}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
@@ -138,26 +118,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         ) : null}
       </div>
     </>
-  );
-}
-
-/** A phone Home Screen widget an agent saved; only the mobile app can place it. */
-export function HomeWidgetTimelineRow() {
-  return (
-    <div className="mx-1 flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-sm">
-      <LayoutGridIcon className="size-4 shrink-0 text-muted-foreground" />
-      <div className="min-w-0">
-        <p className="font-medium">
-          <T>Home Screen widget</T>
-        </p>
-        <p className="text-muted-foreground text-xs">
-          <T>
-            Home Screen widgets aren't supported on this platform. The next version of the T3 Code
-            phone app can add this widget.
-          </T>
-        </p>
-      </div>
-    </div>
   );
 }
 
@@ -308,14 +268,6 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
-      {!copyStreaming && message.text?.trim() && (
-        <ReadAloudButton
-          id={`${ctx.routeThreadKey}:${message.id}`}
-          text={message.text}
-          environmentId={ctx.activeThreadEnvironmentId}
-          windowsDrivePaths={ctx.windowsDrivePaths}
-        />
-      )}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}

@@ -1,11 +1,8 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
-  DesktopPreviewAnnotationVoiceConfig,
-  DesktopPreviewAnnotationVoiceEvent,
-  DesktopPreviewAnnotationVoiceState,
   PickedElementPayload,
   PickedElementStackFrame,
   PreviewAnnotationPayload,
@@ -37,8 +34,6 @@ import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
-  ANNOTATION_VOICE_EVENT_CHANNEL,
-  ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
@@ -586,10 +581,7 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   return input;
 }
 
-function startAnnotation(
-  sendEnabled: boolean,
-  voice: DesktopPreviewAnnotationVoiceConfig | undefined,
-): void {
+function startAnnotation(sendEnabled: boolean): void {
   activeSession?.teardown(false);
   let finished = false;
   const host = document.createElement("div");
@@ -682,295 +674,7 @@ function startAnnotation(
   comment.rows = 1;
   comment.className =
     "min-h-8 max-h-24 min-w-0 flex-1 resize-none overflow-y-hidden border-0 border-b border-b-transparent bg-transparent px-0 py-1.5 font-sans text-sm leading-5 text-foreground outline-none ring-0 placeholder:text-muted-foreground focus:border-b-primary focus:outline-none focus:ring-0";
-  // The textarea keeps its place and height under the level bars; only its text hides.
-  const commentField = document.createElement("div");
-  commentField.className = "min-w-0 flex-1";
-  commentField.style.position = "relative";
-  comment.classList.add("w-full");
-  const levelCanvas = document.createElement("canvas");
-  levelCanvas.className =
-    "pointer-events-none absolute inset-x-0 top-0 h-8 w-full text-muted-foreground";
-  levelCanvas.setAttribute("aria-hidden", "true");
-  levelCanvas.hidden = true;
-  commentField.append(comment, levelCanvas);
-  composerRow.appendChild(commentField);
-
-  // Recording happens in the application renderer, which owns the microphone consent.
-  // This guest only draws the controls, forwards trusted gestures, and mirrors state.
-  let voicePhase: DesktopPreviewAnnotationVoiceState["phase"] = "idle";
-  // Decided once when a dictation starts: a comment that already had text stays readable.
-  let voiceDraftHadText = false;
-  let voiceSettings = false;
-  let voiceBusy = false;
-  let voiceAvailable = false;
-  let voiceKeyCode: string | null = null;
-  let pendingVoiceSubmission: PreviewAnnotationSubmission | null = null;
-  let voiceSubmissionReady = false;
-  const micIcon: Parameters<typeof createSvg>[1] = [
-    "svg",
-    {
-      viewBox: "0 0 24 24",
-      width: "16",
-      height: "16",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "2",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-      "aria-hidden": "true",
-    },
-    [
-      ["path", { d: "M12 19v3" }],
-      ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
-      ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
-    ],
-  ];
-  const voiceButton = createButton("", "Start voice input");
-  voiceButton.replaceChildren(createSvg(document, micIcon));
-  voiceButton.className += " h-8 w-8 shrink-0 p-0 text-muted-foreground";
-  voiceButton.hidden = true;
-  voiceButton.setAttribute("aria-label", "Start voice input");
-  composerRow.appendChild(voiceButton);
-  const voiceSkip = createButton("Skip", "Skip transcript cleanup");
-  voiceSkip.className += " h-8 shrink-0 px-2.5";
-  voiceSkip.hidden = true;
-  composerRow.insertBefore(voiceSkip, voiceButton);
-  // Only an error has a row of its own: what went wrong and a way to dismiss it.
-  const voiceRow = document.createElement("div");
-  voiceRow.className = "flex min-w-0 items-center justify-end gap-1 px-2 pb-2";
-  voiceRow.hidden = true;
-  const voiceStatusText = document.createElement("span");
-  voiceStatusText.className = "min-w-0 flex-1 truncate text-right text-sm";
-  voiceStatusText.style.color = "var(--t3-destructive)";
-  voiceStatusText.setAttribute("role", "status");
-  const voiceCancel = createButton("", "Dismiss voice input error");
-  voiceCancel.setAttribute("aria-label", "Dismiss voice input error");
-  voiceCancel.replaceChildren(
-    createSvg(document, [
-      "svg",
-      { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
-      [
-        [
-          "path",
-          {
-            d: "m18 6-12 12M6 6l12 12",
-            fill: "none",
-            stroke: "currentColor",
-            "stroke-width": "2",
-            "stroke-linecap": "round",
-          },
-        ],
-      ],
-    ]),
-  );
-  voiceCancel.className += " h-7 w-7 shrink-0 p-0";
-  voiceRow.append(voiceStatusText, voiceCancel);
-  // Stop disables the microphone button, so its label change is not announced; this is.
-  const voiceProgress = document.createElement("span");
-  voiceProgress.setAttribute("role", "status");
-  voiceProgress.style.cssText =
-    "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
-  // Mirrors the app's VoiceLevelLine: one row of bars that scrolls the level, drawn only when a
-  // level arrives.
-  const levelHistory = Array<number>(512).fill(0);
-  const reducedMotionQuery =
-    typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-motion: reduce)")
-      : null;
-  const drawLevel = (level: number | null) => {
-    const context = levelCanvas.getContext("2d");
-    if (!context) return;
-    if (level !== null) {
-      levelHistory.copyWithin(0, 1);
-      levelHistory[levelHistory.length - 1] = Math.min(1, Math.max(0, level) * 2.5) ** 0.75;
-    }
-    const width = levelCanvas.clientWidth;
-    const height = levelCanvas.clientHeight;
-    const scale = window.devicePixelRatio || 1;
-    if (levelCanvas.width !== Math.round(width * scale))
-      levelCanvas.width = Math.round(width * scale);
-    if (levelCanvas.height !== Math.round(height * scale))
-      levelCanvas.height = Math.round(height * scale);
-    context.setTransform(scale, 0, 0, scale, 0, 0);
-    context.clearRect(0, 0, width, height);
-    context.fillStyle = getComputedStyle(levelCanvas).color;
-    const reducedMotion = reducedMotionQuery?.matches ?? false;
-    const bars = Math.max(1, Math.floor((width + 3) / 5));
-    const current = levelHistory[levelHistory.length - 1] ?? 0;
-    for (let bar = 0; bar < bars; bar++) {
-      const value = reducedMotion ? 0.4 : (levelHistory[levelHistory.length - bars + bar] ?? 0);
-      const barHeight = Math.max(2, value * height);
-      context.globalAlpha = reducedMotion ? 0.3 + current * 0.6 : 0.35 + value * 0.6;
-      context.fillRect(bar * 5, (height - barHeight) / 2, 2, barHeight);
-    }
-  };
-  const sendVoice = (
-    action: DesktopPreviewAnnotationVoiceEvent["action"],
-    keyboard?: KeyboardEvent,
-  ) => {
-    if (!voice || finished) return;
-    const event: DesktopPreviewAnnotationVoiceEvent = {
-      sessionId: voice.sessionId,
-      text: comment.value,
-      cursor: comment.selectionStart,
-      selectionEnd: comment.selectionEnd,
-      action,
-      ...(keyboard
-        ? {
-            keyboard: {
-              type: keyboard.type === "keyup" ? ("keyup" as const) : ("keydown" as const),
-              key: keyboard.key,
-              code: keyboard.code,
-              metaKey: keyboard.metaKey,
-              ctrlKey: keyboard.ctrlKey,
-              shiftKey: keyboard.shiftKey,
-              altKey: keyboard.altKey,
-              repeat: keyboard.repeat,
-            },
-          }
-        : {}),
-    };
-    ipcRenderer.send(ANNOTATION_VOICE_EVENT_CHANNEL, event);
-  };
-  const isDictationChord = (event: KeyboardEvent) =>
-    voice !== undefined &&
-    voice.shortcuts.some((shortcut) =>
-      matchesKeybindingShortcut(event, shortcut, navigator.platform),
-    );
-  for (const button of [voiceButton, voiceCancel, voiceSkip]) {
-    button.addEventListener("pointerdown", (event) => event.preventDefault());
-  }
-  // Page scripts cannot reach the closed shadow root, and a synthetic click never counts.
-  voiceButton.addEventListener("click", (event) => {
-    if (!event.isTrusted) return;
-    if (voiceSettings) {
-      sendVoice("settings");
-      return;
-    }
-    if (!voiceAvailable || (voiceBusy && voicePhase !== "recording")) return;
-    sendVoice(voicePhase === "recording" ? "stop" : "start");
-  });
-  voiceCancel.addEventListener("click", (event) => {
-    if (!event.isTrusted) return;
-    pendingVoiceSubmission = null;
-    sendVoice("cancel");
-  });
-  voiceSkip.addEventListener("click", (event) => {
-    if (event.isTrusted) sendVoice("skip");
-  });
-  const onVoiceState = (
-    _event: Electron.IpcRendererEvent,
-    state: DesktopPreviewAnnotationVoiceState,
-  ) => {
-    if (finished || state.sessionId !== voice?.sessionId) return;
-    const phaseChanged = voicePhase !== state.phase;
-    const submissionChanged = voiceBusy !== state.blocksSubmission;
-    const wasActive = voicePhase !== "idle" && voicePhase !== "error";
-    voicePhase = state.phase;
-    voiceSettings = state.errorAction === "settings";
-    voiceBusy = state.blocksSubmission;
-    voiceAvailable = state.available;
-    comment.readOnly = state.freezesEditor;
-    if (state.draft) {
-      voiceSubmissionReady = pendingVoiceSubmission !== null;
-      comment.value = state.draft.text;
-      comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
-      resizeComment();
-    }
-    const recording = state.phase === "recording";
-    const active = state.phase !== "idle" && state.phase !== "error";
-    if (active && !wasActive) {
-      voiceDraftHadText = comment.value.trim().length > 0;
-      // Enter and Cmd/Ctrl+Enter submit only from the comment, whichever control started dictation.
-      comment.focus({ preventScroll: true });
-    }
-    // The bars cover an empty draft from the start of recording until the transcript lands.
-    const covers =
-      !voiceDraftHadText &&
-      (recording || state.phase === "transcribing" || state.phase === "post-processing");
-    voiceButton.hidden = !state.available && !active;
-    voiceButton.disabled = active && !recording;
-    voiceButton.setAttribute("aria-busy", String(active && !recording));
-    const label = voiceSettings
-      ? "Open voice settings"
-      : recording
-        ? "Stop voice input"
-        : active
-          ? (state.status ?? "Voice input is busy")
-          : "Start voice input";
-    voiceButton.title =
-      (!active || recording) && !voiceSettings && state.shortcutLabel
-        ? `${label} (${state.shortcutLabel})`
-        : label;
-    voiceButton.setAttribute("aria-label", label);
-    if (phaseChanged)
-      voiceButton.replaceChildren(
-        createSvg(
-          document,
-          recording
-            ? [
-                "svg",
-                { viewBox: "0 0 12 12", width: "12", height: "12", "aria-hidden": "true" },
-                [
-                  [
-                    "rect",
-                    {
-                      x: "2",
-                      y: "2",
-                      width: "8",
-                      height: "8",
-                      rx: "1.5",
-                      fill: "var(--t3-destructive)",
-                    },
-                  ],
-                ],
-              ]
-            : active
-              ? [
-                  "svg",
-                  { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
-                  [
-                    [
-                      "path",
-                      {
-                        d: "M12 2a10 10 0 1 0 10 10",
-                        fill: "none",
-                        stroke: "currentColor",
-                        "stroke-width": "2",
-                        "stroke-linecap": "round",
-                      },
-                    ],
-                  ],
-                ]
-              : micIcon,
-        ),
-      );
-    voiceSkip.hidden = state.phase !== "post-processing";
-    voiceRow.hidden = state.phase !== "error";
-    voiceStatusText.textContent = state.phase === "error" ? state.status : "";
-    voiceProgress.textContent = active && !recording ? (state.status ?? "") : "";
-    const wasCovered = !levelCanvas.hidden;
-    levelCanvas.hidden = !covers;
-    comment.style.color = covers ? "transparent" : "";
-    comment.style.caretColor = covers ? "transparent" : "";
-    comment.placeholder = covers ? "" : "Describe the change…";
-    if (covers && !wasCovered) levelHistory.fill(0);
-    // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
-    levelCanvas.style.opacity = recording ? "1" : "0.5";
-    if (covers && (recording || !wasCovered)) drawLevel(recording ? state.level : null);
-    if (phaseChanged) queueEditorLayout();
-    if (phaseChanged || submissionChanged || state.draft) updateStatus();
-    if (pendingVoiceSubmission !== null) {
-      if (state.phase === "recording") sendVoice("stop");
-      if (state.phase === "error") pendingVoiceSubmission = null;
-      if (state.phase === "idle") {
-        const submission = pendingVoiceSubmission;
-        pendingVoiceSubmission = null;
-        if (voiceSubmissionReady && submission !== null) submitAnnotation(submission);
-        voiceSubmissionReady = false;
-      }
-    }
-  };
+  composerRow.appendChild(comment);
 
   const dragHandle = document.createElement("button");
   dragHandle.type = "button";
@@ -990,7 +694,7 @@ function startAnnotation(
   submit.className +=
     " h-8 shrink-0 border-primary bg-primary px-3 text-primary-foreground shadow-sm hover:bg-primary/90";
   composerRow.appendChild(submit);
-  editor.append(composerRow, voiceRow, voiceProgress);
+  editor.appendChild(composerRow);
 
   const stylePanel = document.createElement("div");
   stylePanel.className =
@@ -1036,19 +740,12 @@ function startAnnotation(
     comment.style.overflowY = comment.scrollHeight > maxHeight ? "auto" : "hidden";
     queueEditorLayout();
   };
-  comment.addEventListener("input", () => {
-    resizeComment();
-    sendVoice("sync");
-  });
+  comment.addEventListener("input", resizeComment);
 
   const updateStatus = (): void => {
     const hasTargets = selected.size > 0 || regions.length > 0 || strokes.length > 0;
-    if (!hasTargets && voiceBusy) {
-      pendingVoiceSubmission = null;
-      sendVoice("cancel");
-    }
     editor.style.display = hasTargets ? "flex" : "none";
-    submit.disabled = !hasTargets || voicePhase === "preparing" || pendingCapture;
+    submit.disabled = !hasTargets || pendingCapture;
     submit.style.opacity = hasTargets ? "1" : "0.45";
     adjust.disabled = !hasTargets;
     stylePanel.style.display = editorExpanded && selected.size > 0 ? "grid" : "none";
@@ -1804,11 +1501,7 @@ function startAnnotation(
     if (event.relatedTarget === null) clearHoverOutline();
   };
 
-  const onWindowFocus = (): void => {
-    if (editor.style.display !== "none") sendVoice("focus");
-  };
   const onWindowBlur = (): void => {
-    sendVoice("blur");
     clearHoverOutline();
   };
 
@@ -1829,9 +1522,7 @@ function startAnnotation(
     window.removeEventListener("pointerout", onPointerOut, true);
     window.removeEventListener("click", onClick, true);
     window.removeEventListener("blur", onWindowBlur);
-    window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("keydown", onKeyDown, true);
-    window.removeEventListener("keyup", onVoiceKeyUp, true);
     window.removeEventListener("scroll", onScroll, true);
     window.removeEventListener("resize", repaint);
     dragHandle.removeEventListener("pointerdown", onEditorPointerDown);
@@ -1845,7 +1536,6 @@ function startAnnotation(
     if (editorLayoutFrame !== null) window.cancelAnimationFrame(editorLayoutFrame);
     ipcRenderer.off(CANCEL_PICK_CHANNEL, onCancel);
     ipcRenderer.off(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
-    ipcRenderer.off(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
     document.documentElement.removeAttribute("data-t3code-annotation-tool");
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (sheet) => sheet !== cursorSheet,
@@ -1858,13 +1548,6 @@ function startAnnotation(
 
   const onCancel = (): void => teardown(false);
   const onCaptured = (): void => teardown(false);
-  const onVoiceKeyUp = (event: KeyboardEvent): void => {
-    if (!event.isTrusted || (event.code || event.key) !== voiceKeyCode) return;
-    voiceKeyCode = null;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    sendVoice("key", event);
-  };
   let composingIn: EventTarget | null = null;
   shadowRoot.addEventListener("compositionstart", (event) => {
     composingIn = event.target;
@@ -1876,26 +1559,6 @@ function startAnnotation(
     // Some browsers drop isComposing on an Escape the input method still owns.
     if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
     const isComposing = event.isComposing || event.keyCode === 229;
-    // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
-    if (voice && event.isTrusted && !isComposing) {
-      if (event.key === "Escape" && voiceBusy) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!event.repeat) {
-          voiceKeyCode = null;
-          pendingVoiceSubmission = null;
-          sendVoice("key", event);
-        }
-        return;
-      }
-      if (voiceAvailable && editor.style.display !== "none" && isDictationChord(event)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        voiceKeyCode = event.code || event.key;
-        sendVoice("key", event);
-        return;
-      }
-    }
     const hasModifier =
       event.metaKey ||
       event.ctrlKey ||
@@ -1922,16 +1585,6 @@ function startAnnotation(
 
   const submitAnnotation = (submission: PreviewAnnotationSubmission): void => {
     if (submission === "send" && !sendEnabled) return;
-    if (voicePhase === "preparing") return;
-    // Submitting while dictating finishes the recording and submits once the text lands.
-    if (voiceBusy) {
-      if (pendingVoiceSubmission === null) {
-        pendingVoiceSubmission = submission;
-        voiceSubmissionReady = false;
-        if (voicePhase === "recording") sendVoice("stop");
-      }
-      return;
-    }
     if (pendingCapture || (selected.size === 0 && regions.length === 0 && strokes.length === 0))
       return;
     pendingCapture = true;
@@ -1999,7 +1652,6 @@ function startAnnotation(
     if (event.isTrusted) submitAnnotation("attach");
   });
   const handleOverlayKey = (event: KeyboardEvent): void => {
-    if (event.type === "keyup") onVoiceKeyUp(event);
     if (event.type !== "keydown") return;
     onKeyDown(event);
     if (event.cancelBubble) return;
@@ -2016,9 +1668,7 @@ function startAnnotation(
   window.addEventListener("pointerout", onPointerOut, { capture: true, passive: true });
   window.addEventListener("click", onClick, { capture: true, passive: false });
   window.addEventListener("blur", onWindowBlur);
-  window.addEventListener("focus", onWindowFocus);
   window.addEventListener("keydown", onKeyDown, { capture: true });
-  window.addEventListener("keyup", onVoiceKeyUp, { capture: true });
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   window.addEventListener("resize", repaint, { passive: true });
   // Bubble phase, so the overlay's own handlers still see these events.
@@ -2027,7 +1677,6 @@ function startAnnotation(
   document.documentElement.addEventListener("focusout", onFocusOutToOverlay);
   ipcRenderer.on(CANCEL_PICK_CHANNEL, onCancel);
   ipcRenderer.on(ANNOTATION_CAPTURED_CHANNEL, onCaptured);
-  if (voice) ipcRenderer.on(ANNOTATION_VOICE_STATE_CHANNEL, onVoiceState);
   if (inputLayer) {
     document.documentElement.appendChild(inputLayer);
     inputLayer.focus({ preventScroll: true });
@@ -2038,7 +1687,6 @@ function startAnnotation(
   rootResizeObserver.observe(document.documentElement);
   refreshToolButtons();
   updateStatus();
-  sendVoice(document.hasFocus() ? "focus" : "sync");
   activeSession = {
     teardown,
     applyTheme: (theme) => applyAnnotationTheme(host, theme),
@@ -2052,14 +1700,9 @@ function startAnnotation(
 
 ipcRenderer.on(
   START_PICK_CHANNEL,
-  (
-    _event,
-    theme: DesktopPreviewAnnotationTheme | undefined,
-    sendEnabled?: boolean,
-    voice?: DesktopPreviewAnnotationVoiceConfig,
-  ) => {
+  (_event, theme: DesktopPreviewAnnotationTheme | undefined, sendEnabled?: boolean) => {
     if (theme) annotationTheme = theme;
-    startAnnotation(sendEnabled === true, voice);
+    startAnnotation(sendEnabled === true);
   },
 );
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {

@@ -97,8 +97,8 @@ export function competingBetween(
  * where that is unknown, when the 1-minute load passed this much per CPU. The load counts the
  * run's own agents too, so it is only the fallback.
  */
-export const HEAVY_LOAD_PER_CPU = 0.75;
-export const HEAVY_OTHER_CPU_SHARE = 0.25;
+const HEAVY_LOAD_PER_CPU = 0.75;
+const HEAVY_OTHER_CPU_SHARE = 0.25;
 
 /** One line per side whose runs shared the machine with heavy load, so its numbers are suspect. */
 export function loadWarnings(
@@ -159,7 +159,7 @@ export type Floors = typeof Floors.Type;
 export const SOAK_LEAK = { heapMB: 0.05, domNodes: 5, listeners: 1 } as const;
 
 /** The absolute change a metric must clear, past the relative threshold, to count. */
-export function floorFor(metric: string) {
+function floorFor(metric: string) {
   if (metric.startsWith("soak.")) {
     if (metric.includes("heapMB")) return SOAK_LEAK.heapMB;
     if (metric.includes("domNodes")) return SOAK_LEAK.domNodes;
@@ -249,7 +249,7 @@ const ceilSignificant = (value: number) => {
 };
 
 /** An A/A interval wider than this share of a metric's median makes it too noisy to gate on. */
-export const NOISY_SHARE = 0.5;
+const NOISY_SHARE = 0.5;
 
 /**
  * Each metric's spread over A/A pairs (one commit against itself) as `compareSeries` sees it: the

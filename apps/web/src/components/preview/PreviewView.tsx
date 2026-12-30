@@ -11,7 +11,6 @@ import {
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
-  DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
   PreviewAnnotationPayload,
 } from "@t3tools/contracts/ipc";
@@ -74,10 +73,8 @@ import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMin
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { startPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 
-import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
-import { randomUUID } from "~/lib/utils";
+import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { PreviewAnnotationSpeech } from "./PreviewAnnotationSpeech";
 import { previewBridge } from "./previewBridge";
 import { subscribePreviewAction } from "./previewActionBus";
 import { isHiddenFromPanel } from "./agentOpenedPreviews";
@@ -222,8 +219,6 @@ export function PreviewView({
     Boolean(onSendAnnotation);
   const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const pickActiveRef = useRef<{ cancelled: boolean } | null>(null);
-  const [annotationVoice, setAnnotationVoice] =
-    useState<DesktopPreviewAnnotationVoiceConfig | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const previewState = useThreadPreviewState(threadRef);
   const recentHistoryEntries = useThreadRecentHistory(
@@ -683,7 +678,7 @@ export function PreviewView({
           ? uploadTooLargeMessage(
               { name, sizeBytes: artifact.sizeBytes },
               maxBytes,
-              limit.indirectRoute,
+              limit.indirect,
               messages,
             )
           : fileAttachmentTooLargeMessage(name, readableBytes, messages);
@@ -856,20 +851,11 @@ export function PreviewView({
     let submitted = false;
     pickActiveRef.current = pickRequest;
     setPickActive(true);
-    // The guest learns only the dictation chords, never the whole keybinding config.
-    const voice: DesktopPreviewAnnotationVoiceConfig = {
-      sessionId: randomUUID(),
-      shortcuts: effectiveShortcutsForCommand(keybindings, "composer.dictation", {
-        context: { previewFocus: true, previewOpen: true, editableFocus: true },
-      }),
-    };
-    setAnnotationVoice(voice);
     const finishPick = () => {
       const isCurrentPick = pickActiveRef.current === pickRequest;
       if (isCurrentPick) {
         pickActiveRef.current = null;
         setPickActive(false);
-        setAnnotationVoice(null);
       }
       if (
         (isCurrentPick || submitted) &&
@@ -893,13 +879,12 @@ export function PreviewView({
       // Main's WebContents.focus() cannot move the embedder's DOM focus into a guest, so key
       // presses would stay in the app; only focusing the <webview> element hands them to the page.
       focusPreviewWebview(runtimeTabId);
-      const result = await bridge.pickElement(runtimeTabId, voice);
+      const result = await bridge.pickElement(runtimeTabId);
       if (!result || pickRequest.cancelled) return;
       // The accepted pick must survive further clicks, tab changes, and unmount; stop cancellation here.
       if (pickActiveRef.current === pickRequest) {
         pickActiveRef.current = null;
         setPickActive(false);
-        setAnnotationVoice(null);
         submitted = true;
       }
       const { annotation: picked, submission, screenshotFailed = false } = result;
@@ -962,7 +947,6 @@ export function PreviewView({
         void previewBridge.cancelPickElement(runtimeTabId).catch(() => undefined);
       }
       setPickActive(false);
-      setAnnotationVoice(null);
     };
   }, [runtimeTabId]);
 
@@ -1056,15 +1040,6 @@ export function PreviewView({
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
     >
-      {pickActive && runtimeTabId && annotationVoice ? (
-        <PreviewAnnotationSpeech
-          key={annotationVoice.sessionId}
-          threadRef={threadRef}
-          tabId={runtimeTabId}
-          config={annotationVoice}
-          keybindings={keybindings}
-        />
-      ) : null}
       <PreviewChromeRow
         url={url}
         loading={loading || serverStreamPending}

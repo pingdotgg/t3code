@@ -17,13 +17,6 @@ export function canReactPullRequestComment(
   return !["gitcafe", "gitlab", "bitbucket-data-center"].includes(detail.provider);
 }
 
-/** Bitbucket Data Center takes reactions on comments only. */
-export function canReactPullRequestDescription(
-  detail: Pick<PullRequestDetail, "provider" | "capabilities">,
-): boolean {
-  return detail.capabilities.reactions === true && detail.provider !== "bitbucket-data-center";
-}
-
 export const PULL_REQUEST_REACTION_ORDER: ReadonlyArray<PullRequestReactionContent> = [
   "thumbs-up",
   "thumbs-down",

@@ -22,7 +22,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
@@ -48,7 +48,7 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   if (!Number.isFinite(start)) return null;
   if (endedAt) {

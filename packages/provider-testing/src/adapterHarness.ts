@@ -109,7 +109,7 @@ export const turnMessage = (
     : { carriedSteerMessageIds: overrides.carriedSteerMessageIds }),
 });
 
-export const appThread = (input: {
+const appThread = (input: {
   readonly threadId: ThreadId;
   readonly modelSelection: ModelSelection;
   readonly now: DateTime.Utc;

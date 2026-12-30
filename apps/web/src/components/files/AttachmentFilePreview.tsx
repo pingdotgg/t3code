@@ -1,4 +1,3 @@
-import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -36,7 +35,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { textDirection } from "~/textDirection";
@@ -163,7 +162,7 @@ export function AttachmentFilePreview(props: {
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
@@ -573,7 +572,7 @@ export function AttachmentFilePreview(props: {
     </div>
   );
 
-  const title = voiceMessageDuration(props) === null ? props.name : gt`Audio preview`;
+  const title = props.name;
   const breadcrumb = (
     <div className="flex min-w-0 flex-1 items-center text-xs">
       <span className="shrink-0 px-0.5 text-muted-foreground">

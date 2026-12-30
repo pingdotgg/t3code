@@ -20,8 +20,7 @@ const autolinkParser = unified()
   .use(remarkEndAutolinksAtScriptPunctuation);
 
 /** Ending URLs at CJK punctuation rewrites the tree, so such text needs `markdownWithNativeAutolinks`' own parse. */
-export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown);
+const needsOwnAutolinkParse = (markdown: string): boolean => SCRIPT_PUNCTUATION.test(markdown);
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -48,7 +47,7 @@ function holdsNativeMath(text: string): boolean {
 }
 
 /** md4c may read math in this block when math rendering is on, and a URL inside math is not a link. */
-export function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
+function mayHoldNativeMath(node: Root | RootContent, source: string): boolean {
   return (
     (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") &&
     holdsNativeMath(source.slice(node.position?.start.offset, node.position?.end.offset))
@@ -61,17 +60,8 @@ function inUnfinishedHtmlTag(source: string, start: number): boolean {
   return tag >= 0 && /^<[a-z][^<>]*=["']?$/i.test(source.slice(tag, start));
 }
 
-/**
- * Whether a URL in `later` may be such an attribute of a tag that `earlier`, a block before it,
- * leaves open. Text prepared in blocks then has to be rewritten whole.
- */
-export const mayShareUnfinishedHtmlTag = {
-  earlier: (block: string): boolean => /<[a-z][^<>]*$/i.test(block),
-  later: (block: string): boolean => /^[^<>]*=["']?https?:\/\//i.test(block),
-};
-
 /** The `<url>` edit for a bare `http(s)` URL GFM linked, given the node after it, or null. */
-export function nativeAutolinkEdit(
+function nativeAutolinkEdit(
   link: Link,
   next: RootContent | undefined,
   source: string,

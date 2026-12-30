@@ -27,8 +27,8 @@ it.effect("root help stubs describe each subcommand like the subcommand itself",
           description,
           shortDescription,
         }));
-    const stubs = describe(yield* makeCli({ args: [], cloudEnabled: true }));
-    const loaded = describe(yield* makeCli({ cloudEnabled: true }));
+    const stubs = describe(yield* makeCli({ args: [] }));
+    const loaded = describe(yield* makeCli({}));
     assert.deepStrictEqual(stubs, loaded);
   }),
 );

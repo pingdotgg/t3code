@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
-import { mp3Duration, mp3FrameAt } from "../speech/synthesisTimings.ts";
+import { mp3Duration, mp3FrameAt } from "./mp3Frames.ts";
 
 // Codex chooses the audio MIME type from the saved path, even for files with no declared type.
 export const codexAudioExtensions = new Set([".wav", ".mp3", ".m4a", ".ogg", ".webm"]);

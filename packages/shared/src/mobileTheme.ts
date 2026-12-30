@@ -1,12 +1,6 @@
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import {
-  BUILT_IN_THEMES,
-  T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
-  getThemeColorsForAppearance,
-  MOBILE_DEFAULT_THEME_ID,
-  MOBILE_THEME_IDS as SHARED_MOBILE_THEME_IDS,
   RESERVED_THEME_IDS,
   THEME_COLOR_ROLES,
   type MobileThemeId as SharedMobileThemeId,
@@ -15,34 +9,6 @@ import {
   type ThemeColors,
   type ThemeDefinition,
 } from "@t3tools/shared/themePalettes";
-import {
-  STANDARD_THEME_PREVIEW_COLORS,
-  type ThemePreviewColors,
-} from "@t3tools/shared/themePreview";
-
-export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
-  gray: "#6b7280",
-  red: "#ef4444",
-  orange: "#f97316",
-  amber: "#f59e0b",
-  yellow: "#eab308",
-  lime: "#84cc16",
-  green: "#22c55e",
-  emerald: "#10b981",
-  teal: "#14b8a6",
-  cyan: "#06b6d4",
-  sky: "#0ea5e9",
-  blue: "#3b82f6",
-  indigo: "#6366f1",
-  violet: "#8b5cf6",
-  purple: "#a855f7",
-  fuchsia: "#d946ef",
-  pink: "#ec4899",
-  rose: "#f43f5e",
-};
-
-export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
-export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
 /** A theme the user added. The prefix keeps it apart from "t3-code" and "material-you". */
 export type CustomMobileThemeId = `custom:${string}`;
 export type MobileThemeId = SharedMobileThemeId | "material-you" | CustomMobileThemeId;
@@ -50,68 +16,11 @@ export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
-export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
-  readonly id: MobileThemeId;
-  readonly label: string;
-}> = [
-  { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },
-  { id: "material-you", label: "Material You" },
-  ...BUILT_IN_THEMES.map((theme) => ({ id: theme.id as MobileThemeId, label: theme.label })),
-];
-
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
 type CustomThemes = ReadonlyArray<ThemeDefinition>;
 const NO_CUSTOM_THEMES: CustomThemes = [];
-
-export function customMobileThemeId(theme: { readonly id: string }): CustomMobileThemeId {
-  return `custom:${theme.id}`;
-}
-
-function isCustomMobileThemeId(value: unknown): value is CustomMobileThemeId {
-  return typeof value === "string" && value.startsWith("custom:");
-}
-
-export function isMobileThemeId(value: unknown): value is MobileThemeId {
-  return isCustomMobileThemeId(value) || (MOBILE_THEME_IDS as readonly unknown[]).includes(value);
-}
-
-export function findCustomMobileTheme(
-  themeId: MobileThemeId,
-  customThemes: CustomThemes,
-): ThemeDefinition | undefined {
-  return customThemes.find((theme) => customMobileThemeId(theme) === themeId);
-}
-
-function customThemeColors(
-  themeId: CustomMobileThemeId,
-  appearance: MobileThemeAppearance,
-  customThemes: CustomThemes,
-): ThemeColors | null {
-  const theme = findCustomMobileTheme(themeId, customThemes);
-  return theme === undefined ? null : getThemeColorsForAppearance(theme, appearance);
-}
-
-/** The saved theme for one appearance, or the default when it is gone or has no such palette. */
-function availableMobileThemeId(
-  value: unknown,
-  appearance: MobileThemeAppearance,
-  customThemes: CustomThemes,
-): MobileThemeId {
-  if (!isMobileThemeId(value)) return DEFAULT_MOBILE_THEME_ID;
-  return isCustomMobileThemeId(value) && !customThemeColors(value, appearance, customThemes)
-    ? DEFAULT_MOBILE_THEME_ID
-    : value;
-}
-
-export function mobileThemeAppearances(
-  theme: ThemeDefinition,
-): ReadonlyArray<MobileThemeAppearance> {
-  return (["light", "dark"] as const).filter(
-    (appearance) => getThemeColorsForAppearance(theme, appearance) !== null,
-  );
-}
 
 function readSavedThemeColors(
   value: unknown,
@@ -165,74 +74,6 @@ export function readSavedMobileThemes(value: unknown): CustomThemes {
   return themes;
 }
 
-export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
-}
-
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-  readonly customThemes?: CustomThemes;
-}): MobileThemeIds {
-  const customThemes = preferences.customThemes ?? NO_CUSTOM_THEMES;
-  return {
-    light: availableMobileThemeId(
-      preferences.lightThemeId ?? preferences.themeId,
-      "light",
-      customThemes,
-    ),
-    dark: availableMobileThemeId(
-      preferences.darkThemeId ?? preferences.themeId,
-      "dark",
-      customThemes,
-    ),
-  };
-}
-
-/** Saves the added themes, uses `selected` where it has a palette, and leaves removed ones. */
-export function customThemesPatch(
-  preferences: Parameters<typeof resolveMobileThemeIds>[0],
-  customThemes: CustomThemes,
-  selected?: ThemeDefinition,
-) {
-  const themeIds = resolveMobileThemeIds({ ...preferences, customThemes });
-  const themeIdFor = (appearance: MobileThemeAppearance) =>
-    selected && mobileThemeAppearances(selected).includes(appearance)
-      ? customMobileThemeId(selected)
-      : themeIds[appearance];
-  return {
-    customThemes,
-    lightThemeId: themeIdFor("light"),
-    darkThemeId: themeIdFor("dark"),
-  };
-}
-
-export function createMobileThemeSelectionPatch(
-  themeIds: MobileThemeIds,
-  activeAppearance: MobileThemeAppearance,
-  selectedAppearance: MobileThemeAppearance,
-  value: MobileThemeId,
-) {
-  const nextThemeIds: MobileThemeIds = {
-    light: selectedAppearance === "light" ? value : themeIds.light,
-    dark: selectedAppearance === "dark" ? value : themeIds.dark,
-  };
-  return {
-    lightThemeId: nextThemeIds.light,
-    darkThemeId: nextThemeIds.dark,
-    themeId: nextThemeIds[activeAppearance],
-  };
-}
-
-export function createMobileThemePairPatch(value: MobileThemeId) {
-  return {
-    lightThemeId: value,
-    darkThemeId: value,
-    themeId: value,
-  };
-}
-
 const OKLCH_PATTERN =
   /^oklch\(\s*((?:\d+(?:\.\d*)?|\.\d+))\s+((?:\d+(?:\.\d*)?|\.\d+))\s+(-?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*\/\s*((?:\d+(?:\.\d*)?|\.\d+)))?\s*\)$/;
 
@@ -258,7 +99,7 @@ function oklabToSrgb(lightness: number, a: number, b: number) {
 }
 
 /** React Native does not accept OKLCH ColorValues, so palettes cross the app boundary as sRGB. */
-export function themeColorToNativeColor(value: string): string {
+function themeColorToNativeColor(value: string): string {
   const match = OKLCH_PATTERN.exec(value);
   if (!match) return value;
 
@@ -273,7 +114,7 @@ export function themeColorToNativeColor(value: string): string {
     : `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function nativeColors(colors: ThemeColors): ThemeColors {
+function nativeColors(colors: ThemeColors): ThemeColors {
   return Object.fromEntries(
     Object.entries(colors).map(([role, color]) => [role, themeColorToNativeColor(color)]),
   ) as ThemeColors;
@@ -296,7 +137,7 @@ function rgbChannels(color: string): readonly [number, number, number] | null {
 }
 
 /** Native chips require opaque hex; flatten translucent roles. */
-export function flattenThemeColor(color: string, surface: string): string {
+function flattenThemeColor(color: string, surface: string): string {
   const alphaHex = /^#([\da-f]{6})([\da-f]{2})$/i.exec(color);
   if (alphaHex) {
     const channels = rgbChannels(color)!;
@@ -322,26 +163,9 @@ function srgbToLinear(channel: number): number {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
 }
 
-function srgbToOklab(channels: readonly [number, number, number]) {
-  const [red = 0, green = 0, blue = 0] = channels.map(srgbToLinear);
-  const l = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
-  const m = Math.cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue);
-  const s = Math.cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  ] as const;
-}
-
 function relativeLuminance(channels: readonly [number, number, number]): number {
   const [red, green, blue] = channels.map(srgbToLinear);
   return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
-}
-
-export function isDarkThemeColor(color: string): boolean {
-  const channels = rgbChannels(color);
-  return channels !== null && relativeLuminance(channels) < 0.18;
 }
 
 function contrastRatio(
@@ -356,13 +180,13 @@ function contrastRatio(
   );
 }
 
-export function themeColorContrastRatio(first: string, second: string): number {
+function themeColorContrastRatio(first: string, second: string): number {
   const firstChannels = rgbChannels(first);
   const secondChannels = rgbChannels(second);
   return firstChannels && secondChannels ? contrastRatio(firstChannels, secondChannels) : 1;
 }
 
-export function themeColorWithContrast(
+function themeColorWithContrast(
   accent: string,
   surface: string | ReadonlyArray<string>,
   minimum = 4.5,
@@ -402,63 +226,6 @@ export function themeColorWithContrast(
     }
   }
   return `#${readable.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-}
-
-/**
- * Unlike `themeColorWithContrast`, which blends toward black or white and greys the color out,
- * this moves only OKLCH lightness and takes the most chroma sRGB allows at each step, so a vivid
- * accent stays vivid at the contrast it needs.
- */
-export function themeAccentWithContrast(
-  accent: string,
-  surfaces: ReadonlyArray<string>,
-  minimum = 4.5,
-): string {
-  const accentChannels = rgbChannels(accent);
-  const surfaceChannels = surfaces.map(rgbChannels).filter((channels) => channels !== null);
-  const minimumContrast = (channels: readonly [number, number, number]) =>
-    Math.min(...surfaceChannels.map((surface) => contrastRatio(channels, surface)));
-  if (
-    !accentChannels ||
-    surfaceChannels.length === 0 ||
-    minimumContrast(accentChannels) >= minimum
-  ) {
-    return accent;
-  }
-
-  const [lightness, a, b] = srgbToOklab(accentChannels);
-  const hue = Math.atan2(b, a);
-  const inGamut = (channels: ReadonlyArray<number>) =>
-    channels.every((channel) => channel >= -1e-4 && channel <= 1 + 1e-4);
-  const mostVivid = (stepLightness: number) => {
-    let chroma = 0;
-    let lower = 0;
-    let upper = Math.max(Math.hypot(a, b), 0.2);
-    for (let index = 0; index < 20; index += 1) {
-      const candidate = (lower + upper) / 2;
-      if (
-        inGamut(
-          oklabToLinearSrgb(stepLightness, candidate * Math.cos(hue), candidate * Math.sin(hue)),
-        )
-      ) {
-        chroma = candidate;
-        lower = candidate;
-      } else {
-        upper = candidate;
-      }
-    }
-    return oklabToSrgb(stepLightness, chroma * Math.cos(hue), chroma * Math.sin(hue));
-  };
-
-  const lighten = minimumContrast([255, 255, 255]) >= minimumContrast([0, 0, 0]);
-  const step = lighten ? 0.002 : -0.002;
-  for (let next = lightness; lighten ? next <= 1 : next >= 0; next += step) {
-    const candidate = mostVivid(next);
-    if (minimumContrast(candidate) >= minimum) {
-      return `#${candidate.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-    }
-  }
-  return lighten ? "#ffffff" : "#000000";
 }
 
 // CSS named colours, as six hex digits each.
@@ -650,7 +417,7 @@ export function themeColorWithAlpha(color: string, alpha: number): string {
   return named === undefined ? color : themeColorWithAlpha(`#${named}`, alpha);
 }
 
-export function createMobileThemeVariables(
+function createMobileThemeVariables(
   colors: ThemeColors,
   appearance: MobileThemeAppearance,
   groupedCardColor = colors.surface,
@@ -776,22 +543,6 @@ export function createMobileThemeVariables(
   };
 }
 
-export function getMobileThemeColors(
-  themeId: Exclude<MobileThemeId, "material-you">,
-  appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
-): ThemeColors {
-  if (isCustomMobileThemeId(themeId)) {
-    const custom = customThemeColors(themeId, appearance, customThemes);
-    return custom ?? getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance);
-  }
-  if (themeId === DEFAULT_MOBILE_THEME_ID) {
-    return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
-  }
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
-  return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
-}
-
 /** Grouped rows in the first color that stands out from the page; an imported theme can repeat it. */
 function customGroupedCard(colors: ThemeColors): string {
   const canvas = themeColorToNativeColor(colors.canvas);
@@ -820,69 +571,7 @@ export function getCustomMobileThemeVariables(
   );
 }
 
-export function getMobileThemeVariables(
-  themeId: Exclude<MobileThemeId, "material-you">,
-  appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
-): MobileThemeVariables {
-  if (isCustomMobileThemeId(themeId)) {
-    const custom = customThemeColors(themeId, appearance, customThemes);
-    return custom === null
-      ? getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance)
-      : getCustomMobileThemeVariables(custom, appearance);
-  }
-  const colors = getMobileThemeColors(themeId, appearance);
-  const groupedCard =
-    themeId === DEFAULT_MOBILE_THEME_ID
-      ? appearance === "light"
-        ? colors.toolbarControlHover
-        : colors.sidebarRowActive
-      : themeId === "t3-chat"
-        ? appearance === "light"
-          ? colors.toolbarControl
-          : colors.surface
-        : colors.muted;
-  const mobileColors =
-    themeId === DEFAULT_MOBILE_THEME_ID
-      ? {
-          ...colors,
-          messageSurface: flattenThemeColor(
-            themeColorWithAlpha(
-              appearance === "dark" ? colors.sidebarRowActive : colors.border,
-              0.3,
-            ),
-            colors.messageSurface,
-          ),
-        }
-      : colors;
-  return createMobileThemeVariables(
-    mobileColors,
-    appearance,
-    groupedCard,
-    themeId === "t3-chat" && appearance === "dark"
-      ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"
-        ? [colors.messageAction, colors.messageActionForeground]
-        : undefined,
-  );
-}
-
-export function getMobileThemePreviewColors(
-  themeId: MobileThemeId,
-  appearance: MobileThemeAppearance,
-  customThemes: CustomThemes = NO_CUSTOM_THEMES,
-): ThemePreviewColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
-    return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const colors = getMobileThemeColors(themeId, appearance, customThemes);
-  return {
-    canvas: themeColorToNativeColor(colors.canvas),
-    accent: themeColorToNativeColor(colors.accent),
-    messageAction: themeColorToNativeColor(colors.messageAction),
-  };
-}
-
 /** The tile behind a row's icon. In tinted themes the fills are close to the card's own color. */
-export function iconTileColor(card: string, fill: string): string {
+function iconTileColor(card: string, fill: string): string {
   return themeColorWithContrast(flattenThemeColor(fill, card), card, 1.3);
 }

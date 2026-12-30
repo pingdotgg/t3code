@@ -18,7 +18,7 @@ import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrac
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
-export function issueTrackerSecretName(
+function issueTrackerSecretName(
   tracker: IssueTrackerKind,
   accountId: IssueTrackerAccountId | null = null,
 ): string {

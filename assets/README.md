@@ -57,18 +57,3 @@ xcrun actool assets/nightly/app-icon.icon --compile assets/nightly --app-icon ap
   --minimum-deployment-target 26.0
 rm assets/nightly/app-icon.icns
 ```
-
-## Android launcher artwork
-
-Android masks the central 72dp of a 108dp adaptive canvas, so the Icon Composer exports cannot be
-used directly: their rounded-square silhouette gets framed again and the wordmark is cropped. The
-Android artwork is instead rendered from the same Icon Composer SVG sources by
-`vp run icons:export:android`:
-
-- `apps/mobile/assets/android-icon-foreground.png` and `android-icon-mark.png`: the shared
-  transparent wordmark, sized to stay inside the safe zone for both the adaptive foreground and
-  Android's monochrome themed icon
-- `apps/mobile/assets/android-icon-background-dev.png` and `-nightly.png`: full-bleed variant
-  artwork (blueprint grid and annotations; night sky and clouds). Production uses a solid color.
-
-Rerun the export after changing a layer SVG.

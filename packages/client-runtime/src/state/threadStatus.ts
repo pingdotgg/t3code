@@ -8,7 +8,6 @@ export type ThreadListStatus =
   | "approval"
   | "input"
   | "action"
-  | "request"
   | "preparing"
   | "working"
   | "waiting"
@@ -21,7 +20,6 @@ export type ThreadListStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
   | "connectionPhase"
@@ -72,16 +70,12 @@ export function waitsOnlyOnUserAction(
   );
 }
 
-export function resolveThreadRequest(thread: ThreadListStatusInput) {
+function resolveThreadRequest(thread: ThreadListStatusInput) {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
   }
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return waitsOnlyOnUserAction(thread) ? "action" : "input";
-  }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
   }
   return null;
 }
@@ -131,13 +125,7 @@ export function shouldRecedeThreadListRow(input: {
   readonly isActive: boolean;
   readonly isSelected: boolean;
 }): boolean {
-  if (
-    input.isActive ||
-    input.isSelected ||
-    input.status === "input" ||
-    input.status === "action" ||
-    input.status === "request"
-  ) {
+  if (input.isActive || input.isSelected || input.status === "input" || input.status === "action") {
     return false;
   }
   if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {

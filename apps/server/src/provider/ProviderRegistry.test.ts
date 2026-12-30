@@ -87,10 +87,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
 import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
-import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
-import { providerHostEnvironment } from "../policy/managedProviders.ts";
 
 const decodeServerProvider = Schema.decodeSync(ServerProvider);
 const encodeServerProvider = Schema.encodeSync(ServerProvider);
@@ -1287,38 +1284,35 @@ it.layer(
       );
     });
 
-    it.each(["kiro", "claudeAgent"] as const)(
-      "keeps %s models a ready probe can omit",
-      (driver) => {
-        const previousProvider = {
-          instanceId: ProviderInstanceId.make(driver),
-          driver: ProviderDriverKind.make(driver),
-          status: "ready",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          checkedAt: "2026-10-30T00:00:00.000Z",
-          version: "1.0.0",
-          models: [
-            { slug: "built-in-model", name: "Built-in", isCustom: false, capabilities: null },
-            { slug: "listed-model", name: "Listed", isCustom: false, capabilities: null },
-          ],
-          slashCommands: [],
-          skills: [],
-        } as const satisfies ServerProvider;
-        const partialProvider = {
-          ...previousProvider,
-          checkedAt: "2026-10-30T00:01:00.000Z",
-          models: [previousProvider.models[0]],
-          ...(driver === "claudeAgent" ? { modelsIncomplete: true } : {}),
-        } satisfies ServerProvider;
+    it.each(["claudeAgent"] as const)("keeps %s models a ready probe can omit", (driver) => {
+      const previousProvider = {
+        instanceId: ProviderInstanceId.make(driver),
+        driver: ProviderDriverKind.make(driver),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-10-30T00:00:00.000Z",
+        version: "1.0.0",
+        models: [
+          { slug: "built-in-model", name: "Built-in", isCustom: false, capabilities: null },
+          { slug: "listed-model", name: "Listed", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const partialProvider = {
+        ...previousProvider,
+        checkedAt: "2026-10-30T00:01:00.000Z",
+        models: [previousProvider.models[0]],
+        ...(driver === "claudeAgent" ? { modelsIncomplete: true } : {}),
+      } satisfies ServerProvider;
 
-        assert.deepStrictEqual(
-          ProviderRegistry.mergeProviderSnapshot(previousProvider, partialProvider).models,
-          [...previousProvider.models],
-        );
-      },
-    );
+      assert.deepStrictEqual(
+        ProviderRegistry.mergeProviderSnapshot(previousProvider, partialProvider).models,
+        [...previousProvider.models],
+      );
+    });
 
     it("drops a Claude gateway model the same gateway no longer lists (#43603)", () => {
       const auth = {
@@ -1429,255 +1423,6 @@ it.layer(
       assert.deepStrictEqual(mergedEmptyCatalog.slashCommands, previousProvider.slashCommands);
       assert.deepStrictEqual(mergedEmptyCatalog.skills, previousProvider.skills);
     });
-
-    describe("Pi model inventories", () => {
-      const defaultModel = {
-        slug: "default",
-        name: "Pi default",
-        isCustom: false,
-        capabilities: null,
-      } as const;
-      const currentModel = {
-        slug: "openai/gpt-6.1-sol",
-        name: "GPT-6.1-Sol",
-        isCustom: false,
-        capabilities: null,
-      } as const;
-      const removedModel = {
-        slug: "openrouter/google/gemini-2.5-pro",
-        name: "Google: Gemini 2.5 Pro",
-        isCustom: false,
-        capabilities: null,
-      } as const;
-      const customModel = {
-        slug: "custom-model",
-        name: "Custom model",
-        isCustom: true,
-        capabilities: null,
-      } as const;
-      const cachedProvider = {
-        instanceId: ProviderInstanceId.make("pi-personal"),
-        driver: ProviderDriverKind.make("pi"),
-        status: "ready",
-        enabled: true,
-        installed: true,
-        auth: { status: "authenticated", type: "pi" },
-        checkedAt: "2026-10-03T00:00:00.000Z",
-        version: "1.0.0",
-        models: [
-          defaultModel,
-          currentModel,
-          removedModel,
-          { ...customModel, slug: "removed-custom" },
-        ],
-        slashCommands: [],
-        skills: [],
-      } satisfies ServerProvider;
-      const pendingProvider = {
-        ...cachedProvider,
-        status: "warning",
-        version: null,
-        auth: { status: "unknown" },
-        models: [defaultModel, customModel],
-      } satisfies ServerProvider;
-      const failedProvider = {
-        ...pendingProvider,
-        checkedAt: "2026-10-03T00:02:00.000Z",
-        status: "ready",
-        version: "1.0.0",
-        message: "Pi is available, but T3 Code could not refresh its models and commands.",
-      } satisfies ServerProvider;
-
-      it("retains Pi inventories during incomplete probes without restoring removed custom models", () => {
-        const incompleteProviders = [
-          pendingProvider,
-          { ...pendingProvider, installed: false },
-          failedProvider,
-          { ...failedProvider, status: "error" },
-        ] satisfies ReadonlyArray<ServerProvider>;
-
-        for (const provider of incompleteProviders) {
-          assert.deepStrictEqual(
-            ProviderRegistry.mergeProviderSnapshot(cachedProvider, provider).models,
-            [defaultModel, customModel, currentModel, removedModel],
-          );
-        }
-      });
-    });
-
-    it.effect.each([
-      "replay",
-      "in-flight missing",
-      "in-flight installed",
-      "installed error",
-    ] as const)("recovers a copied driver environment after late PATH (%s)", (mode) =>
-      Effect.gen(function* () {
-        // "installed error": the CLI is found on the early PATH but its check fails until the late
-        // PATH. Installed instances may hold live sessions, so it must not be rebuilt.
-        const failsEarly = mode === "installed error";
-        const replay = mode === "replay" || failsEarly;
-        const host = { PATH: "/early/bin", T3CODE_CODEX_LAUNCH_ARGS: "hidden" };
-        const environment = providerHostEnvironment(
-          { organization: "PATH test", lockedSettings: [] },
-          host,
-        );
-        const updates = yield* DesktopTelemetryReceiver.makeDesktopShellEnvironmentUpdates(
-          host,
-          "linux",
-        );
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const finished = yield* Deferred.make<void>();
-        const paths: Array<string | undefined> = [];
-        let first = true;
-        const driverKind = ProviderDriverKind.make("pi");
-        const instanceId = ProviderInstanceId.make("late-path");
-        const driver: AnyProviderDriver = {
-          driverKind,
-          metadata: { displayName: "PATH fixture" },
-          configSchema: Schema.Unknown,
-          defaultConfig: () => ({}),
-          create: (input) =>
-            Effect.gen(function* () {
-              const copied = { ...environment };
-              paths.push(copied.PATH);
-              const late = copied.PATH?.includes("/late/bin") === true;
-              const installed = mode === "in-flight installed" || failsEarly || late;
-              const ready = failsEarly ? late : installed;
-              const snapshot: ServerProvider = {
-                instanceId,
-                driver: driverKind,
-                enabled: true,
-                installed: false,
-                status: "warning",
-                auth: { status: "unknown" },
-                version: null,
-                checkedAt: "2026-10-03T00:00:00.000Z",
-                models: [],
-                slashCommands: [],
-                skills: [],
-              };
-              const current = yield* Ref.make(snapshot);
-              return {
-                instanceId: input.instanceId,
-                driverKind,
-                enabled: true,
-                displayName: undefined,
-                continuationIdentity: { driverKind, continuationKey: `${driverKind}:late-path` },
-                snapshot: {
-                  resolveMaintenance: () =>
-                    Effect.succeed(
-                      makeManualOnlyProviderMaintenanceCapabilities({
-                        provider: driverKind,
-                        packageName: null,
-                      }),
-                    ),
-                  getSnapshot: Ref.get(current),
-                  refresh: Effect.gen(function* () {
-                    if (first && !replay) {
-                      first = false;
-                      yield* Deferred.succeed(entered, undefined);
-                      yield* Deferred.await(release);
-                    }
-                    const checked = {
-                      ...snapshot,
-                      installed,
-                      status: ready ? ("ready" as const) : ("error" as const),
-                      ...(ready
-                        ? {}
-                        : {
-                            message: "Provider probe failed: transport failed.",
-                          }),
-                    };
-                    yield* Ref.set(current, checked);
-                    return checked;
-                  }),
-                  streamChanges: Stream.empty,
-                  applyUsageLimits: () => Effect.void,
-                },
-                orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-                textGeneration: {} as ProviderInstance["textGeneration"],
-              } satisfies ProviderInstance;
-            }),
-        };
-        const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
-          drivers: [driver],
-          configMap: { [instanceId]: { driver: driverKind, enabled: true } },
-        }).pipe(
-          Effect.provide(
-            SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
-          ),
-        );
-        yield* Effect.gen(function* () {
-          const registry = yield* ProviderRegistry.ProviderRegistry;
-          const running = replay ? undefined : yield* registry.refresh().pipe(Effect.forkScoped);
-          if (running) yield* Deferred.await(entered);
-          yield* updates.apply({
-            version: 1,
-            type: "shellEnvironment",
-            platform: "linux",
-            discovered: true,
-            environment: { PATH: "/early/bin:/late/bin" },
-          });
-          expect(paths).toEqual(["/early/bin"]);
-          if (replay) {
-            yield* Layer.build(
-              ProviderHostPathWatcher.layer.pipe(
-                Layer.provide(
-                  DesktopTelemetryReceiver.layerTest({ pathChanges: updates.pathChanges }),
-                ),
-                Layer.provide(
-                  Layer.succeed(ProviderRegistry.ProviderRegistry, {
-                    ...registry,
-                    rebuildMissingAndRefresh: registry.rebuildMissingAndRefresh.pipe(
-                      Effect.tap(() => Deferred.succeed(finished, undefined)),
-                    ),
-                  }),
-                ),
-              ),
-            );
-          } else {
-            yield* registry.rebuildMissingAndRefresh.pipe(
-              Effect.tap(() => Deferred.succeed(finished, undefined)),
-              Effect.forkScoped({ startImmediately: true }),
-            );
-            expect(paths).toEqual(["/early/bin"]);
-          }
-          yield* Deferred.succeed(release, undefined);
-          if (running) yield* Fiber.join(running);
-          yield* Deferred.await(finished);
-          expect(
-            (yield* registry.getProviders).find((row) => row.instanceId === instanceId)?.installed,
-          ).toBe(true);
-          expect(paths).toEqual(
-            mode === "in-flight installed" || mode === "installed error"
-              ? ["/early/bin"]
-              : ["/early/bin", "/early/bin:/late/bin"],
-          );
-        }).pipe(
-          Effect.provide(
-            ProviderRegistry.layer.pipe(
-              Layer.provide(
-                Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
-              ),
-              Layer.provide(
-                Layer.succeed(
-                  ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
-                  built.mutator,
-                ),
-              ),
-            ),
-          ),
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-late-path-" }).pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      ),
-    );
 
     describe("Codex model inventories", () => {
       const cachedProvider = {

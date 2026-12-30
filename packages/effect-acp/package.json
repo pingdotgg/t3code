@@ -7,7 +7,6 @@
     "./agent": "./src/agent.ts",
     "./schema": "./src/schema.ts",
     "./compat": "./src/compat.ts",
-    "./rpc": "./src/rpc.ts",
     "./protocol": "./src/protocol.ts",
     "./errors": "./src/errors.ts",
     "./schema-v1": "./src/_generated/schema-v1.gen.ts"

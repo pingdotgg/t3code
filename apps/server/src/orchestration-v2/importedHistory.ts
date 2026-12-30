@@ -19,8 +19,7 @@ export interface ImportedHistoryMessage {
 }
 
 /**
- * The context a message keeps in another environment. Its files do not move with it, and guest
- * attribution names a share only the environment that opened it can vouch for.
+ * The context a message keeps in another environment. Its files do not move with it.
  */
 export function importableContext(
   context: OrchestrationMessageContext | undefined,

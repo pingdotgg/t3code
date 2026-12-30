@@ -19,9 +19,6 @@ const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "opencode",
   "antigravity",
-  "cursor",
-  "githubCopilot",
-  "pi",
   "acpRegistry",
 ]);
 

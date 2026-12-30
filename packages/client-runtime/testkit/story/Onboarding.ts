@@ -7,18 +7,11 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import * as TokenStore from "../../src/authorization/tokenStore.ts";
-import {
-  BearerConnectionCredential,
-  BearerConnectionProfile,
-  BearerConnectionRegistration,
-  SshConnectionProfile,
-  type ConnectionCatalogEntry,
-} from "../../src/connection/catalog.ts";
-import { BearerConnectionTarget, type ConnectionBlockedError } from "../../src/connection/model.ts";
+import { SshConnectionProfile, type ConnectionCatalogEntry } from "../../src/connection/catalog.ts";
+import { type ConnectionBlockedError } from "../../src/connection/model.ts";
 import { prepareBearerConnectionUpdate } from "../../src/connection/onboarding.ts";
 import { doStep, expectStep } from "./Actors.ts";
-import { createStoryStore, type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
+import { type ClientStoryState, type HostRef, type StoryStep } from "./Runner.ts";
 
 const SSH_TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -27,31 +20,10 @@ const SSH_TARGET: DesktopSshEnvironmentTarget = {
   port: 22,
 };
 
-const onboardingStore = createStoryStore(() => ({
-  rememberedRelayGenerations: new Map<
-    string,
-    { readonly generation: number; readonly learnedRouteId: string }
-  >(),
-}));
-
 const allRoutes = (entry: ConnectionCatalogEntry) => [
   { target: entry.target, profile: entry.profile },
   ...(entry.alternateRoutes ?? []),
 ];
-
-const findLearnedRouteId = (entry: ConnectionCatalogEntry): string => {
-  const learned = allRoutes(entry).find(
-    (r) =>
-      Option.isSome(r.profile) &&
-      r.profile.value._tag === "BearerConnectionProfile" &&
-      r.profile.value.learned === true,
-  );
-  expect(learned).toBeDefined();
-  if (learned === undefined || learned.target._tag !== "BearerConnectionTarget") {
-    throw new Error(`No learned BearerConnectionTarget found for '${entry.target.environmentId}'`);
-  }
-  return learned.target.connectionId;
-};
 
 const requireEntry = Effect.fn("OnboardingStory.requireEntry")(function* (
   state: ClientStoryState,
@@ -159,98 +131,6 @@ export const Onboarding = {
         });
         expect(updated.target.environmentId).toBe(ref.environmentId);
       }),
-    );
-  },
-
-  pairDirectly(
-    ref: HostRef,
-    options?: {
-      readonly expectFailure?: boolean;
-      readonly expectRevokedPairingLinks?: ReadonlyArray<string>;
-      readonly expectZeroPairingMints?: boolean;
-    },
-  ): StoryStep {
-    return doStep(
-      `pairDirectly ${options?.expectFailure ? "fails " : ""}on ${ref.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const routeId = findLearnedRouteId(yield* requireEntry(state, ref));
-          const call = state
-            .onboarding()
-            .pairDirectly({ environmentId: ref.environmentId, routeId });
-          if (options?.expectFailure === true) {
-            expect(Exit.isFailure(yield* Effect.exit(call))).toBe(true);
-            if (options.expectRevokedPairingLinks !== undefined) {
-              expect(state.host(ref).revokedPairingLinks).toEqual(
-                options.expectRevokedPairingLinks,
-              );
-            }
-            if (options.expectZeroPairingMints === true) {
-              expect(
-                state
-                  .host(ref)
-                  .httpRequests.filter((r) => r.pathname === "/api/auth/pairing-token"),
-              ).toHaveLength(0);
-            }
-            return;
-          }
-          yield* call;
-        }),
-    );
-  },
-
-  rememberRelayGeneration(ref: HostRef, as: string): StoryStep {
-    return doStep(`remember relayGeneration '${as}' for ${ref.environmentId}`, (state) =>
-      Effect.gen(function* () {
-        const learnedRouteId = findLearnedRouteId(yield* requireEntry(state, ref));
-        const generation = yield* state.registry().relayGeneration;
-        onboardingStore
-          .get(state)
-          .rememberedRelayGenerations.set(as, { generation, learnedRouteId });
-      }),
-    );
-  },
-
-  expectStaleDirectPairingRejected(
-    ref: HostRef,
-    options: {
-      readonly rememberedKey: string;
-      readonly httpBaseUrl: string;
-      readonly wsBaseUrl: string;
-    },
-  ): StoryStep {
-    return expectStep(
-      `stale directPairing registration rejected for ${ref.environmentId}`,
-      (state) =>
-        Effect.gen(function* () {
-          const saved = onboardingStore
-            .get(state)
-            .rememberedRelayGenerations.get(options.rememberedKey);
-          if (saved === undefined)
-            throw new Error(`No remembered relay generation '${options.rememberedKey}'`);
-          const label = state.host(ref).descriptor.label;
-          const connectionId = "bearer:stale-direct";
-          const registered = yield* state.registry().register(
-            new BearerConnectionRegistration({
-              target: new BearerConnectionTarget({
-                environmentId: ref.environmentId,
-                label,
-                connectionId,
-              }),
-              profile: new BearerConnectionProfile({
-                connectionId,
-                environmentId: ref.environmentId,
-                label,
-                httpBaseUrl: options.httpBaseUrl,
-                wsBaseUrl: options.wsBaseUrl,
-                pairedOver: "t3-connect",
-              }),
-              credential: new BearerConnectionCredential({ token: "stale-tok" }),
-            }),
-            { directPairing: { generation: saved.generation, routeId: saved.learnedRouteId } },
-          );
-          expect(registered).toBe(false);
-        }),
     );
   },
 
@@ -362,32 +242,9 @@ export const Onboarding = {
     );
   },
 
-  seedStaleDpopToken(ref: HostRef): StoryStep {
-    return doStep(`seed stale DPoP token for ${ref.environmentId}`, (state) => {
-      const host = state.host(ref);
-      state.storage.dpopTokens.set(
-        ref.environmentId,
-        new TokenStore.RemoteDpopAccessToken({
-          environmentId: ref.environmentId,
-          accountId: "account-1",
-          label: host.descriptor.label,
-          endpoint: {
-            httpBaseUrl: host.httpBaseUrl,
-            wsBaseUrl: host.wsBaseUrl,
-            providerKind: "cloudflare_tunnel",
-          },
-          accessToken: "stale-dpop",
-          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-          dpopThumbprint: "thumbprint-1",
-        }),
-      );
-    });
-  },
-
   expectRoutes(
     ref: HostRef,
     expected: {
-      readonly pairedOverConnect?: boolean;
       readonly includes?: ReadonlyArray<ConnectionCatalogEntry["target"]["_tag"]>;
       readonly excludes?: ReadonlyArray<ConnectionCatalogEntry["target"]["_tag"]>;
       readonly serverUpdateRequiredCleared?: boolean;
@@ -398,22 +255,6 @@ export const Onboarding = {
         const entry = yield* requireEntry(state, ref);
         if (expected.serverUpdateRequiredCleared === true) {
           expect(entry.serverUpdateRequired).toBeUndefined();
-        }
-        if (expected.pairedOverConnect === true) {
-          const paired = allRoutes(entry).find(
-            (r) =>
-              Option.isSome(r.profile) &&
-              r.profile.value._tag === "BearerConnectionProfile" &&
-              r.profile.value.pairedOver === "t3-connect",
-          );
-          expect(paired).toBeDefined();
-          if (
-            paired !== undefined &&
-            Option.isSome(paired.profile) &&
-            paired.profile.value._tag === "BearerConnectionProfile"
-          ) {
-            expect(paired.profile.value.learned).toBeUndefined();
-          }
         }
         const tags = allRoutes(entry).map((r) => r.target._tag);
         for (const tag of expected.includes ?? []) expect(tags).toContain(tag);
@@ -473,7 +314,6 @@ export const Onboarding = {
       if (expected.removedCleanly !== undefined) {
         expect(state.storage.profiles.size).toBe(0);
         expect(state.storage.credentials.size).toBe(0);
-        expect(state.storage.dpopTokens.has(ref.environmentId)).toBe(false);
         if (expected.removedCleanly.expectedSshDisconnects !== undefined) {
           expect(state.platform.ssh.disconnectCalls).toHaveLength(
             expected.removedCleanly.expectedSshDisconnects,

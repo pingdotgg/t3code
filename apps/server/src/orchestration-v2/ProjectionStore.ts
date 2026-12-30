@@ -1,7 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   type PlanId,
-  GuestShareId,
   type ProviderThreadId,
   type ProviderTurnId,
   type RunAttemptId,
@@ -16,7 +15,6 @@ import {
   NodeId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
-import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
@@ -125,11 +123,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import {
-  homeWidgetIdFromToolItem,
-  htmlRenderFromToolItem,
-  sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
+import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
@@ -308,7 +302,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "activityRunStatus"
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
-  | "pendingGuestMessageCount"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
@@ -324,19 +317,12 @@ const epochMillis = (value: DateTime.Utc | null | undefined) =>
 export function isSnoozed(
   thread: Pick<
     ProjectionSettlementCandidate,
-    | "snoozedUntil"
-    | "snoozedAt"
-    | "latestRunCompletedAt"
-    | "status"
-    | "pendingRuntimeRequest"
-    | "pendingGuestMessageCount"
+    "snoozedUntil" | "snoozedAt" | "latestRunCompletedAt" | "status" | "pendingRuntimeRequest"
   >,
   nowMs: number,
 ): boolean {
   const snoozedUntilMs = epochMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
   if (
     thread.pendingRuntimeRequest !== null &&
@@ -1087,15 +1073,6 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
-  /** The thread whose current guest share has this id. Scans thread rows; only redeem uses it. */
-  readonly findGuestShareThreadId: (
-    shareId: GuestShareId,
-  ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
-  /** Threads whose guest link has not expired, newest link first. */
-  readonly listGuestShares: () => Effect.Effect<
-    GuestShareListResult["shares"],
-    ProjectionStoreV2Error
-  >;
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
@@ -1893,7 +1870,6 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "archivedAt"
     | "snoozedUntil"
     | "snoozedAt"
-    | "pendingGuestMessageCount"
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
@@ -2131,7 +2107,6 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   handoff: fields.handoff,
   activeProviderThreadId: fields.activeProviderThreadId,
   delegatedFrom: fields.delegatedFrom,
-  guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
   snoozedUntil: fields.snoozedUntil,
@@ -2778,7 +2753,6 @@ export function threadShellFromProjection(
       providerSession?.lastError ?? null,
     ),
     pendingRuntimeRequest,
-    pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -3076,7 +3050,6 @@ function shellFromState(input: {
     lastErrorCode: input.state.lastErrorCode,
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
-    pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
@@ -4382,14 +4355,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${updatedAt},
                 ${payload},
-                ${
-                  event.payload.type === "dynamic_tool" &&
-                  // Code Mode widgets are `execute` items, which only the output names.
-                  (isInlineWorkOutput(payloadJson) ||
-                    homeWidgetIdFromToolItem(event.payload) !== undefined)
-                    ? 1
-                    : 0
-                }
+                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
             `;
               const full = sql`
               ON CONFLICT(turn_item_id)
@@ -10735,15 +10701,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ),
             ),
         );
-        // A guest's waiting files are pending uploads that no message row holds yet.
-        const guestFiles = yield* sql<{ id: string }>`
-          SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
-          FROM orchestration_v2_projection_threads AS thread,
-            json_each(thread.payload_json, '$.guestShare.messages') AS message,
-            json_each(message.value, '$.attachments') AS attachment
-          WHERE thread.thread_id = ${threadId}
-            AND json_extract(message.value, '$.status') = 'pending'
-        `;
         return [
           ...new Set([
             ...(yield* unshownRunAttachmentIds(
@@ -10751,7 +10708,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               options?.includeShownByLiveFork ? -1 : afterRun(own.with_fork),
               Number.MAX_SAFE_INTEGER,
             )),
-            ...guestFiles.map((row) => row.id),
             ...released.flat(),
           ]),
         ];
@@ -14149,7 +14105,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,
-                  pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({
                     latestRun:
                       latestRunId === null || status === "idle"
@@ -14919,7 +14874,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
-              pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
@@ -15335,49 +15289,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
-    const findGuestShareThreadId = Effect.fn("ProjectionStore.findGuestShareThreadId")(function* (
-      shareId: GuestShareId,
-    ) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id
-        FROM orchestration_v2_projection_threads
-        WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END = ${shareId}
-          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
-        LIMIT 1
-      `;
-      return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
-    }, Effect.mapError(shellSnapshotReadError));
-
-    const listGuestShares = Effect.fn("ProjectionStore.listGuestShares")(function* () {
-      // Both sides come from DateTime.formatIso, so the strings order like the times.
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* sql<{
-        readonly thread_id: string;
-        readonly share_id: string;
-        readonly title: string;
-        readonly guest_name: string | null;
-        readonly expires_at: string;
-      }>`
-        SELECT thread_id, title,
-          json_extract(payload_json, '$.guestShare.id') AS share_id,
-          json_extract(payload_json, '$.guestShare.guestName') AS guest_name,
-          json_extract(payload_json, '$.guestShare.expiresAt') AS expires_at
-        FROM orchestration_v2_projection_threads
-          INDEXED BY orchestration_v2_projection_threads_guest_share_idx
-        WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
-          AND json_extract(payload_json, '$.guestShare.expiresAt') > ${now}
-          AND deleted_at IS NULL
-        ORDER BY json_extract(payload_json, '$.guestShare.expiresAt') DESC
-      `;
-      return rows.map((row) => ({
-        threadId: ThreadId.make(row.thread_id),
-        shareId: GuestShareId.make(row.share_id),
-        title: row.title,
-        guestName: row.guest_name,
-        expiresAt: row.expires_at,
-      }));
-    }, Effect.mapError(shellSnapshotReadError));
-
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -15534,8 +15445,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
-      findGuestShareThreadId: readOnReader(findGuestShareThreadId),
-      listGuestShares: readOnReader(listGuestShares),
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),

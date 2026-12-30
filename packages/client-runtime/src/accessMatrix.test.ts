@@ -1,7 +1,6 @@
 import type {
   AuthAccessStreamEvent,
   AuthClientSession,
-  AuthConnectDevice,
   AuthSessionState,
 } from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -55,7 +54,6 @@ const environment = (
   id: string,
   clientSessions: AuthClientSession[],
   overrides: Partial<AccessEnvironment> = {},
-  approvedKeys: string[] = [],
 ): AccessEnvironment => ({
   environmentId: EnvironmentId.make(id),
   label: id,
@@ -66,16 +64,10 @@ const environment = (
   retrying: false,
   canWrite: true,
   canCreateLink: true,
-  approvalRequired: true,
   scopes: [],
   lists: environmentAccessLists({
     pairingLinks: [],
     clientSessions,
-    connectDevices: approvedKeys.map((proofKeyThumbprint): AuthConnectDevice => ({
-      proofKeyThumbprint,
-      verificationCode: "123-456",
-      approvedAt: at,
-    })),
   }),
   ...overrides,
 });
@@ -100,7 +92,7 @@ describe("access clients", () => {
           session("ipad-by-link", "ipad"),
           session("chrome-1"),
         ]),
-        environment("vps", [session("mine-too", OWN), session("ipad-3", "ipad")], {}, ["phone"]),
+        environment("vps", [session("mine-too", OWN), session("ipad-3", "ipad")]),
         // An older server binds its sessions to keys without naming them.
         environment("old", [session("chrome-2", undefined, { method: "dpop-access-token" })]),
       ]),
@@ -119,7 +111,6 @@ describe("access clients", () => {
           ["vps", ["ipad-3"]],
         ],
       ],
-      ["device", [["vps", []]]],
       [
         "sessions",
         [
@@ -177,12 +168,12 @@ describe("access clients", () => {
     await revokeDevice(revocation, environments, {
       isConnected: () => true,
       canWrite: () => true,
-      revoke: async (environmentId, key) => {
-        written.push(`${environmentId}:${key}`);
+      revoke: async (environmentId, sessionId) => {
+        written.push(`${environmentId}:${sessionId}`);
         return AsyncResult.success(true);
       },
     });
-    expect(written).toEqual(["mac:ipad"]);
+    expect(written).toEqual(["mac:a"]);
 
     // Until this device knows its own key, any key could be its own.
     const unsure = rowsOf(environments, null).filter(({ kind }) => kind === "device");
@@ -205,7 +196,7 @@ describe("access clients", () => {
       { ...linked, lists: { ...linked.lists!, pairingLinks: [link] } },
       environment("locked", [...own, session("a", "ipad")], { canWrite: false }),
     ];
-    expect(otherClientsTargets(environments, OWN).map(({ label }) => label)).toEqual(["linked"]);
+    expect(otherClientsTargets(environments).map(({ label }) => label)).toEqual(["linked"]);
   });
 
   it("keeps a device where a revoke got no answer until that environment answers", async () => {

@@ -34,15 +34,6 @@ export function visibilityParentKey(
   return thread.delegatedFrom === undefined ? null : threadKey(thread.delegatedFrom);
 }
 
-/** Items referencing a scoped thread that the tag filter leaves visible. */
-export function visibleThreadRefs<Row extends ScopedThreadRef>(
-  rows: ReadonlyArray<Row>,
-  hiddenKeys: ReadonlySet<string>,
-): ReadonlyArray<Row> {
-  if (hiddenKeys.size === 0) return rows;
-  return rows.filter((row) => !hiddenKeys.has(threadKey(row)));
-}
-
 /**
  * Pull request linked-thread rows the tag filter leaves visible. Loaded threads use the
  * parent-aware hidden set. Rows the shell leaves out carry no lineage, so while any

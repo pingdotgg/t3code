@@ -1,15 +1,12 @@
 import {
   type AccessPairingLink,
   accessScopeCountLabel,
-  isHostedAppPairingUrl,
   isTailscaleHttpsEndpoint,
   pairingScopePreset,
   pairingScopeWarning,
   pairingShareOptions,
-  resolveAdvertisedEndpointPairingUrl,
   resolveCurrentOriginPairingUrl,
   resolveDirectPairingUrl,
-  resolveHostedPairingUrl,
   selectedPairingScopes,
   selectPairingEndpoint,
   selectPairingShareOption,
@@ -41,7 +38,6 @@ import {
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
@@ -180,34 +176,26 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
-  const hostedAppUrl = configuredHostedAppUrl();
   const currentOriginPairingUrl = credential
     ? resolveCurrentOriginPairingUrl(credential, window.location.href)
     : null;
-  const hostedPairingUrl =
-    credential && endpointUrl != null && endpointUrl !== ""
-      ? resolveHostedPairingUrl(endpointUrl, credential, hostedAppUrl)
-      : null;
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, hostedAppUrl)
+      ? resolveDirectPairingUrl(endpoint.httpBaseUrl, credential)
       : null;
   })();
-  const endpointCopyOptions = credential
-    ? pairingShareOptions({ endpoints, credential, hostedAppUrl }, m)
-    : [];
+  const endpointCopyOptions = credential ? pairingShareOptions({ endpoints, credential }, m) : [];
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? (hostedPairingUrl ?? resolveDirectPairingUrl(endpointUrl, credential))
+      ? resolveDirectPairingUrl(endpointUrl, credential)
       : servedByEnvironment
         ? currentOriginPairingUrl
         : null);
   const [failedCopyValue, setFailedCopyValue] = useState<string | null>(null);
   const revealValue = failedCopyValue ?? shareablePairingUrl ?? credential ?? "";
   const isRevealValueUrl = revealValue !== credential;
-  const isRevealValueHostedAppPairingUrl = isRevealValueUrl && isHostedAppPairingUrl(revealValue);
   const isRevealValueQrShareable =
     endpointCopyOptions.find((option) => option.url === revealValue)?.qrShareable ?? true;
   const canCopyToClipboard =
@@ -218,7 +206,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard<{
     value: string;
-    kind: "code" | "hosted-link" | "link";
+    kind: "code" | "link";
   }>({
     onCopy: ({ value }) => setCopiedValue(value),
     onError: (error, { value, kind }) => {
@@ -230,11 +218,9 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
         stackedThreadToast({
           type: "error",
           title: canCopyToClipboard
-            ? kind === "hosted-link"
-              ? gt`Could not copy hosted app link`
-              : kind === "link"
-                ? gt`Could not copy pairing URL`
-                : gt`Could not copy pairing code`
+            ? kind === "link"
+              ? gt`Could not copy pairing URL`
+              : gt`Could not copy pairing code`
             : gt`Clipboard copy unavailable`,
           description: canCopyToClipboard
             ? (thrownErrorMessage(error, m) ?? error.message)
@@ -244,12 +230,9 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
     },
   });
 
-  const copyPairingValue = (value: string, kind: "code" | "hosted-link" | "link") => {
+  const copyPairingValue = (value: string, kind: "code" | "link") => {
     copyToClipboard(value, { value, kind });
   };
-
-  const copyKindForUrl = (url: string): "hosted-link" | "link" =>
-    isHostedAppPairingUrl(url) ? "hosted-link" : "link";
 
   const handleCopyCode = () => {
     if (credential) copyPairingValue(credential, "code");
@@ -351,18 +334,10 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
             )}
             <DialogPopup className="max-w-md">
               <DialogHeader>
-                <DialogTitle>
-                  {isRevealValueUrl
-                    ? isRevealValueHostedAppPairingUrl
-                      ? gt`Hosted app pairing link`
-                      : gt`Pairing link`
-                    : gt`Pairing code`}
-                </DialogTitle>
+                <DialogTitle>{isRevealValueUrl ? gt`Pairing link` : gt`Pairing code`}</DialogTitle>
                 <DialogDescription>
                   {isRevealValueUrl
-                    ? isRevealValueHostedAppPairingUrl
-                      ? gt`Clipboard copy is unavailable here. Open or manually copy this hosted app link on the device you want to connect.`
-                      : gt`Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.`
+                    ? gt`Clipboard copy is unavailable here. Open or manually copy this full pairing URL on the device you want to connect.`
                     : gt`Clipboard copy is unavailable here. Manually copy this code into another client.`}
                 </DialogDescription>
               </DialogHeader>
@@ -473,7 +448,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
                 size="xs"
                 variant="ghost"
                 className="shrink-0"
-                onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
+                onClick={() => copyPairingValue(qrPairingUrl, "link")}
               >
                 {isLinkCopied ? <CheckIcon aria-hidden /> : null}
                 {isLinkCopied ? gt`Copied` : gt`Copy link`}

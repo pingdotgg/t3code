@@ -1,23 +1,15 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import type { NetworkStatus } from "../connection/model.ts";
 import {
   connectionErrorText,
   type EnvironmentConnectionPhase,
-  type EnvironmentPresentation,
 } from "../connection/presentation.ts";
 import type { MarkedText } from "../errors/translatable.ts";
-import type { EnvironmentCatalogState } from "./connections.ts";
-import {
-  createEnvironmentSummaryAtoms,
-  type EnvironmentConnectionSummary as WorkspaceEnvironment,
-} from "./presentation.ts";
+import { type EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 import type { EnvironmentShellSummary } from "./shell.ts";
-
-export { isEnvironmentShellPending } from "./environmentShells.ts";
 export type { EnvironmentConnectionSummary as WorkspaceEnvironment } from "./presentation.ts";
 
 export interface WorkspaceConnectionState {
@@ -82,7 +74,6 @@ export function leftOutEnvironmentIds(
   const hasAlternative = active.some(
     (environment) =>
       !environment.isExpectedOffline &&
-      !environment.awaitingApproval &&
       (environment.connectionState === "connected" ||
         environment.connectionState === "connecting" ||
         environment.connectionState === "reconnecting"),
@@ -148,37 +139,7 @@ export function projectWorkspaceState(input: {
   };
 }
 
-// Reconnecting environments keep their last failure, so an error alone does not end the wait.
-function isWorkspaceCatalogPending(state: WorkspaceState): boolean {
-  return (
-    state.networkStatus !== "offline" &&
-    (state.hasConnectingEnvironment || state.hasSyncingConnectedEnvironment)
-  );
-}
-
 export type ServerConfigByEnvironmentId = ReadonlyMap<EnvironmentId, ServerConfig>;
-
-export function createWorkspaceConnectionAtoms(input: {
-  readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
-  readonly networkStatusValueAtom: Atom.Atom<NetworkStatus>;
-  readonly presentationAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<EnvironmentPresentation | null>;
-}) {
-  const { environmentsAtom } = createEnvironmentSummaryAtoms(input);
-  const isReadyAtom = input.catalogValueAtom.pipe(Atom.map((catalog) => catalog.isReady));
-  const stateAtom = Atom.make((get) =>
-    projectWorkspaceConnectionState({
-      isReady: get(isReadyAtom),
-      networkStatus: get(input.networkStatusValueAtom),
-      environments: get(environmentsAtom),
-    }),
-  ).pipe(Atom.withLabel("workspace-connection-state"));
-  const leftOutEnvironmentIdsAtom = Atom.make((get) =>
-    leftOutEnvironmentIds(get(environmentsAtom)),
-  );
-  return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
-}
 
 export interface WorkspaceConnectionStatusPresentation {
   readonly label: string;
@@ -272,88 +233,4 @@ export interface HomeEmptyState {
   readonly detail: string;
   readonly loading: boolean;
   readonly showsAddEnvironment: boolean;
-}
-
-/** The thread list's empty state before any thread exists. */
-export function deriveHomeEmptyState(
-  catalogState: WorkspaceState,
-  projectCount: number,
-  resolve: M = mSource,
-): HomeEmptyState {
-  const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
-  return {
-    ...emptyState,
-    showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,
-  };
-}
-
-function deriveEmptyState(
-  catalogState: WorkspaceState,
-  projectCount: number,
-  resolve: M,
-): Omit<HomeEmptyState, "showsAddEnvironment"> {
-  if (catalogState.isLoadingConnections) {
-    return {
-      title: resolve(msg("Loading environments")),
-      detail: resolve(msg("Checking saved environments on this device.")),
-      loading: true,
-    };
-  }
-
-  if (!catalogState.hasConnections) {
-    return {
-      title: resolve(msg("No environments connected")),
-      detail: resolve(msg("Add an environment to load projects and start coding sessions.")),
-      loading: false,
-    };
-  }
-
-  if (
-    (catalogState.connectionState === "available" ||
-      catalogState.connectionState === "offline" ||
-      catalogState.connectionState === "error" ||
-      catalogState.connectionState === "unsupported") &&
-    !catalogState.hasLoadedShellSnapshot
-  ) {
-    return {
-      title:
-        catalogState.connectionState === "unsupported"
-          ? resolve(msg("Client not supported"))
-          : resolve(msg("Environment unavailable")),
-      detail:
-        catalogState.connectionError ??
-        resolve(
-          msg(
-            "The saved environment is offline. Check the URL or start the environment, then retry.",
-          ),
-        ),
-      loading: false,
-    };
-  }
-
-  if (isWorkspaceCatalogPending(catalogState)) {
-    return {
-      title: catalogState.hasReadyEnvironment
-        ? resolve(msg("Loading threads"))
-        : resolve(msg("Connecting to environment")),
-      detail: resolve(msg("Loading projects and threads from the saved environment.")),
-      loading: true,
-    };
-  }
-
-  if (projectCount === 0 && catalogState.hasLoadedShellSnapshot) {
-    return {
-      title: resolve(msg("No projects found")),
-      detail: resolve(msg("The connected environment did not report any projects.")),
-      loading: false,
-    };
-  }
-
-  return {
-    title: resolve(msg("No threads yet")),
-    detail: resolve(
-      msg("Create a task to start a new coding runtime in one of your connected projects."),
-    ),
-    loading: false,
-  };
 }

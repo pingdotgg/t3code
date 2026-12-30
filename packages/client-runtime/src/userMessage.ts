@@ -2,7 +2,6 @@ import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ComposerContextRecord,
-  GuestMessageAttribution,
   OrchestrationMessageContext,
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
@@ -21,7 +20,6 @@ import {
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -41,33 +39,6 @@ const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n
 /** A message that moved here with its thread; see `importedMessageEvents` on the server. */
 const MOVED_MESSAGE_ID = /^thread:import:[0-9a-f]+:\d+$/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
-
-/** A recording shown as a player already has a visible attachment. Hide its inline file reference. */
-export function withoutVoiceReferences(
-  text: string,
-  context: OrchestrationMessageContext | undefined,
-  attachments: readonly { readonly id: string }[],
-): string {
-  const ids = context?.records.flatMap((record) =>
-    record.kind === "file" &&
-    "attachmentId" in record &&
-    voiceMessageDuration(record) !== null &&
-    attachments.some((attachment) => attachment.id === record.attachmentId)
-      ? [record.contextId]
-      : [],
-  );
-  if (!ids?.length) return text;
-  let result = "";
-  let cursor = 0;
-  for (const ref of collectComposerContextReferences(text)) {
-    if (!ids.includes(ref.contextId)) continue;
-    result += text.slice(cursor, ref.start);
-    cursor = ref.end;
-    if (text[cursor] === " " && (!result || result.endsWith(" "))) cursor++;
-    if (cursor === text.length && result.endsWith(" ")) result = result.slice(0, -1);
-  }
-  return result + text.slice(cursor);
-}
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {
   // A selection within an excerpt can have a zero-based index relative to that excerpt.
@@ -146,26 +117,13 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
-  readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
-  readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
+  readonly attribution: "automation" | "agent" | "t3code" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
-  /** Set when `attribution` is "guest". */
-  readonly guestName?: string;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
-  }
-  // The stored text names the guest for the agent; people see the guest's own words.
-  const guest = message.context?.guest;
-  if (guest !== undefined) {
-    return {
-      text: guest.text,
-      attribution: "guest",
-      scheduledTaskId: undefined,
-      guestName: guest.name,
-    };
   }
   if (message.scheduledTaskId !== undefined) {
     return {
@@ -201,10 +159,6 @@ export function resolveUserMessagePresentation(message: {
   };
 }
 
-type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
-};
-
 function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
   return intent === "steer" || intent === "promoted_queued_to_steer";
 }
@@ -225,20 +179,4 @@ export function resolveUserMessageDelivery(input: {
   if (input.status === "cancelled") return { isSteer, state: "cancelled" };
   if (input.continuesSteer) return null;
   return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
-}
-
-export function resolveUserMessageGrouping(
-  message: GroupableUserMessage | undefined,
-  previous: GroupableUserMessage | undefined,
-  next: GroupableUserMessage | undefined,
-) {
-  const isOwnMessage = (value: GroupableUserMessage | undefined) =>
-    value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
-  const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
-  return {
-    groupedWithPrevious,
-    groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
-    continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
-  };
 }

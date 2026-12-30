@@ -1,3 +1,4 @@
+import { CLI_INSTALL_PS1_COMMAND, CLI_INSTALL_SH_COMMAND } from "@t3tools/shared/cliRelease";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 
@@ -17,9 +18,9 @@ export function InstallT3Commands({
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
-      <CommandBlock command="curl -fsSL https://t3.codes/install.sh | sh" />
+      <CommandBlock command={CLI_INSTALL_SH_COMMAND} />
       <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
-      <CommandBlock command="irm https://t3.codes/install.ps1 | iex" />
+      <CommandBlock command={CLI_INSTALL_PS1_COMMAND} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>

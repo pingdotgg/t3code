@@ -419,9 +419,7 @@ export function startThreadNotifications(
             ? m(msg("Usage limit reached"))
             : status === "failed"
               ? m(msg("Thread failed"))
-              : status === "request"
-                ? m(msg("Guest request"))
-                : m(msg("Input needed"));
+              : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -566,20 +564,13 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      // A waiting guest must not hide a side chat's result, or answering them announces it again.
-      let status = resolveThreadListStatus(
-        sideChat ? { ...thread, pendingGuestMessageCount: 0 } : thread,
-      );
+      let status = resolveThreadListStatus(thread);
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // A side chat's requests notify through its parent.
       const needsAttention =
         status === "failed" ||
         status === "limited" ||
-        (!sideChat &&
-          (status === "input" ||
-            status === "action" ||
-            status === "request" ||
-            status === "approval"));
+        (!sideChat && (status === "input" || status === "action" || status === "approval"));
       const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
       // Queued messages become the latest run while a request stays pending, so a request
       // with an id is keyed by that id alone and announces once.

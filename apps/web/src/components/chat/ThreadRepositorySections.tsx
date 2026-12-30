@@ -39,7 +39,7 @@ import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { useDiffTotalFormat } from "./DiffStatLabel";
+import { diffTotalFormat } from "./DiffStatLabel";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -94,7 +94,7 @@ const RepositorySection = memo(function RepositorySection(props: {
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
-  const formatDiffTotal = useDiffTotalFormat();
+  const formatDiffTotal = diffTotalFormat();
   const detail =
     summary === null
       ? (status.error ?? "")

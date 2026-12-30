@@ -30,9 +30,6 @@ type Route =
   | "agentMessages"
   | "agentActivity"
   | "taskResultLookup"
-  | "guestWindow"
-  | "guestHistory"
-  | "guestDetail"
   | "handoff";
 
 type Observe = (
@@ -143,8 +140,7 @@ const make = Effect.gen(function* () {
     const now = clock.currentTimeMillisUnsafe();
     if (route === "open") return record(rows, now, route, "thread", null);
     const ids = selected && new Set(selected.map((message) => message.itemId));
-    const hasBody =
-      route === "detail" || route === "guestDetail" || route === "command" || route === "export";
+    const hasBody = route === "detail" || route === "command" || route === "export";
     for (const row of rows) {
       if ("skipped" in row || "unread" in row) continue;
       const item = "item" in row ? row.item : row;

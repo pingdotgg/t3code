@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, plural, part as gtPart } from "gt-react";
 import { useState } from "react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 
@@ -23,7 +23,7 @@ export function ApprovalText({
   className?: string;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const [clipped, setClipped] = useState(false);
   const [endClipped, setEndClipped] = useState(false);
   const { parts, tail, hiddenLength } = approvalTextParts(text);

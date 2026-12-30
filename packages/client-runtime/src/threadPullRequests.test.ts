@@ -7,9 +7,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
-  applyThreadPullRequestLinkUpdate,
   isBranchPullRequestLinkedElsewhere,
-  legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
   openFirstPullRequestListLines,
@@ -19,7 +17,6 @@ import {
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
   resolveThreadPullRequestBadge,
-  threadPullRequestKeysEqual,
   truncateEnd,
 } from "./threadPullRequests.ts";
 
@@ -67,41 +64,6 @@ function link(
     ...input,
   };
 }
-
-describe("applyThreadPullRequestLinkUpdate", () => {
-  it("folds a TanStack Source companion link into its pull request", () => {
-    const source = (repository: string) =>
-      link(49038, {
-        host: "source.tanstack.com",
-        repository,
-        url: `https://source.tanstack.com/@${repository}/pull/49038`,
-      });
-    const companion = source("pingdotgg/t3code.private");
-    expect(threadPullRequestKeysEqual(companion, source("pingdotgg/t3code"))).toBe(true);
-    const updated = { ...source("pingdotgg/t3code"), snapshot: snapshot() };
-    const thread = {
-      pullRequests: [link(1), companion, source("pingdotgg/t3code")],
-    } as unknown as Parameters<typeof applyThreadPullRequestLinkUpdate>[0];
-    expect(applyThreadPullRequestLinkUpdate(thread, updated).pullRequests).toEqual([
-      link(1),
-      updated,
-    ]);
-  });
-
-  it("keys a Cursor Origin branch pull request under its git host like a pasted link", () => {
-    const url = "https://cursor.com/codebase/acme/widgets/pull/42";
-    const branch = legacyThreadPullRequestKey({ repository: "acme/widgets", number: 42, url });
-    expect(branch).toEqual({ host: "origin.cursor.com", repository: "acme/widgets", number: 42 });
-    expect(
-      threadPullRequestKeysEqual(branch, {
-        host: "origin.cursor.com",
-        repository: "acme/widgets",
-        number: 42,
-        url,
-      }),
-    ).toBe(true);
-  });
-});
 
 describe("resolveThreadCurrentPullRequest", () => {
   it("prefers the single open link over terminal ones", () => {

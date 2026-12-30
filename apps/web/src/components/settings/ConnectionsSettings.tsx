@@ -2,7 +2,6 @@ import {
   connectedPairingEndpoints,
   delegatableScopes,
   endpointDefaultPreferenceKey,
-  environmentAccessLists,
   isTailscaleHttpsEndpoint,
   resolveCurrentOriginPairingUrl,
   selectPairingEndpoint,
@@ -17,11 +16,8 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
-  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -52,7 +48,6 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
-import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { EnvironmentsMap } from "./EnvironmentsMap";
@@ -99,9 +94,6 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
-import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
   readEnvironmentScope,
@@ -143,7 +135,6 @@ import {
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { SharedThreadsSettings } from "./SharedThreadsSettings";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 import {
   AccessClientsSettings,
@@ -151,8 +142,7 @@ import {
   type PairingLinkSharing,
 } from "./AccessClientsSettings";
 import {
-  CloudLinkRow,
-  CloudRemoteEnvironmentRows,
+  EmptyRemoteEnvironments,
   LocalEnvironmentMcpUrlRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
@@ -259,7 +249,6 @@ function AccessSettings() {
     });
   const accessEnvironmentId = environment?.environmentId ?? null;
   const links = {
-    onOpenRequest: (id: EnvironmentId) => openEnvironment(id, "connect-devices"),
     onCreateLink: (id: EnvironmentId) => openEnvironment(id, CREATE_LINK_TARGET),
   };
   return (
@@ -466,22 +455,10 @@ function ConnectionsSettingsContent({
   const setDefaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.setDefaultAdvertisedEndpointKey,
   );
-  const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
-  const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
-  const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
-  const authAccessChanges = useEnvironmentQuery(
-    showsAccess && canReadAccess && accessEnvironmentId !== null
-      ? authEnvironment.accessChanges({
-          environmentId: accessEnvironmentId,
-          input: null,
-        })
-      : null,
-    m,
-  );
   const desktopNetworkAccess = useEnvironmentQuery(
     showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
     m,
@@ -498,11 +475,6 @@ function ConnectionsSettingsContent({
     desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
-  const accessLists =
-    authAccessChanges.data?.type === "snapshot"
-      ? environmentAccessLists(authAccessChanges.data.payload)
-      : null;
-  const connectDeviceRequests = accessLists?.connectDeviceRequests ?? [];
   const isLocalBackendNetworkAccessible = desktopBridge
     ? desktopServerExposureState?.mode === "network-accessible"
     : isServerNetworkAccessible({
@@ -688,15 +660,7 @@ function ConnectionsSettingsContent({
     }
   };
 
-  // Removing a T3 Connect route preserves account registration; use a separate dialog pointing to
-  // deregistration.
-  const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
-    useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT3ConnectRemoval(environment);
-      return;
-    }
     const confirmed = await requestConfirmDialog(
       gt`Remove ${{ environment: environment.label }} from this device?
 This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
@@ -726,8 +690,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
-  // With T3 Connect on, this machine's server listens on its network addresses even when the
-  // desktop's network access is off, so the desktop has none to offer while the server reports them.
+  // The server can listen on network addresses the desktop app didn't open, so the desktop has none to offer while the server reports them.
   const usesReportedAddresses =
     isPrimaryAccess &&
     visibleDesktopAdvertisedEndpoints.every((endpoint) => endpoint.status === "unavailable") &&
@@ -740,7 +703,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             entry: accessEnvironment.entry,
             directEndpoints: accessEnvironment.serverConfig?.directEndpoints,
             prepared: null,
-            connectHttpBaseUrl: undefined,
           },
           m,
         )
@@ -1070,7 +1032,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
+          gt`Only this machine can connect.`
         ) : (
           gt`Loading…`
         )
@@ -1172,16 +1134,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 remoteClientsDenial === undefined,
             },
           })}
-          {canReadAccess && connectDeviceRequests.length > 0 ? (
-            <ConnectDeviceApprovalSettings
-              environmentId={accessEnvironmentId}
-              requests={connectDeviceRequests}
-              canWrite={canWriteAccess}
-            />
-          ) : null}
-          {accessEnvironment?.connection.phase === "connected" ? (
-            <SharedThreadsSettings environmentId={accessEnvironmentId} />
-          ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
@@ -1305,21 +1257,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {canReadRelay || canManageRelay ? (
-              <CloudLinkRow
-                environmentId={accessEnvironmentId}
-                canReadRelay={canReadRelay}
-                canManageRelay={canManageRelay}
-                connectDeviceApproval={
-                  accessServerConfig?.settings.requireConnectDeviceApproval === undefined
-                    ? null
-                    : {
-                        required: accessServerConfig.settings.requireConnectDeviceApproval,
-                        canManage: canWriteAccess,
-                      }
-                }
-              />
-            ) : null}
             {isPrimaryAccess && accessEnvironment ? (
               <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
@@ -1374,7 +1311,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
+                    : gt`Devices connected over your local network will disconnect. Tailscale HTTPS keeps working. T3 Code will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1719,13 +1656,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 />
               ) : null
             }
-            renderConnectMachine={(environmentId) => (
-              <CloudRemoteEnvironmentRows
-                only={environmentId}
-                primaryEnvironmentId={primaryEnvironmentId}
-                savedEnvironments={savedEnvironments}
-              />
-            )}
           />
         ) : (
           <>
@@ -1757,25 +1687,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </Fragment>
               );
             })}
-            <CloudRemoteEnvironmentRows
-              primaryEnvironmentId={primaryEnvironmentId}
-              savedEnvironments={savedEnvironments}
-            />
+            {savedEnvironments.length === 0 ? <EmptyRemoteEnvironments /> : null}
           </>
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
-        <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-          environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT3ConnectRemoval(null)}
-          onConfirm={() => {
-            if (!pendingT3ConnectRemoval) return;
-            setPendingT3ConnectRemoval(null);
-            void removeSavedBackend(pendingT3ConnectRemoval);
-          }}
-        />
-      ) : null}
       {environmentsView === "list"
         ? peerLinkHosts.map((environment, index) => (
             <LinkedEnvironmentsSettings

@@ -241,7 +241,7 @@ describe("server state projection", () => {
 
   it("splits a trailing T3 docs More info link and rejects other or unsafe URLs", () => {
     const url =
-      "https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
+      "https://github.com/prnvtripathi/navcode/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
     expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
       text: "Server update failed: Restart first.",
       moreInfoUrl: url,
@@ -260,10 +260,10 @@ describe("server state projection", () => {
     });
     expect(
       splitMoreInfoLink(
-        "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+        "Failed. More info: https://github.com/prnvtripathi/navcode/blob/main/docs/../../evil",
       ),
     ).toEqual({
-      text: "Failed. More info: https://github.com/pingdotgg/t3code/blob/main/docs/../../evil",
+      text: "Failed. More info: https://github.com/prnvtripathi/navcode/blob/main/docs/../../evil",
       moreInfoUrl: null,
     });
   });

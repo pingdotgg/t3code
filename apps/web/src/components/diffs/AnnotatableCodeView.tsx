@@ -7,7 +7,6 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
@@ -74,9 +73,6 @@ function createDraftTextStore(): DraftTextStore {
 interface DiffCommentDraftComposerProps {
   readonly entryId: string;
   readonly draftTextStore: DraftTextStore;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly projectId?: ProjectId | null | undefined;
-  readonly ownerKey: string;
   readonly rangeLabel: string;
   readonly onCancel: (entryId: string) => void;
   readonly onSubmit: (entryId: string, text: string) => void;
@@ -85,9 +81,6 @@ interface DiffCommentDraftComposerProps {
 function DiffCommentDraftComposer({
   entryId,
   draftTextStore,
-  environmentId,
-  projectId,
-  ownerKey,
   rangeLabel,
   onCancel,
   onSubmit,
@@ -100,9 +93,6 @@ function DiffCommentDraftComposer({
   };
   return (
     <DiffCommentAnnotation
-      environmentId={environmentId}
-      projectId={projectId}
-      ownerKey={ownerKey}
       kind="draft"
       rangeLabel={rangeLabel}
       text={text}
@@ -159,8 +149,6 @@ function pushAnnotationEntry(
 }
 
 interface AnnotatableCodeViewProps {
-  environmentId?: EnvironmentId | undefined;
-  projectId?: ProjectId | null | undefined;
   codeViewKey: string;
   files: ReadonlyArray<{
     fileDiff: FileDiffMetadata;
@@ -197,8 +185,6 @@ interface DiffSelectionContext {
 }
 
 export function AnnotatableCodeView({
-  environmentId,
-  projectId,
   codeViewKey,
   files,
   pendingFiles,
@@ -464,21 +450,12 @@ export function AnnotatableCodeView({
             className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
           >
             {annotation.metadata.entries.map((entry) => {
-              const ownerKey = JSON.stringify([
-                environmentId,
-                composerDraftTarget,
-                codeViewKey,
-                entry.id,
-              ]);
               if (entry.kind === "draft") {
                 return (
                   <DiffCommentDraftComposer
                     key={entry.id}
                     entryId={entry.id}
                     draftTextStore={draftTextStore}
-                    environmentId={environmentId}
-                    projectId={projectId}
-                    ownerKey={ownerKey}
                     rangeLabel={entry.rangeLabel}
                     onCancel={removeEntryStable}
                     onSubmit={submitEntryStable}
@@ -488,9 +465,6 @@ export function AnnotatableCodeView({
               return (
                 <DiffCommentAnnotation
                   key={entry.id}
-                  environmentId={environmentId}
-                  projectId={projectId}
-                  ownerKey={ownerKey}
                   kind="comment"
                   rangeLabel={entry.rangeLabel}
                   text={entry.text}

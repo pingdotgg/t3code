@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, plural, part } from "gt-react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 
 import type { PullRequestReplyAvailability } from "./pullRequestDetail.logic";
 
@@ -13,7 +13,7 @@ export function PullRequestMoreReplies({
   threadRef,
 }: PullRequestReplyAvailability & { threadRef: ScopedThreadRef | null }) {
   const gt = useGT();
-  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const formatCount = new Intl.NumberFormat(getFormattingLocale()).format;
   const openLink = useOpenLink(threadRef);
   if (!hasMoreReplies) return null;
   return (

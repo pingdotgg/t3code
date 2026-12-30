@@ -24,12 +24,6 @@ export interface EnvironmentConnectionPresentation {
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
   readonly i18nError?: MarkedText;
   readonly traceId: string | null;
-  /**
-   * Set while reconnecting because the host has not approved this device yet. `error` then
-   * says where to approve it and shows the code, and is not a failure.
-   */
-  readonly awaitingApproval?: true;
-  readonly signInMissing?: true;
 }
 
 /**
@@ -49,28 +43,17 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
-    ...(failure?.failureCause === "sign_in_missing" ? { signInMissing: true } : {}),
   };
 }
 
 export function presentConnectionState(
   state: SupervisorConnectionState,
 ): EnvironmentConnectionPresentation {
-  if (
-    (state.phase === "connecting" || state.phase === "backoff") &&
-    state.lastFailure?.reason === "approval-pending"
-  ) {
-    return {
-      phase: "reconnecting",
-      ...failureError(state.lastFailure),
-      awaitingApproval: true,
-    };
-  }
   switch (state.phase) {
     case "available":
       return { phase: "available", error: null, traceId: null };
@@ -120,9 +103,6 @@ export function connectionStatusText(
     case "connecting":
       return resolve(msg("Connecting..."));
     case "reconnecting":
-      if (connection.awaitingApproval) {
-        return error ?? resolve(msg("Waiting for approval on the host"));
-      }
       return error
         ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
         : resolve(msg("Reconnecting..."));
@@ -141,56 +121,20 @@ export function connectionStatusTitle(
   connection: EnvironmentConnectionPresentation,
   resolve: M = mSource,
 ): string {
-  if (connection.awaitingApproval) {
-    return resolve(msg("Waiting for approval"));
-  }
   if (connection.phase === "reconnecting" && connection.error) {
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
-/** An environment's status in a list: one short line. Its own page says what went wrong. */
-export function connectionListStatus(
-  connection: Pick<EnvironmentConnectionPresentation, "phase"> & {
-    readonly error: string | null;
-    readonly awaitingApproval?: boolean | undefined;
-  },
-  enabled: boolean,
-  resolve: M = mSource,
-): string {
-  if (!enabled && connection.phase !== "unsupported") {
-    return resolve(msg({ context: "environment is switched off" })`Off`);
-  }
-  if (connection.error !== null && connection.awaitingApproval !== true) {
-    if (connection.phase === "connecting" || connection.phase === "reconnecting") {
-      return resolve(msg("Can't connect · trying again"));
-    }
-    if (connection.phase === "error") return resolve(msg("Can't connect"));
-  }
-  return connectionStatusTitle(
-    {
-      phase: connection.phase,
-      error: null,
-      traceId: null,
-      ...(connection.awaitingApproval === true ? { awaitingApproval: true } : {}),
-    },
-    resolve,
-  );
-}
-
 /**
- * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
- * connected route is often a LAN or loopback address. SSH routes ride a local forward that
+ * SSH routes ride a local forward that
  * disappears with the client, so they have no stable address.
  */
 export function environmentMcpUrl(input: {
   readonly entry: ConnectionCatalogEntry;
-  readonly relayHttpBaseUrl?: string | undefined;
   readonly connectedTarget?: ConnectionTarget | null | undefined;
 }): string | null {
-  const relayMcpUrl = input.relayHttpBaseUrl ? mcpUrlFromBase(input.relayHttpBaseUrl) : null;
-  if (relayMcpUrl !== null) return relayMcpUrl;
   const connectedRouteId = input.connectedTarget ? connectionRouteId(input.connectedTarget) : null;
   const routes = connectionRoutes(input.entry);
   const connectedRoute = routes.find(
@@ -237,8 +181,6 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
   switch (entry.target._tag) {
     case "PrimaryConnectionTarget":
       return entry.target.httpBaseUrl;
-    case "RelayConnectionTarget":
-      return null;
     case "BearerConnectionTarget":
       return Option.isSome(entry.profile) && entry.profile.value._tag === "BearerConnectionProfile"
         ? entry.profile.value.httpBaseUrl

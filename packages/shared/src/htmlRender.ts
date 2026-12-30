@@ -24,7 +24,6 @@ import {
   base as baseCss,
   bootstrap,
   escape,
-  nativeOpenImage,
   selection,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -549,12 +548,6 @@ function rootRule(theme: HtmlRenderTheme): string {
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
 
-/**
- * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
- * Inject this there and read its messages with `readHtmlRenderImageRequest`.
- */
-export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
-
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
 function hasViewportMeta(markup: string): boolean {
@@ -677,7 +670,6 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
 
 export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
 export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
-export const HTML_RENDER_NATIVE_SELECTION_SCRIPT = `${selection}true;`;
 
 export function readHtmlRenderSelection(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;

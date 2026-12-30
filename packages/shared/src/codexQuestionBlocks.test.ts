@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
-import { readAloudText } from "./readAloud.ts";
 import { searchableMessageSegments } from "./threadFindText.ts";
 
 const OPENER = ":::question_for_user{recommend=1}";
@@ -42,9 +41,8 @@ describe("blankCodexQuestionFences", () => {
     expect(blankCodexQuestionFences(reply)).not.toContain(":::");
   });
 
-  it("is neither read aloud nor found in a reply", () => {
+  it("is not found in a reply", () => {
     const text = `${OPENER}\n\nHow often?\n\n:::`;
-    expect(readAloudText(text, true)).toBe("How often?");
     expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
       "How often?",
     ]);

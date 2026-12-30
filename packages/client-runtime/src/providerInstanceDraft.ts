@@ -31,12 +31,7 @@ export const EMPTY_PROVIDER_DRAFT: ProviderInstanceDraft = { texts: {}, args: nu
 export const hasProviderDraft = ({ texts, args }: ProviderInstanceDraft): boolean =>
   args !== null || Object.keys(texts).length > 0;
 
-export const clearedProviderDraft = ({ revision }: ProviderInstanceDraft) => ({
-  ...EMPTY_PROVIDER_DRAFT,
-  revision: revision + 1,
-});
-
-export function savedProviderText(instance: ProviderInstanceConfig, id: ProviderTextId): string {
+function savedProviderText(instance: ProviderInstanceConfig, id: ProviderTextId): string {
   if (id === "displayName") return instance.displayName ?? "";
   return readProviderConfigString(instance.config, id.slice("config.".length));
 }
@@ -52,29 +47,6 @@ export function withProviderDraftText(
     ...draft,
     texts: text === savedProviderText(instance, id) ? rest : { ...rest, [id]: text },
   };
-}
-
-const savedArgumentRows = (instance: ProviderInstanceConfig): ReadonlyArray<ArgumentRow> =>
-  configuredCommandArgs(instance.config).map((value, index) => ({
-    id: `${index}:${value}`,
-    value,
-  }));
-
-export const providerArgumentRows = (
-  draft: ProviderInstanceDraft,
-  instance: ProviderInstanceConfig,
-): ReadonlyArray<ArgumentRow> => draft.args ?? savedArgumentRows(instance);
-
-export function withProviderDraftArguments(
-  draft: ProviderInstanceDraft,
-  instance: ProviderInstanceConfig,
-  rows: ReadonlyArray<ArgumentRow>,
-): ProviderInstanceDraft {
-  const saved = savedArgumentRows(instance);
-  const unchanged =
-    rows.length === saved.length &&
-    rows.every((row, index) => row.id === saved[index]?.id && row.value === saved[index]?.value);
-  return { ...draft, args: unchanged ? null : rows };
 }
 
 /** The texts that cannot be saved. An empty one clears its setting, and a locked one is left out. */

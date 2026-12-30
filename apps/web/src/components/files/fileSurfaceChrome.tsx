@@ -8,7 +8,7 @@ import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
 import { T, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
@@ -107,7 +107,7 @@ interface FileDownloadSize {
 
 function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   const messages = useMessages();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const [headerSize, setHeaderSize] = useState<number>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
   useEffect(() => {

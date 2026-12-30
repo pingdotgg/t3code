@@ -13,7 +13,6 @@ function machine(id: string, overrides: Partial<WorkspaceEnvironment>): Workspac
     environmentId: id as EnvironmentId,
     environmentLabel: id,
     displayUrl: id,
-    isRelayManaged: false,
     isEnabled: true,
     isPinned: false,
     connectionState: "connecting",
@@ -30,11 +29,6 @@ describe("leftOutEnvironmentIds", () => {
     expect(
       leftOutEnvironmentIds([laptop, machine("server", { connectionState: "connected" })]),
     ).toEqual(new Set([laptop.environmentId]));
-  });
-
-  it("keeps an expected-offline machine when the other one awaits approval", () => {
-    const pending = machine("server", { connectionState: "reconnecting", awaitingApproval: true });
-    expect(leftOutEnvironmentIds([laptop, pending])).toEqual(new Set());
   });
 });
 

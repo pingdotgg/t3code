@@ -81,7 +81,6 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
-  readonly pendingGuestMessageCount?: number;
 }
 
 function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
@@ -112,7 +111,6 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
     return true;
   }
   if (shell.pendingSubagentRequest != null) return true;
-  if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
   const failedAt = failureEdgeAt(shell);
   return (
     failedAt !== undefined &&
@@ -139,7 +137,6 @@ export function canSnooze(
     | "hasPendingApprovals"
     | "hasPendingUserInput"
     | "pendingSubagentRequest"
-    | "pendingGuestMessageCount"
     | "latestUserMessageAt"
     | "latestTurn"
     | "latestRun"
@@ -153,8 +150,6 @@ export function canSnooze(
   const request = shell.source?.pendingRuntimeRequest;
   if (request != null && request.kind !== "user_input") return false;
   if (shell.pendingSubagentRequest != null) return false;
-  // A waiting guest message would wake it at once.
-  if ((shell.pendingGuestMessageCount ?? 0) > 0) return false;
   if (hasQueuedTurnStart(shell, options)) return false;
   return true;
 }

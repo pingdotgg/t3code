@@ -26,10 +26,10 @@ describe("Spec: Server Usage Summary", () => {
         sinceDay: UsageDay.make("2026-08-01"),
         untilDay: UsageDay.make("2026-08-01"),
       };
-      const baseSource = Server.cursorSource(false);
+      const baseSource = Server.accountSource(false);
       const baseSummary = Server.usageSummary(revInput, 0.01, {
         readAt: "2026-08-01T10:00:00.000Z",
-        sources: [Server.cursorSource(true)],
+        sources: [Server.accountSource(true)],
         pricing: FRESH_PRICING,
         scanDurationMs: 12,
         revision: "rev-1",
@@ -208,7 +208,7 @@ describe("Spec: Server Usage Summary", () => {
           host,
           "preserves prior summary after awaitRefresh UsageReadError",
           (summary, { requests, isSuccess }) => {
-            expect(summary.sources).toEqual([Server.cursorSource(true)]);
+            expect(summary.sources).toEqual([Server.accountSource(true)]);
             expect(isSuccess).toBe(true);
             expect(
               requests.map(({ provisional, awaitRefresh }) => ({ provisional, awaitRefresh })),

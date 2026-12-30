@@ -5,8 +5,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
-  indirectUploadRoute,
-  type IndirectUploadRoute,
+  isIndirectUploadConnection,
   isDirectUploadConnection,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
@@ -35,7 +34,7 @@ interface FileAttachmentCapabilityState {
 interface FileUploadLimit {
   /** The largest file this client may upload now; null when the server takes none. */
   readonly maxFileAttachmentBytes: number | null;
-  readonly indirectRoute: IndirectUploadRoute | null;
+  readonly indirect: boolean;
 }
 
 export function environmentFileUploadLimit(
@@ -51,7 +50,7 @@ export function environmentFileUploadLimit(
             advertised.maxUploadBytes,
             isDirectUploadConnection(connection, advertised.tailscalePeer),
           ),
-    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+    indirect: isIndirectUploadConnection(connection, advertised?.tailscalePeer),
   };
 }
 
@@ -264,7 +263,7 @@ export function fileAttachmentCapabilityBlockReason(
       >
     >;
     readonly environmentId: EnvironmentId;
-    readonly indirectRoute: IndirectUploadRoute | null;
+    readonly indirect: boolean;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
@@ -284,12 +283,7 @@ export function fileAttachmentCapabilityBlockReason(
     (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
   );
   if (oversizedFile) {
-    return uploadTooLargeMessage(
-      oversizedFile,
-      maxFileAttachmentBytes,
-      input.indirectRoute,
-      resolve,
-    );
+    return uploadTooLargeMessage(oversizedFile, maxFileAttachmentBytes, input.indirect, resolve);
   }
   return null;
 }

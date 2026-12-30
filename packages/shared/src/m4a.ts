@@ -9,7 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "./HostProcess.ts";
 import { SpawnExecutableResolution } from "./shell.ts";
 
-export const findVoiceDecoder = Effect.gen(function* () {
+const findVoiceDecoder = Effect.gen(function* () {
   const resolve = yield* SpawnExecutableResolution;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
@@ -90,3 +90,30 @@ export const makeVoiceDecoder = Effect.gen(function* () {
     }).pipe(Effect.scoped, Effect.timeout("30 seconds"), permits.withPermits(1), Effect.option);
   });
 });
+
+/** Encodes the recorder's 16 kHz mono samples as PCM16 WAV. */
+const WAV_TAG_RIFF = 0x52494646;
+const WAV_TAG_WAVE = 0x57415645;
+const WAV_TAG_FMT = 0x666d7420;
+const WAV_TAG_DATA = 0x64617461;
+
+/** Wraps 16 kHz mono 16-bit PCM in a WAV file. */
+export function encodeWav(pcm: Uint8Array) {
+  const buffer = new ArrayBuffer(44 + pcm.byteLength);
+  const view = new DataView(buffer);
+  view.setUint32(0, WAV_TAG_RIFF, false);
+  view.setUint32(4, buffer.byteLength - 8, true);
+  view.setUint32(8, WAV_TAG_WAVE, false);
+  view.setUint32(12, WAV_TAG_FMT, false);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, WAV_TAG_DATA, false);
+  view.setUint32(40, buffer.byteLength - 44, true);
+  new Uint8Array(buffer, 44).set(pcm);
+  return new Uint8Array(buffer);
+}

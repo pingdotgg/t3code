@@ -1,12 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { cliReleaseChannelOf, shortReleaseVersion } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import { refusedUpdateReason, type ServerUpdateState } from "./state/server.ts";
 
 interface ManagedConfig {
@@ -27,21 +26,6 @@ export interface UpdatableMachine {
   readonly turnedOff?: boolean;
   readonly canMaintain: boolean;
   readonly updateState: ServerUpdateState;
-}
-
-/** One saved environment as `updateServers` reads it. */
-export function updatableMachine(
-  { entry, connection, serverConfig }: EnvironmentPresentation,
-  state: Pick<UpdatableMachine, "canMaintain" | "updateState">,
-): UpdatableMachine {
-  return {
-    environmentId: entry.target.environmentId,
-    label: entry.target.label,
-    serverConfig,
-    connected: entry.enabled && connection.phase === "connected",
-    turnedOff: !entry.enabled,
-    ...state,
-  };
 }
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
@@ -146,7 +130,7 @@ interface FindUpdateSteps {
  * The connected servers with a newer release on their own channel, and those that can't take it.
  * Machines that are off or offline are left out: whether they have an update is unknown.
  */
-export async function findServerUpdates(
+async function findServerUpdates(
   machines: ReadonlyArray<UpdatableMachine>,
   steps: FindUpdateSteps,
   resolve: M = mSource,
@@ -178,49 +162,6 @@ export async function findServerUpdates(
     }),
   );
   return { plan, issues };
-}
-
-/** Changes when `findServerUpdates` may answer differently, so a list knows when to look again. */
-export const serverUpdatesKey = (machines: ReadonlyArray<UpdatableMachine>): string =>
-  JSON.stringify(
-    machines.flatMap(({ environmentId, connected, canMaintain, serverConfig, updateState }) =>
-      connected && serverConfig !== null
-        ? [
-            [
-              environmentId,
-              serverConfig.environment.serverVersion,
-              canMaintain,
-              updateState.status === "running",
-              serverConfig.refusedUpdates ?? null,
-              serverConfig.managedPolicy ?? null,
-            ],
-          ]
-        : [],
-    ),
-  );
-
-/** The line over the list when servers are behind, or null. */
-export function serverUpdatesText(
-  plan: ReadonlyArray<ServerUpdatePlanEntry>,
-  resolve: M = mSource,
-): { readonly title: string; readonly line: string | null } | null {
-  const [first] = plan;
-  if (first === undefined) return null;
-  const count = plan.length;
-  return {
-    title: resolve(
-      msg`${plural(
-        { count },
-        {
-          one: part`${{ count }} machine can update`,
-          other: part`${{ count }} machines can update`,
-        },
-      )}`,
-    ),
-    line: plan.every(({ targetVersion }) => targetVersion === first.targetVersion)
-      ? resolve(msg`To ${{ version: shortReleaseVersion(first.targetVersion) }}`)
-      : null,
-  };
 }
 
 /** Updates every server `findServerUpdates` finds. Resolves null when declined. */

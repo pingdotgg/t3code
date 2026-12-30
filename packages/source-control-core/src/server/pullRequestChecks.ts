@@ -64,7 +64,7 @@ export function rollupCheckStatuses(
   return statuses.includes("success") ? "passing" : null;
 }
 
-export function sortChecks<Check extends PullRequestCheck>(
+function sortChecks<Check extends PullRequestCheck>(
   checks: ReadonlyArray<Check>,
 ): ReadonlyArray<Check> {
   return checks.toSorted(

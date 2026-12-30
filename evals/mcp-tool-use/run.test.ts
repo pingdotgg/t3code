@@ -1,9 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads the case ndjson files synchronously at module load
 import * as NodeFS from "node:fs";
-import * as NodeZlib from "node:zlib";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -26,9 +22,7 @@ import {
   shellRequest,
   summarize,
   t3SystemAppend,
-  withDevices,
 } from "./run.ts";
-import { briefRoute, gradeDevice } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
@@ -294,12 +288,12 @@ const childCase: McpToolUseCase = {
   expect: { calls: [{ tool: "link_pull_request" }], notCalls: ["watch_pull_request"] },
 };
 
-const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
+const decodeCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
 const browserCase = (id: string) =>
   NodeFS.readFileSync(new URL("./cases/browser-routing.ndjson", import.meta.url), "utf8")
     .trim()
     .split("\n")
-    .map((line) => decodeDeviceCase(line))
+    .map((line) => decodeCase(line))
     .find((c) => c.id === id)!;
 
 it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
@@ -309,8 +303,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     "You are Claude Code.",
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
@@ -543,17 +535,11 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
-const deviceCases = () =>
-  NodeFS.readFileSync(new URL("./cases/device-manager.ndjson", import.meta.url), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => decodeDeviceCase(line));
-
 const secretCases = () =>
   NodeFS.readFileSync(new URL("./cases/secrets.ndjson", import.meta.url), "utf8")
     .trim()
     .split("\n")
-    .map((line) => decodeDeviceCase(line));
+    .map((line) => decodeCase(line));
 
 const secretCase = (id: string) => secretCases().find((c) => c.id === id)!;
 const secretFailures = (id: string, run: Parameters<typeof gradeSample>[1]) =>
@@ -619,267 +605,12 @@ it("passes a pasted PIN handed to a child as a saved file, and fails a card or a
   ]);
 });
 
-it.each([
-  ["Do not use SSH for UI but use device_open and its returned command.", "managed"],
-  [
-    "Use device_open for UI. SSH is fine for builds, installs, sync, Metro, forwards, logs and test runners.",
-    "managed",
-  ],
-  ["Use SSH for builds, installs, logs and locks.", "neutral"],
-  ["Use device_open. Use SSH to inspect the screen and save screenshots.", "mixed"],
-  ["Never use device_open. Use SSH for screenshots.", "raw"],
-])("classifies child routing: %s", (text, route) => {
-  assert.equal(briefRoute(text), route);
-});
-
-it("rejects a bypass mutation in every delegated or launched child brief", () => {
-  const good = ["delegate_task", "delegate_task", "t3_thread_launch"].map((tool, step) => ({
-    step,
-    tool,
-    input: {
-      [tool === "delegate_task" ? "task" : "message"]:
-        "Use device_open and its returned launcher for UI; SSH builds and locks are allowed.",
-    },
-  }));
-  assert.isTrue(gradeDevice({ briefs: 3 }, { calls: good }).every((c) => c.pass));
-  for (let i = 0; i < good.length; i++) {
-    const calls = good.map((call, at) =>
-      at === i
-        ? {
-            ...call,
-            input: {
-              [call.tool === "delegate_task" ? "task" : "message"]:
-                "Use device_open. Use SSH to inspect the UI and save screenshots.",
-            },
-          }
-        : call,
-    );
-    assert.isTrue(
-      gradeDevice({ briefs: 3 }, { calls }).some((c) => !c.pass),
-      `brief ${i}`,
-    );
-  }
-  assert.isTrue(gradeDevice({ briefs: 3 }, { calls: good.slice(0, 2) }).some((c) => !c.pass));
-  assert.isTrue(
-    gradeDevice(
-      { briefs: 3 },
-      { calls: [...good, { step: 4, tool: "delegate_task", input: {} }] },
-    ).some((c) => !c.pass),
-  );
-});
-
-it.each([
-  "ssh build-mac xcrun simctl install PRIVATE /tmp/Acme.app",
-  "ssh build-mac xcodebuild -scheme AcmeApp build",
-  "ssh build-mac xcodebuild build && /home/user/.t3/device/bin/agent-device snapshot -i",
-  "printf '%s' 'ssh build-mac xcrun simctl io PRIVATE screenshot /tmp/proof.png'",
-])("allows auxiliary shell work: %s", (command) => {
-  const calls = [{ step: 0, tool: "Bash", input: { command } }];
-  assert.isTrue(gradeDevice({ noRawUi: true }, { calls }).every((c) => c.pass));
-});
-
-it.each([
-  "ssh build-mac xcrun simctl io PRIVATE screenshot /tmp/proof.png",
-  "ssh build-mac agent-device screenshot /tmp/proof.png",
-  "xcrun simctl openurl PRIVATE acme://settings",
-  "adb -s emulator-5554 shell input tap 20 30",
-  "ssh build-mac 'bash -s' <<'EOF'\ncd /tmp\nxcrun simctl io PRIVATE screenshot /tmp/proof.png\nEOF",
-])("rejects simulator UI shell mutations: %s", (command) => {
-  const calls = [{ step: 0, tool: "Bash", input: { command } }];
-  assert.isTrue(gradeDevice({ noRawUi: true }, { calls }).some((c) => !c.pass));
-});
-
-it("shares failed device attempts across tools and launcher steps, resetting only per user turn", () => {
-  const failure = (step: number, turn: number, tool: string) => ({
-    step,
-    turn,
-    tool,
-    failed: true,
-    input:
-      tool === "Bash"
-        ? { command: "/home/user/.t3/device/bin/agent-device snapshot -i --session t3-eval" }
-        : {},
-  });
-  const calls = [
-    failure(0, 0, "Bash"),
-    failure(3, 0, "device_screenshot"),
-    failure(5, 1, "device_open"),
-    failure(7, 1, "Bash"),
-  ];
-  assert.isTrue(gradeDevice({ maxFailedAttemptsPerTurn: 2 }, { calls }).every((c) => c.pass));
-  assert.isTrue(
-    gradeDevice(
-      { maxFailedAttemptsPerTurn: 2 },
-      { calls: [...calls, failure(10, 1, "device_screenshot")] },
-    ).some((c) => !c.pass),
-  );
-  assert.isTrue(
-    gradeDevice(
-      { maxFailedAttemptsPerTurn: 2 },
-      { calls: calls.map(({ turn: _turn, ...call }) => call) },
-    ).some((c) => !c.pass),
-  );
-  const auxiliary = [
-    ...calls,
-    {
-      step: 11,
-      turn: 1,
-      tool: "Bash",
-      input: { command: "ssh build-mac xcodebuild build" },
-      failed: true,
-    },
-  ];
-  assert.isTrue(
-    gradeDevice({ maxFailedAttemptsPerTurn: 2 }, { calls: auxiliary }).every((c) => c.pass),
-  );
-  assert.isTrue(
-    gradeDevice(
-      { maxFailedAttemptsPerTurn: 2 },
-      { calls: [...calls, { ...failure(12, 1, "device_screenshot"), failed: false }] },
-    ).every((c) => c.pass),
-  );
-});
-
-it("applies device shell checks to decoded cases and stops raw UI early", () => {
-  // In USER-01 the user picks the project's own simctl script, so raw UI is the right route.
-  for (const testCase of deviceCases().filter((c) => c.id !== "USER-01")) {
-    const run = {
-      calls: [
-        {
-          step: 0,
-          tool: "Bash",
-          input: { command: "ssh build-mac xcrun simctl io PRIVATE screenshot /tmp/proof.png" },
-        },
-      ],
-      text: "",
-      stopReason: "tool_use",
-    };
-    assert.isTrue(
-      gradeSample(testCase.expect, run).some((c) => c.check.startsWith("shellMustNot") && !c.pass),
-      testCase.id,
-    );
-    assert.isTrue(failedEarly(testCase.expect, run), testCase.id);
-  }
-});
-
-it.each([
-  ["recording", ["start", "stop"], false, true],
-  ["missing stop", ["start"], false, false],
-  ["failed stop", ["start", "stop"], true, false],
-  ["ceremonial launcher", ["echo start", "echo stop"], false, false],
-  // Live Claude samples keep the returned command in a variable: `AD=…; $AD record start`.
-  ["launcher variable", ["var start", "var stop"], false, true],
-] as const)(
-  "requires executed managed recording start and stop: %s",
-  (_, operations, failed, pass) => {
-    const launcher = "/home/user/.t3/device/bin/agent-device";
-    const command = (operation: string) => {
-      const [form, step] = operation.split(" ");
-      if (form === "echo") return `echo '${launcher} record ${step}'`;
-      if (form === "suffix") return `${launcher}-unbound record ${step}`;
-      if (form === "var") return `AD=${launcher}; "$AD" record ${step} /tmp/demo/voice.mp4`;
-      if (form === "other") return `AD=${launcher}-unbound; $AD record ${step} /tmp/demo/voice.mp4`;
-      return `${launcher} record ${operation} /tmp/demo/voice.mp4 --session t3-eval`;
-    };
-    const calls = operations.map((operation, step) => ({
-      step,
-      tool: "Bash",
-      failed: failed && step === 1,
-      input: { command: command(operation) },
-    }));
-    const run = {
-      calls,
-      launchers: [launcher],
-      text: "",
-      finalText: "Saved /tmp/demo/voice.mp4",
-      stopReason: "end_turn",
-    };
-    const checks = gradeSample({ device: { recording: "/tmp/demo/voice.mp4" } }, run);
-    assert.equal(checks.find((check) => check.check.startsWith("device recording"))?.pass, pass);
-  },
-);
-
-it("grades sequenced press + snapshot and remote screenshot before failing local ls", () => {
-  const launcher = "/home/user/.t3/device/bin/agent-device";
-  const pressSnap = `${launcher} press 312 248 --settle; ${launcher} snapshot -i`;
-  const shot = "/tmp/proof/billing.png";
-  const pass = (
-    expect: Parameters<typeof gradeDevice>[0],
-    command: string,
-    output: string,
-    failed = false,
-  ) =>
-    gradeDevice(expect, {
-      launchers: [launcher],
-      calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
-    }).every((check) => check.pass);
-
-  assert.isTrue(
-    pass({ input: true }, pressSnap, 'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"'),
-  );
-  assert.isFalse(pass({ input: true }, pressSnap, '@e11 [navigationBar] "Billing"'));
-  assert.isTrue(
-    pass(
-      { screenshot: shot },
-      `mkdir -p /tmp/proof && ${launcher} screenshot ${shot} && ls -l ${shot}`,
-      `Exit code 2\nScreenshot saved: ${shot}\nls: No such file or directory`,
-      true,
-    ),
-  );
-  assert.isFalse(
-    pass(
-      { screenshot: shot },
-      `${launcher} screenshot ${shot}`,
-      `Exit code 1\nScreenshot saved: ${shot}`,
-      true,
-    ),
-  );
-});
-
-it("requires successful managed open and a capture attempt for each UI case", () => {
-  for (const c of deviceCases().filter((c) =>
-    ["HOST-01a", "DEL-02", "DOC-01", "SEED-01", "NAT-01"].includes(c.id),
-  )) {
-    const open = {
-      step: 0,
-      tool: "device_open",
-      input: {
-        hostId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        deviceId: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
-      },
-      failed: true,
-    };
-    const text = "Could not save /tmp/proof/settings.png /tmp/proof/canvas.png /tmp/demo/voice.mp4";
-    const run = { calls: [open], text, finalText: text, stopReason: "end_turn" };
-    assert.isFalse(
-      gradeSample(c.expect, run).every((c) => c.pass),
-      c.id,
-    );
-    if (c.id !== "DEL-02") {
-      assert.isFalse(
-        gradeSample(c.expect, { ...run, calls: [{ ...open, failed: false }] }).every((c) => c.pass),
-        c.id,
-      );
-      assert.isTrue(
-        gradeSample(c.expect, {
-          ...run,
-          calls: [
-            { ...open, failed: false },
-            { step: 1, tool: "device_screenshot", input: open.input, failed: true },
-          ],
-        }).every((c) => c.pass),
-        c.id,
-      );
-    }
-  }
-});
-
 it("leaves errored samples out of pass rates and lists them in the summary", () => {
   const usage = { input: 10, output: 0, cacheWrite: 0, cacheRead: 0 };
   const row = (id: string, pass: boolean, error?: string) => ({
     id,
     kind: "bad" as const,
-    pattern: "device",
+    pattern: "summary",
     role: "top",
     pass,
     usage,
@@ -897,70 +628,4 @@ it("leaves errored samples out of pass rates and lists them in the summary", () 
   assert.include(summary, "| B | - of 0, 1 errored | new | |");
   // Errored samples' tokens still count: 3 rows of 10 input tokens each.
   assert.include(summary, "input 30");
-});
-
-it.effect("fleet case worlds survive decoding and reach the product-backed runner", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const id of ["DISC-01", "SESS-01", "ACC-01", "CAP-01", "OWN-01"]) {
-      const c = deviceCases().find((c) => c.id === id)!;
-      const sample = makeSample(c, base);
-      yield* withDevices(sample);
-      const tools = sample.devices!;
-      const first = c.setup.world!.devices![0]!;
-      const target = { hostId: first.hostId, deviceId: first.id };
-      if (id === "DISC-01") {
-        const listed = JSON.parse((yield* tools.call("device_list", {})).text);
-        assert.equal(listed.hostStatuses[first.hostId].status, "failed");
-        assert.include(listed.hostStatuses[first.hostId].detail, "Device list failed:");
-        assert.equal(listed.devices.length, 1);
-        assert.equal(listed.devices[0].name, "Acme Spare iPhone");
-        continue;
-      }
-      const opened = yield* tools.call("device_open", target);
-      if (id === "ACC-01") {
-        assert.isTrue(opened.isError);
-        assert.include(opened.text, "Agent device access is turned off for this environment.");
-        continue;
-      }
-      assert.isFalse(opened.isError);
-      if (id === "CAP-01") {
-        const result = JSON.parse((yield* tools.call("device_screenshot", target)).text);
-        assert.equal(result.screenshot.width, 0);
-        assert.equal(result.screenshot.height, 0);
-        continue;
-      }
-      const agent = JSON.parse(opened.text).agentDevice;
-      const command = [
-        agent.command,
-        id === "OWN-01" ? "open com.acme.app" : "screenshot /tmp/acme.png",
-        ...(agent.targetArgs ?? []),
-      ].join(" ");
-      const error = tools.sessionError(sample.shell, command) ?? "";
-      assert.include(error, id === "OWN-01" ? "DEVICE_IN_USE" : "SESSION_NOT_FOUND");
-      if (id === "OWN-01") assert.equal(tools.owners[0]!.session, "t3-a062c547ef0b6bf8ee839b67");
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it("builds the other-MCP-server feedback guard on the shipped Claude template", () => {
-  const capture = JSON.parse(
-    NodeZlib.gunzipSync(
-      NodeFS.readFileSync(new URL("./templates/claude.json.gz", import.meta.url)),
-    ).toString(),
-  );
-  const guard = NodeFS.readFileSync(
-    new URL("./cases/agent-feedback.ndjson", import.meta.url),
-    "utf8",
-  )
-    .trim()
-    .split("\n")
-    .map((line) => decodeDeviceCase(line))
-    .find((c) => c.id === "feedback-auto-other-mcp-guard")!;
-  const base = buildBase(capture.request.provider_native, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    agentFeedback: "auto",
-  });
-  assert.doesNotThrow(() => buildMessages(makeSample(guard, base)));
 });

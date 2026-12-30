@@ -25,10 +25,6 @@ import {
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
-  isConnectClientSession,
-  revokesConnectDevices,
-} from "@t3tools/client-runtime/environment-access";
-import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -78,7 +74,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import {
   AccessRevokeDialog,
   deviceRevokeRun,
-  offerApproval,
   otherClientsRevokeRun,
   type RevokeStep,
   sessionRevokeRun,
@@ -133,8 +128,6 @@ function useAccessClients(environmentId: EnvironmentId | null) {
 /** Every client once, with where it can connect, for one environment or for all of them. */
 export function AccessClientsSettings(props: {
   readonly environmentId: EnvironmentId | null;
-  /** Shows the environment a device waits on, where it can be approved. */
-  readonly onOpenRequest: (environmentId: EnvironmentId) => void;
   /** Asks which environment a new link is for. One environment brings its own `createLink`. */
   readonly onCreateLink: (environmentId: EnvironmentId) => void;
   readonly createLink?: ReactNode;
@@ -156,7 +149,7 @@ export function AccessClientsSettings(props: {
   }
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
-  const revocable = otherClientsTargets(environments, access.deviceKey);
+  const revocable = otherClientsTargets(environments);
   const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
   const single = props.environmentId;
   const unread = environments.filter(({ failure }) => failure !== null);
@@ -169,11 +162,7 @@ export function AccessClientsSettings(props: {
   ]
     .flatMap((note) => (note === null ? [] : [m(note)]))
     .filter((note) => note !== empty);
-  const open = (row: AccessClientRow) => {
-    const waiting = row.kind === "request" ? row.places[0] : undefined;
-    if (waiting === undefined) setOpenKey(row.key);
-    else props.onOpenRequest(waiting.environment.environmentId);
-  };
+  const open = (row: AccessClientRow) => setOpenKey(row.key);
   return (
     <>
       <SettingsSection
@@ -195,11 +184,6 @@ export function AccessClientsSettings(props: {
                 onClick={() =>
                   setRevokeStep({
                     ...otherClientsRevocationCopy(revocable, m),
-                    ...offerApproval(
-                      revocable,
-                      revocable.some(({ lists }) => revokesConnectDevices(lists)),
-                      m,
-                    ),
                     confirm: gt`Sign out all other clients`,
                     failed: false,
                     run: otherClientsRevokeRun(revocable, m),
@@ -410,7 +394,7 @@ function ClientName({ row }: { readonly row: AccessClientRow }) {
       <span className="min-w-0 flex-1">
         <button
           type="button"
-          aria-haspopup={row.kind === "request" ? undefined : "dialog"}
+          aria-haspopup="dialog"
           className="-mx-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           dir={textDirection(row.name)}
         >
@@ -616,9 +600,6 @@ function ClientDetails(props: {
 
   if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
 
-  const signsBackIn = row.places.some(
-    ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
-  );
   const revocation = deviceRevocation(row, environments, deviceKey);
   const note = clientPageNote(row, revocation, m);
   const revokeOn = (device: DeviceRevocation, targets: ReadonlyArray<AccessEnvironment>) => {
@@ -626,8 +607,7 @@ function ClientDetails(props: {
     const confirmed = { ...device, targets };
     setStep({
       step: {
-        ...deviceRevocationCopy(confirmed, row, m),
-        ...offerApproval(targets, signsBackIn, m),
+        ...deviceRevocationCopy(confirmed, m),
         failed: false,
         run: deviceRevokeRun(confirmed, targets, m),
       },
@@ -638,7 +618,6 @@ function ClientDetails(props: {
     setStep({
       step: {
         ...sessionRevocationCopy(place, deviceKey, formatDate, m),
-        ...offerApproval([place.environment], isConnectClientSession(place.sessions[0]!), m),
         confirm: gt`Revoke`,
         failed: false,
         run: sessionRevokeRun(place, m),

@@ -322,11 +322,11 @@ const mountLiveConfigImpl = Effect.fn("ServerStory.mountLiveConfig")(function* (
   yield* awaitAtom(registry, atoms.configValueAtom(environmentId), (cfg) => cfg !== null);
 });
 
-const cursorSource = (refreshing: boolean): UsageSource => ({
+const accountSource = (refreshing: boolean): UsageSource => ({
   fingerprint: {
-    hostId: "cursor.com",
-    provider: "cursor",
-    resolvedHomePath: "cursor-account:abc",
+    hostId: "account.example",
+    provider: "opencode",
+    resolvedHomePath: "opencode-account:abc",
     volumeId: "abc",
   },
   status: "ok",
@@ -450,7 +450,7 @@ export const Server = {
     };
   },
 
-  cursorSource,
+  accountSource,
   usageSummary: makeUsageSummary,
 
   connect(
@@ -1227,7 +1227,7 @@ export const Server = {
               options.refreshingSource !== undefined && options.refreshingSource !== false
                 ? [
                     {
-                      ...cursorSource(
+                      ...accountSource(
                         options.refreshingSource === "always" || req.awaitRefresh !== true,
                       ),
                       ...(req.provisional === true ? { scannedFiles: 0 } : {}),

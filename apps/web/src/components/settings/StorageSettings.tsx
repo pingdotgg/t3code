@@ -33,7 +33,7 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { getMessages, mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { getFormattingLocale } from "../../i18n/runtime";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { Input } from "../ui/input";
@@ -360,7 +360,7 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const archived = useEnvironmentQuery(
     orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
   ).data?.threads;

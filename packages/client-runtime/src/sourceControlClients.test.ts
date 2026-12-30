@@ -20,44 +20,6 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     });
   });
 
-  it("reads a GitCafe pull request at its canonical /pull/ path and the older /pulls/ path", () => {
-    for (const path of ["pull", "pulls"]) {
-      const url = `https://git.cafe/PingDotGG/T3Code/${path}/23897`;
-      expect(parse(url), path).toEqual({
-        host: "git.cafe",
-        repository: "pingdotgg/t3code",
-        number: 23897,
-      });
-      expect(kindOf(url), path).toBe("gitcafe");
-    }
-    expect(parse("https://staging.git.cafe/team/repo/pull/7/files")).toEqual({
-      host: "staging.git.cafe",
-      repository: "team/repo",
-      number: 7,
-    });
-  });
-
-  it("reads a Cursor Origin pull request under Origin's git host, not as GitHub's /pull/", () => {
-    for (const url of [
-      "https://cursor.com/codebase/Acme.Team/Web-App/pull/42",
-      "http://www.cursor.com/codebase/Acme.Team/Web-App/pull/42/files?w=1#diff",
-    ]) {
-      expect(parse(url), url).toEqual({
-        host: "origin.cursor.com",
-        repository: "acme.team/web-app",
-        number: 42,
-      });
-      expect(kindOf(url), url).toBe("cursor-origin");
-    }
-    expect(
-      sourceControlClients.parseChangeRequestUrl("https://cursor.com/codebase/acme/web/pull/42")
-        ?.link.repositoryUrl,
-    ).toBe("https://cursor.com/codebase/acme/web");
-    expect(parse("https://cursor.com/codebase/acme/web")).toBeNull();
-    expect(kindOf("https://www.cursor.com/updates/pull/42")).toBeUndefined();
-    expect(kindOf("https://github.com/acme/web/pull/42")).toBe("github");
-  });
-
   it("reads a GitHub pull request on any host, so GitHub Enterprise works on its own name", () => {
     expect(parse("https://code.github.example.com/acme/web/pull/42")).toEqual({
       host: "code.github.example.com",
@@ -70,49 +32,6 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
         "https://code.github.example.com/acme/web/issues/42",
       ),
     ).toBe("https://code.github.example.com/acme/web/pull/42");
-  });
-
-  it("reads a GitLab merge request on any host, nested groups and all", () => {
-    expect(parse("https://gitlab.com/t3tools/platform/t3code/-/merge_requests/42")).toEqual({
-      host: "gitlab.com",
-      repository: "t3tools/platform/t3code",
-      number: 42,
-    });
-    expect(parse("https://code.acme.test/team/project/-/merge_requests/9")).toEqual({
-      host: "code.acme.test",
-      repository: "team/project",
-      number: 9,
-    });
-    const nested = "https://forge.example/acme/team/pull/123/-/merge_requests/7";
-    expect(parse(nested)).toEqual({
-      host: "forge.example",
-      repository: "acme/team/pull/123",
-      number: 7,
-    });
-    expect(kindOf(nested)).toBe("gitlab");
-    expect(
-      sourceControlClients.changeRequestUrlFromReferenceAutolink(
-        "https://gitlab.com/team/apps/web/-/merge_requests/42",
-      ),
-    ).toBe("https://gitlab.com/team/apps/web/-/merge_requests/42");
-  });
-
-  it("reads Bitbucket and both Azure DevOps URL forms", () => {
-    expect(parse("https://bitbucket.org/workspace/repo/pull-requests/5")).toEqual({
-      host: "bitbucket.org",
-      repository: "workspace/repo",
-      number: 5,
-    });
-    expect(parse("https://dev.azure.com/acme/platform/_git/t3code/pullrequest/17")).toEqual({
-      host: "dev.azure.com",
-      repository: "acme/platform/_git/t3code",
-      number: 17,
-    });
-    expect(parse("https://acme.visualstudio.com/platform/_git/t3code/pullrequest/17")).toEqual({
-      host: "acme.visualstudio.com",
-      repository: "platform/_git/t3code",
-      number: 17,
-    });
   });
 
   it("survives trailing segments, a trailing slash and a query string", () => {
@@ -150,16 +69,6 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     ]) {
       expect(parse(link), link).toBeNull();
     }
-  });
-});
-
-describe("sourceControlClients.parseCommitUrl", () => {
-  it("leaves a GitLab group page to no host, not even an any-host route", () => {
-    expect(
-      sourceControlClients.parseCommitUrl(
-        "https://gitlab.com/groups/gitlab-org/-/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      ),
-    ).toBeNull();
   });
 });
 
@@ -201,10 +110,6 @@ describe("sourceControlClients repository keys", () => {
   it.each([
     ["git@github.com:T3Tools/T3Code.git", "github.com/t3tools/t3code"],
     ["ssh://git@gitlab.company.com:2222/team/project.git", "gitlab.company.com/team/project"],
-    [
-      "git@ssh.dev.azure.com:v3/T3Tools/Platform/T3Code",
-      "dev.azure.com/t3tools/platform/_git/t3code",
-    ],
   ])("keys %s as %s", (remote, key) => {
     expect(sourceControlClients.repositoryKeyFromRemote(remote)).toBe(key);
   });

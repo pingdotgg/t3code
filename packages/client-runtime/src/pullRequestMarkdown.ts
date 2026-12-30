@@ -1,5 +1,5 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
@@ -732,23 +732,4 @@ export function expandGithubEmojiAliases(
     start = alias.index + alias.text.length;
   }
   return start === 0 ? text : expanded + text.slice(start);
-}
-
-// Every code span, fence and indented block starts with one of these.
-const CODE_OPENER_PATTERN = /`|~~~|\t| {4}/u;
-
-/** Expands aliases in Markdown source, leaving its code as written. */
-export function expandGithubEmojiAliasesInMarkdown(markdown: string): string {
-  const aliases = githubEmojiAliases(markdown);
-  const last = aliases.at(-1);
-  if (last === undefined) return markdown;
-  // Only an alias after something that can open code pays for the code scan.
-  if (!CODE_OPENER_PATTERN.test(markdown.slice(0, last.index))) {
-    return expandGithubEmojiAliases(markdown, aliases);
-  }
-  const prose = blankMarkdownCode(markdown);
-  return expandGithubEmojiAliases(
-    markdown,
-    aliases.filter((alias) => prose[alias.index] === ":"),
-  );
 }

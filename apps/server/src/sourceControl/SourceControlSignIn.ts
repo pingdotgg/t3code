@@ -4,7 +4,6 @@ import {
   type SourceControlSignInInput,
   type SourceControlSignInPrompt,
   type SourceControlSignInResult,
-  type SourceControlStarredInput,
   SourceControlSignInError,
 } from "@t3tools/contracts/sourceControl";
 import * as Context from "effect/Context";
@@ -27,8 +26,6 @@ export class SourceControlSignIn extends Context.Service<
       input: SourceControlSignInInput,
     ) => Effect.Effect<void, SourceControlSignInError>;
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
-    readonly starred: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
-    readonly star: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
   }
 >()("t3/sourceControl/SourceControlSignIn") {}
 
@@ -67,14 +64,6 @@ const make = Effect.gen(function* () {
         status:
           signIn === undefined ? "signed-out" : yield* signIn.access(input.host, input.repository),
       } satisfies SourceControlAppAccess;
-    }),
-    starred: Effect.fn("SourceControlSignIn.starred")(function* (input) {
-      const isStarred = (yield* drivers.get(input.provider))?.isRepositoryStarred;
-      return isStarred === undefined ? false : yield* isStarred(input.host, input.repository);
-    }),
-    star: Effect.fn("SourceControlSignIn.star")(function* (input) {
-      const star = (yield* drivers.get(input.provider))?.starRepository;
-      return star === undefined ? false : yield* star(input.host, input.repository);
     }),
   });
 });

@@ -11,15 +11,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
-import { type M, mSource, msg } from "gt-i18n";
-
-import { errorDisplayMessage } from "./errors/index.ts";
-import { formatRelativeTimeSentence, updatedAgo } from "./relativeTime.ts";
-import {
-  type AtomCommandResult,
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "./state/runtime.ts";
+import { type AtomCommandResult, squashAtomCommandFailure } from "./state/runtime.ts";
 
 /** Whether an agent that T3 Code can't sign in to can still be signed out of. */
 export const canSignOutOfAcpAgent = ({
@@ -38,34 +30,6 @@ export const canImportAcpSession = ({
 export const needsAcpSessionImport = (
   session: Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">,
 ): boolean => session.importedThreadId === null || session.nativeHistoryPending === true;
-
-/** What a list row says about a session. */
-export function acpSessionText(
-  { sessionId, title, updatedAt }: AcpRegistrySession,
-  resolve: M = mSource,
-): { readonly name: string; readonly line: string } {
-  return {
-    name: title?.trim() || resolve(msg("Untitled session")),
-    line:
-      (updatedAt === null ? "" : formatRelativeTimeSentence(updatedAt, updatedAgo, resolve)) ||
-      sessionId,
-  };
-}
-
-/** Why a session command failed, or null when it didn't. */
-export function acpSessionFailure(
-  result: AtomCommandResult<unknown, unknown>,
-  resolve: M = mSource,
-): string | null {
-  if (result._tag === "Success") return null;
-  if (isAtomCommandInterrupted(result)) {
-    return resolve(msg("The connection dropped before this finished."));
-  }
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error
-    ? (errorDisplayMessage(error, resolve) ?? error.message)
-    : resolve(msg("The ACP operation failed."));
-}
 
 export interface AcpSessionListState {
   readonly sessions: ReadonlyArray<AcpRegistrySession>;

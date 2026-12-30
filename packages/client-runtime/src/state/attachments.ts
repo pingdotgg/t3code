@@ -21,7 +21,6 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import type { IndirectUploadRoute } from "../connection/routes.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
@@ -53,7 +52,7 @@ export function createAttachmentEnvironmentAtoms<R, E>(
  * lookup. A structural `_tag` check rather than a schema check: the squashed cause of a failed
  * RPC is not guaranteed to be a decoded error class instance, only a tagged value.
  */
-export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
+function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   return (
     typeof error === "object" &&
     error !== null &&
@@ -222,7 +221,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
  * The contract caps what a turn may reference, so a larger advertised value must not admit
  * files the send would then refuse.
  */
-export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number): number {
+function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number): number {
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
@@ -297,11 +296,11 @@ export function fileAttachmentTooLargeMessage(
 export function uploadTooLargeMessage(
   file: { readonly name: string; readonly sizeBytes: number },
   maxUploadBytes: number,
-  indirectRoute: IndirectUploadRoute | null,
+  indirect: boolean,
   resolve: M = mSource,
 ): string {
   if (
-    indirectRoute === null ||
+    !indirect ||
     maxUploadBytes !== PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
     file.sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
   ) {
@@ -310,13 +309,9 @@ export function uploadTooLargeMessage(
   const { name } = file;
   const limit = maxUploadBytes / (1024 * 1024);
   const directLimit = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES / (1024 * 1024 * 1024);
-  return indirectRoute === "t3-connect"
-    ? resolve(
-        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
-      )
-    : resolve(
-        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
-      );
+  return resolve(
+    msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+  );
 }
 
 /**

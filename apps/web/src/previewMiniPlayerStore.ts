@@ -1,6 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { DevicePlatform } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 
@@ -14,20 +13,11 @@ export interface PreviewMiniPlayerSize {
   readonly height: number;
 }
 
-export type PreviewMiniPlayerSource =
-  | {
-      readonly kind: "browser";
-      readonly tabId: string;
-      /** A side chat's tab floating over the chat whose panel hosts that side chat. */
-      readonly threadId?: ThreadId;
-    }
-  | {
-      readonly kind: "device";
-      readonly hostId: string;
-      readonly deviceId: string;
-      readonly platform: DevicePlatform;
-      readonly name: string;
-    };
+export interface PreviewMiniPlayerSource {
+  readonly tabId: string;
+  /** A side chat's tab floating over the chat whose panel hosts that side chat. */
+  readonly threadId?: ThreadId;
+}
 
 export interface PreviewMiniPlayerState {
   readonly source: PreviewMiniPlayerSource;
@@ -55,16 +45,13 @@ interface PreviewMiniPlayerStoreState {
 }
 
 export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
-  return source.kind === "browser"
-    ? `browser:${source.tabId}`
-    : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
+  return `browser:${source.tabId}`;
 }
 
 export const browserMiniPlayerSource = (
   tabId: string,
   threadId?: ThreadId,
 ): PreviewMiniPlayerSource => ({
-  kind: "browser",
   tabId,
   ...(threadId === undefined ? {} : { threadId }),
 });
@@ -74,9 +61,7 @@ export function previewMiniPlayerSourceThreadRef(
   ref: ScopedThreadRef,
   source: PreviewMiniPlayerSource,
 ): ScopedThreadRef {
-  return source.kind === "browser" && source.threadId !== undefined
-    ? scopeThreadRef(ref.environmentId, source.threadId)
-    : ref;
+  return source.threadId !== undefined ? scopeThreadRef(ref.environmentId, source.threadId) : ref;
 }
 
 export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((set) => ({

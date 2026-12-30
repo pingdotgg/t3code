@@ -10,7 +10,6 @@ import type {
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
 } from "@t3tools/contracts/threadPullRequest";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
@@ -361,7 +360,7 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
 
 /** The host's address for the pull request, when it differs from the one the link was given. */
 function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
-  const url = canonicalizeGitCafePullRequestUrl(summary.url);
+  const url = summary.url;
   if (url === link.url) return null;
   if (sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number !== link.number) return null;
   // A link's key is read through its URL, so a URL that changes the key would make the saved

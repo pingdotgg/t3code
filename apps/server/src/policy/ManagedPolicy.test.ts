@@ -57,72 +57,15 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
             // Removed since; locked off, they carry over as limits.
             linkedEnvironmentsEnabled: { value: false, locked: true },
             mcpGatewayEnabled: { value: false, locked: true },
-            // Removed since; locked off, it carries over as a locked empty list.
-            simlockDeviceHostsEnabled: { value: false, locked: true },
           },
         }),
       );
       assert.deepEqual(policy.summary, {
         organization: "Example Corp",
         supportUrl: "https://it.example/t3",
-        lockedSettings: ["storageCleanup.logsAfterDays", "simlockDeviceHosts"],
+        lockedSettings: ["storageCleanup.logsAfterDays"],
         limits: { linkedEnvironments: false, mcpGateway: false },
       });
-    }),
-  );
-
-  it.effect("keeps new speech providers locked by a policy written before they existed", () =>
-    Effect.gen(function* () {
-      const policy = yield* loadFrom(
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          settings: {
-            cloudSpeechCredentials: {
-              value: { openai: "", xai: "", openrouter: "" },
-              locked: true,
-            },
-          },
-        }),
-      );
-      const saved = {
-        ...DEFAULT_SERVER_SETTINGS,
-        cloudSpeechCredentials: {
-          ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
-          elevenlabs: "saved",
-        },
-      };
-      const effective = policy.settings.applyLocks(saved);
-      assert.equal(effective.cloudSpeechCredentials.elevenlabs, "");
-      assert.deepEqual(
-        policy.settings.vetWrite(effective, saved, {
-          cloudSpeechCredentials: { elevenlabs: "saved" },
-        }),
-        { _tag: "Locked", path: "cloudSpeechCredentials" },
-      );
-    }),
-  );
-
-  it.effect("loads a locked list whose items were written before a field existed", () =>
-    Effect.gen(function* () {
-      const host = { id: "mac-1", label: "Mac 1", target: "ci@mac-1" };
-      const policy = yield* loadFrom(
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          // Device hosts had no `kind` before Expo hosts.
-          settings: { deviceHosts: { value: [host], locked: true } },
-        }),
-      );
-      const effective = policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
-      assert.deepEqual(effective.deviceHosts, [{ kind: "ssh", ...host }]);
-      // A client that sends the locked value back is not refused.
-      assert.equal(
-        policy.settings.vetWrite(DEFAULT_SERVER_SETTINGS, effective, {
-          deviceHosts: effective.deviceHosts,
-        })._tag,
-        "Allowed",
-      );
     }),
   );
 
@@ -132,17 +75,17 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         JSON.stringify({
           schemaVersion: 1,
           organization: "Example Corp",
-          limits: { webhookTasks: false, telemetry: true, previewTunnel: false },
+          limits: { webhookTasks: false, worktreeLayoutCommands: true, previewTunnel: false },
         }),
       );
       assert.deepEqual(policy.summary?.limits, {
         webhookTasks: false,
-        telemetry: true,
+        worktreeLayoutCommands: true,
         previewTunnel: false,
       });
       assert.equal(ManagedPolicy.deniedBy(policy, "webhookTasks"), "Example Corp");
       assert.equal(ManagedPolicy.deniedBy(policy, "previewTunnel"), "Example Corp");
-      assert.isUndefined(ManagedPolicy.deniedBy(policy, "telemetry"));
+      assert.isUndefined(ManagedPolicy.deniedBy(policy, "worktreeLayoutCommands"));
     }),
   );
 
@@ -153,7 +96,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         [
           "{ not json",
           // An unknown key may be a restriction from a newer release.
-          JSON.stringify({ ...base, limits: { connect: false, futureLimit: true } }),
+          JSON.stringify({ ...base, limits: { webhookTasks: false, futureLimit: true } }),
           JSON.stringify({ ...base, settings: { notASetting: { value: 1, locked: true } } }),
           JSON.stringify({
             ...base,
@@ -457,39 +400,10 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
         },
       });
       assert.equal(
-        disallowedDriverReason(policy.summary, ProviderDriverKind.make("cursor")),
-        "Example Corp's policy does not allow the Grok Build provider.",
+        disallowedDriverReason(policy.summary, ProviderDriverKind.make("opencode")),
+        "Example Corp's policy does not allow the OpenCode provider.",
       );
       assert.isUndefined(disallowedDriverReason(policy.summary, ProviderDriverKind.make("codex")));
-    }),
-  );
-
-  it.effect("clears disallowed speech cleanup model selections under allowedDrivers", () =>
-    Effect.gen(function* () {
-      const policy = yield* loadFrom(
-        JSON.stringify({
-          schemaVersion: 1,
-          organization: "Example Corp",
-          limits: { providers: { allowedDrivers: ["codex"] } },
-        }),
-      );
-      const allowed = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
-      assert.isNull(
-        policy.providers.applyLimits({
-          ...DEFAULT_SERVER_SETTINGS,
-          speechPostProcessingModelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
-            model: "claude-haiku-4-5",
-          },
-        }).speechPostProcessingModelSelection,
-      );
-      assert.deepEqual(
-        policy.providers.applyLimits({
-          ...DEFAULT_SERVER_SETTINGS,
-          speechPostProcessingModelSelection: allowed,
-        }).speechPostProcessingModelSelection,
-        allowed,
-      );
     }),
   );
 
@@ -519,8 +433,6 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
       }),
   );
 
-  // Shipped release fixtures (v*.json, frozen per docs/operations/03_release.md) must stay
-  // loadable via migrations in ManagedPolicy instead of deleting or editing keys.
   it.effect("loads and enforces every committed policy compatibility fixture", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

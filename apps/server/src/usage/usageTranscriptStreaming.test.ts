@@ -70,31 +70,6 @@ const codex = [
     },
   },
 ];
-const grok = {
-  timestamp: 1785578400,
-  params: {
-    sessionId: "s1",
-    _meta: { agentTimestampMs: 1785578400123 },
-    update: {
-      sessionUpdate: "turn_completed",
-      prompt_id: "p1",
-      usage: {
-        inputTokens: 100,
-        outputTokens: 99,
-        costUsdTicks: 2500000000,
-        modelUsage: {
-          "grok-4.5-build": {
-            inputTokens: 100,
-            outputTokens: 99,
-            cachedReadTokens: 20,
-            cacheCreationTokens: 5,
-            reasoningTokens: 10,
-          },
-        },
-      },
-    },
-  },
-};
 
 async function scan(
   lines: readonly unknown[],
@@ -109,51 +84,6 @@ async function scan(
 }
 
 describe("large usage records", () => {
-  it("keeps Pi model, cost, and fork identity after large assistant content", async () => {
-    const entry = {
-      type: "message",
-      id: "a123abcd",
-      timestamp,
-      message: {
-        role: "assistant",
-        provider: "anthropic",
-        model: "requested",
-        responseModel: "actual",
-        content: [{ type: "text", text: content }],
-        usage: {
-          input: 100,
-          output: 99,
-          cacheRead: 20,
-          cacheWrite: 5,
-          cacheWrite1h: 2,
-          reasoning: 10,
-          cost: { total: 0.25 },
-        },
-      },
-    };
-    const result = await scan([{ type: "session", id: "pi-session" }, entry], "pi");
-    expect(result.records).toEqual([
-      {
-        provider: "pi",
-        model: "anthropic/actual",
-        rateModel: "actual",
-        sessionId: "pi-session",
-        timestampMs: Date.parse(timestamp),
-        totals: {
-          uncachedInputTokens: 100,
-          outputTokens: 99,
-          cachedInputTokens: 20,
-          cacheCreationTokens: 5,
-          reasoningTokens: 10,
-        },
-        cacheCreation1hTokens: 2,
-        reportedCostUsd: 0.25,
-        speed: "standard",
-        dedupeKey: JSON.stringify(["pi", entry.id, timestamp, "anthropic/actual"]),
-      },
-    ]);
-  });
-
   it("keeps usage after large Claude tool input, including fast-mode cost and dedupe metadata", async () => {
     const result = await scan([claude()], "claude");
     expect(result.records).toEqual([
@@ -176,15 +106,13 @@ describe("large usage records", () => {
     ]);
   });
 
-  it.each(["codex", "grok"] as const)(
+  it.each(["codex", "claude"] as const)(
     "matches ordinary %s records with large irrelevant fields in either order",
     async (provider) => {
       const small =
         provider === "codex"
           ? codex
-          : provider === "grok"
-            ? [grok]
-            : [{ ...claude(), message: { ...claude().message, content: [] } }];
+          : [{ ...claude(), message: { ...claude().message, content: [] } }];
       const expected = await scan(small, provider, "small");
       for (const first of [true, false]) {
         const large = small.map((record) =>

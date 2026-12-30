@@ -255,7 +255,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex" | "githubCopilot",
+  driver: "claudeAgent" | "codex",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -267,10 +267,6 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
-  const dir = (variable: string, fallback: string) => {
-    const value = env[variable]?.trim();
-    return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
-  };
   // An instance's own environment can move its home, as it does when T3 starts the agent.
   const variable = (instance: ProviderInstanceConfig, name: string) => {
     const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
@@ -306,13 +302,6 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const layout = yield* resolveCodexHomeLayout(settings);
     codexFiles.push(path.join(layout.sharedHomePath, "config.toml"));
   }
-  const copilotHome = path.join(home, ".copilot");
-  const copilotFiles = [
-    dir("COPILOT_HOME", ".copilot"),
-    ...enabledInstances(providerInstances, "githubCopilot").map(
-      (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
-    ),
-  ].map((folder) => path.join(folder, "mcp-config.json"));
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
@@ -328,34 +317,9 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       parse: parseCodexToml,
     })),
     {
-      agent: "Grok Build",
-      driver: ProviderDriverKind.make("cursor"),
-      // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
-      path: path.join(home, ".cursor", "mcp.json"),
-      parse: parseMcpServersJson,
-    },
-    ...unique(copilotFiles).map((file) => ({
-      agent: "GitHub Copilot",
-      driver: ProviderDriverKind.make("githubCopilot"),
-      path: file,
-      parse: parseMcpServersJson,
-    })),
-    {
-      agent: "Kiro",
-      driver: ProviderDriverKind.make("kiro"),
-      path: path.join(home, ".kiro", "settings", "mcp.json"),
-      parse: parseMcpServersJson,
-    },
-    {
       agent: "Antigravity",
       driver: ProviderDriverKind.make("antigravity"),
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
-      parse: parseMcpServersJson,
-    },
-    {
-      agent: "fx",
-      driver: ProviderDriverKind.make("fx"),
-      path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
     },
   ] satisfies ReadonlyArray<ConfigFile>;

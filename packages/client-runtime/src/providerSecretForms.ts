@@ -43,7 +43,7 @@ export interface ProviderSecretSetting {
   readonly save: (value: string | SecretReference) => ProviderInstanceConfig;
 }
 
-export function providerConfigSecret(
+function providerConfigSecret(
   { instance, locks }: ProviderInstanceDescription,
   field: ProviderInstanceDescription["configFields"][number],
 ): ProviderSecretSetting {
@@ -65,7 +65,7 @@ export function providerConfigSecret(
 }
 
 /** The key a provider can use in place of a sign-in, whose row offers it until it is set. */
-export const providerSignInSecret = ({
+const providerSignInSecret = ({
   signInKey: key,
   instance,
   locks,
@@ -157,12 +157,6 @@ const keepsSavedValue = (
   typeof original.value === "string" &&
   isBlankSecretDraft(form.value);
 
-/** A stored secret keeps its name and lock until a new value is typed with them. */
-export const keepsStoredVariable = (
-  original: ProviderInstanceEnvironmentVariable | null,
-  form: ProviderVariableForm,
-): boolean => keepsSavedValue(original, form) && original?.valueRedacted === true;
-
 export function settleProviderVariable(
   description: ProviderInstanceDescription,
   original: ProviderInstanceEnvironmentVariable | null,
@@ -185,9 +179,3 @@ export function settleProviderVariable(
     ? { problem: environmentVariableIssueText(edited.issue, locks?.reason, resolve) }
     : { next: description.withEnvironment(edited.environment) };
 }
-
-export const withoutProviderVariable = (
-  { environment, withEnvironment }: ProviderInstanceDescription,
-  name: string,
-): ProviderInstanceConfig =>
-  withEnvironment(environment.filter((variable) => variable.name !== name));

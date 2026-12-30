@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts/previewAutomation";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,7 +22,6 @@ const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
   "worktree",
-  "device",
   "pull-requests",
   "issues",
   "background-wait",
@@ -170,8 +168,6 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** False while a managed policy turns links off here. */
   readonly linkedEnvironments?: boolean;
-  /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
-  readonly agentFeedback?: AgentFeedbackMode;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
@@ -179,7 +175,7 @@ export interface McpInvocationScope {
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
   /**
-   * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
+   * The origin this `/mcp` request reached, e.g. a Tailscale address. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
@@ -281,13 +277,6 @@ export const hiddenWhileThreadGroupsOff = (): boolean => {
   return scope?.threadGroups === true;
 };
 
-/** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `t3 feedback`. */
-export const hiddenWhileFeedbackOff = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.agentFeedback !== undefined && scope.agentFeedback !== "off";
-};
-
 /** `McpSchema.EnabledWhen` for workflow event types: outside clients only, while Workflows is on. */
 export const hiddenUnlessWorkflowEvents = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -306,20 +295,22 @@ export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError
   : McpCapabilityUnavailableError;
 
+const invocationFields = (invocation: McpInvocationScope) => ({
+  environmentId: invocation.environmentId,
+  ...(invocation.thread === undefined
+    ? {}
+    : {
+        threadId: invocation.thread.threadId,
+        providerSessionId: invocation.thread.providerSessionId,
+        providerInstanceId: invocation.thread.providerInstanceId,
+      }),
+});
+
 const missingCapability = (
   invocation: McpInvocationScope,
   capability: McpCapability,
 ): PreviewAutomationUnavailableError | McpCapabilityUnavailableError => {
-  const fields = {
-    environmentId: invocation.environmentId,
-    ...(invocation.thread === undefined
-      ? {}
-      : {
-          threadId: invocation.thread.threadId,
-          providerSessionId: invocation.thread.providerSessionId,
-          providerInstanceId: invocation.thread.providerInstanceId,
-        }),
-  };
+  const fields = invocationFields(invocation);
   return capability === "preview"
     ? new PreviewAutomationUnavailableError({ capability, ...fields })
     : new McpCapabilityUnavailableError({ capability, ...fields });
@@ -336,14 +327,15 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device">(
-  capability: C,
-): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
+export const requireThreadMcpCapability = (
+  capability: "preview",
+): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<"preview">, McpInvocationContext> =>
   McpInvocationContext.pipe(
     Effect.filterOrFail(
       (invocation): invocation is McpThreadInvocationScope =>
         invocation.capabilities.has(capability) && invocation.thread !== undefined,
-      (invocation) => missingCapability(invocation, capability) as McpCapabilityError<C>,
+      (invocation) =>
+        new PreviewAutomationUnavailableError({ capability, ...invocationFields(invocation) }),
     ),
     Effect.withSpan("mcp.requireCapability"),
   );

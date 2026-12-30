@@ -1,13 +1,9 @@
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
-import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Etag from "effect/http/Etag";
@@ -15,24 +11,18 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as TestClock from "effect/testing/TestClock";
-
-import { RELAY_HOOK_DELIVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
   ScheduledTaskWebhookDeliveryId,
   ScheduledTaskError,
 } from "@t3tools/contracts/scheduledTask";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
-import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import {
   ScheduledTaskService,
   type WebhookTriggerRequest,
@@ -42,46 +32,6 @@ import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
-
-const relayIssuer = "https://relay.example.test";
-const mintKeys = NodeCrypto.generateKeyPairSync("ed25519", {
-  privateKeyEncoding: { format: "pem", type: "pkcs8" },
-  publicKeyEncoding: { format: "pem", type: "spki" },
-});
-const linkedSecrets: ReadonlyMap<string, string> = new Map([
-  [CLOUD_MINT_PUBLIC_KEY, mintKeys.publicKey],
-  [RELAY_ISSUER_SECRET, relayIssuer],
-  // Nothing listens here, so mint key discovery fails.
-  [RELAY_URL_SECRET, "http://127.0.0.1:9"],
-]);
-
-const relayProof = Effect.fn("relayProof")(function* (claims: {
-  readonly environmentId: EnvironmentId;
-  readonly deliveryId: string;
-  readonly receivedAt: string;
-  readonly hookId: string;
-  readonly privateKey?: string;
-  readonly kid?: string;
-}) {
-  const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-  return yield* signRelayJwt({
-    privateKey: claims.privateKey ?? mintKeys.privateKey,
-    typ: RELAY_HOOK_DELIVERY_TYP,
-    kid: claims.kid,
-    payload: {
-      iss: relayIssuer,
-      aud: `t3-env:${claims.environmentId}`,
-      sub: claims.environmentId,
-      jti: `proof:${claims.deliveryId}`,
-      iat: now,
-      exp: now + 3_600,
-      environmentId: claims.environmentId,
-      deliveryId: claims.deliveryId,
-      receivedAt: claims.receivedAt,
-      hookId: claims.hookId,
-    },
-  }).pipe(Effect.provide(PlatformNodeCrypto.layerSignature));
-});
 
 const makeWebhookRouteHarness = (
   trigger: (
@@ -140,14 +90,9 @@ const makeWebhookRouteHarness = (
     );
     const secretStore = Context.get(seedContext, ServerSecretStore.ServerSecretStore);
     const env = Context.get(seedContext, ServerEnvironment.ServerEnvironment);
-    const environmentId = yield* env.getEnvironmentId;
-    for (const [name, value] of linkedSecrets) {
-      yield* secretStore.set(name, new TextEncoder().encode(value)).pipe(Effect.orDie);
-    }
 
     const routes = HttpApiBuilder.layer(WebhookTestApi).pipe(
       Layer.provide(WebhookRoute.layer),
-      Layer.provide(RelayDeliveryProof.layer.pipe(Layer.provide(FetchHttpClient.layer))),
       Layer.provide(layerObservedScheduledTasks),
       Layer.provide(Layer.mergeAll(layerWorkflows, ManagedPolicy.layerTest())),
       Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secretStore)),
@@ -163,7 +108,7 @@ const makeWebhookRouteHarness = (
     );
     const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true });
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
-    return { handler, environmentId, workflowDeliveries };
+    return { handler, workflowDeliveries };
   });
 
 const post = (
@@ -204,81 +149,6 @@ describe("webhook route", () => {
             headers: { "x-delivery": "d1" },
           },
         });
-      }),
-    ),
-  );
-
-  it.effect("trusts the relay's delivery id and receive time only with its signed proof", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const receivedAt = "2026-10-04T10:00:00.000Z";
-        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(receivedAt)));
-        const received: Array<WebhookTriggerRequest> = [];
-        const { handler, environmentId } = yield* makeWebhookRouteHarness((request) => {
-          received.push(request);
-          return Effect.succeed({
-            _tag: "accepted",
-            deliveryId: ScheduledTaskWebhookDeliveryId.make("delivery:1"),
-            outcome: "accepted",
-          });
-        });
-        const send = (path: string, headers: Record<string, string>) =>
-          Effect.promise(() => handler(post(path, "{}", headers)));
-        const relayHeaders = {
-          "x-t3-relay-delivery-id": "relay-1",
-          "x-t3-relay-received-at": receivedAt,
-        };
-        const forged = NodeCrypto.generateKeyPairSync("ed25519", {
-          privateKeyEncoding: { format: "pem", type: "pkcs8" },
-          publicKeyEncoding: { format: "pem", type: "spki" },
-        });
-        const proof = yield* relayProof({
-          environmentId,
-          deliveryId: "relay-1",
-          receivedAt,
-          hookId: "id",
-        });
-        const forgedProof = yield* relayProof({
-          environmentId,
-          deliveryId: "relay-1",
-          receivedAt,
-          hookId: "id",
-          privateKey: forged.privateKey,
-        });
-        yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": proof });
-        yield* send("/api/hooks/id/tok", relayHeaders);
-        yield* send("/api/hooks/id/tok", { ...relayHeaders, "x-t3-relay-delivery": forgedProof });
-        yield* send("/api/hooks/id/tok", {
-          ...relayHeaders,
-          "x-t3-relay-delivery-id": "relay-2",
-          "x-t3-relay-delivery": proof,
-        });
-        yield* send("/api/hooks/other/tok", { ...relayHeaders, "x-t3-relay-delivery": proof });
-        expect(received.map((request) => request.relayDeliveryId)).toEqual([
-          "relay-1",
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-        ]);
-        expect(received[0]?.receivedAt).toBe(receivedAt);
-        expect(received.slice(1).every((request) => request.receivedAt === undefined)).toBe(true);
-
-        // A proof from a key the host cannot look up yet is retried, not demoted to a direct call.
-        const rotatedProof = yield* relayProof({
-          environmentId,
-          deliveryId: "relay-1",
-          receivedAt,
-          hookId: "id",
-          privateKey: forged.privateKey,
-          kid: "successor-key",
-        });
-        const retried = yield* send("/api/hooks/id/tok", {
-          ...relayHeaders,
-          "x-t3-relay-delivery": rotatedProof,
-        });
-        expect(retried.status).toBe(503);
-        expect(received).toHaveLength(5);
       }),
     ),
   );

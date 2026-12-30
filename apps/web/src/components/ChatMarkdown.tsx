@@ -169,8 +169,6 @@ import {
   preloadIssueDetailPanel,
   preloadPullRequestDetailPanel,
 } from "./chat/rightPanelSurfacePreload";
-import { issueTrackerEnvironment } from "../state/issueTrackers";
-import { useEnvironmentQuery } from "../state/query";
 import { readThreadCheckpointSummaries, readThreadShell, useProjects } from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
@@ -196,10 +194,7 @@ import {
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
-import {
-  mayContainStandaloneIssueLink,
-  resolveIssueLinkTarget,
-} from "@t3tools/client-runtime/issue-links";
+import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
@@ -264,7 +259,7 @@ import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { markdownUrlTransform } from "./chat/markdownUrlTransform";
-import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
+import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -279,7 +274,6 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
   renderInsights?: boolean;
-  speechOffsets?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -539,7 +533,6 @@ interface PrefixFileLinkSources {
 
 interface PrefixTextFlags {
   readonly hasInsight: boolean;
-  readonly mayHaveIssueLink: boolean;
 }
 
 const EMPTY_STRINGS: ReadonlyArray<string> = [];
@@ -551,7 +544,6 @@ const EMPTY_PREFIX_FILE_LINK_SOURCES: PrefixFileLinkSources = {
 };
 const EMPTY_PREFIX_TEXT_FLAGS: PrefixTextFlags = {
   hasInsight: false,
-  mayHaveIssueLink: false,
 };
 
 function blockFileLinkSources(
@@ -601,14 +593,12 @@ function getPrefixTextFlags(finishedBlocks: ReadonlyArray<string>): PrefixTextFl
   const cached = prefixTextFlagsByBlocks.get(finishedBlocks);
   if (cached !== undefined) return cached;
   let hasInsight = false;
-  let mayHaveIssueLink = false;
   for (let index = 0; index < finishedBlocks.length; index += 1) {
     const block = finishedBlocks[index]!;
     if (!hasInsight && block.includes("★ Insight")) hasInsight = true;
-    if (!mayHaveIssueLink && mayContainStandaloneIssueLink(block)) mayHaveIssueLink = true;
-    if (hasInsight && mayHaveIssueLink) break;
+    if (hasInsight) break;
   }
-  const flags: PrefixTextFlags = { hasInsight, mayHaveIssueLink };
+  const flags: PrefixTextFlags = { hasInsight };
   prefixTextFlagsByBlocks.set(finishedBlocks, flags);
   return flags;
 }
@@ -950,20 +940,6 @@ function useChatMarkdownState(
       : isStreaming
         ? splitMarkdownStreamBlocks(text)
         : null;
-  // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
-  const hasStandaloneIssueLink =
-    issuesEnabled &&
-    environmentId !== null &&
-    (resolvedStreamingBlocks !== null
-      ? getPrefixTextFlags(resolvedStreamingBlocks.finished).mayHaveIssueLink ||
-        mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail)
-      : mayContainStandaloneIssueLink(tree ? hastUrls(tree).join("\n") : text));
-  const issueTrackers =
-    useEnvironmentQuery(
-      hasStandaloneIssueLink && environmentId !== null
-        ? issueTrackerEnvironment.connections({ environmentId, input: {} })
-        : null,
-    ).data ?? undefined;
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
@@ -1411,7 +1387,6 @@ function useChatMarkdownState(
     projectId,
     projects,
     issueProjects,
-    issueTrackers,
     linkedThreadPullRequestFor,
     resolveThreadPullRequest,
     resolvedTheme,
@@ -1650,7 +1625,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       projectId,
       projects,
       issueProjects,
-      issueTrackers,
       linkedThreadPullRequestFor,
       resolveThreadPullRequest,
       pullRequestsEnabled,
@@ -1767,7 +1741,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
           ? resolveIssueLinkTarget({
               url: href,
               projects: issueProjects,
-              trackers: issueTrackers,
             })
           : null;
       const issuePreviewTarget =
@@ -1854,7 +1827,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (
               !href ||
               openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
-              openIssueLink(event, href, environmentId ?? undefined, issueTrackers)
+              openIssueLink(event, href, environmentId ?? undefined)
             ) {
               return;
             }
@@ -2008,7 +1981,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 },
                 url,
                 environmentId ?? undefined,
-                issueTrackers,
               );
               if (!opened) await openDeferredMarkdownLink(url);
             }}
@@ -2455,7 +2427,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}${+flags.localFileLinks}${+flags.mathSearch}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.localFileLinks}${+flags.mathSearch}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2667,7 +2639,6 @@ function ChatMarkdown({
   parseRawHtml = true,
   extensions = NO_EXTENSIONS,
   renderInsights = false,
-  speechOffsets = false,
   ...props
 }: ChatMarkdownProps) {
   const { isStreaming, streamingId } = props;
@@ -2705,7 +2676,6 @@ function ChatMarkdown({
     localFileLinks: !componentState.sourceControlContent,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
-    speechOffsets,
     questions: renderInsights,
     insights:
       renderInsights &&

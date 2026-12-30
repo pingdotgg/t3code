@@ -559,8 +559,6 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND CASE WHEN json_valid(payload_json)
                 THEN json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE} END
           )`,
-                sql`(CASE WHEN json_valid(thread.payload_json)
-                  THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
                 // An interrupted pass leaves events the purge does not keep.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_events
@@ -619,15 +617,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         )`;
         const tombstone = sql`(
-          SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
+          SELECT json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
         )`;
         yield* sql`
           UPDATE orchestration_events
-          SET payload_json = json_remove(
-            json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-            '$.guestShare'
-          )
+          SET payload_json = json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
           WHERE application_event_version = 2
             AND aggregate_kind = 'thread'
             AND stream_id = ${threadId}
@@ -739,15 +734,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           let purged = 0;
           for (const { thread_id: threadId } of threads) {
             const tombstone = sql`(
-              SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
+              SELECT json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
               FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
             )`;
             yield* sql`
               UPDATE orchestration_events
-              SET payload_json = json_remove(
-                json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-                '$.guestShare'
-              )
+              SET payload_json = json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
               WHERE application_event_version = 2
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}

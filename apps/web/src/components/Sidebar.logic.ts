@@ -884,7 +884,6 @@ type ThreadStatusInput = Pick<
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
   | "interactionMode"
   | "latestRun"
   | "runtime"
@@ -1139,8 +1138,7 @@ export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
   resolve: MessageResolver = mSource,
 ): string | null {
-  // A guest waiting doesn't hide that the agent is still working.
-  switch (resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 })) {
+  switch (resolveThreadListStatus(thread)) {
     case "approval":
       return resolve(THREAD_STATUS_TEXT.approval);
     case "input":
@@ -1214,7 +1212,6 @@ export type SidebarTopStatusKind =
   | "failed"
   | "limited"
   | "input"
-  | "request"
   | "waiting"
   | "woke"
   | "working";
@@ -1287,15 +1284,6 @@ export function resolveThreadStatusPill(input: {
   };
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return waitsOnlyOnUserAction(thread) ? needsYou : { ...needsYou, label: msg("Awaiting Input") };
-  }
-
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return {
-      label: msg("Guest Request"),
-      colorClass: "text-guest-foreground",
-      dotClass: "bg-guest",
-      pulse: false,
-    };
   }
 
   const connectionStatus = resolveThreadConnectionStatus(thread);

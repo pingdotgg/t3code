@@ -1,8 +1,4 @@
-import {
-  webhookFilterDraftsChanged,
-  type WebhookDedupeDraft,
-  type WebhookFilterDraft,
-} from "./scheduledTaskWebhook.ts";
+import { webhookFilterDraftsChanged, type WebhookFilterDraft } from "./scheduledTaskWebhook.ts";
 
 type FieldGroup<T> = ReadonlyArray<keyof T>;
 
@@ -96,81 +92,4 @@ export function rebaseScheduledTaskSchedule<
   return keys.every((key) => sameValue(base[key], draft[key]))
     ? takeRemote(session, keys, remote)
     : session;
-}
-
-type MobileScheduleDraft = WebhookDedupeDraft & {
-  readonly mode: unknown;
-  readonly timeOfDay: unknown;
-  readonly runAt: unknown;
-  readonly weekdays: unknown;
-  readonly intervalMinutes: unknown;
-  readonly signature: unknown;
-  readonly maxDeliveryAgeMinutes: unknown;
-  readonly filters: ReadonlyArray<WebhookFilterDraft>;
-  readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
-
-type MobileTaskDraft = {
-  readonly task: unknown;
-  readonly title: unknown;
-  readonly prompt: unknown;
-  readonly enabled: unknown;
-  readonly runtimeMode: unknown;
-  readonly sendMode: unknown;
-  readonly gateScript: unknown;
-  readonly modelSelection: unknown;
-  readonly modelSelectionIsExplicit: unknown;
-  readonly projectId: unknown;
-  readonly threadId: unknown;
-  readonly threadMode: unknown;
-  readonly workspace: unknown;
-  readonly baseRef: unknown;
-  readonly checkoutPath: unknown;
-  readonly startFromOrigin: unknown;
-  readonly schedule: MobileScheduleDraft;
-};
-
-/** The merge for the draft both mobile clients edit. `remote` is the draft of the updated task. */
-export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
-  session: RebasedDraft<T>,
-  remote: T,
-): RebasedDraft<T> {
-  const { base, draft } = rebaseScheduledTaskFields<T>(
-    {
-      fields: [
-        ["title"],
-        ["prompt"],
-        ["enabled"],
-        ["runtimeMode"],
-        ["sendMode"],
-        ["gateScript"],
-        ["modelSelection", "modelSelectionIsExplicit"],
-      ],
-      destination: ["projectId", "threadId", "threadMode"],
-      workspace: ["workspace", "baseRef", "checkoutPath", "startFromOrigin"],
-    },
-    session,
-    remote,
-  );
-  const schedule = rebaseScheduledTaskSchedule<T["schedule"]>(
-    "mode",
-    [
-      ["timeOfDay"],
-      ["runAt"],
-      ["weekdays"],
-      ["intervalMinutes"],
-      ["signature"],
-      ["maxDeliveryAgeMinutes"],
-      ["replayKey", "savedReplayKey"],
-      ["coalesceKey", "savedCoalesceKey"],
-      ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
-      ["filters", "savedFilters"],
-    ],
-    { base: session.base.schedule, draft: session.draft.schedule },
-    remote.schedule,
-  );
-  return {
-    base: { ...base, task: remote.task, schedule: schedule.base },
-    draft: { ...draft, task: remote.task, schedule: schedule.draft },
-  };
 }

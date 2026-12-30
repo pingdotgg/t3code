@@ -1,6 +1,5 @@
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -16,11 +15,6 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shallow } from "zustand/shallow";
@@ -31,10 +25,8 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
-import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
 import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
@@ -102,8 +94,7 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
 /**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
- * project on the target machine. A triage draft takes its session along: the
- * target machine prepares one, and the playbook link follows.
+ * project on the target machine.
  */
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
   const m = useMessages();
@@ -129,8 +120,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
-  const setPrompt = useComposerDraftStore((store) => store.setPrompt);
-  const prepareTriage = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
   const setLogicalProjectDraftThreadId = useComposerDraftStore(
     (store) => store.setLogicalProjectDraftThreadId,
   );
@@ -543,11 +532,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return null;
       return currentDraft;
     };
-    // `triagePrompt` is the prompt the target machine prepared for a triage draft.
-    const retarget = async (
-      project: (typeof allProjects)[number],
-      triagePrompt?: string,
-    ): Promise<void> => {
+    const retarget = async (project: (typeof allProjects)[number]): Promise<void> => {
       const draft = readSwitchingDraft();
       if (!draft) return;
       const projectRef = scopeProjectRef(target.environmentId, project.id);
@@ -590,18 +575,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return;
       }
       if (controller.signal.aborted || destination.workspaceRoot !== workspaceRoot) {
-        return retarget(destination, triagePrompt);
+        return retarget(destination);
       }
       const workspace: Partial<Pick<DraftSessionState, "envMode" | "startFromOrigin">> =
         currentDraft.workspaceExplicit || currentDraft.worktreePath !== null
           ? {}
           : defaultWorkspace;
-      if (triagePrompt !== undefined) {
-        // Read now, so text typed while the machine prepared the session is kept.
-        const prompt = getComposerDraft(draftId)?.prompt ?? "";
-        const nextPrompt = replaceTriagePlaybookLink(prompt, triagePrompt);
-        if (nextPrompt !== prompt) setPrompt(draftId, nextPrompt);
-      }
       const moved = changesProject(currentDraft, projectRef);
       const keptBase =
         moved &&
@@ -642,37 +621,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (project) =>
         project.environmentId === target.environmentId && project.id === target.projectId,
     );
-    // The playbook and context files exist only on the machine that prepared them.
-    const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
     if (target.projectId !== null && !knownProject) {
       finish();
       return;
     }
-    const prepareTriagePrompt = async () => {
-      const prepared = await prepareTriage({
-        environmentId: target.environmentId,
-        input: { client: currentClientMetadata() },
-      });
-      if (prepared._tag === "Success") return prepared.value.prompt;
-      if (!isAtomCommandInterrupted(prepared)) {
-        const error = squashAtomCommandFailure(prepared);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Could not switch machine")),
-            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-          }),
-        );
-      }
-      return null;
-    };
     const switchMachine = async () => {
-      const triagePrompt = followsTriage ? await prepareTriagePrompt() : undefined;
-      if (triagePrompt === null) return;
       const project =
         knownProject ??
         (await openScratchProject(target.environmentId, m(msg("Could not switch machine"))));
-      if (project) await retarget(project, triagePrompt);
+      if (project) await retarget(project);
     };
     setBusyEnvironmentChange(request);
     void switchMachine().finally(finish);

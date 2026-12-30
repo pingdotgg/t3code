@@ -3,10 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
-  type ProviderInstanceConfig,
 } from "@t3tools/contracts/providerInstance";
 import {
-  providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts/settings";
@@ -48,13 +46,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import type {
   ProviderUsageInstance,
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
-import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -71,7 +67,6 @@ import {
   type RateTable,
   sameRateTable,
 } from "./usagePricing.ts";
-import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
@@ -139,7 +134,6 @@ const providerRateModels = new Map(
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
-transcriptFormats.set("grok", grokUsageFormat);
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -204,26 +198,6 @@ const CachedSource = Schema.Struct({
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
-
-// The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
-function grokInstanceEnabled(
-  instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
-): boolean {
-  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
-  return (
-    instance.enabled !== false &&
-    configEnabled !== false &&
-    (instance.enabled === true || configEnabled === true)
-  );
-}
-
-function usageInstanceEnabled(
-  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
-): boolean {
-  return instance.driver === "grok"
-    ? grokInstanceEnabled(instance)
-    : resolveProviderInstanceEnabled(instance);
-}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -818,7 +792,7 @@ export const make = Effect.gen(function* () {
     return yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
-          usageInstanceEnabled(instance) &&
+          resolveProviderInstanceEnabled(instance) &&
           (access === "allowed"
             ? instance.usageAccess === "allowed"
             : instance.usageAccess === undefined),
@@ -899,31 +873,6 @@ export const make = Effect.gen(function* () {
         };
       }),
     );
-    // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
-    const grokDirectories = yield* Effect.forEach(
-      Object.values(settings.providerInstances).filter(
-        (instance) =>
-          instance.driver === "grok" &&
-          instance.usageAccess === "allowed" &&
-          usageInstanceEnabled(instance),
-      ),
-      (instance) =>
-        Effect.gen(function* () {
-          const environment = yield* mergeProviderInstanceEnvironment(
-            instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
-            hostEnvironment,
-          );
-          const home = yield* HostProcess.HomeDirectory;
-          return {
-            dir: path.resolve(
-              expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
-              "sessions",
-            ),
-            fileName: "updates.jsonl",
-          };
-        }),
-    );
-    sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
       for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
         if (refreshing) {
@@ -1150,16 +1099,11 @@ export const make = Effect.gen(function* () {
   const SAFE_USAGE_ENV_KEYS = new Set([
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
-    "COPILOT_HOME",
     "HOME",
     "USERPROFILE",
-    "PI_CODING_AGENT_DIR",
-    "PI_CODING_AGENT_SESSION_DIR",
-    "GROK_HOME",
     "OPENCODE_DATA_DIR",
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
-    "MUSE_HOME",
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
@@ -1175,12 +1119,6 @@ export const make = Effect.gen(function* () {
         const normalizeEnvName = (name: string) =>
           hostPlatform === "win32" ? name.toUpperCase() : name;
         const safeEnvMap = new Map<string, string | null>();
-        if (instance.driver === "githubCopilot" && hostEnvironment.COPILOT_HOME) {
-          safeEnvMap.set(
-            "COPILOT_HOME",
-            `sha256:${hashCacheDiscriminator(hostEnvironment.COPILOT_HOME)}`,
-          );
-        }
         for (const variable of instance.environment ?? []) {
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
@@ -1195,34 +1133,14 @@ export const make = Effect.gen(function* () {
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
-        const piSessionDir =
-          instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
-            ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
-            : null;
-        const cursorKeyVar =
-          instance.driver === "cursor"
-            ? instance.environment?.findLast(
-                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
-              )
-            : undefined;
-        const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
-        // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
-        const cursorAccountDiscriminator =
-          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
-            ? "unresolved"
-            : cursorKey.length > 0
-              ? `sha256:${hashCacheDiscriminator(cursorKey)}`
-              : null;
         return [
           id,
           instance.driver,
-          usageInstanceEnabled(instance),
+          resolveProviderInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
-          piSessionDir,
-          cursorAccountDiscriminator,
           safeEnv,
         ] as const;
       })
@@ -2069,7 +1987,8 @@ export const make = Effect.gen(function* () {
       // With no enabled usage grant, no reader can return history, so a cold provisional answer
       // skips the remote pricing fetch while still loading saved rates and their background refresh.
       const hasAllowedUsageInstance = Object.values(settings.providerInstances).some(
-        (instance) => instance.usageAccess === "allowed" && usageInstanceEnabled(instance),
+        (instance) =>
+          instance.usageAccess === "allowed" && resolveProviderInstanceEnabled(instance),
       );
       const skipsPricing = provisional && !fromMemory && !hasAllowedUsageInstance;
       const [, collected] = yield* Effect.all(

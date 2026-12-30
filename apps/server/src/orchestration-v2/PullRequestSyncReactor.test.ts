@@ -839,19 +839,21 @@ describe("PullRequestSyncReactor", () => {
 
   it.effect("saves a merged link once when the host reports another address", () =>
     Effect.gen(function* () {
-      const linkUrl = (number: number) => `http://127.0.0.1:3000/owner/repository/pulls/${number}`;
-      const subpathUrl = "http://127.0.0.1:3000/gitea/owner/repository/pulls/6";
+      const linkUrl = (number: number) =>
+        `https://github.acme.test:8443/owner/repository/pull/${number}`;
+      const reportedUrl = "https://github-internal.acme.test/owner/repository/pull/5";
       const linkedThread = (id: string, number: number) =>
         makeSyncThread(id, {
-          pullRequests: [makeLink(number, null, { host: "127.0.0.1:3000", url: linkUrl(number) })],
+          pullRequests: [
+            makeLink(number, null, { host: "github.acme.test:8443", url: linkUrl(number) }),
+          ],
         });
       const fixture = yield* makeHarness({
-        threads: [linkedThread("other-host", 5), linkedThread("subpath", 6)],
+        threads: [linkedThread("other-host", 5)],
         summary: (input) =>
           Effect.succeed(
             makeSummary(input, {
-              provider: SourceControlProviderKind.make("forgejo"),
-              url: input.number === 5 ? "http://forgejo:3000/owner/repository/pulls/5" : subpathUrl,
+              url: reportedUrl,
               state: "merged",
               mergedAt: "2026-08-27T00:00:00.000Z",
             }),
@@ -871,9 +873,8 @@ describe("PullRequestSyncReactor", () => {
                 pullRequests?.map((link) => [link.url, link.snapshot?.state]),
               ),
             );
-        assert.deepStrictEqual(yield* savedLink("other-host"), [[linkUrl(5), "merged"]]);
-        assert.deepStrictEqual(yield* savedLink("subpath"), [[subpathUrl, "merged"]]);
-        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+        assert.deepStrictEqual(yield* savedLink("other-host"), [[reportedUrl, "merged"]]);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
@@ -1110,13 +1111,6 @@ describe("PullRequestSyncReactor", () => {
       output:
         "https://github.com/owner/repository/pull/120\nhttps://github.com/owner/repository/pull/124",
       linked: [124],
-    },
-    {
-      name: "a GitLab merge request",
-      input: "glab mr create --fill --yes",
-      output:
-        "!3 Fix the thing (feature)\n https://gitlab.com/owner/repository/-/merge_requests/3\n",
-      linked: [3],
     },
     {
       name: "a create that unsets a token for the command",

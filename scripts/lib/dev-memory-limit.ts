@@ -29,18 +29,18 @@ export interface ProcessSample {
 }
 
 /** `comm` can hold spaces and parentheses, so fields are read after its last `)`. */
-export function parseProcStatParentPid(stat: string): number | undefined {
+function parseProcStatParentPid(stat: string): number | undefined {
   const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
   return Number.isInteger(ppid) ? ppid : undefined;
 }
 
-export function parseProcStatusBytes(status: string): number {
+function parseProcStatusBytes(status: string): number {
   const kib = (field: string) =>
     Number(new RegExp(`^${field}:\\s+(\\d+) kB`, "m").exec(status)?.[1] ?? 0);
   return (kib("VmRSS") + kib("VmSwap")) * 1024;
 }
 
-export function processTreePids(rootPid: number, processes: ReadonlyArray<ProcessSample>) {
+function processTreePids(rootPid: number, processes: ReadonlyArray<ProcessSample>) {
   const tree = new Set([rootPid]);
   for (let grew = true; grew;) {
     grew = false;

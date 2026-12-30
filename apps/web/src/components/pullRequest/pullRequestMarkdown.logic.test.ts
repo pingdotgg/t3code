@@ -198,11 +198,6 @@ describe("pullRequestCommentPreview", () => {
       '<a href="https://example.com"><img src="badge.svg" /></a>\n<strong>Tasks keep the wrong computer</strong>',
       "Tasks keep the wrong computer",
     ],
-    [
-      ":bulb: *Suggestion:* keep `:bulb:` and :custom_team_icon:",
-      "💡 Suggestion: keep :bulb: and :custom_team_icon:",
-      "gitlab",
-    ],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
     ['Linux<img src="linux.svg">Windows', "Linux Windows"],
     ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
@@ -210,7 +205,7 @@ describe("pullRequestCommentPreview", () => {
     ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
     ["See note<sup>[2](#n2)</sup> and Q<sup>th</sup>.", "See note2 and Qth."],
     ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
-  ])("extracts readable text from %s", (body, expected, provider = "github") => {
-    expect(pullRequestCommentPreview(body, provider)).toBe(expected);
+  ])("extracts readable text from %s", (body, expected) => {
+    expect(pullRequestCommentPreview(body, "github")).toBe(expected);
   });
 });

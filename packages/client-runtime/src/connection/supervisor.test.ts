@@ -13,24 +13,24 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { BearerConnectionProfile, type ConnectionCatalogEntry } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget } from "./model.ts";
 import { connectionRouteId } from "./routes.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
-const RELAY = new RelayConnectionTarget({ environmentId, label: "Host" });
+const SAVED = new BearerConnectionTarget({ environmentId, label: "Host", connectionId: "saved" });
 const LEARNED = new BearerConnectionTarget({
   environmentId,
   label: "Host",
   connectionId: "learned:environment-1:https://old.example.test",
 });
-const RELAY_ENTRY: ConnectionCatalogEntry = {
-  target: RELAY,
+const SAVED_ENTRY: ConnectionCatalogEntry = {
+  target: SAVED,
   profile: Option.none(),
   enabled: true,
 };
-const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
+const LEARNED_THEN_SAVED_ENTRY: ConnectionCatalogEntry = {
   target: LEARNED,
   profile: Option.some(
     new BearerConnectionProfile({
@@ -40,10 +40,9 @@ const LEARNED_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
       httpBaseUrl: "https://old.example.test/",
       wsBaseUrl: "wss://old.example.test/",
       learned: true,
-      authorization: "t3-connect",
     }),
   ),
-  alternateRoutes: [{ target: RELAY, profile: Option.none() }],
+  alternateRoutes: [{ target: SAVED, profile: Option.none() }],
   enabled: true,
 };
 
@@ -71,8 +70,8 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
             Effect.gen(function* () {
               dials += 1;
               const dial = dials;
-              // The relay stops answering, so the resume's replacement falls back to the other route.
-              const target = dial === 2 ? LEARNED : RELAY;
+              // The saved route stops answering, so the resume's replacement falls back to the other route.
+              const target = dial === 2 ? LEARNED : SAVED;
               if (dial === 2) {
                 yield* Deferred.succeed(replacementDialing, undefined);
                 yield* Deferred.await(finishReplacement);
@@ -105,9 +104,9 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
       ),
     );
 
-    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_SAVED_ENTRY, {
       initiallyDesired: true,
-      initialPreferredRouteId: Option.some(connectionRouteId(RELAY)),
+      initialPreferredRouteId: Option.some(connectionRouteId(SAVED)),
     }).pipe(Effect.provide(dependencies));
     const connected = (generation: number) =>
       SubscriptionRef.changes(supervisor.state).pipe(
@@ -121,11 +120,11 @@ it.effect("a resume does not adopt a route withdrawn while its replacement conne
     yield* TestClock.adjust("150 millis");
     yield* Deferred.await(replacementDialing);
 
-    yield* supervisor.updateEntry!(RELAY_ENTRY);
+    yield* supervisor.updateEntry!(SAVED_ENTRY);
     yield* Deferred.succeed(finishReplacement, undefined);
     yield* connected(2);
 
     const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
-    expect(connectionRouteId(active.target)).toBe(connectionRouteId(RELAY));
+    expect(connectionRouteId(active.target)).toBe(connectionRouteId(SAVED));
   }),
 );

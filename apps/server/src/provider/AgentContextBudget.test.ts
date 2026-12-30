@@ -22,16 +22,12 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
-import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
-import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
-import * as HomeWidgets from "../homeWidgets.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
-import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -88,7 +84,6 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -148,21 +143,6 @@ const layerHostPowerMonitor = Layer.succeed(
   }),
 );
 
-const layerCloudManagedEndpointRuntime = Layer.succeed(
-  CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
-  CloudManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-    applyConfig: () => Effect.succeed({ status: "disabled" }),
-    inspectConnector: Effect.succeed(null),
-    readinessChanged: Stream.empty,
-    recoveryRequests: Stream.empty,
-    requestRecovery: () => Effect.void,
-    restartConnector: () => Effect.succeed(false),
-    tunnelConnected: Stream.empty,
-    tunnelWanted: Stream.empty,
-    withLinkStateLock: (effect) => effect,
-  }),
-);
-
 const layerRoot = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
@@ -181,7 +161,6 @@ const layerRoot = Layer.mergeAll(
   McpProviderSessions.layer,
   McpSessionRegistryTestkit.layer,
   NativeTelemetryClient.layerTest(),
-  layerCloudManagedEndpointRuntime,
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
 );
 
@@ -203,10 +182,8 @@ const layerSecrets = Layer.mergeAll(
 const layerIdentityAndStores = Layer.mergeAll(
   ServerEnvironment.layer,
   AssetSigner.layer,
-  AnalyticsService.layer,
   DocumentText.layer,
   EnvironmentThemeService.layer,
-  HomeWidgets.layer,
   HostResources.layer,
   ProjectStore.layer,
   ProjectionStoreV2.layer,
@@ -233,7 +210,6 @@ const layerVcs = Layer.mergeAll(
   ServerBrowser.layer,
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,
-  Layer.effect(DeviceService.DeviceService, DeviceService.makeWithHosts(new Map())),
   Layer.effect(
     TerminalManager.TerminalManager,
     Effect.flatMap(ServerConfig.ServerConfig, (config) =>
@@ -259,11 +235,9 @@ const layerSourceControl = Layer.mergeAll(
   ProjectEnrichmentService.layer,
 ).pipe(Layer.provideMerge(layerSourceControlDrivers));
 
-const layerRepos = Layer.mergeAll(
-  SourceControlRepositoryService.layer,
-  IssueTrackerConnections.layer,
-  TextGeneration.layer,
-).pipe(Layer.provideMerge(layerSourceControl));
+const layerRepos = Layer.mergeAll(SourceControlRepositoryService.layer, TextGeneration.layer).pipe(
+  Layer.provideMerge(layerSourceControl),
+);
 
 const layerProjectsAndGit = Layer.mergeAll(
   ProjectCloneTracker.layer,
@@ -335,7 +309,7 @@ const codexAdditionalContext = () =>
   Object.values(
     buildCodexAdditionalContext(
       { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
-      { browser: true, device: true },
+      { browser: true },
     ),
   )
     .map((entry) => entry.value)

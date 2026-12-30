@@ -1,5 +1,4 @@
-import { setLocale } from "gt-react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { decodeImagePreview } from "./decodeImagePreview";
 import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
@@ -109,22 +108,6 @@ it("decodes a TIFF with one strip per row and rejects strips beyond its rows", a
       URL.revokeObjectURL(src);
     }
   }
-});
-
-it("reports a decode failure in the language on screen when the worker replies", async () => {
-  await setLocale("en");
-  await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
-  const src = URL.createObjectURL(new Blob([stripTiff(2).bytes]));
-  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-  const read = window.fetch.bind(window);
-  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
-    await setLocale("de");
-    return read(input, init);
-  });
-
-  await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
-    "Nicht unterstütztes TIFF-Streifenlayout.",
-  );
 });
 
 it("decodes a TIFF with a large ICC profile and still caps aliased metadata", async () => {

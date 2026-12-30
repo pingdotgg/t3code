@@ -62,29 +62,14 @@ export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewComm
   readonly endIndex: number;
 }
 
-export function getSelectedReviewCommentLines<Line extends ReviewCommentLine>(
+function getSelectedReviewCommentLines<Line extends ReviewCommentLine>(
   target: ReviewCommentTarget<Line>,
 ): ReadonlyArray<Line> {
   return target.lines.slice(target.startIndex, target.endIndex + 1);
 }
 
-export function getReviewUnifiedLineNumber(line: ReviewCommentLine): number | null {
+function getReviewUnifiedLineNumber(line: ReviewCommentLine): number | null {
   return line.newLineNumber ?? line.oldLineNumber;
-}
-
-export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
-  target: Pick<ReviewCommentTarget<Line>, "sectionId" | "sectionTitle" | "filePath" | "lines">,
-  anchorIndex: number,
-  lineIndex: number,
-): ReviewCommentTarget<Line> {
-  return {
-    sectionId: target.sectionId,
-    sectionTitle: target.sectionTitle,
-    filePath: target.filePath,
-    lines: target.lines,
-    startIndex: Math.min(anchorIndex, lineIndex),
-    endIndex: Math.max(anchorIndex, lineIndex),
-  };
 }
 
 export function isFileReviewSectionId(sectionId: string): boolean {
@@ -128,7 +113,7 @@ export function inferReviewCommentFenceLanguage(filePath: string): string {
   return clampReviewCommentFenceLanguage(rawLanguage) || "text";
 }
 
-export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
+function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
   target: ReviewCommentTarget<Line>,
 ): string {
   const lines = getSelectedReviewCommentLines(target);

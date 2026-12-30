@@ -268,8 +268,6 @@ export function isAutoSettlementCandidate(
   // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
   // its parent instead.
   if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;
-  // A guest is waiting on the owner; settling would hide the Request.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
   if (backgroundWorkHoldsCompletion(pendingTasks)) return false;

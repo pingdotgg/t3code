@@ -73,10 +73,6 @@ vi.mock(import("./office/WordDocument"), async () => {
   };
 });
 
-import {
-  __resetClientSettingsPersistenceForTests,
-  __setClientSettingsForTests,
-} from "~/hooks/useSettings";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import LargeTextViewer from "./LargeTextViewer";
 import { MermaidFilePreview } from "./MermaidFilePreview";
@@ -971,9 +967,8 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
-      { locale: "de" },
     );
-    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
+    await expect.element(screen.getByText("This file contains binary data.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
   },
 );

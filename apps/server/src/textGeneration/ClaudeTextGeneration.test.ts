@@ -2,7 +2,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
-import { DEFAULT_SPEECH_POST_PROCESSING_PROMPT } from "@t3tools/contracts/speech";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -21,7 +20,6 @@ import {
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
-import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
@@ -202,37 +200,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             );
           }),
       ),
-  );
-
-  // With --json-schema enforcing the shape, also asking for a JSON object makes Haiku put
-  // a JSON string inside the "transcription" field.
-  it.effect("does not ask for a JSON object in voice cleanup when the schema enforces it", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({
-          structured_output: { transcription: "Did anything cause this reboot?" },
-        }),
-        argsMustContain: "--json-schema",
-        stdinMustContain: "did anything cause this reboot",
-        stdinMustNotContain: "Return only a JSON object",
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const generated = yield* textGeneration.generateTranscriptionPostProcessing({
-            cwd: process.cwd(),
-            prompt: buildTranscriptionPostProcessingPrompt(
-              DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-              "did anything cause this reboot",
-              { text: "", selection: { start: 0, end: 0 } },
-            ),
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-            },
-          });
-          expect(generated.transcription).toBe("Did anything cause this reboot?");
-        }),
-    ),
   );
 
   // A rejection of this request's images says nothing about the model.

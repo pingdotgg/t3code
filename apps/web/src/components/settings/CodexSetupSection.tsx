@@ -70,7 +70,7 @@ import {
   settleHandoffAuthorizationPage,
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 
 const noop = () => undefined;
 
@@ -160,7 +160,7 @@ function ManagedCodexSetup({
 }) {
   const resolveMessage = useMessages();
   const gt = useGT();
-  const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
+  const megabytes = new Intl.NumberFormat(getFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });

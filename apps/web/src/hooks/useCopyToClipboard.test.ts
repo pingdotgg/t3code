@@ -117,25 +117,25 @@ describe("resolveActiveReferenceCopyTarget", () => {
     });
   });
 
-  it("copies the open PR or MR link and returns null while an open PR is still loading", () => {
+  it("copies the open PR link and returns null while an open PR is still loading", () => {
     expect(
       resolveActiveReferenceCopyTarget({
         activeSurface: {
-          id: "pull-request:gitlab.com:group/repo#42",
+          id: "pull-request:github.acme.test:group/repo#42",
           kind: "pull-request",
           projectId: "proj-1",
-          host: "gitlab.com",
+          host: "github.acme.test",
           repository: "group/repo",
           number: 42,
         },
-        pullRequestUrl: "https://gitlab.com/group/repo/-/merge_requests/42",
+        pullRequestUrl: "https://github.acme.test/group/repo/pull/42",
         thread,
       }),
     ).toMatchObject({
       kind: "pull-request",
-      value: "https://gitlab.com/group/repo/-/merge_requests/42",
-      paletteTitle: "Copy MR link",
-      successTitle: "MR link copied",
+      value: "https://github.acme.test/group/repo/pull/42",
+      paletteTitle: "Copy PR link",
+      successTitle: "PR link copied",
     });
 
     expect(

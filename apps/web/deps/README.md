@@ -10,6 +10,6 @@ The Words tarball comes from the [`fork/t3-words` branch](https://github.com/pin
 - `texDelimiters`: with `math`, `\(…\)` and `\[…\]` are math, as T3's llm-math reads them.
 - `autolinkBoundaries`: end ASCII bare URLs before CJK/Arabic punctuation and keep trailing `_`/`~` when not closing emphasis.
 
-To change it, follow [Changing a fork](../../mobile/deps/README.md#changing-a-fork): the pull request goes to `fork/t3-words` and bumps `packages/words/package.json` to the next `0.2.2-t3.N`. Then update the path in `apps/web/package.json`.
+To change it, publish a new tarball from a fork of the package. Then update the path in `apps/web/package.json`.
 
 Change it through the fork, never with a pnpm patch: the next tarball would drop the patch without a trace.

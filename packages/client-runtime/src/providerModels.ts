@@ -8,15 +8,8 @@ import type {
 } from "@t3tools/contracts/settings";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
-import {
-  applyServerSettingsPatch,
-  modelFavoriteChanges,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
-import { type M, type Msg, msg, part, plural } from "gt-i18n";
-
-import { readInstanceCustomModels, supportsCustomModels } from "./customModelEditor.ts";
+import { modelFavoriteChanges } from "@t3tools/shared/serverSettings";
+import { type M, msg, part, plural } from "gt-i18n";
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
 import { isReasoningControl } from "./modelTraits.ts";
 import type { ProviderInstanceDescription } from "./providerInstanceSettings.ts";
@@ -192,12 +185,6 @@ export function moveProviderModel(
   return order;
 }
 
-/** Whether dragging a shown model could change anything. */
-const canReorderModels = (rows: ReadonlyArray<ListedModel>): boolean =>
-  rows.some(
-    (row) => !row.hidden && rows.some((other) => other !== row && other.group === row.group),
-  );
-
 /** "40 models · 3 favorites · 28 hidden" */
 export function providerModelCounts(
   models: ReadonlyArray<ServerProviderModel>,
@@ -273,54 +260,6 @@ export interface ProviderModelsInput {
   readonly legacyFavorites?: ModelPreferences["favorites"] | undefined;
 }
 
-/** A provider's models as its page shows them, with what was just changed. */
-export function providerModelLists({
-  description,
-  providers,
-  settings,
-  writes,
-  legacyFavorites,
-}: ProviderModelsInput) {
-  const { instanceId } = description.row;
-  const current = writes.reduce(
-    (applied, { patch }) => applyServerSettingsPatch(applied, patch),
-    settings,
-  );
-  const { favorites, providerModelPreferences } = resolveModelPreferences(
-    current,
-    legacyFavorites === undefined ? {} : { favorites: legacyFavorites },
-  );
-  const preferences = providerModelPreferences[instanceId];
-  const customModels = readInstanceCustomModels(description.instance);
-  return {
-    customModels,
-    favorites,
-    models: providerModelsForDisplay(description.provider?.models, customModels),
-    hiddenModels: preferences?.hiddenModels ?? [],
-    modelOrder: preferences?.modelOrder ?? [],
-    // Older mobile builds saved a favorite under an alias of its model.
-    favoriteModels: [
-      ...new Set(
-        favorites
-          .filter((favorite) => favorite.provider === instanceId)
-          .map((favorite) => resolveModelFavoriteSlug(providers, favorite)),
-      ),
-    ],
-  };
-}
-
-/** "12 of 40 shown", for the row that opens the models. */
-export function shownModelsLabel({
-  models,
-  hiddenModels,
-}: Pick<ProviderModelLists, "models" | "hiddenModels">): Msg | string {
-  const hidden = new Set(hiddenModels);
-  const shown = models.filter((model) => model.isCustom || !hidden.has(model.slug)).length;
-  return models.length === 0
-    ? msg({ context: "a provider's models" })`None yet`
-    : msg`${{ shown }} of ${{ total: models.length }} shown`;
-}
-
 export const hideModelsPatch = (
   provider: ProviderInstanceId,
   models: ReadonlyArray<string>,
@@ -329,26 +268,12 @@ export const hideModelsPatch = (
   setModelsHidden: models.map((model) => ({ provider, model, hidden })),
 });
 
-/** Asked before all are hidden: which ones were hidden before isn't kept. */
-export const hideAllQuestion = (count: number, environment: string, resolve: M) => ({
-  title: resolve(
-    msg`${plural(
-      { count },
-      { one: part`Hide ${{ count }} model?`, other: part`Hide all ${{ count }} models?` },
-    )}`,
-  ),
-  message: resolve(
-    msg`They leave the model picker on ${{ environment }}. Which ones you had hidden before isn't kept.`,
-  ),
-  confirmText: resolve(msg("Hide all")),
-});
-
-export const orderModelsPatch = (
+const orderModelsPatch = (
   provider: ProviderInstanceId,
   modelOrder: ReadonlyArray<string>,
 ): ServerSettingsPatch => ({ setProviderModelOrder: { provider, modelOrder } });
 
-export const favoriteModelPatch = (
+const favoriteModelPatch = (
   settings: Pick<ServerSettings, "favorites">,
   providers: ReadonlyArray<ServerProvider>,
   favorites: ModelPreferences["favorites"],
@@ -389,7 +314,7 @@ export function forgetModelPatch(
 }
 
 /** Why each kind of change is unavailable, or null when it is allowed. */
-export function providerModelLocks(input: {
+function providerModelLocks(input: {
   readonly description: ProviderInstanceDescription;
   readonly policy: ManagedPolicySummary | undefined;
   readonly environment: string;
@@ -422,24 +347,3 @@ export function providerModelLocks(input: {
 }
 
 export type ProviderModelLocks = ReturnType<typeof providerModelLocks>;
-
-/** What the page says under its actions: how the lists are shared, and each reason once. */
-export function providerModelsNote(
-  locks: ProviderModelLocks,
-  driver: string,
-  environment: string,
-  rows: ReadonlyArray<ListedModel>,
-  resolve: M,
-): string {
-  const reasons = [
-    locks.lists,
-    locks.favorites,
-    ...(supportsCustomModels(driver) ? [locks.customModels] : []),
-  ].flatMap((reason) => (reason === null ? [] : [resolve(reason)]));
-  return [
-    ...(locks.lists === null && canReorderModels(rows)
-      ? [resolve(msg("Hold and drag to reorder."))]
-      : []),
-    ...new Set([resolve(msg`Saved on ${{ environment }} for all your devices.`), ...reasons]),
-  ].join("\n");
-}

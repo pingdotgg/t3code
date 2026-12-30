@@ -317,7 +317,6 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
   "fallbackModelSelection",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
-  "speechPostProcessingModelSelection",
 ] as const satisfies ReadonlyArray<keyof ServerSettings>;
 
 const PROJECT_MODEL_SELECTION_KEYS = [
@@ -563,27 +562,6 @@ const PersistedServerSettings = Schema.Struct({
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
 const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
-
-/**
- * The settings on disk with the managed policy laid over them, read without the service: no
- * database, no write, no legacy migration. Only a missing file is a first run and reads as the
- * defaults. A file that exists but cannot be read or decoded may hold an opt-out, so it reads with
- * opt-in behaviour off.
- */
-export const readServerSettingsFromDisk = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
-  const fs = yield* FileSystem.FileSystem;
-  const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const settings = yield* fs.readFileString(settingsPath).pipe(
-    Effect.map((raw) => decodeSettingsFile(raw, managed).settings),
-    Effect.catch((error) =>
-      Effect.succeed(
-        error.reason._tag === "NotFound" ? managed.defaults : unreadableSettings(managed),
-      ),
-    ),
-  );
-  return managed.applyLocks(settings);
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 type ServerSettingsFileReport =
   | { readonly _tag: "Unreadable"; readonly settingsPath: string; readonly reason: string }
@@ -852,14 +830,12 @@ const unreadableSettings = (
   continueThreadsAfterServerUpdate: false,
   usageHistoryRetentionDays: "unlimited",
   deleteOldToolCalls: false,
-  requireConnectDeviceApproval: true,
   enablePreviewTunnel: false,
   enableAgentBrowserAccess: false,
   defaultRuntimeMode: "approval-required",
   sidebarAutoSettleAfterDays: null,
   sidebarAutoSettleOnMerge: false,
   promptSuggestionsEnabled: false,
-  telemetryTier: "off",
 });
 
 /**

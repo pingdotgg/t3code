@@ -2,7 +2,6 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthAccessStreamEvent,
-  type AuthConnectDevice,
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   type AuthClientMetadata,
@@ -10,7 +9,7 @@ import {
   AuthTerminalOperateScope,
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
@@ -30,17 +29,15 @@ import {
   type EnvironmentAccessLists,
   environmentAccessLists,
   isClientSessionLive,
-  isConnectClientSession,
   matchingPairingScopePreset,
   revokeClientConsequence,
-  revokesConnectDevices,
 } from "./environmentAccess.ts";
 import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
   type MatrixRow,
   type MatrixState,
-  matrixStateLabel,
+  type RefusedWrite,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
@@ -60,8 +57,6 @@ export interface AccessEnvironment extends MatrixEnvironment {
   readonly canWrite: boolean;
   readonly canCreateLink: boolean;
   readonly lists: EnvironmentAccessLists | null;
-  /** The host's setting, undefined on older servers. */
-  readonly approvalRequired: boolean | undefined;
   /** What this client's own session may do there, null until the environment has said. */
   readonly scopes: ReadonlyArray<AuthEnvironmentScope> | null;
 }
@@ -144,7 +139,6 @@ export function createAccessEnvironmentsAtom(
         canCreateLink:
           canWrite && managedCapabilityDenial(config?.managedPolicy, "remoteClients") === undefined,
         lists,
-        approvalRequired: config?.settings.requireConnectDeviceApproval,
         scopes:
           session === null
             ? null
@@ -159,13 +153,11 @@ export function createAccessEnvironmentsAtom(
   ).pipe(Atom.withLabel("access-environments"));
 }
 
-/** What one environment reports about a client: its sessions, or a standing approval. */
+/** What one environment reports about a client: its sessions. */
 export interface AccessPlace {
   readonly environment: AccessEnvironment;
   /** The one connected last comes first. */
   readonly sessions: ReadonlyArray<AccessClientSession>;
-  /** The T3 Connect approval, which lets a device in even while it has no session. */
-  readonly approved: AuthConnectDevice | null;
 }
 
 interface Client {
@@ -199,33 +191,24 @@ function environmentClients(environment: AccessEnvironment, deviceKey: string | 
       clients.push({
         proofKey: null,
         self: false,
-        place: { environment, sessions: [session], approved: null },
+        place: { environment, sessions: [session] },
       });
     } else byKey.set(key, [...(byKey.get(key) ?? []), session]);
   }
-  const approvals = new Map(
-    lists.connectDevices?.map((device) => [device.proofKeyThumbprint, device]),
-  );
-  const ownApproval = deviceKey === null ? undefined : approvals.get(deviceKey);
   const recent = (sessions: ReadonlyArray<AccessClientSession>) =>
     [...sessions].sort((left, right) => lastConnectedMs(right) - lastConnectedMs(left) || 0);
-  if (own.length > 0 || ownApproval !== undefined) {
+  if (own.length > 0) {
     clients.push({
       proofKey: deviceKey,
       self: true,
-      place: { environment, sessions: recent(own), approved: ownApproval ?? null },
+      place: { environment, sessions: recent(own) },
     });
   }
-  for (const key of new Set([...byKey.keys(), ...approvals.keys()])) {
-    if (key === deviceKey) continue;
+  for (const [key, sessions] of byKey) {
     clients.push({
       proofKey: key,
       self: false,
-      place: {
-        environment,
-        sessions: recent(byKey.get(key) ?? []),
-        approved: approvals.get(key) ?? null,
-      },
+      place: { environment, sessions: recent(sessions) },
     });
   }
   return clients;
@@ -241,23 +224,10 @@ const latestPlace = (places: ReadonlyArray<AccessPlace>) =>
   places.reduce((left, right) => (placeConnectedMs(right) > placeConnectedMs(left) ? right : left));
 
 /** The name an environment has for a client. */
-function accessPlaceName(
-  { sessions, approved }: Pick<AccessPlace, "sessions" | "approved">,
-  resolve: M,
-): string {
+function accessPlaceName({ sessions }: Pick<AccessPlace, "sessions">, resolve: M): string {
   const session = sessions[0];
-  return session === undefined ? deviceName(approved, resolve) : clientSessionName(session);
+  return session === undefined ? resolve(msg("Unknown device")) : clientSessionName(session);
 }
-
-/** What a T3 Connect device calls itself. */
-const deviceName = (
-  device: { readonly client?: AuthClientMetadata | undefined } | null | undefined,
-  resolve: M,
-) =>
-  device?.client?.label ??
-  device?.client?.os ??
-  device?.client?.browser ??
-  resolve(msg("Unknown device"));
 
 const isLive = ({ sessions }: AccessPlace) => sessions.some(isClientSessionLive);
 
@@ -314,22 +284,6 @@ export function accessPlaceDetails(
   ]
     .filter((part) => typeof part === "string")
     .join(" · ");
-}
-
-/** `accessPlaceDetails` cut to what fits one line on a phone. */
-export function accessPlaceSummary(
-  { sessions }: AccessPlace,
-  kind: AccessClientRow["kind"],
-  formatDate: (iso: string) => string,
-  resolve: M,
-): string | null {
-  const [session] = sessions;
-  if (session === undefined) return null;
-  return kind === "sessions"
-    ? resolve(msg`Paired ${{ date: formatDate(session.issuedAt) }}`)
-    : sessions.length > 1
-      ? sessionCount(sessions.length, resolve)
-      : (session.client.ipAddress ?? null);
 }
 
 /** What a client's page explains about it, or null when its rows say enough. */
@@ -391,9 +345,8 @@ export function withUnansweredPlaces(
 /** Changes when a client's page has other places to remember. */
 export const accessPlacesKey = (row: AccessClientRow | undefined): string =>
   JSON.stringify(
-    row?.places.map(({ environment, sessions, approved }) => [
+    row?.places.map(({ environment, sessions }) => [
       environment.environmentId,
-      approved !== null,
       ...sessions.map(({ sessionId }) => sessionId),
     ]) ?? null,
   );
@@ -401,18 +354,17 @@ export const accessPlacesKey = (row: AccessClientRow | undefined): string =>
 export interface AccessClientRow extends MatrixRow {
   /**
    * "self": this device. "device": one device key. "sessions": sessions without a key that look
-   * alike, one per place, and which may be different devices. "request": waits for approval.
-   * "link": a pairing link nobody has used yet.
+   * alike, one per place, and which may be different devices. "link": a pairing link nobody has used yet.
    */
-  readonly kind: "self" | "device" | "sessions" | "request" | "link";
+  readonly kind: "self" | "device" | "sessions" | "link";
   readonly deviceType: AuthClientMetadata["deviceType"];
   /** The icon of a row that is another machine linked to these, see `linkedMachineName`. */
   readonly machine: AccessEnvironment["machine"] | null;
   readonly proofKey: string | null;
   readonly places: ReadonlyArray<AccessPlace>;
   /** The second line where the row has no columns. */
-  readonly note: { readonly tone: "warning" | "muted"; readonly text: string } | null;
-  /** What a "request" or "link" row stands for. */
+  readonly note: { readonly tone: "muted"; readonly text: string } | null;
+  /** What a "link" row stands for. */
   readonly link: AccessPairingLink | null;
 }
 
@@ -425,11 +377,10 @@ const canOperate = (session: AccessClientSession) =>
   session.scopes.includes(AuthOrchestrationOperateScope);
 
 /** The key of a device's row, for opening its page. */
-export const deviceRowKey = (proofKeyThumbprint: string) => `device:${proofKeyThumbprint}`;
+const deviceRowKey = (proofKeyThumbprint: string) => `device:${proofKeyThumbprint}`;
 
 /**
- * Every client once: what waits for approval, this device, the others by name, then the pairing
- * links still open.
+ * Every client once: this device, the others by name, then the pairing links still open.
  */
 export function buildAccessClientRows(
   environments: ReadonlyArray<AccessEnvironment>,
@@ -443,7 +394,6 @@ export function buildAccessClientRows(
     string,
     Pick<AccessClientRow, "key" | "kind" | "proofKey"> & { readonly places: AccessPlace[] }
   >();
-  const requests: AccessClientRow[] = [];
   const links: AccessClientRow[] = [];
   const statesOf = (
     has: (environment: AccessEnvironment) => MatrixState | undefined,
@@ -469,30 +419,6 @@ export function buildAccessClientRows(
       group.places.push(place);
       groups.set(key, group);
     }
-    for (const link of openRequests(environment, nowMs)) {
-      const client = link.connectDeviceRequest?.client;
-      requests.push({
-        key: `request:${environment.environmentId}:${link.id}`,
-        kind: "request",
-        name: deviceName({ client }, resolve),
-        detail: resolve(msg("Wants access")),
-        detailTone: "warning",
-        note: {
-          tone: "warning",
-          text: single
-            ? resolve(msg("Wants access"))
-            : resolve(msg`Wants access to ${{ environment: environment.label }}`),
-        },
-        link,
-        count: null,
-        deviceType: client?.deviceType ?? "unknown",
-        machine: null,
-        proofKey: null,
-        places: [{ environment, sessions: [], approved: null }],
-        states: statesOf((column) => (column === environment ? { kind: "waiting" } : undefined)),
-        added: new Set(),
-      });
-    }
     for (const link of openLinks(environment, nowMs)) {
       const left = openLinkLeft(Date.parse(link.expiresAt) - serverNow(environment, nowMs));
       const open = resolve(msg("Pairing link open"));
@@ -507,7 +433,7 @@ export function buildAccessClientRows(
         deviceType: "unknown",
         machine: null,
         proofKey: null,
-        places: [{ environment, sessions: [], approved: null }],
+        places: [{ environment, sessions: [] }],
         states: statesOf((column) =>
           column === environment ? { kind: "time", now: false, text: left } : undefined,
         ),
@@ -564,7 +490,7 @@ export function buildAccessClientRows(
           : has.size === 1
             ? places[0]!.environment.label
             : msg`${{ count: has.size }} of ${{ total: columns.length }}`,
-      deviceType: (best.sessions[0]?.client ?? best.approved?.client)?.deviceType ?? "unknown",
+      deviceType: best.sessions[0]?.client.deviceType ?? "unknown",
       machine:
         linked === null
           ? null
@@ -579,8 +505,8 @@ export function buildAccessClientRows(
       added: has,
     };
   });
-  const rank = { request: 0, self: 1, device: 2, sessions: 3, link: 4 } as const;
-  return [...requests, ...rows, ...links].sort(
+  const rank = { self: 0, device: 1, sessions: 2, link: 3 } as const;
+  return [...rows, ...links].sort(
     (left, right) =>
       rank[left.kind] - rank[right.kind] ||
       left.name.localeCompare(right.name) ||
@@ -652,21 +578,13 @@ function activityLabel(place: AccessPlace, nowMs: number, resolve: M): string {
     : resolve(msg`Last connected ${{ time: resolve(state.text) }}`);
 }
 
-const openRequests = (environment: AccessEnvironment, nowMs: number) =>
-  waitingRequests(environment.lists?.connectDeviceRequests ?? [], serverNow(environment, nowMs));
-
-const waitingRequests = (requests: ReadonlyArray<AccessPairingLink>, serverNowMs: number) =>
-  requests.filter((link) => Date.parse(link.expiresAt) > serverNowMs);
-
 const openLinks = (environment: AccessEnvironment, nowMs: number) =>
-  waitingRequests(environment.lists?.pairingLinks ?? [], serverNow(environment, nowMs));
+  (environment.lists?.pairingLinks ?? []).filter(
+    (link) => Date.parse(link.expiresAt) > serverNow(environment, nowMs),
+  );
 
 const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
   `link:${environmentId}:${linkId}`;
-
-/** Whether time runs down on the list, which then needs a clock that is right to the second. */
-export const hasOpenAccessLinks = (environments: ReadonlyArray<AccessEnvironment>) =>
-  environments.some(({ lists }) => lists !== null && lists.pairingLinks.length > 0);
 
 /** How long a link still works, in whole minutes, hours or days. */
 export function openLinkLeft(leftMs: number): string | Msg {
@@ -683,22 +601,6 @@ export function openLinkLeft(leftMs: number): string | Msg {
     : msg({
         context: "a pairing link's remaining time, short",
       })`${{ count: Math.floor(hours / 24) }}d left`;
-}
-
-/** Why a waiting device can't be answered from here, or null when it can. */
-export function waitingDevicesNote(access: {
-  readonly canWrite: boolean;
-  readonly approvalRequired: boolean | undefined;
-}): string | Msg | null {
-  // Turning approval off leaves old requests listed, but no longer holds the device back.
-  if (access.approvalRequired !== true) {
-    return msg(
-      "This environment no longer asks for approval, so a waiting device gets in the next time it connects.",
-    );
-  }
-  return access.canWrite
-    ? null
-    : msg("Only a device that can manage access to this environment can approve it.");
 }
 
 /** Why some environments are missing from the clients list, or null when none are. */
@@ -806,7 +708,7 @@ export const revokeDevice = (
     readonly canWrite: (environmentId: EnvironmentId) => boolean;
     readonly revoke: (
       environmentId: EnvironmentId,
-      proofKeyThumbprint: string,
+      sessionId: AuthSessionId,
     ) => Promise<AtomCommandResult<unknown, unknown>>;
   },
 ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> =>
@@ -814,7 +716,20 @@ export const revokeDevice = (
     environments.filter(({ environmentId }) =>
       targets.some((target) => target.environmentId === environmentId),
     ),
-    { ...commands, revoke: (environmentId) => commands.revoke(environmentId, proofKey) },
+    {
+      ...commands,
+      // Revoking any one session of a device key makes the environment end them all.
+      revoke: (environmentId, lists) => {
+        const session = lists?.clientSessions.find(
+          ({ proofKeyThumbprint }) => proofKeyThumbprint === proofKey,
+        );
+        return session === undefined
+          ? Promise.resolve({
+              refused: msg("This client's sessions could not be read. Try again."),
+            })
+          : commands.revoke(environmentId, session.sessionId);
+      },
+    },
   );
 
 const notConnected = (environment: string) => msg`${{ environment }} isn't connected.`;
@@ -825,21 +740,23 @@ export const revokeOnEnvironments = (
   commands: {
     readonly isConnected: (environmentId: EnvironmentId) => boolean;
     readonly canWrite: (environmentId: EnvironmentId) => boolean;
-    readonly revoke: (environmentId: EnvironmentId) => Promise<AtomCommandResult<unknown, unknown>>;
+    readonly revoke: (
+      environmentId: EnvironmentId,
+      lists: AccessEnvironment["lists"],
+    ) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>;
   },
 ): Promise<EnvironmentWriteOutcome<AccessEnvironment>> =>
-  writeToEnvironments(environments, async ({ environmentId, label }) => {
+  writeToEnvironments(environments, async ({ environmentId, label, lists }) => {
     if (!commands.isConnected(environmentId)) {
       return { refused: notConnected(label) };
     }
     return commands.canWrite(environmentId)
-      ? commands.revoke(environmentId)
+      ? commands.revoke(environmentId, lists)
       : { refused: msg`You can't manage access to ${{ environment: label }}.` };
   });
 
 export function deviceRevocationCopy(
   { name, targets, locked, unknown }: DeviceRevocation,
-  row: Pick<AccessClientRow, "places">,
   resolve: M,
 ): { readonly title: string; readonly message: string; readonly confirm: string } {
   const kept = [...unknown, ...locked];
@@ -850,10 +767,6 @@ export function deviceRevocationCopy(
         session.proofKeyThumbprint === undefined &&
         clientSessionName(session) === name,
     ),
-  );
-  const returns = targets.filter(({ approvalRequired }) => approvalRequired !== true);
-  const usesConnect = row.places.some(
-    ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
   );
   const single = targets.length === 1;
   return {
@@ -868,13 +781,6 @@ export function deviceRevocationCopy(
       ...(kept.length === 0
         ? []
         : [resolve(msg`It may keep its access to ${{ environments: labels(kept) }}.`)]),
-      ...(usesConnect && returns.length > 0
-        ? [
-            resolve(
-              msg`On ${{ environments: labels(returns) }} it can sign back in through T3 Connect, because approval is off.`,
-            ),
-          ]
-        : []),
     ].join("\n\n"),
     confirm: single ? resolve(msg("Revoke")) : resolve(msg`Revoke on ${{ count: targets.length }}`),
   };
@@ -927,7 +833,7 @@ export function sessionRevocationCopy(
       address === undefined
         ? resolve(msg`${{ name }}, paired ${{ date: paired }}.`)
         : resolve(msg`${{ name }} at ${{ address }}, paired ${{ date: paired }}.`),
-      revokeClientConsequence(session, deviceKey, environment.approvalRequired, resolve),
+      revokeClientConsequence(session, deviceKey, resolve),
     ].join("\n\n"),
   };
 }
@@ -981,21 +887,8 @@ export const permissionRows = (
     };
   });
 
-/** One permission on every environment, for a row whose columns don't fit. */
-export const permissionDetails = (
-  row: MatrixRow,
-  environments: ReadonlyArray<AccessEnvironment>,
-  resolve: M,
-): string =>
-  environments
-    .map(
-      (environment) =>
-        `${environment.label}: ${resolve(matrixStateLabel(row.states.get(environment.environmentId) ?? { kind: "none" }))}`,
-    )
-    .join("\n");
-
 /** What a set of scopes amounts to, in a word. */
-export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentScope>): string | Msg {
+function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentScope>): string | Msg {
   const known = AUTH_SCOPE_OPTIONS.map(({ scope }) => scope);
   if (known.every((scope) => scopes.includes(scope))) {
     return msg({ context: "a client with every permission" })`Full`;
@@ -1011,50 +904,15 @@ export function grantedPermissionsLabel(scopes: ReadonlyArray<AuthEnvironmentSco
   }
 }
 
-/**
- * A client as the columns of a permission table: its environments with what it was granted there, or
- * the first one alone when all of them agree.
- */
-export function clientPermissions(
-  row: Pick<AccessClientRow, "places" | "link">,
-): ReadonlyArray<AccessEnvironment> {
-  const granted = new Map<EnvironmentId, AccessEnvironment>();
-  for (const { environment, sessions } of row.places) {
-    const scopes =
-      row.link === null ? sessions.flatMap((session) => session.scopes) : row.link.scopes;
-    if (scopes.length === 0) continue;
-    const known = granted.get(environment.environmentId)?.scopes ?? [];
-    const all = new Set([...known, ...scopes]);
-    granted.set(environment.environmentId, {
-      ...environment,
-      scopes: AUTH_SCOPE_OPTIONS.flatMap(({ scope }) => (all.has(scope) ? [scope] : [])),
-    });
-  }
-  const columns = [...granted.values()];
-  const key = ({ scopes }: AccessEnvironment) => scopes?.join();
-  return columns.every((column) => key(column) === key(columns[0]!))
-    ? columns.slice(0, 1)
-    : columns;
-}
-
 /** The environments where "revoke others" has something to revoke and this client may do it. */
-export const otherClientsTargets = (
-  environments: ReadonlyArray<AccessEnvironment>,
-  deviceKey: string | null,
-) =>
+export const otherClientsTargets = (environments: ReadonlyArray<AccessEnvironment>) =>
   environments.filter(
     ({ online, canWrite, read, lists }) =>
       online &&
       canWrite &&
       read !== "pending" &&
-      (canRevokeOtherClients(lists, deviceKey) || (lists?.pairingLinks.length ?? 0) > 0),
+      (canRevokeOtherClients(lists) || (lists?.pairingLinks.length ?? 0) > 0),
   );
-
-/** Where "sign out all other clients" applies, for the line under it. */
-export const otherClientsScope = (environments: ReadonlyArray<AccessEnvironment>): string | Msg =>
-  environments.length === 1
-    ? msg`On ${{ environment: environments[0]!.label }}`
-    : msg`On ${{ count: environments.length }} environments`;
 
 /** Shown before every other client is revoked, which also cancels unused pairing links. */
 export function otherClientsRevocationCopy(
@@ -1066,9 +924,6 @@ export function otherClientsRevocationCopy(
     environments.flatMap(({ lists }) =>
       (lists?.clientSessions ?? []).flatMap((session) => linkedMachineName(session) ?? []),
     ),
-  );
-  const returns = environments.filter(
-    ({ lists, approvalRequired }) => approvalRequired !== true && revokesConnectDevices(lists),
   );
   return {
     title:
@@ -1086,13 +941,6 @@ export function otherClientsRevocationCopy(
         : [
             resolve(
               msg`Links from other machines stop working: ${{ machines: [...machines].join(", ") }}.`,
-            ),
-          ]),
-      ...(returns.length === 0
-        ? []
-        : [
-            resolve(
-              msg`On ${{ environments: labels(returns) }} they can sign back in through T3 Connect, because approval is off.`,
             ),
           ]),
     ].join("\n\n"),

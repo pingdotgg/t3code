@@ -320,8 +320,6 @@ function createTextGeneration(
         title: "Update workflow",
       }),
     generateReviewGuide: () => Effect.succeed({ stops: [] }),
-    generateTranscriptionPostProcessing: () =>
-      Effect.succeed({ transcription: "processed transcript" }),
     ...overrides,
   };
 
@@ -371,8 +369,6 @@ function createTextGeneration(
         ),
       ),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
-    generateTranscriptionPostProcessing: (input) =>
-      implementation.generateTranscriptionPostProcessing(input),
   };
 }
 
@@ -1720,7 +1716,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       "github.example.com/team/repository",
     ],
     ["https://github.example.com/team/repository/issues/42", null],
-    ["https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7", "acme.test/web/shop"],
   ] as const)("reads the repository from the returned PR URL %s", (url, expected) => {
     expect(GitManager.pullRequestRepositoryKey(url)).toBe(expected);
   });
@@ -1800,79 +1795,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           { freshGitState: true },
         ),
       ).toMatchObject(expected);
-    }),
-  );
-
-  it.effect("matches nested-group forks", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const forkDir = yield* createBareRemote();
-      const branch = "feature/NestedGroups";
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["checkout", "-b", branch]);
-      yield* runGit(repoDir, ["push", "-u", "fork", branch]);
-      const upstream = yield* runGit(repoDir, [
-        "for-each-ref",
-        "--format=%(upstream:short)",
-        `refs/heads/${branch}`,
-      ]);
-      expect(upstream.stdout.trim()).toBe(`fork/${branch}`);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@gitlab.com:Group/Upstream/Repository.git",
-        originDir,
-      );
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@gitlab.com:Group/Subgroup/Fork.git",
-        forkDir,
-      );
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          kind: "gitlab",
-          headBranchProbe: null,
-          prListOtherwise: [
-            {
-              number: 2,
-              title: "Another subgroup's fork",
-              url: "https://gitlab.com/Group/Upstream/Repository/-/merge_requests/2",
-              baseRefName: "main",
-              headRefName: branch,
-              updatedAt: "2026-04-08T15:00:00Z",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "Group/Other/Fork",
-              headRepositoryOwnerLogin: "Group",
-            },
-            {
-              number: 1,
-              title: "This subgroup's fork",
-              url: "https://gitlab.com/Group/Upstream/Repository/-/merge_requests/1",
-              baseRefName: "main",
-              headRefName: branch,
-              updatedAt: "2026-04-07T15:00:00Z",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "Group/Subgroup/Fork",
-              headRepositoryOwnerLogin: "Group",
-            },
-          ],
-        },
-      });
-
-      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch })).toMatchObject({
-        number: 1,
-        repositoryKey: "gitlab.com/group/upstream/repository",
-      });
-      expect(listed(providerCalls).length).toBeGreaterThan(0);
-      for (const call of listed(providerCalls)) {
-        expect(call.headSelector.endsWith(branch)).toBe(true);
-        expect(call.state).toBe("all");
-      }
     }),
   );
 
@@ -4991,164 +4913,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/49038";
-      const source = createFakeSourceControlProvider({
-        kind: "tanstack-source",
-        pullRequest: {
-          number: 49038,
-          title: "Private fix",
-          url,
-          baseRefName: "main",
-          headRefName: "t3/fix",
-          state: "open",
-        },
-      });
-      const { manager, providerCalls } = yield* makeManager({
-        providersByKind: { "tanstack-source": source.service },
-      });
-      const { pullRequest } = yield* manager.resolvePullRequest({ cwd: repoDir, reference: url });
-      expect(pullRequest.url).toBe(url);
-      expect(source.calls.map((call) => call.operation)).toContain("getChangeRequest");
-      expect(providerCalls).toEqual([]);
-    }),
-  );
-
-  it.effect(
-    "finds a branch's TanStack Source PR when it tracks a Source remote in a GitHub checkout",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        const companionDir = yield* createBareRemote();
-        const companionUrl = "https://source.tanstack.com/@pingdotgg/t3code.private.git";
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "origin",
-          "https://github.com/pingdotgg/t3code.git",
-          originDir,
-        );
-        yield* runGit(repoDir, ["push", "origin", "main"]);
-        yield* configureVisibleRemoteUrlWithLocalRewrite(
-          repoDir,
-          "pingdotgg",
-          companionUrl,
-          companionDir,
-        );
-        yield* runGit(repoDir, [
-          "config",
-          "remote.pingdotgg.fetch",
-          "+refs/heads/*:refs/remotes/pingdotgg/*",
-        ]);
-        yield* runGit(repoDir, ["checkout", "-b", "t3/private-fix"]);
-        NodeFS.writeFileSync(NodePath.join(repoDir, "private.txt"), "private\n");
-        yield* runGit(repoDir, ["add", "private.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Private fix"]);
-        yield* runGit(repoDir, ["push", "-u", "pingdotgg", "t3/private-fix"]);
-        const url = "https://source.tanstack.com/@pingdotgg/t3code/pull/42";
-        const source = createFakeSourceControlProvider({
-          kind: "tanstack-source",
-          prListOtherwise: [
-            {
-              number: 42,
-              title: "Private fix",
-              url,
-              baseRefName: "main",
-              headRefName: "t3/private-fix",
-              state: "open",
-              isCrossRepository: true,
-              headRepositoryNameWithOwner: "pingdotgg/t3code.private",
-              headRepositoryOwnerLogin: "pingdotgg",
-            },
-          ],
-        });
-        const { manager, providerCalls } = yield* makeManager({
-          providersByKind: {
-            "tanstack-source": {
-              ...source.service,
-              // Source spells the owner `@owner` in its URLs; its provider reads past that.
-              repositoryNameFromRemoteUrl: (remoteUrl) =>
-                remoteUrl === companionUrl ? "pingdotgg/t3code.private" : null,
-            },
-          },
-        });
-        const remote = yield* manager.remoteStatus({ cwd: repoDir });
-        expect(remote?.pr).toMatchObject({ number: 42, url });
-        expect(providerCalls.some((call) => call.operation === "listChangeRequests")).toBe(false);
-      }),
-  );
-
-  // regression: a Source PR synced from a fork names its head only by Source's pull ref, and the
-  // same number on a GitHub checkout's origin is an unrelated pull request
-  it.effect("fetches a Source pull ref head from Source in a GitHub checkout's worktree", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      const sourceDir = yield* createBareRemote();
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "https://github.com/acme/web.git",
-        originDir,
-      );
-      yield* runGit(repoDir, ["push", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "github-pr-42"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "github.txt"), "unrelated\n");
-      yield* runGit(repoDir, ["add", "github.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Unrelated GitHub PR"]);
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/42/head"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "source-pr-42"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "source.txt"), "source head\n");
-      yield* runGit(repoDir, ["add", "source.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Source PR head"]);
-      const expectedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      const sourceUrl = "https://source.tanstack.com/@acme/web.git";
-      yield* runGit(repoDir, ["config", `url.${sourceDir}.insteadOf`, sourceUrl]);
-      yield* runGit(repoDir, ["push", sourceUrl, "HEAD:refs/pull/42/head"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["branch", "-D", "github-pr-42", "source-pr-42"]);
-
-      const url = "https://source.tanstack.com/@acme/web/pull/42";
-      const source = createFakeSourceControlProvider({
-        kind: "tanstack-source",
-        pullRequest: {
-          number: 42,
-          title: "Synced fork PR",
-          url,
-          baseRefName: "main",
-          headRefName: "refs/pull/42/head",
-          state: "open",
-          isCrossRepository: true,
-          headRepositoryNameWithOwner: "fork/web",
-          headRepositoryOwnerLogin: "fork",
-        },
-        repositoryCloneUrls: {
-          "source.tanstack.com/acme/web": { url: sourceUrl, sshUrl: sourceUrl },
-          "source.tanstack.com/fork/web": { url: sourceUrl, sshUrl: sourceUrl },
-        },
-      });
-      const { manager } = yield* makeManager({
-        providersByKind: { "tanstack-source": source.service },
-      });
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: url,
-        mode: "worktree",
-      });
-      const head = (yield* runGit(result.worktreePath ?? repoDir, [
-        "rev-parse",
-        "HEAD",
-      ])).stdout.trim();
-      expect(head).toBe(expectedHead);
-    }),
-  );
-
   const setUpLocalCheckoutPullRequest = Effect.fnUntraced(function* (
     syncCheckoutWithPullHead = true,
     gitSpawnGate?: NonNullable<Parameters<typeof makeManager>[0]>["gitSpawnGate"],
@@ -5468,103 +5232,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           `origin/${branch}\n`,
         );
       }),
-  );
-
-  it.effect("prepares a worktree from the head branch when the host has no pull ref", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/no-pull-ref"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "head.txt"), "head\n");
-      yield* runGit(repoDir, ["add", "head.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Head without a pull ref"]);
-      yield* runGit(repoDir, ["push", "origin", "feature/no-pull-ref"]);
-      const headSha = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["branch", "-D", "feature/no-pull-ref"]);
-      const remoteUrl = "https://dev.azure.com/org/project/_git/repo";
-      yield* runGit(repoDir, ["remote", "set-url", "origin", remoteUrl]);
-      yield* runGit(repoDir, ["config", `url.${remoteDir}.insteadOf`, remoteUrl]);
-
-      const { manager: otherRepositoryManager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 79,
-            title: "Another repository's PR",
-            url: "https://dev.azure.com/org/project/_git/other/pullrequest/79",
-            baseRefName: "main",
-            headRefName: "feature/no-pull-ref",
-            state: "open",
-            isCrossRepository: false,
-          },
-        },
-      });
-      yield* Effect.flip(
-        preparePullRequestThread(otherRepositoryManager, {
-          cwd: repoDir,
-          reference: "79",
-          mode: "worktree",
-        }),
-      );
-      const { manager: mergedManager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 77,
-            title: "Merged PR",
-            url: "https://dev.azure.com/org/project/_git/repo/pullrequest/77",
-            baseRefName: "main",
-            headRefName: "feature/no-pull-ref",
-            state: "merged",
-            isCrossRepository: false,
-          },
-        },
-      });
-      yield* Effect.flip(
-        preparePullRequestThread(mergedManager, {
-          cwd: repoDir,
-          reference: "77",
-          mode: "worktree",
-        }),
-      );
-      const localBranches = (yield* runGit(repoDir, ["branch", "--list"])).stdout;
-      expect(localBranches).not.toContain("feature/no-pull-ref");
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 78,
-            title: "Azure DevOps PR",
-            url: "https://dev.azure.com/org/project/_git/repo/pullrequest/78",
-            baseRefName: "main",
-            headRefName: "feature/no-pull-ref",
-            state: "open",
-            isCrossRepository: false,
-          },
-        },
-      });
-
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "78",
-        mode: "worktree",
-      });
-
-      expect(result.branch).toBe("feature/no-pull-ref");
-      const worktreeHead = (yield* runGit(result.worktreePath as string, [
-        "rev-parse",
-        "HEAD",
-      ])).stdout.trim();
-      expect(worktreeHead).toBe(headSha);
-      const upstream = (yield* runGit(result.worktreePath as string, [
-        "rev-parse",
-        "--abbrev-ref",
-        "@{upstream}",
-      ])).stdout.trim();
-      expect(upstream).toBe("origin/feature/no-pull-ref");
-    }),
   );
 
   it.effect("preserves fork upstream tracking when preparing a worktree PR thread", () =>
@@ -6163,49 +5830,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "ref only again\n",
       );
       expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(updatedHead);
-    }),
-  );
-
-  it.effect("creates a merge request worktree from the host's own head ref", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/mr-ref-only"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "mr.txt"), "merge request\n");
-      yield* runGit(repoDir, ["add", "mr.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Merge request ref only"]);
-      const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/merge-requests/93/head"]);
-      yield* runGit(repoDir, ["checkout", "main"]);
-      yield* runGit(repoDir, ["branch", "-D", "feature/mr-ref-only"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          kind: "gitlab",
-          pullRequest: {
-            number: 93,
-            title: "Merge request ref only",
-            url: "https://gitlab.com/pingdotgg/codething-mvp/-/merge_requests/93",
-            baseRefName: "main",
-            headRefName: "feature/mr-ref-only",
-            state: "open",
-          },
-        },
-      });
-
-      const result = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "93",
-        mode: "worktree",
-      });
-
-      expect(result.isOnPullRequestHead).toBe(true);
-      expect(
-        (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
-      ).toBe(head);
     }),
   );
 

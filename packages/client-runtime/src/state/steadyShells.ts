@@ -7,7 +7,6 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
-import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { shellRuntime, threadRuntimeIsActive } from "./models.ts";
 import { sameData } from "./sameData.ts";
@@ -46,7 +45,7 @@ export interface SteadyShellInput {
   readonly generation: number;
   /**
    * The connection is opening or open, on any attempt, so fresh rows can come soon. Not while
-   * a retry waits out its delay, the device is offline, or the host has not approved it.
+   * a retry waits out its delay or the device is offline.
    */
   readonly active: boolean;
   /** While a retry waits out its delay: when it connects again. Null otherwise. */
@@ -70,44 +69,6 @@ const now = () => {
 
 /** When the app was last opened: null while it is closed, 0 while it is open since its launch. */
 type AppOpenedAt = number | null;
-
-/** How long a return of the app keeps a reconnect out of status labels. */
-const RECONNECTING_SHOW_DELAY_MS = 800;
-
-/**
- * True while the app is closed and for a moment after it is opened. A closed app rests its lost
- * connections, so opening it always finds them connecting, and that says nothing about them yet.
- */
-export function createAppReturningAtom(appOpenedAtAtom: Atom.Atom<AppOpenedAt>) {
-  return Atom.make((get) => {
-    const openedAt = get(appOpenedAtAtom);
-    if (openedAt === null) return true;
-    const remaining = openedAt + RECONNECTING_SHOW_DELAY_MS - now();
-    if (remaining <= 0) return false;
-    const timer = setTimeout(() => get.refreshSelf(), remaining);
-    get.addFinalizer(() => clearTimeout(timer));
-    return true;
-  }).pipe(Atom.withLabel("app-returning"));
-}
-
-/**
- * The connection phase to show in thread rows and drafts: a machine that connects again right
- * after the app is opened reads connected. Code that acts on the connection reads the real phase.
- */
-export function createShownConnectionPhaseAtom(input: {
-  readonly connectionPhaseAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
-  readonly appReturningAtom: Atom.Atom<boolean>;
-}) {
-  return Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      const phase = get(input.connectionPhaseAtom(environmentId));
-      const connecting = phase === "connecting" || phase === "reconnecting";
-      return connecting && get(input.appReturningAtom) ? "connected" : phase;
-    }).pipe(Atom.withLabel(`shown-connection-phase:${environmentId}`)),
-  );
-}
 
 /** Signals from outside the shells that decide when rows show. */
 export interface SteadyShellSignals {
@@ -463,7 +424,6 @@ export function stepSteadyShells(
  */
 function activeConnection(connection: SupervisorConnectionState, alwaysOn: boolean): boolean {
   if (connection === AVAILABLE_CONNECTION_STATE) return alwaysOn;
-  if (connection.lastFailure?.reason === "approval-pending") return false;
   return connection.phase === "connected" || (connection.phase === "connecting" && alwaysOn);
 }
 
@@ -475,29 +435,25 @@ function activeConnection(connection: SupervisorConnectionState, alwaysOn: boole
 function checkingIn(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
-    (connection.phase === "connecting" &&
-      connection.attempt <= 1 &&
-      connection.lastFailure?.reason !== "approval-pending")
+    (connection.phase === "connecting" && connection.attempt <= 1)
   );
 }
 
 /**
  * The connection is checking in or retrying, so rows it has not refreshed can be out of date.
- * Offline, blocked and approval-pending hosts keep their own statuses.
+ * Offline and blocked hosts keep their own statuses.
  */
 function refreshing(connection: SupervisorConnectionState): boolean {
   return (
     connection.phase === "connected" ||
-    ((connection.phase === "connecting" || connection.phase === "backoff") &&
-      connection.lastFailure?.reason !== "approval-pending")
+    connection.phase === "connecting" ||
+    connection.phase === "backoff"
   );
 }
 
-/** When a retry that waits out its delay connects again. Not for a host that must approve it. */
+/** When a retry that waits out its delay connects again. */
 function retryingAt(connection: SupervisorConnectionState): number | null {
-  return connection.phase === "backoff" && connection.lastFailure?.reason !== "approval-pending"
-    ? connection.retryAt
-    : null;
+  return connection.phase === "backoff" ? connection.retryAt : null;
 }
 
 /**

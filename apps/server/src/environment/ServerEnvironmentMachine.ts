@@ -148,27 +148,6 @@ const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () 
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });
 
-/**
- * Whether this is a Linux virtual machine. Unlike the machine kind, no setting overrides it, because
- * it decides what the server exposes. The CPU flag catches x86 hosts whose DMI names no known vendor.
- */
-export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function* () {
-  const [kernelRelease, sysVendor, productName, cpuInfo] = yield* Effect.all([
-    readOptionalFile(KERNEL_RELEASE_PATH),
-    readOptionalFile(`${DMI_ROOT}/sys_vendor`),
-    readOptionalFile(`${DMI_ROOT}/product_name`),
-    readOptionalFile("/proc/cpuinfo"),
-  ]);
-  // WSL runs on the user's own Windows machine.
-  if (kernelRelease?.toLowerCase().includes("microsoft")) return false;
-  // Every Linux host can read its CPU info, so a failed read must not open the LAN.
-  return (
-    cpuInfo === null ||
-    namesVirtualMachine(sysVendor, productName) ||
-    /^flags\s*:.*\bhypervisor\b/m.test(cpuInfo)
-  );
-});
-
 // Overrides detection, e.g. for staged demos on a VM that should read as a laptop.
 const machineKindOverride = Config.schema(
   EnvironmentMachineKind,

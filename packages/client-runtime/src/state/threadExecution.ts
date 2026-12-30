@@ -14,8 +14,6 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
-  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
-  OrchestrationV2DispatchCommandError,
   orchestrationV2RunWorkStartedAt,
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2NotificationSource,
@@ -44,7 +42,6 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
 
 import {
   threadRuntimeIsActive,
@@ -1079,59 +1076,6 @@ export function presentPendingBackgroundWork(
     items,
     waiting,
   };
-}
-
-/**
- * Awaited work only the user can finish, such as unlocking a phone, apart from the thread's own
- * background work. The thread reads as Input because of `userAction`, so it is shown on its own.
- */
-export function splitPendingBackgroundWork(
-  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  resolve: M = mSource,
-) {
-  const forUser = presentPendingBackgroundWork(
-    tasks.filter((task) => task.needsUserAction === true),
-    resolve,
-  );
-  return {
-    userAction:
-      forUser === null
-        ? null
-        : {
-            ...forUser,
-            title: resolve(
-              msg`Waiting on you · ${{
-                tasks: joinWithAnd(
-                  forUser.items.map((item) => item.label),
-                  resolve,
-                ),
-              }}`,
-            ),
-          },
-    background: presentPendingBackgroundWork(
-      tasks.filter((task) => task.needsUserAction !== true),
-      resolve,
-    ),
-  };
-}
-
-const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
-
-/** Whether the server rejected a command until the thread's background work is stopped. */
-export function isBackgroundWorkRefusal(error: unknown): boolean {
-  return (
-    isDispatchCommandError(error) && error.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
-  );
-}
-
-/** The latest run when background work refused it, which only Stop or the work's end clears. */
-export function backgroundWorkRefusedRunId(
-  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime"> | null,
-): RunId | null {
-  return thread?.runtime?.status === "failed" &&
-    thread.runtime.lastErrorCode === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE
-    ? (thread.latestRun?.runId ?? null)
-    : null;
 }
 
 function backgroundWorkSingleTitle(kind: BackgroundWorkKind, waiting: boolean, resolve: M): string {

@@ -5,7 +5,6 @@ import type {
   SourceControlProviderAuth,
   SourceControlProviderKind,
 } from "@t3tools/contracts/sourceControl";
-import { type M, msg } from "gt-i18n";
 
 import {
   type AccountRuleLabels,
@@ -218,22 +217,6 @@ export function hostAccountSettings(
   });
 }
 
-/** Why a host's logins are not used as chosen, or undefined. */
-export function hostAccountsNote(
-  { group, stalePin }: Pick<HostAccountSettings, "group" | "stalePin">,
-  cliName: string,
-  resolve: M,
-): string | undefined {
-  if (group.environmentVariable !== null) {
-    return resolve(
-      msg`${{ variable: group.environmentVariable }} is set on the server and overrides this choice.`,
-    );
-  }
-  return stalePin
-    ? resolve(msg`The chosen login is signed out, so the active ${{ cli: cliName }} login is used.`)
-    : undefined;
-}
-
 export const hostAccountsPatch = (
   kind: SourceControlProviderKind,
   hosts: HostCredentialSettings["hosts"],
@@ -244,7 +227,7 @@ export const hostAccountsPatch = (
 });
 
 /** The same from settings as they are when it is sent, since `hosts` is saved whole. */
-export function hostAccountsUpdate(
+function hostAccountsUpdate(
   settings: Pick<ServerSettings, "sourceControlHosts">,
   kind: SourceControlProviderKind,
   host: string,

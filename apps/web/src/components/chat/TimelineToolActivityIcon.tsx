@@ -15,7 +15,6 @@ import {
   ListTodoIcon,
   MessageCircleIcon,
   SearchIcon,
-  SmartphoneIcon,
   SquarePenIcon,
   TerminalIcon,
   HammerIcon,
@@ -221,8 +220,6 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <BrowserAppIcon className={className} />;
     case "code":
       return <Code2Icon className={className} aria-hidden />;
-    case "device":
-      return <SmartphoneIcon className={className} aria-hidden />;
     case "t3-code":
       return <T3Wordmark className={className} aria-hidden />;
     case "check":

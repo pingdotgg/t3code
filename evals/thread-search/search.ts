@@ -21,8 +21,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 
-import { filterCommandPaletteItems } from "../../apps/mobile/src/features/keyboard/commandPaletteItems.ts";
-import { filterCommandPaletteItems as filterNitroPaletteItems } from "../../apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts";
 import * as ProjectionStore from "../../apps/server/src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
@@ -89,7 +87,7 @@ const { buildNestedSearchItems, filterCommandPaletteGroups } = (await import(
   ) => ReadonlyArray<{ readonly items: ReadonlyArray<PaletteItem> }>;
 };
 
-export type Surface = "web palette" | "thread list" | "mobile palette" | "nitro palette";
+export type Surface = "web palette" | "thread list";
 /** Row titles per client surface, top first. A project's own row reads `project: <name>`. */
 export type SurfaceRows = Readonly<Record<Surface, ReadonlyArray<string>>>;
 
@@ -297,24 +295,6 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
     (message) => message,
   );
 
-  const mobileItems = [
-    ...projectTitles.map((title) => ({
-      key: `project:${title}`,
-      kind: "project" as const,
-      title: `project: ${title}`,
-      searchTerms: [title],
-      run: () => undefined,
-    })),
-    ...threads.map((thread) => ({
-      key: thread.id,
-      kind: "thread" as const,
-      title: thread.title,
-      searchTerms: [],
-      threadSearch: subjects.get(thread.id)!,
-      secondary: openTitles.has(thread.title),
-      run: () => undefined,
-    })),
-  ];
   const [openThread] = openTitles;
   const listOrder = shownOrder(rankMessages({ picks: false }), Number.POSITIVE_INFINITY, (id) =>
     canLeadThreadList({
@@ -346,19 +326,6 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
   return {
     "web palette": titles(web.flatMap((group) => group.items)),
     "thread list": titles(list.results),
-    "mobile palette": titles(
-      filterCommandPaletteItems(
-        mobileItems,
-        query,
-        messageKeys,
-        nowMs,
-        matchByThread,
-        palette.lead,
-      ),
-    ),
-    "nitro palette": titles(
-      filterNitroPaletteItems(mobileItems, query, messageKeys, nowMs, matchByThread, palette.lead),
-    ),
   } satisfies SurfaceRows;
 }, Effect.provide(layer));
 

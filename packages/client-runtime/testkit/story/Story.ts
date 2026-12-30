@@ -1,4 +1,4 @@
-export { Client, doStep as do, Host, Network, Relay } from "./Actors.ts";
+export { Client, doStep as do, Host, Network } from "./Actors.ts";
 export { Auth } from "./Auth.ts";
 export { Commands } from "./Commands.ts";
 export { Connection } from "./Connection.ts";

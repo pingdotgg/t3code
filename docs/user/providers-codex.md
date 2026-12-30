@@ -46,7 +46,7 @@ To move a connection to the Codex CLI on web or desktop, open it in **Settings �
 - Other connections keep their own account folder and CLI sign-in.
 - Choose **Switch back** on the same page to return to the ChatGPT connection.
 
-To add a connection anyway, open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**. On mobile, choose **ChatGPT** in **Add provider**.
+To add a connection anyway, open **Settings → Providers → Add provider → Codex** and choose **Connect a ChatGPT account instead**.
 
 - **Usage limits**: **Manage usage** opens shared usage and credits in ChatGPT.
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.

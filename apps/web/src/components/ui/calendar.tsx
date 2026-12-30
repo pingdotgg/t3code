@@ -2,7 +2,7 @@ import { useGT, useLocale } from "gt-react";
 import { DayPicker, type Labels } from "@daypicker/react";
 import { ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import type * as React from "react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 
 const buttonClassNames =
@@ -19,7 +19,7 @@ function languageOf(locale: string) {
 const defaultComponents = {
   // The visible month follows the formatting locale, which can differ from the calendar's `lang`.
   CaptionLabel: (props: React.ComponentProps<"span">): React.ReactElement => (
-    <span {...props} lang={resolvedLocale(useFormattingLocale())} />
+    <span {...props} lang={resolvedLocale(getFormattingLocale())} />
   ),
   Chevron: ({
     className,
@@ -87,7 +87,7 @@ export function Calendar({
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
   const gt = useGT();
   const lang = useLocale();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const localized = localizedFormatters(locale, timeZone);
   // "System" formats with the host locale, which packaged desktop pins to en-US whatever the catalog.
   const hostLocale = resolvedLocale(locale);

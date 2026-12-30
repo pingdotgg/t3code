@@ -321,16 +321,6 @@ export function readMobileThemeImport(
   return { theme, replaces: installed.some((existing) => existing.id === theme.id) };
 }
 
-/** `themes` with `theme` in place of the one that has its id, or at the end. */
-export function withMobileTheme(
-  themes: ReadonlyArray<ThemeDefinition>,
-  theme: ThemeDefinition,
-): ReadonlyArray<ThemeDefinition> {
-  return themes.some((existing) => existing.id === theme.id)
-    ? themes.map((existing) => (existing.id === theme.id ? theme : existing))
-    : [...themes, theme];
-}
-
 /** Mobile paints no search match colors. */
 const MOBILE_THEME_ROLE_GROUPS = THEME_EDITOR_ROLE_GROUPS.filter(({ id }) => id !== "search");
 

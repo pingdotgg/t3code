@@ -1,29 +1,7 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, msg } from "gt-i18n";
-
-import {
-  missingProviderProgram,
-  type ProviderInstanceEnablement,
-} from "./providerInstanceSettings.ts";
-import {
-  getProviderInstanceSummary,
-  getProviderVersionLabel,
-  providerStatusTone,
-} from "./providerStatus.ts";
-import { providerCellState } from "./providersMatrix.ts";
+import { getProviderVersionLabel, providerStatusTone } from "./providerStatus.ts";
 import { providerVersionState } from "./providerUpdate.ts";
-
-/**
- * The short texts of a provider's page on a phone, where a row has at most one line under its
- * title. What is longer goes behind a tap.
- */
-
-/** Enough of a long message for one line. The whole of it belongs behind a tap. */
-export const firstSentence = (text: string): string =>
-  text
-    .trim()
-    .split("\n", 1)[0]!
-    .split(/(?<=[.!?])\s/u, 1)[0]!;
 
 export interface ProviderPageStatus {
   readonly dot: ReturnType<typeof providerStatusTone>;
@@ -32,38 +10,6 @@ export interface ProviderPageStatus {
   readonly line: string | null;
   /** All the environment says about it. */
   readonly full: string | null;
-}
-
-/** How a provider is doing, in the words the list has for it. */
-export function providerPageStatus(
-  provider: ServerProvider | undefined,
-  enablement: ProviderInstanceEnablement,
-  config: unknown,
-  resolve: M = mSource,
-): ProviderPageStatus {
-  const state = providerCellState(provider, enablement);
-  const said = provider?.message?.trim() || provider?.unavailableReason?.trim() || null;
-  const enabled = enablement.enabled || enablement.mixed;
-  const summary = getProviderInstanceSummary(provider, enabled, resolve);
-  const text = summary.account ?? summary.headline;
-  const dot = providerStatusTone(provider, enabled);
-  // The Account section offers the sign-in, and the install where T3 Code can do it.
-  if (
-    state.kind !== "failed" ||
-    provider === undefined ||
-    (!provider.installed && provider.setup?.canInstall === true) ||
-    providerVersionState(provider, { enabled: true, dispatching: false }).advisory?.emphasis ===
-      "strong"
-  ) {
-    return { dot, text, line: null, full: null };
-  }
-  const missing = missingProviderProgram(provider, config, resolve);
-  return {
-    dot,
-    text,
-    line: provider.installed && said !== null ? firstSentence(said) : null,
-    full: missing === null ? said : `${missing.title}. ${missing.detail}`.replaceAll("`", ""),
-  };
 }
 
 export interface ProviderVersionRow {

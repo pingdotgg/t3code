@@ -29,7 +29,6 @@ it("reports the running Nightly app, not the custom frontend's Stable build vers
     getAppBranding: () => null,
     getLocalEnvironmentBootstraps: () => [],
     getLocalEnvironmentEnabled: () => false,
-    getRelayTelemetryEnabled: () => false,
     getUpdateState: async () => upToDateNightly,
     onUpdateState: () => () => {},
   } satisfies Partial<DesktopBridge>);

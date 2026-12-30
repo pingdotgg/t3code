@@ -2,7 +2,6 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -136,7 +135,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     }
     return {
       ...normalizeThreadPullRequestKey(parsed),
-      url: canonicalizeGitCafePullRequestUrl(input.url),
+      url: input.url,
     } satisfies ResolvedTarget;
   }
   // A bare number names a PR in the project's own repository.
@@ -219,7 +218,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
       number: input.number,
       url,
     }),
-    url: canonicalizeGitCafePullRequestUrl(url),
+    url: url,
   } satisfies ResolvedTarget;
 });
 

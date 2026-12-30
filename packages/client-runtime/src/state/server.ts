@@ -33,7 +33,6 @@ import {
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts/workflow";
-import { WrappedHistory, WrappedReadError } from "@t3tools/contracts/wrapped";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -62,7 +61,6 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
-  isEnvironmentRpcUnavailable,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -70,7 +68,6 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -256,19 +253,6 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
-}
-
-/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
-export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
-  return cause.reasons.some((reason) => {
-    if (!Cause.isDieReason(reason)) return false;
-    const defect = reason.defect;
-    const message =
-      typeof defect === "object" && defect !== null && "message" in defect
-        ? defect.message
-        : defect;
-    return typeof message === "string" && message.startsWith("Unknown request tag");
-  });
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -638,7 +622,7 @@ export function serverUpdateFailureText(
 
 const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
 const T3_DOCS_ORIGIN = "https://github.com";
-const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
+const T3_DOCS_PATH_PREFIX = "/prnvtripathi/navcode/blob/main/docs/";
 
 export interface MoreInfoLinkParts {
   readonly text: string;
@@ -1587,11 +1571,6 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
-    prepareTriage: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:prepare-triage",
-      tag: WS_METHODS.serverPrepareTriage,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
     databaseStorage,
     databaseCompactionRecommendations,
     reclaimDatabaseSpace,
@@ -1815,10 +1794,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
-    homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:home-widgets:live",
-      tag: WS_METHODS.homeWidgetsSubscribe,
-    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -1888,50 +1863,6 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         );
       }),
-    }),
-    /** A finished year, so a saved answer is never read again. */
-    wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:wrapped-history",
-      tag: WS_METHODS.serverGetWrappedHistory,
-      persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.namesRetired === 1 &&
-        saved.value.countsPaths === 1 &&
-        saved.value.spend?.byDay !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
-          ? Effect.succeed(saved.value)
-          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              Effect.catchCauseIf(
-                (cause) => isUnknownRequestTag(cause),
-                (cause) => {
-                  const rebuilt = readWrappedThreadHistory().pipe(
-                    Effect.mapError((error) =>
-                      isEnvironmentRpcUnavailable(error)
-                        ? error
-                        : new WrappedReadError({ cause: error }),
-                    ),
-                    Effect.filterOrElse(
-                      (history) => history !== null,
-                      () => Effect.failCause(cause),
-                    ),
-                  );
-                  if (Option.isNone(saved)) return rebuilt;
-                  const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
-                  // Threads that cannot be read now may have been when this year was saved.
-                  return rebuilt.pipe(
-                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
-                    Effect.catchCause(() => Effect.succeed(old)),
-                  );
-                },
-              ),
-              Effect.timeoutOrElse({
-                duration: "2 minutes",
-                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
-              }),
-            ),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -2221,18 +2152,6 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
-    applyHomeWidgetEdits: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:home-widget:apply-edits",
-      tag: WS_METHODS.homeWidgetsApplyEdits,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:home-widget:delete",
-      tag: WS_METHODS.homeWidgetsDelete,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
     deleteScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:delete",
       tag: WS_METHODS.scheduledTasksDelete,
@@ -2283,18 +2202,6 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: workflowDefinitionScheduler,
       concurrency: workflowDefinitionConcurrency,
     }),
-    createGuestShare: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:guest-share:create",
-      tag: WS_METHODS.guestShareCreate,
-    }),
-    // The host leaves out expired links by its own clock, so an open list only has to ask again.
-    guestShares: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:guest-share:list",
-      tag: WS_METHODS.guestShareList,
-      staleTimeMs: 0,
-      idleTtlMs: 0,
-      refreshIntervalMs: 30_000,
-    }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {
@@ -2309,15 +2216,6 @@ export function createServerEnvironmentAtoms<R, E>(
     storePastedSecret: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secrets:store-pasted",
       tag: WS_METHODS.secretsStorePasted,
-    }),
-    answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:agent-feedback:answer-request",
-      tag: WS_METHODS.agentFeedbackAnswerRequest,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.threadId, input.turnItemId]),
-      },
     }),
     /**
      * Runs one manual Refresh of a Usage query. Its reads wait until `run` calls `ready`, then
@@ -2365,14 +2263,6 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
-    }),
-    setTelemetryTier: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:set-telemetry-tier",
-      tag: WS_METHODS.serverSetTelemetryTier,
-    }),
-    reportClientError: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:report-client-error",
-      tag: WS_METHODS.serverReportClientError,
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

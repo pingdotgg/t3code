@@ -1,7 +1,3 @@
-import {
-  managedCapabilityDenial,
-  type ManagedPolicySummary,
-} from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
@@ -57,27 +53,14 @@ const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
     return pick === undefined ? [] : [pick];
   });
 
-const COPILOT_DRIVER = ProviderDriverKind.make("githubCopilot");
-
-/** Welcome cannot install Copilot, so it guides Copilot's sign-in only once the CLI is there. */
-export const welcomeGuidesSignIn = (provider: ServerProvider) =>
-  provider.driver === COPILOT_DRIVER &&
-  provider.installed &&
-  provider.auth.status === "unauthenticated" &&
-  provider.setup?.canAuthenticate === true;
-
 /**
- * Whether the Welcome page guides this instance's setup. It guides the first-class rows and a
- * signed-out Copilot, so a second account of a first-class agent, such as `codex-work`, is set up
+ * Whether the Welcome page guides this instance's setup. It guides the first-class rows, so a second account of a first-class agent, such as `codex-work`, is set up
  * in Settings instead.
  */
 export const welcomeGuidesInstance = (
   allowed: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
-) =>
-  [...firstClassAgents(allowed), ...allowed.filter(welcomeGuidesSignIn)].some(
-    (provider) => provider.instanceId === instanceId,
-  );
+) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
 
 /**
  * Splits allowed providers into first-class agents (each driver's default instance, else its
@@ -123,24 +106,4 @@ export function groupWelcomeAgents(
 /** A CLI the server knows is too old or otherwise broken for T3 Code; Settings updates it. */
 export function isBrokenVersion(provider: ServerProvider) {
   return provider.installed && provider.compatibilityAdvisory?.status === "broken";
-}
-
-/**
- * The phone joins by signing in to T3 Connect, which shares the primary computer. Another
- * computer, a build without T3 Connect, or a policy that turns it off gets no Phone section.
- */
-export function welcomeOffersPhone(input: {
-  readonly isPrimary: boolean;
-  readonly cloud: boolean;
-  // Relay read and write access, which sharing this computer through T3 Connect needs.
-  readonly canShare: boolean;
-  readonly policy: ManagedPolicySummary | undefined;
-}) {
-  return (
-    input.isPrimary &&
-    input.cloud &&
-    input.canShare &&
-    managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
-    managedCapabilityDenial(input.policy, "connect") === undefined
-  );
 }

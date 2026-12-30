@@ -22,13 +22,6 @@ import {
   sanitizeThreadTitle,
 } from "./textGenerationUtils.ts";
 
-export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
-
-// Only for runners that decode JSON from plain text: with an enforced schema, also asking for
-// a JSON object makes some models put a JSON string inside the "transcription" field.
-const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
-  'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
-
 export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
@@ -52,7 +45,7 @@ export interface Request<S extends Schema.Top> {
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
 
-export const investigationUnsupported = (operation: Operation, provider: string) =>
+const investigationUnsupported = (operation: Operation, provider: string) =>
   new TextGenerationError({
     operation,
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
@@ -107,7 +100,7 @@ export const decodeJsonReply = <S extends Schema.Top>(
   );
 };
 
-export const generatedThreadTitle = (raw: string) => {
+const generatedThreadTitle = (raw: string) => {
   const title = sanitizeThreadTitle(raw);
   // Some models echo the output schema's key instead of a title.
   return title.toLowerCase() === "title"
@@ -125,8 +118,6 @@ export function fromRunner(
   runner: Runner,
   options?: {
     readonly timesResponse?: boolean;
-    /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
-    readonly enforcesOutputSchema?: boolean;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -223,19 +214,6 @@ export function fromRunner(
     };
   });
 
-  const generateTranscriptionPostProcessing: ProviderTextGeneration["generateTranscriptionPostProcessing"] =
-    Effect.fn(`${name}.generateTranscriptionPostProcessing`)(function* (input) {
-      return yield* run({
-        operation: "generateTranscriptionPostProcessing",
-        cwd: input.cwd,
-        prompt: options?.enforcesOutputSchema
-          ? input.prompt
-          : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
-        outputSchema: TranscriptionPostProcessingOutput,
-        modelSelection: input.modelSelection,
-      });
-    });
-
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -254,6 +232,5 @@ export function fromRunner(
     generateBranchName,
     generateThreadTitle,
     generateReviewGuide,
-    generateTranscriptionPostProcessing,
   } satisfies ProviderTextGeneration;
 }

@@ -17,7 +17,6 @@ export type WorkEntryIconName =
   | "circle-alert"
   | "computer"
   | "code"
-  | "device"
   | "eye"
   | "globe"
   | "hammer"
@@ -51,8 +50,6 @@ export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryI
       return "t3-code";
     case "browser":
       return "browser";
-    case "device":
-      return "device";
     case "search":
       return "globe";
     case "file-search":

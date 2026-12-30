@@ -10,7 +10,7 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -99,7 +99,7 @@ export default function LargeTextViewer(props: {
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
-  const locale = useFormattingLocale();
+  const locale = getFormattingLocale();
   const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);

@@ -7,33 +7,19 @@ import {
   mcpServerTransportSummary,
   suggestMcpServerName,
 } from "@t3tools/contracts/agentTools";
-import {
-  type AuthSessionState,
-  AuthSettingsWriteScope,
-  sessionGrantsScope,
-} from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type ManagedPolicySummary, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewayServers } from "@t3tools/contracts/provider";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { msg, part, plural, type Msg } from "gt-i18n";
-
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import { msg, type Msg } from "gt-i18n";
 import { type EnvironmentFormChoice, environmentFormTargets } from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
   type MatrixRow,
-  matrixSignInNote,
   type MatrixState,
-  matrixState,
   type RefusedWrite,
   sortMatrixRows,
   writeToEnvironments,
@@ -48,12 +34,9 @@ import {
   transportHasStoredSecrets,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
-import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
+import { writeAgentMcpServerOff } from "./state/server.ts";
 import {
   configOf,
-  type EnvironmentMcpFailures,
-  GATEWAY_OFF_MESSAGES,
-  gatewayOffImpact,
   isAgentMcpServerInT3,
   type McpServerCommands,
   type McpServerFailure,
@@ -92,105 +75,6 @@ export interface ToolsEnvironment extends MatrixEnvironment {
 
 const UNREAD = { data: null, failure: null, pending: false } as const;
 
-function readOf<A>(result: AsyncResult.AsyncResult<A, unknown>): ToolsRead<A> {
-  const data = AsyncResult.getOrElse(result, () => null);
-  return {
-    data,
-    failure:
-      data === null && result._tag === "Failure" ? { error: Cause.squash(result.cause) } : null,
-    pending: result.waiting,
-  };
-}
-
-type ServerAtoms = Pick<
-  ReturnType<typeof createServerEnvironmentAtoms>,
-  "agentMcpServers" | "mcpGatewayServers" | "mcpGatewaySignInStart"
->;
-
-/** Reads what Settings → Tools shows about the environments whose ids are given as a JSON array. */
-export function createToolsEnvironmentsAtom(input: {
-  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
-  readonly failuresAtom: Atom.Atom<ReadonlyArray<EnvironmentMcpFailures>>;
-  readonly serverEnvironment: ServerAtoms;
-  readonly sessionStateAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
-}): (ids: string) => Atom.Atom<ReadonlyArray<ToolsEnvironment>> {
-  const { serverEnvironment } = input;
-  const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): ToolsEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
-      if (presentation === undefined) return null;
-      const online = presentation.connection.phase === "connected";
-      const config = online ? presentation.serverConfig : null;
-      const settings = config?.settings ?? null;
-      const session = online ? get(input.sessionStateAtom(environmentId)) : null;
-      const canManage =
-        settings !== null &&
-        get(serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId));
-      const grant = session === null ? null : AsyncResult.getOrElse(session, () => null);
-      return {
-        environmentId,
-        label: presentation.entry.target.label,
-        machine: resolveEnvironmentMachineKind(presentation.serverConfig),
-        online,
-        settings,
-        policy: config?.managedPolicy,
-        agentMcpServerUpdates: config?.environment.capabilities.agentMcpServerUpdates === true,
-        projectMcpServerEdits: config?.environment.capabilities.projectMcpServerEdits === true,
-        canManage,
-        canWriteSettings:
-          session !== null &&
-          session._tag !== "Failure" &&
-          grant !== null &&
-          sessionGrantsScope(grant, AuthSettingsWriteScope),
-        gateway:
-          settings === null
-            ? UNREAD
-            : readOf(get(serverEnvironment.mcpGatewayServers({ environmentId, input: {} }))),
-        agents: canManage
-          ? readOf(get(serverEnvironment.agentMcpServers({ environmentId, input: {} })))
-          : UNREAD,
-        projects: new Map(
-          projectsWithServers(settings).map((projectId) => [
-            projectId,
-            readOf(
-              get(serverEnvironment.mcpGatewayServers({ environmentId, input: { projectId } })),
-            ),
-          ]),
-        ),
-        failures: canManage
-          ? (get(input.failuresAtom).find((entry) => entry.environmentId === environmentId)
-              ?.failures ?? [])
-          : [],
-      };
-    }).pipe(Atom.withLabel(`tools-environment:${environmentId}`)),
-  );
-  return Atom.family((ids: string) =>
-    Atom.make((get) =>
-      (JSON.parse(ids) as EnvironmentId[]).flatMap((id) => get(environmentAtom(id)) ?? []),
-    ).pipe(Atom.withLabel(`tools-environments:${ids}`)),
-  );
-}
-
-const projectsWithServers = (settings: ServerSettings | null) =>
-  Object.keys(settings?.projectSettingsOverrides ?? {}).filter(
-    (id) => Object.keys(projectMcpServerConfigs(settings, id as ProjectId)).length > 0,
-  ) as ProjectId[];
-
-/** Asks one environment again for its servers and the ones its agents use. */
-export function refreshToolsEnvironment(
-  registry: AtomRegistry.AtomRegistry,
-  serverEnvironment: ServerAtoms,
-  { environmentId, projects }: Pick<ToolsEnvironment, "environmentId" | "projects">,
-): void {
-  registry.refresh(serverEnvironment.mcpGatewayServers({ environmentId, input: {} }));
-  registry.refresh(serverEnvironment.agentMcpServers({ environmentId, input: {} }));
-  for (const projectId of projects.keys()) {
-    registry.refresh(serverEnvironment.mcpGatewayServers({ environmentId, input: { projectId } }));
-  }
-}
-
 export interface ToolsProjectGroup {
   readonly key: string;
   readonly label: string;
@@ -199,18 +83,6 @@ export interface ToolsProjectGroup {
     readonly id: ProjectId;
     readonly workspaceRoot: string;
   }>;
-}
-
-/** The environments a selected project is on; all of them while none is selected. */
-export function toolsEnvironmentsInScope(
-  environments: ReadonlyArray<ToolsEnvironment>,
-  project: ToolsProjectGroup | null,
-): ReadonlyArray<ToolsEnvironment> {
-  return project === null
-    ? environments
-    : environments.filter(({ environmentId }) =>
-        project.projects.some((member) => member.environmentId === environmentId),
-      );
 }
 
 /** A server on one environment, or in one of its checkouts of the row's project. */
@@ -547,61 +419,6 @@ export function buildToolRows(
   );
 }
 
-/** One line under a server's name in the plain list: what it needs, or where agents have a copy. */
-export function toolRowNote(
-  row: ToolRow,
-  environments: ReadonlyArray<MatrixEnvironment>,
-): { readonly tone: "danger" | "warning" | "muted"; readonly text: string | Msg } | null {
-  const online = environments.filter((environment) => environment.online);
-  const single = online.length === 1;
-  const where = (kind: MatrixState["kind"]) =>
-    online.filter((environment) => matrixState(row, environment).kind === kind);
-  const failed = where("failed");
-  if (failed.length > 0) {
-    const state = matrixState(row, failed[0]!);
-    const unreachable = row.cells
-      .filter((cell) => cell.state.kind === "failed")
-      .every((cell) => cell.failures.length === 0);
-    return {
-      tone: "danger",
-      text:
-        single && state.kind === "failed" && state.text !== undefined
-          ? state.text
-          : failed.length === 1
-            ? unreachable
-              ? msg`Unreachable on ${{ environment: failed[0]!.label }}`
-              : msg`Failed to start on ${{ environment: failed[0]!.label }}`
-            : unreachable
-              ? msg`Unreachable on ${{ count: failed.length }} environments`
-              : msg`Failed to start on ${{ count: failed.length }} environments`,
-    };
-  }
-  const signIn = matrixSignInNote(row, online);
-  if (signIn !== null) return { tone: "warning", text: signIn };
-  const unread = online.filter((environment) => {
-    const state = matrixState(row, environment);
-    return state.kind === "unknown" && state.failed;
-  });
-  if (!single && unread.length > 0) {
-    return {
-      tone: "muted",
-      text: msg`Couldn't check ${{ environments: unread.map(({ label }) => label).join(", ") }}`,
-    };
-  }
-  const agents = [
-    ...new Set(
-      online.flatMap((environment) => {
-        const state = matrixState(row, environment);
-        return state.kind === "found" ? state.agents.map(({ label }) => label) : [];
-      }),
-    ),
-  ];
-  if (agents.length > 0) {
-    return { tone: "muted", text: msg`Found in ${{ agents: agents.join(", ") }}` };
-  }
-  return null;
-}
-
 // Saved secrets come back empty, so two that differ look alike here.
 const definitionKey = (transport: McpServerTransport) => {
   const variables = (
@@ -696,7 +513,7 @@ const canEditCell = (cell: ToolCell, name: string, projectSelected: boolean) =>
   toolCellLock(cell, name, projectSelected) === null;
 
 /** The form that edits a server where this cell has it, or null when it can't. */
-export const toolCellEdit = (
+const toolCellEdit = (
   cell: ToolCell,
   name: string,
 ): Extract<McpServerFormMode, { kind: "edit" }> | null =>
@@ -724,10 +541,7 @@ export function toolDefinitionEdit(
 }
 
 /** Why no server can be added there, or null when one can. */
-export const toolAddLock = (
-  environment: ToolsEnvironment,
-  projectSelected: boolean,
-): ToolLock | null =>
+const toolAddLock = (environment: ToolsEnvironment, projectSelected: boolean): ToolLock | null =>
   permissionLock(environment) ??
   scopeLock(projectSelected) ??
   (environment.policy?.lockedSettings.includes("mcpServers")
@@ -740,17 +554,14 @@ const agentLock = (environment: ToolsEnvironment, projectSelected: boolean): Too
   managedLock(environment, "disabledAgentMcpServers");
 
 /**
- * Whether T3 can keep agents from loading their own copy. Only Claude, Codex and Copilot sessions
+ * Whether T3 can keep agents from loading their own copy. Only Claude and Codex sessions
  * apply the switch, and Codex splits config keys on every dot, so it can't name a server with one.
  */
 const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
   copy.sources.some(
-    ({ driver }) =>
-      driver === "claudeAgent" ||
-      driver === "githubCopilot" ||
-      (driver === "codex" && !copy.name.includes(".")),
+    ({ driver }) => driver === "claudeAgent" || (driver === "codex" && !copy.name.includes(".")),
   );
 
 export type ToolAction =
@@ -778,7 +589,7 @@ export interface ToolCellActions {
 }
 
 /** Agents' own copy that differs from the server T3 runs by its name, to add under another one. */
-export function toolCopySource({ environment, copies, config }: ToolCell): ToolAddSource | null {
+function toolCopySource({ environment, copies, config }: ToolCell): ToolAddSource | null {
   const configs = environment.settings?.mcpServers ?? {};
   const copy =
     config === undefined
@@ -866,62 +677,6 @@ export function toolCellActions(
   };
 }
 
-/** `named` is on while there is more than one environment, so Remove says where it applies. */
-export function toolActionLabel(
-  action: ToolAction,
-  { environment, config }: ToolCell,
-  named: boolean,
-): string | Msg {
-  // Next to T3's own server, "Turn off" alone would read as that one's switch.
-  if (config !== undefined && action === "agent-on") return msg("Turn on the agents' own copy");
-  if (config !== undefined && action === "agent-off") return msg("Turn off the agents' own copy");
-  switch (action) {
-    case "sign-in":
-    case "session-sign-in":
-      return msg("Sign in");
-    case "open-thread":
-      return msg("Open thread");
-    case "recheck":
-      return msg("Check again");
-    case "add":
-      return msg({ context: "verb, adds an agent's MCP server to T3 Code" })`Add`;
-    case "add-copy":
-      return msg("Add the agents' own copy");
-    case "turn-on":
-    case "agent-on":
-      return msg({ context: "lets agents load an MCP server again" })`Turn on`;
-    case "turn-off":
-    case "agent-off":
-      return msg({ context: "stops agents loading an MCP server" })`Turn off`;
-    case "edit":
-      return msg("Edit");
-    case "sign-out":
-      return msg("Sign out");
-    case "remove":
-      return named ? msg`Remove from ${{ environment: environment.label }}` : msg("Remove");
-  }
-}
-
-/** What a row adds to its state: the projects it failed in, or what limits it. */
-export function toolCellNote({
-  gateway,
-  config,
-  failedIn,
-  failures,
-  state,
-  project,
-}: ToolCell): string | Msg | null {
-  if (state.kind === "sign-in" || failures.length > 0) {
-    return failedIn.length > 0 ? failedIn.join(", ") : null;
-  }
-  if (config === undefined || !config.enabled || gateway === undefined) return null;
-  const note = mcpServerNote(gateway, config);
-  // Running locally or needing no sign-in is the ordinary case, which "On" already says.
-  return note === null || note.tone === "ready" || note.kind === "turned-off"
-    ? null
-    : mcpServerNoteCopy(note, project !== undefined).detail;
-}
-
 type EnvironmentCommands = (environmentId: EnvironmentId) => McpServerCommands;
 
 async function writeAgentNames(
@@ -957,9 +712,6 @@ export type ToolWriteAction = Extract<
   ToolAction,
   "turn-on" | "turn-off" | "agent-on" | "agent-off" | "sign-out" | "remove"
 >;
-
-export const isToolWriteAction = (action: ToolAction): action is ToolWriteAction =>
-  ["turn-on", "turn-off", "agent-on", "agent-off", "sign-out", "remove"].includes(action);
 
 /** Does one action on every given cell, one write per environment and checkout. */
 export async function writeToolAction(
@@ -1024,54 +776,6 @@ async function writeCell(
   }
 }
 
-/** Whether `buildToolRows` has nothing left to make the row from once these are removed. */
-export const toolRemovalClearsRow = (row: ToolRow, removed: ReadonlyArray<ToolCell>) =>
-  row.cells.every((cell) => {
-    const { environment, config, project, failures } = cell;
-    if (cell.copies.length > 0 || cell.agentNamesOff.length > 0) return false;
-    if (!removed.includes(cell)) return config === undefined && failures.length === 0;
-    // The server drops the failures of a config that's removed, but not an agent's own.
-    if (failures.some(({ definedBy }) => definedBy === "agent")) return false;
-    if (project !== undefined || environment.settings === null) return true;
-    // `agentNamesOff` leaves out a name for as long as T3 has a server by it.
-    const { [row.name]: _removed, ...mcpServers } = environment.settings.mcpServers;
-    return !isAgentMcpServerOff({ ...environment.settings, mcpServers }, row.name);
-  });
-
-/** The cells "Remove server" clears, and the environments that keep it because they're locked. */
-export function toolRemoval(row: ToolRow, projectSelected: boolean) {
-  const added = row.cells.filter((cell) => cell.config !== undefined);
-  const cells = added.filter((cell) => toolCellLock(cell, row.name, projectSelected) === null);
-  return {
-    cells,
-    kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
-  };
-}
-
-const labels = (environments: Iterable<MatrixEnvironment>) =>
-  [...new Set([...environments].map(({ label }) => label))].join(", ");
-
-/** What the Remove confirmation says, a line each. `named` is off while there is one environment. */
-export function toolRemovalCopy(
-  cells: ReadonlyArray<ToolCell>,
-  kept: ReadonlyArray<ToolsEnvironment>,
-  named: boolean,
-): ReadonlyArray<string | Msg> {
-  return [
-    ...(named
-      ? [
-          msg`It's removed from: ${{
-            environments: labels(cells.map((cell) => cell.environment)),
-          }}`,
-        ]
-      : [msg("Agents stop getting it from T3 Code.")]),
-    ...(kept.length > 0 ? [msg`It stays on: ${{ environments: labels(kept) }}`] : []),
-    ...(cells.some((cell) => cell.config?.transport.type === "http")
-      ? [msg("T3 Code signs out unless another configuration uses this sign-in.")]
-      : []),
-  ];
-}
-
 /** Where a server added to an environment comes from: the form's starting point. */
 export type ToolAddSource = Exclude<McpServerFormMode, { kind: "add" | "edit" }>;
 
@@ -1099,40 +803,6 @@ export function toolAddSource(
 /** Whether a server copied from another environment can be added as it is, with no form. */
 export const addsWithoutForm = (source: ToolAddSource) =>
   source.kind === "copy" && !transportHasStoredSecrets(source.transport);
-
-export const addCopiedServer = (
-  source: Extract<ToolAddSource, { kind: "copy" }>,
-  environments: ReadonlyArray<ToolsEnvironment>,
-  commandsFor: EnvironmentCommands,
-) =>
-  writeToEnvironments(environments, ({ environmentId }) =>
-    commandsFor(environmentId).save({
-      mcpServers: { [source.name]: { enabled: true, transport: source.transport } },
-    }),
-  );
-
-/** The connected environments that lack it and can take it, or null when some can't or aren't read. */
-export function toolAddTargets(
-  row: ToolRow,
-  environments: ReadonlyArray<ToolsEnvironment>,
-  projectSelected: boolean,
-): ReadonlyArray<ToolsEnvironment> | null {
-  if (row.project !== undefined) return null;
-  const online = environments.filter((environment) => environment.online);
-  const lacking = online.filter(({ environmentId }) => !row.added.has(environmentId));
-  return lacking.length > 1 &&
-    lacking.every(
-      (environment) =>
-        toolAddLock(environment, projectSelected) === null &&
-        matrixState(row, environment).kind !== "unknown",
-    ) &&
-    toolAddSource(
-      row,
-      lacking.map(({ environmentId }) => environmentId),
-    ) !== null
-    ? lacking
-    : null;
-}
 
 /** Which environments the form is about, and how its last save went. */
 export type ToolFormChoice = EnvironmentFormChoice<ToolsEnvironment, McpServerDraft>;
@@ -1233,10 +903,6 @@ export function toolFormDraft(
   return { ...draft, eager, openedEager: eager };
 }
 
-/** The names a draft can't take on any of the chosen environments. */
-export const toolNames = (environments: ReadonlyArray<ToolsEnvironment>): ReadonlySet<string> =>
-  new Set(environments.flatMap(({ settings }) => Object.keys(settings?.mcpServers ?? {})));
-
 /**
  * Saves a form's draft on each environment. An edit starts from that environment's own config, so
  * each keeps its switch and its saved secrets.
@@ -1274,133 +940,3 @@ export interface ToolAgent {
   /** T3 can't run any of its copies: they use SSE. */
   readonly unsupported: boolean;
 }
-
-/**
- * The agents with a copy in their own config, once each. An environment where T3 already has the
- * server doesn't count, since its agents get that one.
- */
-export function toolAgents(row: ToolRow): ReadonlyArray<ToolAgent> {
-  const agents = new Map<
-    string,
-    { label: string; environments: Set<ToolsEnvironment>; unsupported: boolean }
-  >();
-  for (const { config, copies, environment } of row.cells) {
-    if (config !== undefined) continue;
-    for (const { sources, transport } of copies) {
-      for (const { driver, agent } of sources) {
-        const entry = agents.get(driver);
-        if (entry === undefined) {
-          agents.set(driver, {
-            label: agent,
-            environments: new Set([environment]),
-            unsupported: transport === undefined,
-          });
-        } else {
-          entry.environments.add(environment);
-          entry.unsupported &&= transport === undefined;
-        }
-      }
-    }
-  }
-  return [...agents].map(([driver, entry]) => ({
-    ...entry,
-    driver,
-    environments: [...entry.environments],
-  }));
-}
-
-/** Where an agent has its copy. */
-export const toolAgentWhere = ({ environments }: ToolAgent): string | Msg =>
-  environments.length === 1
-    ? environments[0]!.label
-    : msg`${plural(
-        { count: environments.length },
-        {
-          one: part`${{ count: environments.length }} environment`,
-          other: part`${{ count: environments.length }} environments`,
-        },
-      )}`;
-
-/** What the agents section explains: turning a copy off only where the page offers it. */
-export const toolAgentsCopy = (row: ToolRow, projectSelected: boolean): ReadonlyArray<string> => [
-  msg("These are in the agents' own configs, which T3 Code never changes."),
-  ...(row.cells.some(
-    (cell) =>
-      cell.config === undefined &&
-      toolCellActions(row, cell, projectSelected).menu.includes("agent-off"),
-  )
-    ? [
-        msg(
-          "Turning it off for an environment stops Claude, Codex and GitHub Copilot from loading it there. Other agents still do.",
-        ),
-      ]
-    : []),
-];
-
-/** Says where the gateway being off affects sign-ins, or null when it affects none. */
-export function gatewayOffNote(environments: ReadonlyArray<ToolsEnvironment>): string | Msg | null {
-  const affected = environments.flatMap(({ gateway, projects, label }) => {
-    const impact =
-      gateway.data === null
-        ? null
-        : gatewayOffImpact(gateway.data.enabled, [
-            ...gateway.data.servers,
-            ...[...projects.values()].flatMap((read) => read.data?.servers ?? []),
-          ]);
-    return impact === null ? [] : [{ label, impact }];
-  });
-  if (affected.length === 0) return null;
-  return environments.length === 1
-    ? GATEWAY_OFF_MESSAGES[affected[0]!.impact]
-    : msg`The MCP gateway is off on ${{
-        environments: affected.map(({ label }) => label).join(", "),
-      }}, so sign-ins aren't used there.`;
-}
-
-/** The connected environments whose servers couldn't be read, to try again. */
-export const unreadToolsEnvironments = (environments: ReadonlyArray<ToolsEnvironment>) =>
-  environments.flatMap((environment) => {
-    const failure =
-      environment.gateway.failure ??
-      environment.agents.failure ??
-      [...environment.projects.values()].find((read) => read.failure !== null)?.failure;
-    return failure == null
-      ? []
-      : [
-          {
-            environment,
-            error: failure.error,
-            pending: environment.gateway.pending || environment.agents.pending,
-            title:
-              environment.gateway.failure === null && environment.agents.failure !== null
-                ? msg("Couldn't read your agents' configs")
-                : msg("Couldn't check your MCP servers"),
-          },
-        ];
-  });
-
-/** Whether a connected environment's lists are still on their way. */
-export const toolsLoading = (environments: ReadonlyArray<ToolsEnvironment>) =>
-  environments.some(
-    ({ online, settings, gateway, agents, canManage }) =>
-      online &&
-      (settings === null ||
-        (gateway.data === null && gateway.failure === null) ||
-        (canManage && agents.data === null && agents.failure === null)),
-  );
-
-/** Whether a server just added to an environment asks for a sign-in; waits for its first report. */
-export function addedServerReport(
-  environment: ToolsEnvironment | undefined,
-  name: string,
-): "waiting" | "sign-in" | "none" {
-  if (environment === undefined || !environment.online || environment.gateway.failure !== null) {
-    return "none";
-  }
-  const server = environment.gateway.data?.servers.find((entry) => entry.name === name);
-  if (server === undefined) return "waiting";
-  return offersMcpSignIn(server) ? "sign-in" : "none";
-}
-
-/** How long a sign-in may follow the save that asked for it before it would come as a surprise. */
-export const ADDED_SIGN_IN_LIMIT_MS = 30_000;

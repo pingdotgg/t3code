@@ -5,7 +5,7 @@ import {
   sessionGrantsScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentHttp";
 import {
   EnvironmentAuthInvalidError,
   EnvironmentOperationForbiddenError,

@@ -568,22 +568,6 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
-// A queued turn keeps its other explicit choices even if the catalog changed while offline.
-export function normalizeQueuedCodexEffort(
-  selection: ModelSelection,
-  capabilities: ModelCapabilities | null | undefined,
-): ModelSelection {
-  const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
-  if (!capabilities || !effort || !selection.options) return selection;
-  const descriptor = capabilities.optionDescriptors?.find(({ id }) => id === "reasoningEffort");
-  const value =
-    descriptor?.type === "select" ? resolveDescriptorChoiceValue(descriptor, effort) : undefined;
-  if (value === effort) return selection;
-  const options = selection.options.filter(({ id }) => id !== "reasoningEffort");
-  if (value) options.push({ id: "reasoningEffort", value });
-  return createModelSelection(selection.instanceId, selection.model, options);
-}
-
 export function normalizeSelectionOptions(
   selection: ModelSelection,
   driver: string | undefined,

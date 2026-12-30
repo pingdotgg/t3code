@@ -9,7 +9,6 @@ import {
   type EnvironmentFormChoice,
   environmentFormChoice,
   environmentFormTargets,
-  toggleFormEnvironment,
 } from "./environmentForm.ts";
 import {
   type EnvironmentWriteOutcome,
@@ -21,7 +20,6 @@ import {
 } from "./environmentMatrix.ts";
 import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
-  isBlankSecretDraft,
   type SecretForUrl,
   secretForUrlOrSaved,
   type SecretSettingDraft,
@@ -29,7 +27,6 @@ import {
   secretSettingDraftValue,
   settingSecretSources,
 } from "./secretRequest.ts";
-import type { SwitchTarget } from "./scopedSwitch.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 type UsageSources = ServerSettings["usageLimitSources"];
@@ -137,7 +134,7 @@ export interface UsageSourceRow extends MatrixRow {
 }
 
 /** Why an environment couldn't read a source it has turned on. */
-export const usageSourceError = ({ environment, id, source }: UsageSourceCell) =>
+const usageSourceError = ({ environment, id, source }: UsageSourceCell) =>
   source.enabled
     ? environment.config?.usageLimitSources?.find((reading) => reading.id === id)?.error
     : undefined;
@@ -200,19 +197,8 @@ export function buildUsageSourceRows(
   );
 }
 
-/** The second line of a plain row: why its limits can't be read, or what it is. */
-export function usageSourceRowNote(
-  { kind, url, cells }: UsageSourceRow,
-  resolve: M = mSource,
-): { readonly tone: "danger" | "muted"; readonly text: string } {
-  const error = cells.map(usageSourceError).find((text) => text !== undefined);
-  return error === undefined
-    ? { tone: "muted", text: `${usageSourceKindLabel(kind, resolve)} · ${url}` }
-    : { tone: "danger", text: error };
-}
-
 /** Why a session can't change an environment's sources, in one short line, or null when it can. */
-export const usageSourceLock = (
+const usageSourceLock = (
   environment: ProvidersEnvironment,
   /** One of them, or all when left out. */
   id = "",
@@ -262,27 +248,6 @@ export function usageSourceForm(
           : [],
     ),
   };
-}
-
-/** A reference names a secret of one environment, so it goes once the environments change. */
-export const toggleUsageSourceEnvironment = (
-  form: UsageSourceForm,
-  environmentId: EnvironmentId,
-): UsageSourceForm => ({
-  ...form,
-  key: form.key.sourceId === null ? form.key : NO_KEY,
-  choice: toggleFormEnvironment(form.choice, environmentId),
-});
-
-export function hasUsageSourceInput({ editing, url, label, key }: UsageSourceForm): boolean {
-  const opened = usageSourceForm([], editing);
-  return (
-    url.trim() !== opened.url ||
-    label.trim() !== opened.label ||
-    (key.sourceId === null
-      ? !isBlankSecretDraft(key)
-      : key.sourceId !== opened.key.sourceId || key.text !== opened.key.text)
-  );
 }
 
 export type UsageSourceProblem = "url" | "key";
@@ -395,9 +360,6 @@ type UpdateUsageSources = (
   },
 ) => Promise<AtomCommandResult<unknown, unknown>>;
 
-export const sameSentUsageSource = (left: SentUsageSource, right: SentUsageSource) =>
-  JSON.stringify(left.source) === JSON.stringify(right.source);
-
 const readSource = (sources: UsageSources, id: UsageLimitSourceId) =>
   Object.hasOwn(sources, id) ? sources[id] : undefined;
 
@@ -458,51 +420,3 @@ export async function saveUsageSource(
   });
   return { sent, outcome };
 }
-
-/** One per environment, which can have the same address twice. */
-export const usageSourceSwitchTargets = ({
-  cells,
-}: UsageSourceRow): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> => [
-  ...new Map(
-    cells
-      .filter(({ environment }) => environment.online)
-      .map(({ environment, id, source }) => {
-        const lock = usageSourceLock(environment, id);
-        return [
-          environment.environmentId,
-          { environment, on: source.enabled, blocked: { on: lock, off: lock } },
-        ] as const;
-      }),
-  ).values(),
-];
-
-export const setUsageSourceEnabled = (
-  { cells }: UsageSourceRow,
-  { environmentId }: ProvidersEnvironment,
-  enabled: boolean,
-  update: UpdateUsageSources,
-) =>
-  update(environmentId, {
-    usageLimitSources: Object.fromEntries(
-      cells.flatMap(({ environment, id, source }) =>
-        environment.environmentId === environmentId ? [[id, { ...source, enabled }]] : [],
-      ),
-    ),
-  });
-
-export const removeUsageSource = (
-  cells: ReadonlyArray<UsageSourceCell>,
-  update: UpdateUsageSources,
-): Promise<EnvironmentWriteOutcome<ProvidersEnvironment>> =>
-  writeToEnvironments(
-    // One environment can have the same address twice, and one write removes both.
-    [...new Set(cells.map(({ environment }) => environment))],
-    ({ environmentId }) =>
-      update(environmentId, {
-        usageLimitSources: Object.fromEntries(
-          cells.flatMap(({ environment, id }) =>
-            environment.environmentId === environmentId ? [[id, null]] : [],
-          ),
-        ),
-      }),
-  );
