@@ -22,9 +22,11 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Tracer from "effect/Tracer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -1863,6 +1865,165 @@ describe("finite environment subscription lifecycle", () => {
         expect(final.waiting).toBe(false);
         expect(observed.some((result) => AsyncResult.isFailure(result))).toBe(false);
       }),
+  );
+
+  const makeTracedFiniteAtom = <A extends { readonly complete: boolean }, E>(options: {
+    readonly label: string;
+    readonly stream: Stream.Stream<A, E>;
+    readonly onSpanEnd: (exit: Exit.Exit<unknown, unknown>) => void;
+    readonly completedTtlMs?: number;
+  }) => {
+    const tracer = Tracer.make({
+      span(spanOptions) {
+        const span = new Tracer.NativeSpan(spanOptions);
+        if (spanOptions.name === "ws.rpc.subscribeCommandOutput") {
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            options.onSpanEnd(exit);
+          };
+        }
+        return span;
+      },
+    });
+    const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+      followStream: (_environmentId: EnvironmentId, source: Stream.Stream<A, E>) =>
+        Stream.concat(source, Stream.never),
+    } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const runtime = Atom.runtime(
+      Layer.mergeAll(
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Layer.succeed(Tracer.Tracer, tracer),
+        Layer.succeed(References.TracerTimingEnabled, true),
+      ),
+    );
+    return createEnvironmentSubscriptionAtomFamily(runtime, {
+      label: options.label,
+      subscribe: () => options.stream,
+      completeWhen: (value) => value.complete,
+      ...(options.completedTtlMs === undefined ? {} : { completedTtlMs: options.completedTtlMs }),
+      idleTtlMs: 0,
+    })({ environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined });
+  };
+
+  it.effect(
+    "closes scoped RPC spans with Success instead of Cause/Done when completeWhen stops a stream",
+    () =>
+      Effect.gen(function* () {
+        const spanExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+        const sawFinal = yield* Deferred.make<void>();
+        const atom = makeTracedFiniteAtom({
+          label: "test.finite-span-success",
+          completedTtlMs: 60_000,
+          onSpanEnd: (exit) => {
+            Deferred.doneUnsafe(spanExit, Exit.succeed(exit));
+          },
+          stream: Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Effect.makeSpanScoped("ws.rpc.subscribeCommandOutput", { kind: "client" });
+              return Stream.concat(
+                Stream.make({ complete: false, count: 1 }, { complete: true, count: 2 }),
+                Stream.never,
+              );
+            }),
+          ),
+        });
+        const registry = AtomRegistry.make();
+        const unsubscribe = registry.subscribe(
+          atom,
+          (result) => {
+            if (AsyncResult.isSuccess(result) && !result.waiting && result.value.complete) {
+              Deferred.doneUnsafe(sawFinal, Exit.void);
+            }
+          },
+          { immediate: true },
+        );
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unsubscribe();
+            registry.dispose();
+          }),
+        );
+
+        yield* Deferred.await(sawFinal);
+        const exit = yield* Deferred.await(spanExit);
+        expect(Exit.isSuccess(exit)).toBe(true);
+      }),
+  );
+
+  it.effect("preserves Failure and Interrupt exits on scoped spans for finite subscriptions", () =>
+    Effect.gen(function* () {
+      const failSpanExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+      const sawFailure = yield* Deferred.make<void>();
+      const failAtom = makeTracedFiniteAtom<{ readonly complete: boolean }, string>({
+        label: "test.finite-span-failure",
+        onSpanEnd: (exit) => {
+          Deferred.doneUnsafe(failSpanExit, Exit.succeed(exit));
+        },
+        stream: Stream.unwrap(
+          Effect.gen(function* () {
+            yield* Effect.makeSpanScoped("ws.rpc.subscribeCommandOutput", { kind: "client" });
+            return Stream.fail("rpc-failed");
+          }),
+        ),
+      });
+      const registry1 = AtomRegistry.make();
+      const unsub1 = registry1.subscribe(
+        failAtom,
+        (result) => {
+          if (AsyncResult.isFailure(result) && !result.waiting) {
+            Deferred.doneUnsafe(sawFailure, Exit.void);
+          }
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unsub1();
+          registry1.dispose();
+        }),
+      );
+      yield* Deferred.await(sawFailure);
+      const failureExit = yield* Deferred.await(failSpanExit);
+      expect(Exit.isFailure(failureExit)).toBe(true);
+      if (Exit.isFailure(failureExit)) {
+        expect(Cause.hasInterruptsOnly(failureExit.cause)).toBe(false);
+        expect(Cause.pretty(failureExit.cause)).toContain("rpc-failed");
+      }
+
+      const cancelSpanExit = yield* Deferred.make<Exit.Exit<unknown, unknown>>();
+      const sawRunning = yield* Deferred.make<void>();
+      const cancelAtom = makeTracedFiniteAtom({
+        label: "test.finite-span-cancel",
+        onSpanEnd: (exit) => {
+          Deferred.doneUnsafe(cancelSpanExit, Exit.succeed(exit));
+        },
+        stream: Stream.unwrap(
+          Effect.gen(function* () {
+            yield* Effect.makeSpanScoped("ws.rpc.subscribeCommandOutput", { kind: "client" });
+            return Stream.concat(Stream.succeed({ complete: false }), Stream.never);
+          }),
+        ),
+      });
+      const registry2 = AtomRegistry.make();
+      const unsub2 = registry2.subscribe(
+        cancelAtom,
+        (result) => {
+          if (AsyncResult.isSuccess(result) && !result.value.complete) {
+            Deferred.doneUnsafe(sawRunning, Exit.void);
+          }
+        },
+        { immediate: true },
+      );
+      yield* Deferred.await(sawRunning);
+      unsub2();
+      registry2.dispose();
+      const interruptExit = yield* Deferred.await(cancelSpanExit);
+      expect(Exit.isFailure(interruptExit)).toBe(true);
+      if (Exit.isFailure(interruptExit)) {
+        expect(Cause.hasInterruptsOnly(interruptExit.cause)).toBe(true);
+      }
+    }),
   );
 });
 
