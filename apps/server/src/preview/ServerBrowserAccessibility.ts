@@ -12,6 +12,8 @@ import type { CDPSession } from "playwright-core";
 import { rawAsset } from "../rawAsset.ts";
 
 const visibleText = rawAsset("preview/visibleText.raw.js");
+const WORLD = "t3-preview-accessibility";
+const SCROLL_BINDING = "t3PreviewScrolled";
 const isNode = Schema.is(PreviewAccessibleNode);
 const isRole = Schema.is(PreviewAccessibleRole);
 
@@ -33,11 +35,13 @@ const readNode = async (
   { box, lines, nested, masked, floating, plain, labelledLink }: Geometry,
 ): Promise<PreviewAccessibleNode | null> => {
   if (masked) return null;
-  // Requesting a control this way also subscribes the session to its nonvisual
-  // changes (e.g. aria-label). getPartialAXTree alone does not register it.
-  const { nodes } = plain
-    ? await session.send("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false })
-    : await session.send("Accessibility.getAXNodeAndAncestors", { objectId });
+  if (plain) {
+    // Its accessible node would add nothing, and building one for a long log takes seconds.
+    const { node } = await session.send("DOM.describeNode", { objectId });
+    return { id: node.backendNodeId, role: "text", lines, ...(floating && { floating }) };
+  }
+  // This also subscribes the session to the control's nonvisual changes (e.g. aria-label).
+  const { nodes } = await session.send("Accessibility.getAXNodeAndAncestors", { objectId });
   const node = nodes[0];
   if (!node?.backendDOMNodeId) return null;
   const id = node.backendDOMNodeId;
@@ -130,8 +134,10 @@ export async function readPreviewAccessibility(
   const { frameTree } = await session.send("Page.getFrameTree");
   const { executionContextId } = await session.send("Page.createIsolatedWorld", {
     frameId: frameTree.frame.id,
-    worldName: "t3-preview-accessibility",
+    worldName: WORLD,
   });
+  // Without Runtime.enable, a binding reaches only the worlds that exist when it is added.
+  await session.send("Runtime.addBinding", { name: SCROLL_BINDING, executionContextName: WORLD });
   // Viewers of a desktop tab share its debugger, so releasing a group must free only this read's.
   const objectGroup = `t3-preview-visible-${++reads}`;
   try {
@@ -263,12 +269,24 @@ export function watchPreviewAccessibility(
       schedule();
     }
   }
+  function moved() {
+    if (!active || blocked) return;
+    invalidate();
+    if (!moving) publish("moving");
+    moving = settling = true;
+    schedule();
+  }
+  // Reports nested scrollers, which the video's scroll offset leaves out.
+  function called({ name }: { name: string }) {
+    if (name === SCROLL_BINDING) moved();
+  }
   return {
     frame() {
       if (!active) {
         active = true;
         session.on("Accessibility.nodesUpdated", schedule);
         session.on("Page.frameNavigated", navigate);
+        session.on("Runtime.bindingCalled", called);
         void session.send("Page.enable").catch(() => undefined);
         if (!blocked) void session.send("Accessibility.enable").catch(() => undefined);
       }
@@ -277,11 +295,7 @@ export function watchPreviewAccessibility(
     scroll(x: number, y: number) {
       const changed = offset && (offset.x !== x || offset.y !== y);
       offset = { x, y };
-      if (!active || blocked || !changed) return;
-      invalidate();
-      if (!moving) publish("moving");
-      moving = settling = true;
-      schedule();
+      if (changed) moved();
     },
     /** The viewer is typing, pressing or scrolling: put off a read that would compete with it. */
     input() {
@@ -308,6 +322,7 @@ export function watchPreviewAccessibility(
       invalidate();
       session.off("Accessibility.nodesUpdated", schedule);
       session.off("Page.frameNavigated", navigate);
+      session.off("Runtime.bindingCalled", called);
       // The per-viewer CDP session is detached by the viewer scope.
     },
   };

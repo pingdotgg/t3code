@@ -325,6 +325,19 @@ describe("server browser element refs", () => {
     await page.locator("#below").scrollIntoViewIfNeeded();
     const bottom = (await readPreviewAccessibility(cdp))?.nodes.map((n) => n.name);
     expect(bottom).toEqual(expect.arrayContaining(["Pinned", "Below the fold"]));
+    // A log file is one long text node. Only the lines in view are measured and sent.
+    await page.setContent(
+      "<body style='margin:0'><pre style='margin:0;font:20px/30px monospace'></pre>",
+    );
+    await page.evaluate(`{
+      const lines = Array.from({ length: 3000 }, (_, i) => "line " + i);
+      document.querySelector("pre").textContent = lines.join("\\n");
+      scrollTo(0, 60000);
+    }`);
+    const log = (await readPreviewAccessibility(cdp))!;
+    expect(log.nodes.flatMap((n) => n.lines.map((line) => line[4].trim()))).toEqual(
+      Array.from({ length: log.height / 30 }, (_, i) => `line ${2000 + i}`),
+    );
   });
 
   it("updates a name even when no new video frame arrives and disposes the reader", async () => {
@@ -332,9 +345,11 @@ describe("server browser element refs", () => {
     const initial = Promise.withResolvers<void>();
     const changed = Promise.withResolvers<void>();
     const cleared = vi.fn();
+    const updates: unknown[] = [];
     const reader = watchPreviewAccessibility(cdp, (value) => {
       if (value === null) cleared();
       const name = value && value !== "moving" ? value.nodes[0]?.name : undefined;
+      updates.push(value === "moving" ? value : name);
       if (name === "First") initial.resolve();
       if (name === "Second") changed.resolve();
     });
@@ -348,6 +363,14 @@ describe("server browser element refs", () => {
       await page.locator("button").evaluate((el) => el.setAttribute("aria-label", "Second"));
       await changed.promise;
       expect(cleared).not.toHaveBeenCalled();
+      // Two rows that look the same: scrolling between them paints nothing new.
+      await page.setContent(`<div id="list" style="height:80px;overflow:auto;scrollbar-width:none">
+        <button aria-label="Open" style="display:block;height:80px">…</button>
+        <button aria-label="Remove" style="display:block;height:80px">…</button></div>`);
+      await vi.waitFor(() => expect(updates.at(-1)).toBe("Open"));
+      await page.evaluate("document.querySelector('#list').scrollTop = 80");
+      await vi.waitFor(() => expect(updates.at(-1)).toBe("Remove"));
+      expect(updates.slice(-3)).toEqual(["Open", "moving", "Remove"]);
     } finally {
       reader.stop();
     }

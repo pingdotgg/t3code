@@ -8,6 +8,12 @@ function visibleText(maxNodes, roles) {
   let visited = 0;
   // The page cannot run while this reads it. Partial text beats a frozen page.
   const deadline = performance.now() + 1_000;
+  // A nested scroller can move a control without changing a pixel, and only the page knows. The
+  // listener is one function per world, so adding it again on the next read changes nothing.
+  globalThis.t3PreviewMoved ??= () => globalThis.t3PreviewScrolled?.("");
+  const watchScrolls = (root) =>
+    root.addEventListener("scroll", globalThis.t3PreviewMoved, { capture: true, passive: true });
+  watchScrolls(document);
   const semantic = "a[href],button,input,textarea,select,summary,img,h1,h2,h3,h4,h5,h6";
   const visible = (r, clip) =>
     Math.max(r.left, clip.left) < Math.min(r.right, clip.right) &&
@@ -81,12 +87,20 @@ function visibleText(maxNodes, roles) {
     const range = node.ownerDocument.createRange();
     range.setStart(node, start);
     const reaching = (distance) => {
+      const past = (offset) => {
+        range.setEnd(node, offset);
+        return range.getBoundingClientRect().width > distance;
+      };
       let low = start + 1;
       let high = end;
+      // The view is mostly near the start, and measuring half of a very long line is slow.
+      for (let size = 256; low + size < high; size *= 2) {
+        if (past(low + size)) high = low + size;
+        else low += size + 1;
+      }
       while (low < high) {
         const mid = (low + high) >> 1;
-        range.setEnd(node, mid);
-        if (range.getBoundingClientRect().width > distance) high = mid;
+        if (past(mid)) high = mid;
         else low = mid + 1;
       }
       return low;
@@ -97,38 +111,89 @@ function visibleText(maxNodes, roles) {
     ];
   }
 
+  // A plain-text file is one text node of any length. Find the part in view by position, because
+  // measuring from the start of the node lays out every line above it.
+  function linesInView(node, whole, style, clip) {
+    const all = [0, node.length];
+    if (
+      node.length < 4000 ||
+      whole.height < 2 * (clip.bottom - clip.top) ||
+      clip.columns ||
+      !style.writingMode.startsWith("horizontal")
+    )
+      return all;
+    const range = node.ownerDocument.createRange();
+    const first = (reached) => {
+      let low = 0;
+      let high = node.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        let rect;
+        // Collapsed white space has no box of its own.
+        let end = mid;
+        for (let size = 32; !rect?.height && end < node.length; size *= 2) {
+          end = Math.min(node.length, mid + size);
+          range.setStart(node, mid);
+          range.setEnd(node, end);
+          rect = range.getBoundingClientRect();
+        }
+        if (!rect.height || reached(rect)) high = mid;
+        else low = mid + 1;
+      }
+      return low;
+    };
+    return [first((r) => r.bottom > clip.top), first((r) => r.top >= clip.bottom)];
+  }
+
   function readText(node, owner, clip) {
     const element = node.parentElement ?? node.getRootNode().host;
     if (!element || !node.data.trim()) return;
     const range = node.ownerDocument.createRange();
     range.selectNodeContents(node);
-    if (!visible(range.getBoundingClientRect(), clip)) return;
+    const whole = range.getBoundingClientRect();
+    if (!visible(whole, clip)) return;
+    const style = getComputedStyle(element);
+    const [from, to] = linesInView(node, whole, style, clip);
+    range.setStart(node, from);
+    range.setEnd(node, to);
     const rects = range.getClientRects();
-    // A soft wrap has no newline in the DOM. Find each layout fragment's
-    // endpoint once, including when the start of a long paragraph is offscreen.
-    let previous = 0;
-    let next = 0;
-    function offset(count) {
-      if (count === previous) return next;
-      if (count === rects.length) return node.length;
-      let low = next;
-      let high = node.length;
+    // A soft wrap has no newline in the DOM. Find each layout fragment's end from its start.
+    let next = from;
+    function lineEnd() {
+      const start = next;
+      const count = (end) => {
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        return range.getClientRects().length;
+      };
+      let low = start;
+      let high = to;
+      // Preformatted text breaks at its newlines, and each has a box of its own. Otherwise, or
+      // when the line wraps before that, grow from the start of the line.
+      if (style.whiteSpaceCollapse === "preserve") {
+        const newline = Math.max(start + 1, node.data.indexOf("\n", start));
+        if (newline < to && count(newline + 1) === 2) return newline;
+      }
+      for (let size = 64; low + size < high; size *= 2) {
+        if (count(low + size) <= 1) low += size;
+        else high = low + size - 1;
+      }
       while (low < high) {
         const mid = Math.ceil((low + high) / 2);
-        range.setEnd(node, mid);
-        if (range.getClientRects().length > count) high = mid - 1;
-        else low = mid;
+        if (count(mid) <= 1) low = mid;
+        else high = mid - 1;
       }
-      previous = count;
-      next = low;
       return low;
     }
     for (let index = 0; index < rects.length && remaining > 0; index++) {
+      if (performance.now() > deadline) return;
       const rect = rects[index];
+      const start = next;
+      next = index === rects.length - 1 ? to : lineEnd();
       const box = exposed(element, rect, clip);
       if (!box) continue;
       const text = node.data
-        .slice(...inView(node, offset(index), offset(index + 1), rect, clip))
+        .slice(...inView(node, start, next, rect, clip))
         .replace(/[\t\n\r ]+/g, " ")
         .slice(0, Math.min(2048, remaining));
       if (!text.trim()) continue;
@@ -207,6 +272,7 @@ function visibleText(maxNodes, roles) {
       if (hidden) return;
       const child = node.contentDocument?.documentElement;
       if (!child) return; // Stay within the origin boundary.
+      watchScrolls(node.contentDocument);
       const rect = node.getBoundingClientRect();
       if (!exposed(node, rect, clip)) return;
       // A CSS transform scales the frame's rect but not the coordinates inside it.
@@ -300,6 +366,9 @@ function visibleText(maxNodes, roles) {
       const bounds = { left, top, right, bottom };
       clip = { ...clip, absolute: bounds, ...(containsFixed && { fixed: bounds }) };
     }
+    if (style.columnCount !== "auto" || style.columnWidth !== "auto")
+      clip = { ...clip, columns: true };
+    if (node.shadowRoot) watchScrolls(node.shadowRoot);
     const assigned = node.localName === "slot" ? node.assignedNodes({ flatten: true }) : null;
     const children = assigned?.length ? assigned : (node.shadowRoot ?? node).childNodes;
     for (const child of children) {
