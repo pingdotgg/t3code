@@ -30,6 +30,7 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { enrichMuseSnapshot, latestMuseVersion, museMaintenance } from "./maintenance.ts";
+import { discoverMuseSkills } from "./skills.ts";
 import { museUsageReader } from "./usage.ts";
 import type * as MuseUsageHome from "./MuseUsageHome.ts";
 import {
@@ -246,6 +247,31 @@ export const MuseDriver: ProviderDriver<
         ),
       ),
     });
+    const snapshotForCwd = (workspaceCwd: string) =>
+      !effectiveConfig.enabled
+        ? snapshot.getSnapshot
+        : Effect.all([
+            snapshot.getSnapshot,
+            discoverMuseSkills(effectiveConfig, processEnvironment, workspaceCwd).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(Path.Path, path),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderDriverError({
+                    driver: DRIVER_KIND,
+                    instanceId,
+                    detail: `Failed to discover Muse Code skills for '${workspaceCwd}'`,
+                    cause,
+                  }),
+              ),
+            ),
+          ]).pipe(
+            Effect.map(([machineSnapshot, skills]) => ({
+              ...machineSnapshot,
+              skills,
+              slashCommandsPending: false,
+            })),
+          );
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -254,6 +280,7 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
+      snapshotForCwd,
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

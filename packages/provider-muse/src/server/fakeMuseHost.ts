@@ -13,7 +13,6 @@ import * as Schema from "effect/Schema";
 
 import { MuseSettings } from "../settings.ts";
 import { makeMuseAdapter, type MuseAdapterOptions } from "./adapter.ts";
-import type { MuseItem } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
 
 export const MUSE_DRIVER = ProviderDriverKind.make("muse");
@@ -77,7 +76,7 @@ export const makeFakeMuse = Effect.fn("FakeMuse.make")(function* (options: FakeM
   let closeCount = 0;
   let closeGate: Promise<void> | undefined;
   let onProcessExit: MuseSdkHostOptions["onProcessExit"];
-  let history: ReadonlyArray<MuseItem> = [];
+  let history: ReadonlyArray<Record<string, unknown>> = [];
   const responses = new Map<
     string,
     Array<Promise<Record<string, unknown>> | Record<string, unknown> | Error>
@@ -193,7 +192,7 @@ export const makeFakeMuse = Effect.fn("FakeMuse.make")(function* (options: FakeM
         closed.resolve();
         exited.resolve(exit);
       }),
-    setHistory: (items: ReadonlyArray<MuseItem>) => {
+    setHistory: (items: ReadonlyArray<Record<string, unknown>>) => {
       history = items;
     },
     queueResponse: (
