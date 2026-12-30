@@ -8,7 +8,11 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  GitRefName,
+  TrimmedNonEmptyString,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import {
   VcsProcessExitError,
@@ -451,9 +455,9 @@ function mergeRequestArgument(reference: string): string {
 }
 
 function normalizeHeadSelector(headSelector: string): string {
-  const trimmed = headSelector.trim();
-  const ownerBranch = /^[^:]+:(.+)$/.exec(trimmed);
-  return ownerBranch?.[1]?.trim() || trimmed;
+  const trimmed = trimAsciiWhitespace(headSelector);
+  const ownerBranch = /^[^:]+:([^\r\n]+)$/.exec(trimmed);
+  return trimAsciiWhitespace(ownerBranch?.[1] ?? "") || trimmed;
 }
 
 function sourceRefName(input: {
