@@ -4840,7 +4840,8 @@ const make = Effect.gen(function* () {
         const idle = active.runs.length === 0;
         // Starting an idle agent is a launch. Joining its turn or waiting behind it is not, and a
         // restart takes over the place the turn already had.
-        if (idle || mode === "restart") {
+        const restarts = mode === "restart" && !ThreadManagementService.sendStartsNewTurn(input);
+        if (idle || restarts) {
           yield* delegateLaunches
             .reserve({
               threadId: input.threadId,

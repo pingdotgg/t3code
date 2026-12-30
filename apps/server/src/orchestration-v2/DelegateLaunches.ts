@@ -88,6 +88,8 @@ type Pressure =
       readonly nextAt: number;
       readonly blockedUntil: number;
       readonly reducedAt: number;
+      /** When a paced launch last opened its provider. */
+      readonly openedAt: number;
     };
 
 type FailureItem = Pick<
@@ -145,6 +147,9 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
 
+/** The time between launches while an account recovers from a rate limit. */
+const spacing = (limit: number) => Math.ceil(BACKOFF_MS / limit);
+
 function transition(
   state: Pressure,
   now: number,
@@ -164,6 +169,7 @@ function transition(
       // reports in the same observation window only extend the deadline.
       limit: reduce ? Math.max(1, Math.min(limit - 1, event.recent - 2)) : limit,
       reducedAt: reduce ? now : state.reducedAt,
+      openedAt: state.phase === "healthy" ? 0 : state.openedAt,
       blockedUntil: until,
       nextAt: Math.max(until, state.phase === "healthy" ? 0 : state.nextAt),
     };
@@ -793,7 +799,7 @@ const make = Effect.gen(function* () {
     if (pressure.phase !== "healthy" && start.opensAt === undefined)
       account.pressure = {
         ...pressure,
-        nextAt: Math.max(pressure.nextAt, opensAt + Math.ceil(BACKOFF_MS / pressure.limit)),
+        nextAt: Math.max(pressure.nextAt, opensAt + spacing(pressure.limit)),
       };
     start.opensAt = attemptId === undefined && pressure.phase !== "healthy" ? opensAt : undefined;
     if (attemptId !== undefined)
@@ -857,7 +863,22 @@ const make = Effect.gen(function* () {
         )
           return false;
         if (launch.phase === "starting") return true;
-        if (held.pressure.phase !== "healthy" && held.pressure.blockedUntil > now) return false;
+        const { pressure } = held;
+        if (pressure.phase !== "healthy") {
+          if (pressure.blockedUntil > now) return false;
+          if (request.newLaunch) {
+            // Launches held up since their openings, such as by one checkout, can arrive together.
+            const apart = spacing(pressure.limit);
+            if (pressure.openedAt + apart > now) return false;
+            const opening = launch.launchedAt;
+            const openedAt = now < opening + apart ? opening : now;
+            held.pressure = {
+              ...pressure,
+              openedAt,
+              nextAt: Math.max(pressure.nextAt, openedAt + apart),
+            };
+          }
+        }
         launch.launchedAt = now;
         launch.phase = "starting";
         return true;

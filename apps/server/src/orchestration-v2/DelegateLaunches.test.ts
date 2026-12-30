@@ -15,6 +15,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -271,6 +272,35 @@ describe("DelegateLaunches", () => {
       assert.deepEqual(admitted, ["a"]);
       yield* TestClock.adjust(2_000);
       assert.deepEqual(admitted, ["a", "b"]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("launches held up past their openings are still spaced when they arrive together", () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* observe({});
+      yield* TestClock.adjust("2 seconds");
+      const openings = yield* Effect.forEach(
+        ["a", "b", "c"],
+        (name) => launches.acquire(attempt(name), launch(name)),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("4 seconds");
+      const [a, b, c] = yield* Fiber.join(openings);
+
+      // All three wait for one checkout, which frees at 16 seconds.
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(yield* a!.valid);
+      assert.isFalse(yield* b!.valid);
+      assert.isFalse(yield* c!.valid);
+      const again = yield* b!.retry.pipe(Effect.forkScoped);
+      yield* TestClock.adjust(1_999);
+      assert.isUndefined(again.pollUnsafe());
+      // This one has already waited as long as a launch may.
+      assert.deepEqual(yield* refusal(c!.retry), { reason: "capacity", retryAt: at(20_000) });
+      yield* TestClock.adjust(1);
+      yield* Fiber.join(again);
+      assert.isTrue(yield* b!.valid);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

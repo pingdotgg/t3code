@@ -6254,6 +6254,23 @@ describe("OrchestratorMcpService thread stop", () => {
             },
           });
           const sent = yield* service.sendToThread(owner, followUp);
+          const restart = { ...followUp, mode: "restart" } as const;
+          // These ask for a turn of their own, so they queue too.
+          for (const [clientRequestId, own] of [
+            ["fresh-restart", { freshContext: true }],
+            ["result-restart", { outputSchema: { type: "object" } }],
+          ] as const) {
+            const queued = yield* service.sendToThread(owner, {
+              ...restart,
+              ...own,
+              clientRequestId,
+            });
+            assert.equal(queued.status, "queued");
+          }
+          const restarted = yield* service
+            .sendToThread(owner, { ...restart, clientRequestId: "refused-restart" })
+            .pipe(Effect.flip);
+          assert.equal(restarted.refusal?.reason, "usage_limit");
           yield* worker.drain();
           assert.equal(sent.status, "queued");
           const cancelled = yield* service.cancelTask(owner, {

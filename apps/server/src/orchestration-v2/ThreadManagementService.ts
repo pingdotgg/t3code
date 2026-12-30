@@ -234,6 +234,12 @@ export interface ThreadManagementSendInput {
   readonly creationSource: OrchestrationV2CreationSource;
 }
 
+/** A fresh send, or one that asks for a result, never joins a running turn: it queues behind it. */
+export const sendStartsNewTurn = (input: {
+  readonly freshContext?: boolean | undefined;
+  readonly outputSchema?: ThreadManagementSendInput["outputSchema"] | undefined;
+}) => input.freshContext === true || input.outputSchema !== undefined;
+
 export interface ThreadManagementSendResult {
   readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
   readonly message: OrchestrationV2ConversationMessage;
@@ -1087,8 +1093,7 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-    // A fresh send, or one that asks for a result, never joins a running turn.
-    const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
+    const startsNewTurn = sendStartsNewTurn(input);
     const mode =
       startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
     const target =
