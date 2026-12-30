@@ -1,3 +1,4 @@
+import { linkedIssueSummaryTrackers } from "@t3tools/client-runtime/state/issues";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import * as Command from "effect/ui/Command";
@@ -1566,12 +1567,16 @@ export const SidebarNoDeps = SidebarDef.make({
       ...props.projects.map((project) => `new:${projectKey(project.ref)}`),
     ];
     const issueLinks = linksToWatch(props.threads);
-    // apps/web reads linked GitLab issues' summaries where the server offers them.
-    const summaryEnvironments = new Set(
+    // apps/web reads linked issues' summaries for the trackers the server offers them for.
+    const summaryTrackers = new Map(
       queries.configs.flatMap(({ args, result }) =>
-        AsyncResult.isSuccess(result) &&
-        result.value.environment.capabilities.gitLabIssueSummaries === true
-          ? [args.environmentId]
+        AsyncResult.isSuccess(result)
+          ? [
+              [
+                args.environmentId,
+                linkedIssueSummaryTrackers(result.value.environment.capabilities),
+              ] as const,
+            ]
           : [],
       ),
     );
@@ -1750,8 +1755,11 @@ export const SidebarNoDeps = SidebarDef.make({
       issueLinks.length > 0 &&
         Subscription.make(
           "issueStates",
-          [...issueLinks.map(issueLinkKey), ...summaryEnvironments].join("\n"),
-          () => linkedIssueStates(issueLinks, summaryEnvironments),
+          [
+            ...issueLinks.map(issueLinkKey),
+            ...[...summaryTrackers].map(([id, trackers]) => `${id}:${trackers.join(",")}`),
+          ].join("\n"),
+          () => linkedIssueStates(issueLinks, summaryTrackers),
         ),
       Subscription.make(
         "hostPressures",

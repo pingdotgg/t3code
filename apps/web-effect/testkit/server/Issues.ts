@@ -117,7 +117,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
       })),
     };
   });
-  answer(ctx.host, WS_METHODS.issuesDetail, (ref) => read(ref, (issue) => issue));
+  const details = answer(ctx.host, WS_METHODS.issuesDetail, (ref) => read(ref, (issue) => issue));
   let trackers: IssueTrackerConnectionList = options.trackers ?? { trackers: [], bindings: {} };
   answer(ctx.host, WS_METHODS.issueTrackersList, () => trackers);
   // A key connects the tracker as the account it signs in as; a null key disconnects it.
@@ -153,7 +153,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
       bindings: binding === null ? others : { ...others, [projectId]: binding },
     };
   });
-  answer(ctx.host, WS_METHODS.issuesSummaries, ({ keys }) =>
+  const summaries = answer(ctx.host, WS_METHODS.issuesSummaries, ({ keys }) =>
     keys.flatMap((key) => {
       const issue = hosted.get(key);
       return issue === undefined ? [] : [issue];
@@ -251,6 +251,8 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
 
   return {
     lists,
+    details,
+    summaries,
     connects,
     binds,
     comments,

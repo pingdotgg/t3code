@@ -1,3 +1,4 @@
+import { linkedIssueSummaryTrackers } from "@t3tools/client-runtime/state/issues";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
@@ -4492,10 +4493,10 @@ const ThreadViewBase = Html.component({
           fallback: () => h.div.class("hidden"),
           props: {
             environmentId: h.props.environmentId,
-            issueSummaries: Option.exists(
-              AsyncResult.value(h.queries.config),
-              (config) => config.environment.capabilities.gitLabIssueSummaries === true,
-            ),
+            issueSummaryTrackers: Option.match(AsyncResult.value(h.queries.config), {
+              onNone: () => [],
+              onSome: (config) => linkedIssueSummaryTrackers(config.environment.capabilities),
+            }),
             threadId: h.props.threadId,
             cwd: workspaceCwd,
             worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,

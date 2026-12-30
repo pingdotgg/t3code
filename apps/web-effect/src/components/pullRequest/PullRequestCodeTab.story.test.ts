@@ -604,3 +604,62 @@ it.effect(
       assert.strictEqual(s.model.files.find((file) => file.path === "src/big.json")?.patch, "");
     }),
 );
+
+it.effect(
+  "a withheld file turned into a symlink loads both its deletion and its link, each in its own entry, as apps/web (#68507)",
+  () =>
+    Effect.gen(function* () {
+      const reference = {
+        environmentId: EnvironmentId.make("memory"),
+        projectId: ProjectId.make("proj-1"),
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 142,
+      };
+      const s = yield* Story.make(PullRequestCodeTab, {
+        reference,
+        theme: "dark",
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: false,
+        canRangeComment: false,
+        canMarkViewed: false,
+      });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
+      const gone = "diff --git a/big.ts b/big.ts\ndeleted file mode 100644\n";
+      const link = "diff --git a/big.ts b/big.ts\nnew file mode 120000\n";
+      const deletion = `${gone}--- a/big.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-export const big = 1;\n`;
+      const creation = `${link}--- /dev/null\n+++ b/big.ts\n@@ -0,0 +1 @@\n+target.ts\n`;
+      s.resolve(
+        LoadPullRequestDiff,
+        PullRequestCodeTabMessage.SucceededLoadDiff({
+          commit: null,
+          patch: gone + link,
+          truncated: true,
+          nextCursor: null,
+          append: false,
+          omitted: [{ path: "big.ts", additions: 1, deletions: 1 }],
+          withheldReadable: true,
+        }),
+      )
+        .send(PullRequestCodeTabMessage.PressedLoadWithheld({ path: "big.ts" }))
+        .resolve(
+          LoadWithheldFile,
+          PullRequestCodeTabMessage.SucceededLoadWithheld({
+            commit: null,
+            path: "big.ts",
+            patch: deletion + creation,
+          }),
+        );
+      assert.deepStrictEqual(
+        s.model.files.map((file) => [file.changeType, file.patch]),
+        [
+          ["deleted", deletion],
+          ["added", creation],
+        ],
+      );
+      assert.isUndefined(s.model.withheldStatus?.["big.ts"]);
+    }),
+);

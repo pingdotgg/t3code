@@ -222,6 +222,56 @@ it.effect(
 );
 
 it.effect(
+  "an opened pull request whose required check never reported stays running on its row across a refresh, as apps/web (#68893)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const status = Locator.inside(row(142), Locator.attr("data-pull-request-row-status"));
+      // The host's rollup passes, which is all the list knows.
+      yield* play.expect(status).toHaveText(/^Ready to merge/);
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
+      yield* play.expect(status).toHaveText(/^Checks running/);
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh pull requests" }));
+      yield* play.expect(status).toHaveText(/^Checks running/);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests",
+            primary: {
+              pullRequests: {
+                hosted: initialMemoryPullRequests().map((pr) =>
+                  pr.entry.number === 142
+                    ? {
+                        ...pr,
+                        detail: {
+                          ...pr.detail,
+                          checks: [
+                            ...pr.detail.checks,
+                            {
+                              name: "lint",
+                              status: "pending",
+                              description: null,
+                              url: null,
+                              required: true,
+                              unreported: true,
+                            },
+                          ],
+                        },
+                      }
+                    : pr,
+                ),
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "the list's rows open their checks (#53307), filter by query, author and labels, move by key, and a stack rebases from its popover",
   () =>
     Effect.gen(function* () {

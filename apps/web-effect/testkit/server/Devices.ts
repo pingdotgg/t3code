@@ -27,6 +27,8 @@ export interface DevicesOptions {
   readonly devices?: ReadonlyArray<Omit<DeviceSummary, "hostId">>;
   /** Whether the device setup was walked through; it was unless set. */
   readonly onboardingCompleted?: boolean;
+  /** How each host's device tools are doing; none is installing, starting or failed unless set. */
+  readonly hostStatuses?: DeviceServiceState["hostStatuses"];
 }
 
 /** iOS simulators here, and no Android SDK. */
@@ -53,7 +55,7 @@ export const install = (ctx: ServerContext, options: DevicesOptions = {}) => {
     supportsEasHosts: true,
     supportsSimlockHosts: true,
     hostStatus: enabled() ? "ready" : "disabled",
-    hostStatuses: {},
+    hostStatuses: options.hostStatuses ?? {},
     hosts: [
       {
         id: LOCAL_DEVICE_HOST_ID,

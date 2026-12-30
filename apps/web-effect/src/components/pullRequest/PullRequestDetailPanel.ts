@@ -609,6 +609,9 @@ export const PullRequestDetailPanel = Html.component({
               updatedAt: detail.updatedAt,
               ...(detail.observedAt === undefined ? {} : { observedAt: detail.observedAt }),
             },
+            // Nothing is awaited once a pull request is closed.
+            unreportedCheck:
+              detail.state === "open" && detail.checks.some((check) => check.unreported === true),
           }),
         );
         return queued === null

@@ -69,7 +69,7 @@ describe("sidebar link state", () => {
           host: "gitlab.com",
         });
         const links = [gitLab("7"), gitLab("8"), link("1")];
-        const states = yield* readLinkedIssueStates(api, environmentId, links, true);
+        const states = yield* readLinkedIssueStates(api, environmentId, links, ["gitlab"]);
         assert.deepStrictEqual(reads, ["summaries 7,8", "detail 1"]);
         assert.deepStrictEqual(
           states.map(([key]) => key),
@@ -77,7 +77,7 @@ describe("sidebar link state", () => {
         );
         // A server without summaries reads every issue's detail, as before.
         reads.length = 0;
-        yield* readLinkedIssueStates(api, environmentId, links, false);
+        yield* readLinkedIssueStates(api, environmentId, links, []);
         assert.sameMembers(reads, ["detail 7", "detail 8", "detail 1"]);
         // The tracker holds none of these issues, so every detail read fails.
         assert.sameMembers(
@@ -128,7 +128,7 @@ describe("sidebar link state", () => {
         );
         const busy = ["1", "2", "3", "4", "5", "6", "7"].map(link);
         const other = [link("1"), link("8")];
-        yield* readLinkedIssueStates(api, environmentId, [...busy, ...other], false, [busy, other]);
+        yield* readLinkedIssueStates(api, environmentId, [...busy, ...other], [], [busy, other]);
         // The busy thread's first window holds its open issue, so 5–7 are never read; the
         // other thread reuses issue 1's read.
         assert.sameMembers(reads, ["1", "2", "3", "4", "8"]);
