@@ -182,7 +182,7 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     });
     assert.strictEqual(yield* oauth.status(withAuth("Bearer key")), "noSignIn");
     assert.strictEqual(yield* oauth.status(withAuth("lin_api_key")), "noSignIn");
-    for (const value of [" ", "Bearer ", "Token ", "Bearer ${TOKEN}"]) {
+    for (const value of [" ", "Bearer ", "Token ", "ApiKey ", "Bearer ${TOKEN}"]) {
       assert.strictEqual(yield* oauth.status(withAuth(value)), "signedOut", value);
     }
     // Agents send the last of two rows with one name.

@@ -161,7 +161,7 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
 // An unset or empty variable can leave the value blank or only its scheme.
-const NO_CREDENTIAL = /^(?:bearer|basic|token)?$/i;
+const NO_CREDENTIAL = /^(?:bearer|basic|token|api-?key|digest|oauth)?$/i;
 /** Whether settings give the server an Authorization header that agents send as it is. */
 const authorizesItself = (server: ResolvedMcpServer) => {
   if (server.transport.type !== "http") return false;
