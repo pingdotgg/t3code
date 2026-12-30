@@ -32,10 +32,12 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
+  makeMessage,
   makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
@@ -694,6 +696,92 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         );
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "an agent's delegate and a person's turn each start behind the other's hung boots",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const commandId = CommandId.make("command:outbox-hung-boots");
+        const parentThreadId = ThreadId.make("thread:outbox-hung-boots:parent");
+        // More than any lane's cap, so one that shared a pool would be left unclaimed.
+        const starts = [
+          ...["person-0", "person-1"].map((name) => ({ name, delegated: false })),
+          ...Array.from({ length: 70 }, (_, i) => ({ name: `delegate-${i}`, delegated: true })),
+        ].map(({ name, delegated }) => ({
+          name,
+          delegated,
+          threadId: ThreadId.make(`thread:outbox-hung-boots:${name}`),
+          run: RunId.make(`run:outbox-hung-boots:${name}`),
+        }));
+        yield* sink.write({
+          events: starts.flatMap(({ name, delegated, threadId, run: runId }) => {
+            const run = makeRun(threadId, runId, now, { status: "starting" });
+            return [
+              threadCreatedEvent(
+                `event:hung-boots:${name}:thread`,
+                makeThread(
+                  threadId,
+                  now,
+                  delegated
+                    ? {
+                        lineage: {
+                          parentThreadId,
+                          relationshipToParent: "subagent",
+                          rootThreadId: parentThreadId,
+                        },
+                      }
+                    : {},
+                ),
+              ),
+              runEvent(`event:hung-boots:${name}:run`, "run.created", run),
+              messageUpdatedEvent(
+                `event:hung-boots:${name}:message`,
+                makeMessage(threadId, run.userMessageId, now, {
+                  role: "user",
+                  runId,
+                  ...(delegated ? { createdBy: "agent", creationSource: "mcp" } : {}),
+                }),
+              ),
+            ];
+          }),
+        });
+        const started = yield* Queue.unbounded<ThreadId>();
+        const release = yield* Deferred.make<void>();
+        const layerWorker = makeWorkerLayer("hung-boots-worker", outbox, (effect) =>
+          Queue.offer(started, effect.threadId).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        const effects = starts.map(({ threadId, run }) => ({
+          id: `effect:${run}`,
+          commandId,
+          threadId,
+          request: { type: "provider-turn.start" as const, runId: run },
+        }));
+
+        yield* Effect.gen(function* () {
+          yield* EffectWorker.runDaemonWithOptions({
+            lanes: { turns: { concurrency: 2, hardCap: 2 } },
+          }).pipe(Effect.forkScoped);
+          const people = starts.filter((start) => !start.delegated).map((start) => start.threadId);
+          const delegates = starts
+            .filter((start) => start.delegated)
+            .map((start) => start.threadId);
+          // Every place for a person's turn is taken by a boot that never ends.
+          yield* outbox.enqueue(effects.slice(0, people.length));
+          yield* outbox.notifyAvailable(["turns"], people.length);
+          assert.sameMembers(yield* Queue.takeN(started, people.length), people);
+          // The clock does not move: nothing has to time out before a delegate starts.
+          yield* outbox.enqueue(effects.slice(people.length));
+          yield* outbox.notifyAvailable(["turns"], delegates.length);
+          assert.sameMembers(yield* Queue.takeN(started, delegates.length), delegates);
+
+          yield* Deferred.succeed(release, undefined);
+          yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
+        }).pipe(Effect.provide(layerWorker), Effect.scoped);
+      }),
   );
 
   it.effect("starts turns while slow title generations hold every title slot", () =>

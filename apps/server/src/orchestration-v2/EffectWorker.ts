@@ -850,10 +850,15 @@ const retryWhileLockedOrFull = retryWhile(isLockedOrFull);
 
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
+type RunOnceInput = ClaimFilter & {
+  /** Runs once work is claimed, before it executes. */
+  readonly onClaimed?: Effect.Effect<unknown>;
+};
+
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
   readonly runOnce: (
-    input?: Omit<ClaimFilter, "excludeRestartContinuations">,
+    input?: Omit<RunOnceInput, "excludeRestartContinuations">,
   ) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (
@@ -980,7 +985,8 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* (filter: ClaimFilter = {}) {
+        function* (input: RunOnceInput = {}) {
+          const { onClaimed = Effect.void, ...filter } = input;
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -995,6 +1001,7 @@ export const layerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          yield* onClaimed;
           // Arm cancellation before rereading durable state to close the read-to-registration race.
           const cancellation = outbox
             .awaitCancellation(effect.id)
@@ -1100,7 +1107,7 @@ export const layerWithOptions = (
           }
           return true;
         },
-        (effect, _filter?: ClaimFilter) =>
+        (effect, _input?: RunOnceInput) =>
           effect.pipe(
             Effect.mapError((cause) =>
               isOrchestrationEffectWorkerError(cause)
@@ -1159,6 +1166,9 @@ const DEFAULT_EFFECT_LANE_OPTIONS: Record<EffectOutbox.EffectLane, Orchestration
     // A provider request can hang indefinitely; release the soft slot sooner while the hard
     // cap bounds this lane's in-flight executions.
     turns: { concurrency: 20, hardCap: 64, slotWait: Duration.seconds(10) },
+    // Claims every start as soon as it is there: a start left waiting would show its agent as
+    // starting with nobody told why. `DelegateLaunches` bounds them by refusing the excess.
+    delegates: { concurrency: 1, hardCap: Infinity, slotWait: Duration.seconds(30) },
     // Equal caps keep at most three generations running even after their slots time out.
     titles: { concurrency: 3, hardCap: 3, slotWait: Duration.seconds(30) },
     housekeeping: { concurrency: 4, hardCap: 8, slotWait: Duration.seconds(30) },
@@ -1183,25 +1193,20 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
-        // Slow delegate boots can hold every other permit. Keep the last one for a person's turn.
-        const foregroundOnly = (free: number) =>
-          lane === "turns" && config.hardCap > 1 && free <= 1;
-        let inFlight = 0;
-
         const runWorker = Effect.gen(function* () {
           while (true) {
             // Masked so the permit always passes to the forked attempt, which releases it on exit.
             const outcome = yield* Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
                 yield* restore(hardSemaphore.take(1));
-                const free = config.hardCap - inFlight;
-                inFlight++;
                 const slot = yield* Deferred.make<"worked" | "idle" | "failed">();
                 yield* restore(
                   worker
                     .runOnce({
                       lane,
-                      foregroundOnly: foregroundOnly(free),
+                      ...(lane === "delegates"
+                        ? { onClaimed: Deferred.succeed(slot, "worked") }
+                        : {}),
                     })
                     .pipe(
                       Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
@@ -1212,16 +1217,15 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                       ),
                     ),
                 ).pipe(
-                  Effect.onExit((exit) => {
-                    inFlight--;
-                    return hardSemaphore
+                  Effect.onExit((exit) =>
+                    hardSemaphore
                       .release(1)
                       .pipe(
                         Effect.andThen(
                           Deferred.succeed(slot, Exit.isSuccess(exit) ? exit.value : "idle"),
                         ),
-                      );
-                  }),
+                      ),
+                  ),
                   Effect.forkIn(scope),
                 );
                 // After this wait the slot claims other work while the execution keeps its running
@@ -1246,10 +1250,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             }
 
             const nextClaimableAt = yield* worker
-              .nextClaimableAt({
-                lane,
-                foregroundOnly: foregroundOnly(config.hardCap - inFlight),
-              })
+              .nextClaimableAt({ lane })
               .pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning(

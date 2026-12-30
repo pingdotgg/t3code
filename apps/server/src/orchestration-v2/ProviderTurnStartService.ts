@@ -495,6 +495,10 @@ const startGaveUpMessage = (failure: ProviderTurnStartError | undefined): string
   return `T3 Code could not start this turn${reason && ` (${reason})`}. Send the message again; if it keeps failing, check the server logs.`;
 };
 
+/** A spent allowance is the start's result. Starting again would only hide it. */
+const isUsageLimit = (error: Error) =>
+  makeProviderFailure({ cause: error }).class === "usage_limit";
+
 const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
@@ -1499,6 +1503,28 @@ export const layer: Layer.Layer<
           readonly message?: string;
           readonly code?: string;
         }) {
+          const now = yield* DateTime.now;
+          const failure = makeProviderFailure({
+            cause: failed.error,
+            message: failed.message ?? startFailureMessage(failed.error),
+            class: "provider_error",
+            code: failed.code,
+          });
+          // The next agent on this account is refused before anything is created for it.
+          if (failure.class === "usage_limit") {
+            yield* launches.observe(
+              run.providerInstanceId,
+              {
+                id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: failed.signal }),
+                providerThreadId: providerThread.id,
+                startedAt: now,
+                updatedAt: now,
+                status: "failed",
+                failure,
+              },
+              { timedRetries: new Map(), model: run.modelSelection.model },
+            );
+          }
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -1506,19 +1532,10 @@ export const layer: Layer.Layer<
             turnItems: projection.turnItems,
             signal: failed.signal,
             status: "failed",
-            now: yield* DateTime.now,
+            now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: providerThread.id,
-            item: {
-              type: "error",
-              title: failed.title,
-              failure: makeProviderFailure({
-                cause: failed.error,
-                message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
-                code: failed.code,
-              }),
-            },
+            item: { type: "error", title: failed.title, failure },
           });
         },
       );
@@ -1980,7 +1997,13 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (
+          input.willRetry === true &&
+          !requiresSignIn &&
+          !workspaceMissing &&
+          !isUsageLimit(failure)
+        )
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
@@ -2259,7 +2282,11 @@ export const layer: Layer.Layer<
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          !outcomeUnknown(loaded.failure) &&
+          !isUsageLimit(loaded.failure)
+        ) {
           return yield* loaded.failure;
         }
         yield* settleStartFailure({
@@ -4432,18 +4459,19 @@ export const layer: Layer.Layer<
               },
             );
             const run = runs[0];
+            const prompt = messages.find((message) => message.id === run?.userMessageId);
             if (
               run?.status === "starting" &&
               run.activeAttemptId !== null &&
-              messages.some(
-                (message) => message.id === run.userMessageId && message.createdBy === "agent",
-              )
+              prompt?.createdBy === "agent"
             ) {
               captureStartingRun(run);
               admission = yield* launches.acquire(run.activeAttemptId, {
+                threadId: input.threadId,
                 instanceId: run.providerInstanceId,
                 model: run.modelSelection.model,
-                newLaunch: input.newLaunch === true && run.ordinal === 1,
+                // T3's own prompts, such as a finished subagent's wake, carry on accepted work.
+                newLaunch: input.newLaunch === true && prompt.creationSource === "mcp",
               });
             }
           }

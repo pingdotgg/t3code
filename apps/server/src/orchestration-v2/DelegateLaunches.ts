@@ -1,4 +1,4 @@
-import type { RunAttemptId } from "@t3tools/contracts/baseSchemas";
+import type { RunAttemptId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2LaunchRefusalReason,
   type OrchestrationV2LaunchRefusal,
@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -35,8 +36,12 @@ const BACKOFF_MS = 2_000;
 // Spacing starts after a rate limit is part of starting. Anything longer is a queue the
 // requester cannot see, so the launch is refused with its reason instead.
 const MAX_PACING_MS = 2 * BACKOFF_MS;
-// One below the turn lane's workers, so a batch of delegates leaves one for a person's turn.
+// Pacing alone is bounded by time. This bounds a sign-in that changes again on every check.
+const MAX_ADMISSIONS = 5;
+/** Agents that may start at once on one account, or within the observation window on any. */
 export const MAX_STARTING_DELEGATES = 19;
+/** Agents that may be starting at all, so hung boots on several accounts stay bounded. */
+export const MAX_HELD_STARTS = 63;
 
 /** T3 knows this launch cannot start now, so it was not sent to its provider. */
 export class DelegateLaunchRefusedError extends Schema.TaggedError<DelegateLaunchRefusedError>()(
@@ -69,6 +74,8 @@ export class DelegateLaunchRefusedError extends Schema.TaggedError<DelegateLaunc
         return retryAt === undefined
           ? "The agent was not started: too many agents are starting at once. Try again when one of them is running."
           : `The agent was not started: ${instanceId} was recently rate limited, so agents start a few at a time. The next one can start at ${retryAt}.`;
+      case "account_changed":
+        return `The agent was not started: the account ${instanceId} uses kept changing while the agent was starting. Check its sign-in, then try again.`;
     }
   }
 }
@@ -171,10 +178,22 @@ function transition(
 }
 
 interface LaunchRequest {
+  /** The thread the agent runs in. It has one start at a time, so it names the start. */
+  readonly threadId: ThreadId;
   readonly instanceId: ProviderInstanceId;
   readonly model?: string | undefined;
   /** Work that was already accepted is refused only for a block its provider reported. */
   readonly newLaunch: boolean;
+}
+
+/** An agent on its way to its provider: from the accepted request, through worktree setup and boot. */
+interface Start {
+  readonly account: string;
+  readonly since: number;
+  /** Requests and executions using it. Without any, its run says whether it is still starting. */
+  holds: number;
+  /** The paced opening its request was given, until its execution uses it. */
+  opensAt?: number | undefined;
 }
 
 interface QuotaHold {
@@ -289,6 +308,7 @@ interface Account {
   readonly launches: Map<
     RunAttemptId,
     {
+      readonly threadId: ThreadId;
       launchedAt: number;
       acceptedAt?: number;
       phase: "granted" | "starting" | "stale";
@@ -342,12 +362,17 @@ function modelReset({ modelResets }: Account, model: string | undefined) {
 export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
-    /** Fails when a new launch is known to be blocked. Reserves nothing. */
-    readonly check: (
-      instanceId: ProviderInstanceId,
-      model?: string,
-    ) => Effect.Effect<void, DelegateLaunchRefusedError>;
-    /** Admits the launch now or fails with the reason. It never waits for a block to end. */
+    /**
+     * Takes a place for a launch before anything is created for it, or fails with the reason.
+     * Once the scope closes the place lasts as long as the thread has a run that is starting.
+     */
+    readonly reserve: (
+      request: LaunchRequest,
+    ) => Effect.Effect<void, DelegateLaunchRefusedError, Scope.Scope>;
+    /**
+     * Admits an execution now or fails with the reason, using its reserved place if it has one.
+     * It never waits for a block to end.
+     */
     readonly acquire: (
       attemptId: RunAttemptId,
       request: LaunchRequest,
@@ -386,11 +411,13 @@ export class DelegateLaunches extends Context.Service<
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
 const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
   );
   const accounts = new Map<string, Account>();
+  const starts = new Map<ThreadId, Start>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
     id: ProviderInstanceId,
@@ -428,9 +455,14 @@ const make = Effect.gen(function* () {
         ? shared
         : individual;
     const previous = known && known !== key ? accounts.get(known) : undefined;
-    if (previous && !previous.login) {
-      // First discovery can move this instance between API key and subscription queues.
+    // First discovery can move this instance between API key and subscription accounts, and a
+    // probe can leave out what told them apart. A confirmed other login shares no limits.
+    if (previous && !(previous.login && loginChanged(previous.login.auth, auth))) {
       const account = accountFor(key);
+      if (previous.login) account.login ??= previous.login;
+      for (const [id, hold] of previous.modelResets)
+        if (hold.reset > (account.modelResets.get(id)?.reset ?? 0))
+          account.modelResets.set(id, hold);
       if (previous.quota && (!account.quota || previous.quota.reset > account.quota.reset))
         account.quota = previous.quota;
       if (
@@ -639,71 +671,126 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const startingIsFull = (account: Account, now: number) => {
-    // A slow boot stops counting against every provider after the observation window, but
-    // still counts against its own account until acceptance.
-    let starting = 0;
-    let local = 0;
-    for (const owner of accounts.values()) {
-      for (const { acceptedAt, launchedAt, phase } of owner.launches.values()) {
-        if (acceptedAt !== undefined) continue;
-        if (launchedAt + OBSERVATION_MS > now) starting++;
-        if (owner === account && phase === "starting") local++;
+  // A start that ended without reaching its provider, such as one cancelled during worktree
+  // setup, gives its place back here. Its run is the record, so nothing has to report the end.
+  const dropEndedStarts = Effect.fn("DelegateLaunches.dropEndedStarts")(
+    function* () {
+      const idle = [...starts].filter(([, start]) => start.holds === 0);
+      if (idle.length === 0) return;
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs
+        WHERE thread_id IN ${sql.in(idle.map(([threadId]) => threadId))}
+          AND status IN ('preparing', 'starting')
+      `;
+      const starting = new Set(rows.map((row) => row.thread_id));
+      for (const [threadId, start] of idle) {
+        if (!starting.has(threadId) && start.holds === 0 && starts.get(threadId) === start)
+          starts.delete(threadId);
       }
+    },
+    Effect.catchCause((cause) => Effect.logWarning("delegate-launches.starts-read-failed", cause)),
+  );
+
+  const startsAreFull = (account: string, now: number) => {
+    // A slow boot stops counting against other accounts after the observation window, but still
+    // counts against its own until its provider accepts it.
+    let recent = 0;
+    let own = 0;
+    for (const start of starts.values()) {
+      if (start.since + OBSERVATION_MS > now) recent++;
+      if (start.account === account) own++;
     }
-    return starting >= MAX_STARTING_DELEGATES || local >= MAX_STARTING_DELEGATES;
+    return (
+      starts.size >= MAX_HELD_STARTS ||
+      recent >= MAX_STARTING_DELEGATES ||
+      own >= MAX_STARTING_DELEGATES
+    );
   };
 
-  /** Decides one launch and, with an attempt, reserves its opening in the same step. */
+  const refuse = (
+    { instanceId, model }: LaunchRequest,
+    reason: OrchestrationV2LaunchRefusalReason,
+    retryAt?: number,
+  ) =>
+    new DelegateLaunchRefusedError({
+      instanceId,
+      ...(model === undefined ? {} : { model }),
+      reason,
+      ...(retryAt === undefined
+        ? {}
+        : { retryAt: DateTime.formatIso(DateTime.makeUnsafe(retryAt)) }),
+    });
+
+  /** Decides one launch and takes its place in the same step, so no other launch can take it too. */
   const admit = Effect.fn("DelegateLaunches.admit")(function* (
-    { instanceId, model, newLaunch }: LaunchRequest,
+    request: LaunchRequest,
+    held: { start?: Start },
     paced: number,
     attemptId?: RunAttemptId,
   ) {
+    const { threadId, instanceId, model, newLaunch } = request;
+    if (newLaunch) yield* dropEndedStarts();
     const { key, provider } = yield* accountKey(instanceId);
     const now = yield* Clock.currentTimeMillis;
     refresh(now);
-    const account = accountFor(launchKey(key, model));
+    const accountId = launchKey(key, model);
+    const account = accountFor(accountId);
     if (provider) updateLogin(account, provider);
-    const refuse = (reason: OrchestrationV2LaunchRefusalReason, retryAt?: number) =>
-      new DelegateLaunchRefusedError({
-        instanceId,
-        ...(model === undefined ? {} : { model }),
-        reason,
-        ...(retryAt === undefined
-          ? {}
-          : { retryAt: DateTime.formatIso(DateTime.makeUnsafe(retryAt)) }),
-      });
     const quotaReset = account.quota?.reset ?? 0;
-    if (quotaReset > now) return yield* refuse("usage_limit", quotaReset);
+    if (quotaReset > now) return yield* refuse(request, "usage_limit", quotaReset);
     const reset = modelReset(account, model);
-    if (reset > now) return yield* refuse("model_usage_limit", reset);
+    if (reset > now) return yield* refuse(request, "model_usage_limit", reset);
     const { pressure } = account;
+    const reserved = starts.get(threadId);
     const blockedUntil = pressure.phase === "healthy" ? now : Math.max(now, pressure.blockedUntil);
     const opensAt =
       pressure.phase === "healthy" || !newLaunch
         ? blockedUntil
-        : Math.max(blockedUntil, pressure.nextAt);
+        : Math.max(blockedUntil, reserved?.opensAt ?? pressure.nextAt);
     const wait = opensAt - now;
     if (wait > 0 && paced + wait > MAX_PACING_MS)
-      return yield* refuse(opensAt > blockedUntil ? "capacity" : "provider_rate_limit", opensAt);
-    if (newLaunch && startingIsFull(account, now)) return yield* refuse("capacity");
-    if (attemptId !== undefined) {
-      account.launches.set(attemptId, { launchedAt: opensAt, phase: "granted" });
-      if (pressure.phase !== "healthy")
-        account.pressure = {
-          ...pressure,
-          nextAt: Math.max(pressure.nextAt, opensAt + Math.ceil(BACKOFF_MS / pressure.limit)),
-        };
+      return yield* refuse(
+        request,
+        opensAt > blockedUntil ? "capacity" : "provider_rate_limit",
+        opensAt,
+      );
+    if (newLaunch && reserved === undefined && startsAreFull(accountId, now))
+      return yield* refuse(request, "capacity");
+
+    const start = reserved ?? { account: accountId, since: now, holds: 0 };
+    starts.set(threadId, start);
+    if (held.start !== start) {
+      if (held.start) held.start.holds--;
+      start.holds++;
+      held.start = start;
     }
-    return { account, wait };
+    if (pressure.phase !== "healthy" && start.opensAt === undefined)
+      account.pressure = {
+        ...pressure,
+        nextAt: Math.max(pressure.nextAt, opensAt + Math.ceil(BACKOFF_MS / pressure.limit)),
+      };
+    start.opensAt = attemptId === undefined && pressure.phase !== "healthy" ? opensAt : undefined;
+    if (attemptId !== undefined)
+      account.launches.set(attemptId, { threadId, launchedAt: opensAt, phase: "granted" });
+    return { account, wait, opensAt };
+  });
+
+  const holdStart = Effect.gen(function* () {
+    const held: { start?: Start } = {};
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (held.start) held.start.holds--;
+      }),
+    );
+    return held;
   });
 
   return DelegateLaunches.of({
-    check: Effect.fn("DelegateLaunches.check")(function* (instanceId, model) {
-      yield* admit({ instanceId, model, newLaunch: true }, 0);
+    reserve: Effect.fn("DelegateLaunches.reserve")(function* (request) {
+      yield* admit(request, yield* holdStart, 0);
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(function* (attemptId, request) {
+      const held = yield* holdStart;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const { launches } of accounts.values()) {
@@ -712,13 +799,19 @@ const make = Effect.gen(function* () {
           }
         }),
       );
+      let admissions = 0;
       let paced = 0;
       let account: Account | undefined;
       const admission = Effect.gen(function* () {
         account?.launches.delete(attemptId);
-        const admitted = yield* admit(request, paced, attemptId);
+        const admitted = yield* admit(request, held, paced, attemptId);
         account = admitted.account;
         paced += admitted.wait;
+        // Something withdrew every admission so far. Without a rate limit it was the account.
+        if (++admissions > MAX_ADMISSIONS)
+          return yield* admitted.wait > 0
+            ? refuse(request, "provider_rate_limit", admitted.opensAt)
+            : refuse(request, "account_changed");
         if (admitted.wait > 0) yield* Effect.sleep(admitted.wait);
       });
       yield* admission;
@@ -749,6 +842,7 @@ const make = Effect.gen(function* () {
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch || launch.acceptedAt !== undefined) continue;
+        starts.delete(launch.threadId);
         if (launch.phase === "stale") account.launches.delete(attemptId);
         else launch.acceptedAt = yield* Clock.currentTimeMillis;
         return;
@@ -779,7 +873,9 @@ const make = Effect.gen(function* () {
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
-      for (const report of current ?? []) updateLogin(account, report);
+      // Without a listing yet, its own check still says whose limit this is.
+      for (const report of current ?? (source.provider ? [source.provider] : []))
+        updateLogin(account, report);
       const auth = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);

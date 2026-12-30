@@ -16,6 +16,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { GitCommandError } from "@t3tools/contracts/git";
@@ -72,6 +73,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
@@ -6230,12 +6232,28 @@ describe("OrchestratorMcpService thread stop", () => {
             (event) => Queue.offer(child.events, event),
             { discard: true },
           );
-          const sent = yield* service.sendToThread(owner, {
+          const followUp = {
             threadId: childThreadId,
             message: "Also check the logs",
             mode: "queue",
             clientRequestId: "queue-follow-up",
+          } as const;
+          // A spent limit refuses a launch. This message starts nothing: the child is running.
+          yield* (yield* DelegateLaunches.DelegateLaunches).observe(instanceId, {
+            id: TurnItemId.make("item:spent-limit"),
+            providerThreadId: childTurn.providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              message: "Usage limit reached.",
+              code: null,
+              retryable: null,
+              resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+            },
           });
+          const sent = yield* service.sendToThread(owner, followUp);
           yield* worker.drain();
           assert.equal(sent.status, "queued");
           const cancelled = yield* service.cancelTask(owner, {
@@ -6251,6 +6269,12 @@ describe("OrchestratorMcpService thread stop", () => {
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
           assert.isFalse(Orchestrator.threadHasUnfinishedWork(childAfter));
+          // The child is idle now, so a new message is a launch.
+          const refused = yield* service
+            .sendToThread(outside, { ...followUp, clientRequestId: "refused-follow-up" })
+            .pipe(Effect.flip);
+          assert.equal(refused.code, "launch_refused");
+          assert.equal(refused.refusal?.reason, "usage_limit");
         }).pipe(Effect.provide(layerTest));
       }),
   );

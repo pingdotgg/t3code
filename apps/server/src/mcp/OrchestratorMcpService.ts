@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isDelegatedAppThread,
   isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
@@ -160,6 +161,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -848,6 +850,13 @@ function delegatedTaskRun(
     ? undefined
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
+
+/** A launch T3 refused before creating anything for it. */
+export const launchRefused = ({
+  message,
+  refusal,
+}: DelegateLaunches.DelegateLaunchRefusedError): OrchestratorMcpFailure =>
+  new OrchestratorMcpFailure({ code: "launch_refused", message, refusal });
 
 function delegatedTaskWork(
   child: Pick<
@@ -3806,15 +3815,16 @@ const make = Effect.gen(function* () {
         input.interactionMode,
       );
       // A launch T3 knows is blocked creates no task. A block found later fails the task instead.
+      // Held through worktree setup, so launches requested together cannot share one place.
       if (!isRetryOfAcceptedDelegation) {
         yield* delegateLaunches
-          .check(target.modelSelection.instanceId, target.modelSelection.model)
-          .pipe(
-            Effect.mapError(
-              ({ message, refusal }) =>
-                new OrchestratorMcpFailure({ code: "launch_refused", message, refusal }),
-            ),
-          );
+          .reserve({
+            threadId: IdAllocator.derive.delegatedTaskThread({ commandId }),
+            instanceId: target.modelSelection.instanceId,
+            model: target.modelSelection.model,
+            newLaunch: true,
+          })
+          .pipe(Effect.mapError(launchRefused));
       }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
@@ -3969,7 +3979,7 @@ const make = Effect.gen(function* () {
             : restore(readTask(scope, taskId, "delegate_task"));
         }),
       );
-    }),
+    }, Effect.scoped),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, "task_status");
@@ -4820,14 +4830,31 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-send" });
+      if (isDelegatedAppThread(target.thread) && !(yield* threadManagement.hasReceipt(commandId))) {
+        const active = yield* threadManagement
+          .getThreadRecords(input.threadId, ["runs"], {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const idle = active.runs.length === 0;
+        // Starting an idle agent is a launch. Joining its turn or waiting behind it is not, and a
+        // restart takes over the place the turn already had.
+        if (idle || mode === "restart") {
+          yield* delegateLaunches
+            .reserve({
+              threadId: input.threadId,
+              instanceId: target.thread.modelSelection.instanceId,
+              model: target.thread.modelSelection.model,
+              newLaunch: idle,
+            })
+            .pipe(Effect.mapError(launchRefused));
+        }
+      }
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.
@@ -4895,7 +4922,7 @@ const make = Effect.gen(function* () {
             }
           : {}),
       } satisfies OrchestratorMcpThreadSendResult;
-    }),
+    }, Effect.scoped),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.

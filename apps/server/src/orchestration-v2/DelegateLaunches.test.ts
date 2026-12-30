@@ -1,21 +1,37 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderThreadId, RunAttemptId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  ProviderThreadId,
+  RunAttemptId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LaunchRefusalReason,
   OrchestrationV2ProviderFailure,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 
 const instanceId = ProviderInstanceId.make("claudeAgent");
-const request = { instanceId, model: "opus", newLaunch: true };
+const launch = (name: string, instance: string = instanceId) => ({
+  threadId: ThreadId.make(`thread:${name}`),
+  instanceId: ProviderInstanceId.make(instance),
+  model: "opus",
+  newLaunch: true,
+});
 const attempt = (name: string) => RunAttemptId.make(`attempt:${name}`);
 const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
@@ -65,10 +81,39 @@ const refusal = <A, R>(
   R
 > => Effect.map(Effect.flip(effect), (error) => error.refusal);
 
-describe("DelegateLaunches", () => {
-  const layerTest = Layer.fresh(
-    DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+/** What the projection says of a launched thread's run. */
+const setRun = Effect.fnUntraced(function* (name: string, status: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+    VALUES (${`run:${name}`}, ${`thread:${name}`}, 1, 'claudeAgent', ${status}, ${at(0)}, '{}')
+    ON CONFLICT (run_id) DO UPDATE SET status = excluded.status
+  `;
+}, Effect.orDie);
+
+/** A request that was accepted: its reservation outlives it for as long as its run is starting. */
+const accept = Effect.fnUntraced(function* (name: string, instance?: string) {
+  const launches = yield* DelegateLaunches.DelegateLaunches;
+  yield* Effect.scoped(
+    Effect.andThen(launches.reserve(launch(name, instance)), setRun(name, "preparing")),
   );
+});
+
+const names = (prefix: string, count: number) =>
+  Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+
+describe("DelegateLaunches", () => {
+  const layerWith = (
+    layerInstances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry>,
+  ) =>
+    Layer.fresh(
+      DelegateLaunches.layer.pipe(
+        Layer.provide(layerInstances),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    );
+  const layerTest = layerWith(ProviderInstanceRegistry.layerEmpty);
 
   // Each block ends at 1 hour. Nothing here advances the clock before the refusal, so a launch
   // that waited for its block would hang the test.
@@ -98,61 +143,130 @@ describe("DelegateLaunches", () => {
         const launches = yield* DelegateLaunches.DelegateLaunches;
         yield* hit;
         const expected = { reason, retryAt: at(3_600_000) };
-        assert.deepEqual(yield* refusal(launches.check(instanceId, "opus")), expected);
-        assert.deepEqual(
-          yield* refusal(Effect.scoped(launches.acquire(attempt("new"), request))),
-          expected,
-        );
+        assert.deepEqual(yield* refusal(launches.reserve(launch("new"))), expected);
+        assert.deepEqual(yield* refusal(launches.acquire(attempt("new"), launch("new"))), expected);
         // Accepted work that starts again is told the same.
         assert.deepEqual(
           yield* refusal(
-            Effect.scoped(launches.acquire(attempt("again"), { ...request, newLaunch: false })),
+            launches.acquire(attempt("again"), { ...launch("again"), newLaunch: false }),
           ),
           expected,
         );
-        const sibling = yield* Effect.exit(launches.check(instanceId, "haiku"));
-        assert.equal(sibling._tag, siblingModelBlocked ? "Failure" : "Success");
-        yield* launches.check(ProviderInstanceId.make("codex"), "opus");
+        const sibling = yield* Effect.exit(
+          launches.reserve({ ...launch("sibling"), model: "haiku" }),
+        );
+        assert.equal(Exit.isFailure(sibling), siblingModelBlocked);
+        yield* launches.reserve(launch("other-account", "codex"));
 
         yield* TestClock.adjust("1 hour");
-        const { valid } = yield* launches.acquire(attempt("later"), request);
+        const { valid } = yield* launches.acquire(attempt("later"), launch("later"));
         assert.isTrue(yield* valid);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("refuses a launch over the starting cap, then admits one once an agent runs", () =>
+  it.effect("launches requested together cannot take more places than there are", () =>
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
-      const ids = Array.from({ length: DelegateLaunches.MAX_STARTING_DELEGATES }, (_, index) =>
-        attempt(String(index)),
+      const cap = DelegateLaunches.MAX_STARTING_DELEGATES;
+      const requested = names("batch", cap + 6);
+      const results = yield* Effect.forEach(
+        requested,
+        (name) =>
+          accept(name).pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error.refusal)),
+          ),
+        { concurrency: "unbounded" },
       );
-      for (const id of ids) {
-        const { valid } = yield* launches.acquire(id, request);
+      assert.lengthOf(
+        results.filter((result) => result === null),
+        cap,
+      );
+      // Nothing says when a boot ends, so there is no time to give.
+      assert.deepEqual(
+        results.filter((result) => result !== null),
+        Array.from({ length: 6 }, () => ({ reason: "capacity" as const })),
+      );
+
+      // Each accepted launch starts in the place it already has.
+      const accepted = requested.filter((_, index) => results[index] === null);
+      for (const name of accepted) {
+        const { valid } = yield* launches.acquire(attempt(name), launch(name));
         assert.isTrue(yield* valid);
       }
-      const over = launches.acquire(attempt("over"), request);
-      // Nothing says when a boot ends, so there is no time to give.
+      const over = launches.reserve(launch("over"));
       assert.deepEqual(yield* refusal(over), { reason: "capacity" });
-      // The cap is not a reason to drop work a restart or a follow-up already accepted.
-      yield* Effect.scoped(launches.acquire(attempt("resent"), { ...request, newLaunch: false }));
+      // The cap is not a reason to drop work that was already accepted.
+      yield* launches.acquire(attempt("resent"), { ...launch("resent"), newLaunch: false });
+      yield* launches.accepted(attempt("resent"));
 
-      yield* launches.accepted(ids[0]!);
+      yield* launches.accepted(attempt(accepted[0]!));
       yield* over;
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("spaces a few launches after a brief rate limit and refuses the rest", () =>
+  it.effect("a launch keeps its place for as long as its run is starting", () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const cap = DelegateLaunches.MAX_STARTING_DELEGATES;
+      const probe = (instance?: string) =>
+        Effect.scoped(launches.reserve(launch("probe", instance)));
+      // Requests that failed or were withdrawn before a run existed leave nothing behind.
+      for (const name of names("withdrawn", cap + 1))
+        yield* Effect.scoped(launches.reserve(launch(name)));
+
+      const slow = names("slow", cap);
+      yield* Effect.forEach(slow, (name) => accept(name), { discard: true });
+      assert.deepEqual(yield* refusal(probe()), { reason: "capacity" });
+      // A replay of an accepted launch has its place.
+      yield* Effect.scoped(launches.reserve(launch(slow[0]!)));
+
+      // However slow worktree setup or a boot is, it holds its account's place, and only that.
+      yield* TestClock.adjust("10 minutes");
+      assert.deepEqual(yield* refusal(probe()), { reason: "capacity" });
+      yield* probe("codex");
+
+      // Cancelled during setup, which nothing reports here.
+      yield* setRun(slow[0]!, "cancelled");
+      yield* probe();
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("slow launches spread over accounts still have a bound", () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      let left = DelegateLaunches.MAX_HELD_STARTS;
+      for (let account = 0; left > 0; account++) {
+        const count = Math.min(left, DelegateLaunches.MAX_STARTING_DELEGATES);
+        yield* Effect.forEach(names(`account-${account}`, count), (name) =>
+          accept(name, `claude-${account}`),
+        );
+        left -= count;
+        yield* TestClock.adjust("1 minute");
+      }
+      assert.deepEqual(yield* refusal(launches.reserve(launch("over", "codex"))), {
+        reason: "capacity",
+      });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("spaces a few launches after a brief rate limit and refuses the rest up front", () =>
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
       yield* observe({});
+      const results = yield* Effect.forEach(["a", "b", "c"], (name) => Effect.exit(accept(name)), {
+        concurrency: "unbounded",
+      });
+      assert.deepEqual(results.map(Exit.isSuccess), [true, true, false]);
+      assert.deepEqual(yield* refusal(results[2]!), { reason: "capacity", retryAt: at(6_000) });
+
       const admitted: Array<string> = [];
-      const batch = yield* Effect.forEach(
-        ["a", "b", "c"],
+      yield* Effect.forEach(
+        ["a", "b"],
         (name) =>
-          launches.acquire(attempt(name), request).pipe(
-            Effect.tap(() => Effect.sync(() => admitted.push(name))),
-            Effect.exit,
-          ),
+          launches
+            .acquire(attempt(name), launch(name))
+            .pipe(Effect.tap(() => Effect.sync(() => admitted.push(name)))),
         { concurrency: "unbounded" },
       ).pipe(Effect.forkScoped);
       yield* TestClock.adjust(1_999);
@@ -161,15 +275,13 @@ describe("DelegateLaunches", () => {
       assert.deepEqual(admitted, ["a"]);
       yield* TestClock.adjust(2_000);
       assert.deepEqual(admitted, ["a", "b"]);
-      const [, , last] = yield* Fiber.join(batch);
-      assert.deepEqual(yield* refusal(last!), { reason: "capacity", retryAt: at(6_000) });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("a limit that lands after admission stops the launch before its provider opens", () =>
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
-      const admission = yield* launches.acquire(attempt("late"), request);
+      const admission = yield* launches.acquire(attempt("late"), launch("late"));
       yield* observe({ class: "usage_limit", code: null, resetAt: at(3_600_000) });
       assert.isFalse(yield* admission.valid);
       assert.deepEqual(yield* refusal(admission.retry), {
@@ -179,4 +291,97 @@ describe("DelegateLaunches", () => {
       assert.isFalse(yield* admission.valid);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+
+  /** One Claude instance whose sign-in is whatever `auth` says at each read. */
+  const layerSignIn = (auth: () => ServerProvider["auth"]) => {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    let reads = 0;
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      auth: { credentialBinding: { owner: "provider", key: "cli" } },
+      snapshot: {
+        getSnapshot: Effect.sync(() => ({
+          instanceId,
+          driver,
+          auth: auth(),
+          checkedAt: at(++reads),
+        })),
+      },
+    } as unknown as ProviderInstance;
+    return layerWith(
+      Layer.effect(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        Effect.map(PubSub.unbounded<void>(), (changes) =>
+          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+            getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+            listInstances: Effect.succeed([instance]),
+            listUnavailable: Effect.succeed([]),
+            streamChanges: Stream.fromPubSub(changes),
+            subscribeChanges: PubSub.subscribe(changes),
+          }),
+        ),
+      ),
+    );
+  };
+
+  it.effect("gives up on a sign-in that changes on every check, and says so", () => {
+    let reads = 0;
+    return Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const admission = yield* launches.acquire(attempt("flapping"), launch("flapping"));
+      let retries = 0;
+      // The start does exactly this, with the clock standing still.
+      const start = Effect.gen(function* () {
+        while (!(yield* admission.valid)) {
+          retries++;
+          yield* admission.retry;
+        }
+      });
+      // No quota or rate limit was seen, so none is named.
+      assert.deepEqual(yield* refusal(start), { reason: "account_changed" });
+      assert.equal(retries, 5);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerSignIn(() =>
+          ++reads % 2 === 0
+            ? { status: "authenticated", type: "apiKey" }
+            : { status: "authenticated", type: "max", email: "a@example.com" },
+        ),
+      ),
+    );
+  });
+
+  it.effect.each([
+    {
+      now: "is only described less fully",
+      next: { status: "authenticated" },
+      blocked: true,
+    },
+    {
+      now: "is another account",
+      next: { status: "authenticated", type: "apiKey" },
+      blocked: false,
+    },
+  ] as const)("a known limit applies when its sign-in $now: $blocked", ({ next, blocked }) => {
+    let auth: ServerProvider["auth"] = {
+      status: "authenticated",
+      type: "max",
+      email: "a@example.com",
+    };
+    return Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* Effect.scoped(launches.reserve(launch("before")));
+      yield* observe({ class: "usage_limit", code: null, resetAt: at(3_600_000) });
+      auth = next;
+      const result = yield* Effect.exit(launches.reserve(launch("after")));
+      assert.equal(Exit.isFailure(result), blocked);
+      if (blocked)
+        assert.deepEqual(yield* refusal(result), {
+          reason: "usage_limit",
+          retryAt: at(3_600_000),
+        });
+    }).pipe(Effect.scoped, Effect.provide(layerSignIn(() => auth)));
+  });
 });

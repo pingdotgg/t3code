@@ -19207,9 +19207,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           })).messages,
           parentThreadId,
         );
-      const task: OrchestrationV2Subagent = joined
-        ? { ...recordedTask, completionWake: "always" }
-        : recordedTask;
+      // Its sender was told it was accepted, and nothing else reports that it never started.
+      const neverStarted = terminalStatus === "failed" && childRun.startedAt === null;
+      const task: OrchestrationV2Subagent =
+        joined || (neverStarted && isQuietFollowup(recordedTask, childControls.thread))
+          ? { ...recordedTask, completionWake: "always" }
+          : recordedTask;
       // A cancelled task's completed run ends it interrupted, as does one whose provider turn its
       // parent's Stop interrupted to kill background work. Stop's marker on an idle run names no
       // provider turn and interrupted nothing.

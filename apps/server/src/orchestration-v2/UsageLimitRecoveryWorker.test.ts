@@ -438,7 +438,7 @@ describe("limitRecoveryCommand arming", () => {
             });
             const paced = { ...delegation, commandId: CommandId.make("cancelled-while-paced") };
             yield* orchestrator.dispatch(paced);
-            const start = yield* worker.runOnce({ lane: "turns" }).pipe(Effect.forkScoped);
+            const start = yield* worker.runOnce({ lane: "delegates" }).pipe(Effect.forkScoped);
             yield* TestClock.adjust("1 second");
             const outbox = yield* EffectOutbox.EffectOutboxV2;
             assert.deepEqual(
@@ -494,6 +494,21 @@ describe("limitRecoveryCommand arming", () => {
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents,
               before,
             );
+
+            // The agent it already has cannot start another turn either, and is not left with one.
+            const idleChild = yield* orchestrator.getThreadProjection(childThreadId);
+            const followUp = yield* service
+              .sendToThread(scope, {
+                threadId: childThreadId,
+                message: "Also check the logs",
+                clientRequestId: "refused-follow-up",
+              })
+              .pipe(Effect.flip);
+            assert.equal(followUp.code, "launch_refused");
+            assert.deepEqual(followUp.refusal, { reason: "usage_limit", retryAt: resetAt });
+            const { messages, runs: childRuns } =
+              yield* orchestrator.getThreadProjection(childThreadId);
+            assert.deepEqual([messages, childRuns], [idleChild.messages, idleChild.runs]);
 
             // Accepted before T3 knew of the limit, so the task itself has to report it.
             const late = { ...delegation, commandId: CommandId.make("late-sibling") };

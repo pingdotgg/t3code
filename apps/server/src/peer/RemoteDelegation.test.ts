@@ -62,6 +62,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -256,6 +257,8 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  /** The box knows that the task's account there is out of usage until then. */
+  readonly limitedUntil?: string;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -782,6 +785,29 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       }),
     ),
   );
+  const layerBoxDelegateLaunches = Layer.effect(
+    DelegateLaunches.DelegateLaunches,
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const now = yield* DateTime.now;
+      if (options?.limitedUntil !== undefined)
+        yield* launches.observe(instanceId, {
+          id: TurnItemId.make("item:box-limit"),
+          providerThreadId: null,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "Usage limit reached.",
+            code: null,
+            retryable: null,
+            resetAt: options.limitedUntil,
+          },
+        });
+      return launches;
+    }),
+  );
   const boxClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId: boxClaude.instanceId,
     driver: boxClaude.driver,
@@ -810,6 +836,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
+    Layer.provide(layerBoxDelegateLaunches),
     Layer.provide(
       Layer.effect(
         ManagedProjectFolders.ManagedProjectFolders,
@@ -1253,6 +1280,36 @@ const setupDelegation = (options?: {
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+it.effect(
+  "a task the box would refuse for its usage limit is refused here, and leaves nothing",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const limitedUntil = "2099-01-01T00:00:00.000Z";
+        const { thread, a } = yield* setupDelegation({ box: { limitedUntil } });
+        const refused = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          clientRequestId: "refused-by-box",
+        });
+        // The fields reach the caller as JSON, not only as words.
+        const text = refused.content.find((part) => part.type === "text")?.text ?? "";
+        expect(JSON.parse(text)).toMatchObject({
+          code: "launch_refused",
+          message: expect.stringContaining("has reached its usage limit"),
+          refusal: { reason: "usage_limit", retryAt: limitedUntil },
+        });
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        expect(parent.subagents).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(

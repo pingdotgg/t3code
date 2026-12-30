@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as DelegateLaunches from "../../../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
@@ -666,6 +667,23 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { workflowRun: input.workflowRun }),
       });
+      // A linked environment's task starts here, so what blocks it is known here. Refused before
+      // the launch, neither side has a thread or a task for it.
+      if (
+        !replaying &&
+        linkOrigin !== undefined &&
+        input.delegatedFrom !== undefined &&
+        input.message?.trim()
+      ) {
+        yield* (yield* DelegateLaunches.DelegateLaunches)
+          .reserve({
+            threadId,
+            instanceId: modelSelection.instanceId,
+            model: modelSelection.model,
+            newLaunch: true,
+          })
+          .pipe(Effect.mapError(OrchestrationMcp.launchRefused));
+      }
       const result = yield* (
         caller === undefined
           ? launch
@@ -719,7 +737,7 @@ const launchesThread = McpToolAccess.startsThreads(
         runId: run?.id ?? null,
         status: run?.status ?? null,
       });
-    }),
+    }).pipe(Effect.scoped),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
 );

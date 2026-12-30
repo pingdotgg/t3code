@@ -1,7 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import {
+  ClaudeBackgroundWorkBlocksQueryReplacementError,
+  ClaudeCodeLaunchQuotaError,
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -972,6 +975,97 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           assert.include(p.subagents[0]?.result ?? "", "has reached its usage limit");
           assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
         }),
+      );
+    },
+  );
+
+  it.effect("a follow-up its child cannot start wakes the parent, whoever sent it", () => {
+    const limited = Thread.ref("quiet-refused-limited");
+    const parent = Thread.ref("quiet-refused-parent");
+    const child = Thread.ref("quiet-refused-child");
+    return noContinueStory(
+      Story.runningTurn(limited, "Use up the plan"),
+      Story.runningTurn(parent, "Delegate the work"),
+      Story.when(
+        Thread.delegate(parent, "Do the work", { as: child, completionWake: "settled_only" }),
+      ),
+      Story.turnStarts(child, /Do the work/),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.emit(
+        Provider.turnFailed(limited, {
+          message: "Usage limit reached",
+          class: "usage_limit",
+          code: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      // Another agent's follow-up that runs reports to nobody. This one never does.
+      Story.when(
+        Thread.send(child, "Also lint", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("quiet-refused-peer"),
+        }),
+      ),
+      Story.runs(child, ["completed", "failed"]),
+      Story.call(Provider.steerTurn, {
+        threadId: parent,
+        text: /has reached its usage limit/,
+        delegatedCompletion: true,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed"]),
+    );
+  });
+
+  it.effect(
+    "a usage limit met while starting fails the task at once and stops the next one",
+    () => {
+      const parent = Thread.ref("start-limit-parent");
+      const child = Thread.ref("start-limit-child");
+      const next = Thread.ref("start-limit-next");
+      const limitStory = Story.make({
+        name: "delegated-start-limit",
+        providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      });
+      const wake = (taskIndex: number) => [
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[taskIndex]?.status, "failed");
+        }),
+      ];
+      return limitStory(
+        Story.when(Thread.create(parent), Thread.send(parent, "Delegate two jobs")),
+        Story.call(Provider.ensureThread, { threadId: parent }),
+        Story.succeed(Provider.ensureThread),
+        Story.turnStarts(parent, "Delegate two jobs"),
+        Story.when(Thread.delegate(parent, "First", { as: child, completionWake: "always" })),
+        Story.call(Provider.ensureThread, { threadId: child }),
+        Story.fail(
+          Provider.ensureThread,
+          Provider.ensureThreadError(
+            new ClaudeCodeLaunchQuotaError({ resetAt: "2099-01-01T00:00:00.000Z", cause: "quota" }),
+          ),
+        ),
+        // The clock has not moved, so this was the first attempt.
+        Story.runs(child, ["failed"]),
+        Story.projection(child, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.class, "usage_limit");
+          assert.equal(error?.failure.resetAt, "2099-01-01T00:00:00.000Z");
+        }),
+        ...wake(0),
+        Story.when(Thread.delegate(parent, "Second", { as: next, completionWake: "always" })),
+        Story.runs(next, ["failed"]),
+        Story.projection(next, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.startFailure?.stage, "launch-refused");
+          assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
+        }),
+        ...wake(1),
+        Story.emit(Provider.turnCompleted(parent)),
       );
     },
   );

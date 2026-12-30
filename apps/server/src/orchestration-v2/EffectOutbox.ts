@@ -177,7 +177,11 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
-export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
+/**
+ * `delegates` holds the turns an agent started in a delegated thread, and `turns` every other one.
+ * Which it is depends on the thread and message, not only on the effect's type.
+ */
+export const EFFECT_LANES = ["control", "turns", "delegates", "titles", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
@@ -209,6 +213,7 @@ const EFFECT_TYPES_BY_LANE: Record<
   const grouped: Record<EffectLane, Array<OrchestrationEffectRequestV2["type"]>> = {
     control: [],
     turns: [],
+    delegates: ["provider-turn.start", "provider-turn.restart"],
     titles: [],
     housekeeping: [],
   };
@@ -285,8 +290,6 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface ClaimOptions {
   readonly lane?: EffectLane;
-  /** Leaves out turns an agent started in a delegated thread. */
-  readonly foregroundOnly?: boolean | undefined;
 }
 
 export interface EffectOutboxV2Shape {
@@ -418,6 +421,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
+      delegates: yield* Queue.dropping<void>(64),
       titles: yield* Queue.dropping<void>(64),
       housekeeping: yield* Queue.dropping<void>(64),
     } satisfies Record<EffectLane, Queue.Queue<void>>;
@@ -439,7 +443,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         { length: Math.min(64, Math.max(0, Math.floor(count))) },
         () => undefined,
       );
-      return Effect.forEach(lanes, (lane) => Queue.offerAll(available[lane], tokens), {
+      const woken = new Set(lanes);
+      if (woken.has("turns")) woken.add("delegates");
+      return Effect.forEach(woken, (lane) => Queue.offerAll(available[lane], tokens), {
         discard: true,
       });
     };
@@ -472,7 +478,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       availableBefore?: string,
       excludeRestartContinuations = false,
       lane?: EffectLane,
-      foregroundOnly = false,
     ) =>
       sql`
         ${
@@ -482,8 +487,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         AND candidate.status = 'pending'
         AND ${
-          foregroundOnly
-            ? sql`NOT EXISTS (
+          lane === "turns" || lane === "delegates"
+            ? sql`${lane === "turns" ? sql`NOT` : sql``} EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
                 JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
                 JOIN orchestration_v2_projection_messages m
@@ -869,7 +874,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, lane, excludeRestartContinuations = false, foregroundOnly }) {
+        function* ({ workerId, lane, excludeRestartContinuations = false }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const nowMs = DateTime.toEpochMillis(now);
@@ -877,7 +882,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           lastClaimMs = nowMs;
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, foregroundOnly)}
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -926,14 +931,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       nextClaimableAt: Effect.fnUntraced(
-        function* ({ lane, foregroundOnly }: ClaimOptions = {}) {
+        function* ({ lane }: ClaimOptions = {}) {
           const readNext = sql<{
             readonly available_at: string | null;
             readonly updated_at: string;
           }>`
             SELECT candidate.available_at, candidate.updated_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, foregroundOnly)}
+            WHERE ${claimableCandidatePredicate(undefined, false, lane)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));

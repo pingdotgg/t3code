@@ -2115,6 +2115,7 @@ export const OrchestrationV2LaunchRefusalReason = Schema.Literals([
   "model_usage_limit",
   "provider_rate_limit",
   "capacity",
+  "account_changed",
 ]);
 export type OrchestrationV2LaunchRefusalReason = typeof OrchestrationV2LaunchRefusalReason.Type;
 
