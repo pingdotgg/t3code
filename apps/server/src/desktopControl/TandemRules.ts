@@ -241,7 +241,7 @@ export const CALLED_BACK =
 export const STOPPED =
   "The person pressed Stop: every bubble at work stopped with its work unfinished, and what they asked for before that is called off, unless they ask for it again. Whatever they were asked before that is closed too, so a yes now answers none of it.";
 
-/** For the model whose reply was held back. The call service knows it by its first seven words. */
+/** For the model whose reply was held back. The call service knows it by "Your last reply was not said". */
 export const spokeInstead = (text: string) =>
   `Your last reply was not said, because they were being told this at that moment: "${text}". Give your reply again only if it tells them something this does not.`;
 
