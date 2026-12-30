@@ -126,8 +126,8 @@ const setup = Effect.fn("setup")(function* (
     database,
   );
   const made = WorkflowRuntime.make(
-    Effect.succeed((definitions, incomplete) =>
-      WorkflowEngine.layer(definitions, options.store, incomplete).pipe(
+    Effect.succeed((definitions, before) =>
+      WorkflowEngine.layer(definitions, options.store, before).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
@@ -566,6 +566,8 @@ it.live("a load that cannot find a helper counts it among the files it imports",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const other = (triggers: string) =>
+  `T3.workflow("other", { version: 1, payload: T3.Tick, triggers: [${triggers}] }, () => Effect.void);\n`;
 const monthly = `T3.workflow("monthly", { version: 1, payload: T3.Tick, triggers: [T3.every("30 days")] }, () =>
   Effect.void,
 );
@@ -591,7 +593,9 @@ it.effect.each([
     });
     const saved = Effect.gen(function* () {
       const ids = yield* kept!.triggerIds;
-      return yield* Effect.forEach(ids, (id) => kept!.triggerNext(id));
+      return yield* Effect.forEach(ids.toSorted(), (id) =>
+        Effect.map(kept!.triggerNext(id), (next) => [id, next] as const),
+      );
     });
     const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
       use.pipe(
@@ -600,13 +604,15 @@ it.effect.each([
         Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
     yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
+    yield* fileSystem.writeFileString(at("other.ts"), other('T3.every("60 days")'));
     const first = yield* boot(
       Effect.andThen(
         Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep),
         saved,
       ),
     );
-    assert.lengthOf(first, 1);
+    assert.lengthOf(first, 2);
+    const monthlyOnly = first.filter(([id]) => id.startsWith("monthly/"));
     yield* fileSystem.writeFileString(at("monthly.ts"), unusable);
     yield* TestClock.adjust("1 day");
     yield* boot(
@@ -615,13 +621,22 @@ it.effect.each([
         yield* waitForProblem(workflows, true);
         yield* workflows.sweep;
         assert.deepStrictEqual(yield* saved, first);
+        // A trigger taken out of a file that does load is gone, though the other file is not in yet.
+        yield* fileSystem.writeFileString(at("other.ts"), other(""));
+        yield* Queue.offer(changed, { _tag: "Update", path: at("other.ts") });
+        yield* workflows.watch.pipe(
+          Stream.mapEffect(() => saved),
+          Stream.filter((times) => times.length < 2),
+          Stream.runHead,
+        );
+        assert.deepStrictEqual(yield* saved, monthlyOnly);
         // The repaired file's first engine does not start, so the one without it comes back.
         failStarts = 1;
         yield* fileSystem.writeFileString(at("monthly.ts"), monthly);
         yield* Queue.offer(changed, { _tag: "Update", path: at("monthly.ts") });
         yield* waitForProblem(workflows, false);
         yield* workflows.sweep;
-        assert.deepStrictEqual(yield* saved, first);
+        assert.deepStrictEqual(yield* saved, monthlyOnly);
         // Taken out while every file loads, it is gone.
         yield* fileSystem.remove(at("monthly.ts"));
         yield* Queue.offer(changed, { _tag: "Remove", path: at("monthly.ts") });

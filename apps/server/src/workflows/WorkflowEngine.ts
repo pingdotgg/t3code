@@ -130,9 +130,17 @@ const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+const latestVersions = (definitions: ReadonlyArray<WorkflowDefinition>) => [
+  ...new Map(
+    definitions
+      .toSorted((left, right) => left.version - right.version)
+      .map((definition) => [definition.name, definition]),
+  ).values(),
+];
+
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
-  incomplete: boolean,
+  before: ReadonlyArray<WorkflowDefinition> | undefined,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
@@ -428,16 +436,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted();
     return earlier[0] ?? id;
   };
-  // A schedule taken out and put back is new again: its first run is one interval away. While
-  // a file is missing, which triggers it defines cannot be told, so all are kept.
-  if (!incomplete) {
-    yield* store.triggersKeep(
-      latestDefinitions.flatMap((definition) =>
-        definition.triggers.flatMap((trigger) =>
-          trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
-        ),
+  const stateIds = (definitions: ReadonlyArray<WorkflowDefinition>) =>
+    definitions.flatMap((definition) =>
+      definition.triggers.flatMap((trigger) =>
+        trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
       ),
     );
+  // A schedule taken out and put back is new again: its first run is one interval away. While a
+  // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
+  const current = stateIds(latestDefinitions);
+  if (before === undefined) {
+    yield* store.triggersKeep(current);
+  } else {
+    const ran = new Set(stateIds(latestVersions(before)));
+    yield* store.triggersKeep([...current, ...savedIds.filter((id) => !ran.has(id))]);
   }
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
@@ -1731,13 +1743,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
- * Only one process may run this layer against a database. `incomplete` says that a definitions
- * file could not be taken in, so a trigger missing here may still be defined.
+ * Only one process may run this layer against a database. `before` is given when a definitions
+ * file could not be taken in: the definitions that ran last, whose triggers are the only ones
+ * known to be taken out when they are missing here.
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
-  incomplete = false,
+  before?: ReadonlyArray<WorkflowDefinition>,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1746,7 +1759,7 @@ export const layer = (
     Layer.empty,
     ...registered.map(([definition, engine]) => layerDefinition(definition, engine)),
   );
-  return Layer.effect(Workflows, make(registered, incomplete)).pipe(
+  return Layer.effect(Workflows, make(registered, before)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
     Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),
