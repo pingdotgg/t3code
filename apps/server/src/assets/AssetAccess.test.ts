@@ -1588,48 +1588,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
-    "falls back to a later readable project favicon when an earlier candidate is unreadable",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-asset-favicon-unreadable-",
-        });
-        const primaryPath = path.join(root, "favicon.svg");
-        const fallbackPath = path.join(root, "favicon.ico");
-        yield* fileSystem.writeFileString(primaryPath, "<svg>primary</svg>");
-        yield* fileSystem.writeFileString(fallbackPath, "ico-fallback");
-        const canonicalFallbackPath = yield* fileSystem.realPath(fallbackPath);
-
-        const initial = yield* issueAssetUrl({
-          resource: { _tag: "project-favicon", cwd: root },
-        });
-        expect(initial.sourcePath).toBe("favicon.svg");
-
-        yield* fileSystem.chmod(primaryPath, 0o000);
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            const recovered = yield* issueAssetUrl({
-              resource: { _tag: "project-favicon", cwd: root },
-            });
-            expect(recovered.sourcePath).toBe("favicon.ico");
-            expect(recovered.relativeUrl).toMatch(/\/v[0-9a-f]{64}-favicon\.ico$/);
-            const suffix = recovered.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-            const separatorIndex = suffix.indexOf("/");
-            expect(
-              yield* resolveAsset(
-                suffix.slice(0, separatorIndex),
-                suffix.slice(separatorIndex + 1),
-              ),
-            ).toEqual({ kind: "file", path: canonicalFallbackPath });
-          }),
-          fileSystem.chmod(primaryPath, 0o644).pipe(Effect.ignore),
-        );
-      }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;

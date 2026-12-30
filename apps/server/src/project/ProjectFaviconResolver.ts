@@ -462,33 +462,25 @@ const make = Effect.gen(function* () {
     return { defer, orFail: () => (first ? Effect.fail(first) : Effect.succeed(null)) };
   };
 
-  const probeReadableFile = (input: {
+  // Untraced: every caller already runs inside a resolver span.
+  const probeReadableFile = Effect.fnUntraced(function* (input: {
     readonly workspaceRoot: string;
     readonly absolutePath: string;
     readonly relativePath?: string;
-  }): Effect.Effect<boolean, ProjectFaviconResolutionError> => {
+  }) {
     const mapError = Effect.mapError(
       (cause: PlatformError.PlatformError) =>
-        new ProjectFaviconResolutionError({
-          operation: "stat-candidate",
-          workspaceRoot: input.workspaceRoot,
-          ...(input.relativePath === undefined ? {} : { relativePath: input.relativePath }),
-          absolutePath: input.absolutePath,
-          cause,
-        }),
+        new ProjectFaviconResolutionError({ operation: "stat-candidate", ...input, cause }),
     );
-    return optionOnMissing(fileSystem.stat(input.absolutePath)).pipe(
-      mapError,
-      Effect.flatMap((stats) =>
-        Option.isSome(stats) && stats.value.type === "File"
-          ? optionOnMissing(fileSystem.access(input.absolutePath, { readable: true })).pipe(
-              mapError,
-              Effect.map(Option.isSome),
-            )
-          : Effect.succeed(false),
-      ),
-    );
-  };
+    const stats = yield* optionOnMissing(fileSystem.stat(input.absolutePath)).pipe(mapError);
+    if (Option.isNone(stats) || stats.value.type !== "File") return false;
+    // Most icons are readable by everyone, so the common lookup needs no second file call.
+    if ((stats.value.mode & 0o444) === 0o444) return true;
+    const access = yield* optionOnMissing(
+      fileSystem.access(input.absolutePath, { readable: true }),
+    ).pipe(mapError);
+    return Option.isSome(access);
+  });
 
   const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
     attributes: routineSpan,
