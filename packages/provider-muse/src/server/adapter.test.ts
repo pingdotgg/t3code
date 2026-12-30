@@ -891,7 +891,8 @@ describe("MuseAdapter", () => {
       const stopped = thread.currentProviderThread();
       assert.lengthOf(stopped.pendingBackgroundTasks ?? [], 1);
       // Without this answer the server drops the workflow from the thread's list on Stop.
-      assert.isTrue(yield* harness.session.hasPendingBackgroundWorkForThread!(stopped));
+      const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(stopped);
+      assert.isTrue(isTaskRunning("flow-1"));
 
       yield* fake.emit("item/completed", {
         turnId: first.nativeId,

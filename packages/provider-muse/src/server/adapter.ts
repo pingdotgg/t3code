@@ -1064,6 +1064,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             runOrdinal: turn.input.runOrdinal,
             status,
             failure: null,
+            // An earlier turn's work outlives this Stop, and only this run can store its end.
+            ...(status === "interrupted" && disposition === "reusable" && observedChildren.size > 0
+              ? { childTurnsContinue: true as const }
+              : {}),
             threadDisposition: disposition,
           });
         }
@@ -2290,9 +2294,6 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           providerPayload: items,
         };
       });
-      const hasPendingBackgroundWork = Effect.sync(
-        () => observedChildren.size > 0 || wake !== undefined,
-      );
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: options.instanceId,
         driver: MUSE_PROVIDER,
@@ -2301,9 +2302,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
         // A running workflow or a held Muse turn keeps the host: idle release must wait.
-        hasPendingBackgroundWork,
+        hasPendingBackgroundWork: Effect.sync(
+          () => observedChildren.size > 0 || wake !== undefined,
+        ),
         // Muse's Stop ends the turn, not a workflow an earlier turn left running.
-        hasPendingBackgroundWorkForThread: () => hasPendingBackgroundWork,
+        backgroundTaskProbeAfterStop: () =>
+          Effect.sync(() => {
+            const running = new Set<string>();
+            for (const [itemId, owner] of observedChildren) {
+              const item = owner.items.get(itemId);
+              running.add(item ? backgroundTaskId(item) : itemId);
+              for (const child of item?.children ?? [])
+                if (child.terminal === undefined) running.add(child.childId);
+            }
+            return (nativeTaskId) => running.has(nativeTaskId);
+          }),
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),
