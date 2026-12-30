@@ -146,6 +146,8 @@ plus the pill's `prompt`, `utterance`, `opened`, `closed`, `heard`, `frame` and 
 `transcript` (every change of the words being said, tentative ones too, with `quietMs`, how long the
 user had been silent by then) and `listening`
 (`state`: `listening`, `sleeping` or `off`, whoever changed it) only after `voice` with `session`.
+While the screen is locked the microphone is off, whatever the settings, and `listening` with `on`
+answers without `listening`, as when the pill can't be shown. After the lock it goes back to what it did.
 Coordinates are global display points (on Windows, physical pixels under per-monitor DPI awareness
 v2); displays left of or above the main one have negative origins.
 

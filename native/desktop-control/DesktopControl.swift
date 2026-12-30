@@ -704,6 +704,7 @@ struct DesktopControlHelper {
     userInputMonitor.install()
     globalHotkeys.registerSummon()
     missionControlMonitor.start()
+    _ = screenLockWatch
     NotificationCenter.default.addObserver(
       forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
     ) { _ in

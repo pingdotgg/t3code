@@ -178,6 +178,7 @@ export class TandemWindows {
         return DONE;
       case "listening":
         this.microphone.listen(op.on, op.sleeping);
+        if (op.on && this.microphone.isLocked) return DONE;
         return { ok: true, listening: this.microphone.isOn };
       case "control-key":
         this.microphone.controlKey(op.action);
@@ -202,6 +203,10 @@ export class TandemWindows {
         this.lendKeyboard(op.on);
         return DONE;
     }
+  }
+
+  screen(isLocked: boolean) {
+    this.microphone.screen(isLocked);
   }
 
   /** The server is gone, and everything it put on screen with it. */
