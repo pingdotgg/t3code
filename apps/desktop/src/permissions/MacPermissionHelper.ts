@@ -16,11 +16,6 @@ import { MAC_PERMISSION_SETUP_TITLES, type MacPermission } from "./MacPermission
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import helperTemplate from "./macPermissionHelper.html?raw";
 
-export interface MacPermissionHelperOptions {
-  readonly systemVersion?: string;
-  readonly kernelRelease?: string;
-}
-
 const permissionGranted = (permission: MacPermission) => {
   if (permission === "screen-recording")
     return Electron.systemPreferences.getMediaAccessStatus("screen") === "granted";
@@ -71,11 +66,6 @@ export function helperHtml(
 export class MacPermissionHelper {
   private generation = 0;
   private window: Electron.BrowserWindow | undefined;
-  private readonly options: MacPermissionHelperOptions;
-
-  constructor(options: MacPermissionHelperOptions = {}) {
-    this.options = options;
-  }
 
   close() {
     this.generation++;
@@ -97,10 +87,7 @@ export class MacPermissionHelper {
     const bundle = macAppBundlePath(Electron.app.getPath("exe"));
     if (!bundle) return;
     if (owner?.isDestroyed()) return;
-    const supportsDrag = macSettingsSupportsAppDrop(
-      this.options.systemVersion ?? currentMacSystemVersion(),
-      this.options.kernelRelease,
-    );
+    const supportsDrag = macSettingsSupportsAppDrop(currentMacSystemVersion());
     // Finder can return generic icons for mounted artifacts; use the packaging PNG.
     const appIcon = iconPaths
       .map((iconPath) => Electron.nativeImage.createFromPath(iconPath))

@@ -26,9 +26,9 @@ const OUTSIDE_GAP = 12;
 const MIN_OUTSIDE_WIDTH = 340;
 const MAX_SIDE_WIDTH = 420;
 const TOP_CLEARANCE = 56;
-// macOS 27 (Darwin 26/27) removed drag-and-drop into System Settings privacy lists.
+// macOS 27.3 removed drag-and-drop into System Settings privacy lists.
 const MACOS_DROP_REMOVED_MAJOR = 27;
-const DARWIN_DROP_REMOVED_MAJOR = 26;
+const MACOS_DROP_REMOVED_MINOR = 3;
 
 export type MacPermissionHelperPlacement = "inside-bottom" | "outside";
 
@@ -37,19 +37,14 @@ export interface SettingsHelperBoundsOptions {
   readonly workArea?: Electron.Rectangle;
 }
 
-export function macSettingsSupportsAppDrop(
-  systemVersion?: string,
-  kernelRelease?: string,
-): boolean {
-  if (systemVersion) {
-    const major = Number.parseInt(systemVersion, 10);
-    if (Number.isFinite(major)) return major < MACOS_DROP_REMOVED_MAJOR;
-  }
-  if (kernelRelease) {
-    const darwinMajor = Number.parseInt(kernelRelease, 10);
-    if (Number.isFinite(darwinMajor)) return darwinMajor < DARWIN_DROP_REMOVED_MAJOR;
-  }
-  return true;
+export function macSettingsSupportsAppDrop(systemVersion?: string): boolean {
+  if (!systemVersion) return true;
+  const match = /^\s*(\d+)(?:\.(\d+))?/.exec(systemVersion);
+  if (!match) return true;
+  const major = Number(match[1]);
+  const minor = match[2] === undefined ? 0 : Number(match[2]);
+  if (major !== MACOS_DROP_REMOVED_MAJOR) return major < MACOS_DROP_REMOVED_MAJOR;
+  return minor < MACOS_DROP_REMOVED_MINOR;
 }
 
 function clamp(value: number, min: number, max: number): number {

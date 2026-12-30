@@ -39,24 +39,29 @@ it("decodes partial updates and stops the one watcher process on disposal", () =
 });
 
 describe("macSettingsSupportsAppDrop", () => {
-  it("disables drag-and-drop starting on macOS 27 and keeps it on macOS 26 and earlier", () => {
+  it("disables drag-and-drop starting on macOS 27.3 and keeps it on earlier releases", () => {
     expect(macSettingsSupportsAppDrop("14.7.1")).toBe(true);
     expect(macSettingsSupportsAppDrop("15.5")).toBe(true);
     expect(macSettingsSupportsAppDrop("26.6.2")).toBe(true);
-    expect(macSettingsSupportsAppDrop("27.0.1")).toBe(false);
+    expect(macSettingsSupportsAppDrop("27")).toBe(true);
+    expect(macSettingsSupportsAppDrop("27.0.1")).toBe(true);
+    expect(macSettingsSupportsAppDrop("27.1")).toBe(true);
+    expect(macSettingsSupportsAppDrop("27.2.1")).toBe(true);
+    expect(macSettingsSupportsAppDrop("27.3")).toBe(false);
+    expect(macSettingsSupportsAppDrop("27.3.0")).toBe(false);
     expect(macSettingsSupportsAppDrop("27.3.1")).toBe(false);
+    expect(macSettingsSupportsAppDrop("27.10.0")).toBe(false);
     expect(macSettingsSupportsAppDrop("28.0")).toBe(false);
-    expect(macSettingsSupportsAppDrop(undefined, "25.6.0")).toBe(true);
-    expect(macSettingsSupportsAppDrop(undefined, "26.0.0")).toBe(false);
-    expect(macSettingsSupportsAppDrop(undefined, "27.0.0")).toBe(false);
-    expect(macSettingsSupportsAppDrop("26.6.2", "27.0.0")).toBe(true);
+    expect(macSettingsSupportsAppDrop(undefined)).toBe(true);
+    expect(macSettingsSupportsAppDrop("")).toBe(true);
+    expect(macSettingsSupportsAppDrop("unknown")).toBe(true);
   });
 });
 
 describe("settingsHelperBounds", () => {
   const workArea = { x: 0, y: 33, width: 1728, height: 1021 };
 
-  it("anchors inside the bottom of System Settings for macOS 26 and earlier", () => {
+  it("anchors inside the bottom of System Settings before macOS 27.3", () => {
     const bounds = settingsHelperBounds({
       x: 335,
       y: 404,
@@ -67,21 +72,21 @@ describe("settingsHelperBounds", () => {
     expect(bounds).toEqual({ x: 567, y: 873, width: 492, height: 140 });
   });
 
-  it("places the macOS 27 helper below System Settings when room exists", () => {
+  it("places the macOS 27.3+ helper below System Settings when room exists", () => {
     const settings = { x: 335, y: 120, width: 740, height: 625, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
     expect(bounds).toEqual({ x: 425, y: 757, width: 560, height: 140 });
     expect(bounds.y).toBeGreaterThan(settings.y + settings.height);
   });
 
-  it("places the macOS 27 helper above System Settings when near the bottom of the screen", () => {
+  it("places the macOS 27.3+ helper above System Settings when near the bottom of the screen", () => {
     const settings = { x: 335, y: 404, width: 740, height: 625, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
     expect(bounds).toEqual({ x: 425, y: 252, width: 560, height: 140 });
     expect(bounds.y + bounds.height).toBeLessThan(settings.y);
   });
 
-  it("places the macOS 27 helper beside System Settings when full height", () => {
+  it("places the macOS 27.3+ helper beside System Settings when full height", () => {
     const rightSpaceSettings = { x: 200, y: 40, width: 740, height: 1000, frontmost: true };
     const rightBounds = settingsHelperBounds(rightSpaceSettings, {
       placement: "outside",
@@ -96,7 +101,7 @@ describe("settingsHelperBounds", () => {
     expect(leftBounds.x + leftBounds.width).toBeLessThan(leftSpaceSettings.x);
   });
 
-  it("keeps the macOS 27 helper clear of the bottom + button when Settings fills the display", () => {
+  it("keeps the macOS 27.3+ helper clear of the bottom + button when Settings fills the display", () => {
     const settings = { x: 0, y: 33, width: 1728, height: 1021, frontmost: true };
     const bounds = settingsHelperBounds(settings, { placement: "outside", workArea });
     expect(bounds).toEqual({ x: 692, y: 89, width: 560, height: 140 });
@@ -115,7 +120,7 @@ describe("settingsHelperBounds", () => {
 });
 
 describe("helperHtml", () => {
-  it("renders click-plus instructions and disables dragging on macOS 27", () => {
+  it("renders click-plus instructions and disables dragging on macOS 27.3+", () => {
     const html = helperHtml("accessibility", "data:image/png;base64,AA==", { supportsDrag: false });
     expect(html).toContain("Click + and choose T3 Code");
     expect(html).toContain('draggable="false"');
@@ -124,7 +129,7 @@ describe("helperHtml", () => {
     expect(html).not.toContain("Drag T3 Code into the list above");
   });
 
-  it("keeps drag instructions and draggable state on macOS 26 and earlier", () => {
+  it("keeps drag instructions and draggable state before macOS 27.3", () => {
     const html = helperHtml("screen-recording", "data:image/png;base64,AA==", {
       supportsDrag: true,
     });
