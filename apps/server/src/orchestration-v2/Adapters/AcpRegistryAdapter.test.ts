@@ -2095,6 +2095,40 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("tells the user when a background agent's request offers only broader access", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        runtimeMode: "auto",
+        runtime: { onPrompt: emitPrompt(...claudeAccept(1), ...claudeChild(), u.idle()) },
+      });
+      yield* reg.thread.turn("test prompt");
+      const reply = yield* reg
+        .controller()
+        .requestPermission({
+          sessionId: "child-1",
+          toolCall: { toolCallId: "exit-plan", title: "Exit plan mode", kind: "switch_mode" },
+          options: [
+            {
+              optionId: "restore_previous",
+              name: "Yes, restore previous mode",
+              kind: "allow_once",
+            },
+            { optionId: "reject", name: "No", kind: "reject_once" },
+          ],
+        })
+        .pipe(Effect.forkScoped);
+      yield* Effect.raceFirst(Queue.take(reg.offered), Fiber.join(reply));
+      assert.lengthOf(reg.offers, 1);
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      yield* reg.thread.startTurn("test prompt", reg.continuation);
+      assert.deepEqual((yield* Fiber.join(reply)).outcome, { outcome: "cancelled" });
+      yield* reg.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "system_notice" && e.turnItem.title === "Approval not sent",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // Options, order and resulting modes are Qwen Code 0.34.0's: `toPermissionOptions` in
   // packages/cli/src/acp-integration/session/permissionUtils.ts and `onConfirm` in
   // packages/core/src/tools/exitPlanMode.ts, for a session that was in `yolo` before planning.
@@ -2118,14 +2152,21 @@ describe("AcpRegistryAdapter", () => {
       mode: "auto-edit",
     },
     {
+      runtimeMode: "approval-required" as const,
+      maxRuntimeMode: "approval-required" as const,
+      decision: "acceptForSession" as const,
+      optionId: "proceed_once",
+      mode: "default",
+    },
+    {
       runtimeMode: "full-access" as const,
       decision: "auto-approved" as const,
       optionId: "restore_previous",
       mode: "yolo",
     },
   ])(
-    "answers Qwen's plan exit with $optionId ($decision, $runtimeMode)",
-    ({ runtimeMode, decision, optionId, mode }) =>
+    "answers Qwen's plan exit with $optionId ($decision, $runtimeMode, maximum $maxRuntimeMode)",
+    ({ runtimeMode, maxRuntimeMode, decision, optionId, mode }) =>
       Effect.gen(function* () {
         let recordedOutcome: unknown;
         let agentMode = "yolo";
@@ -2185,7 +2226,9 @@ describe("AcpRegistryAdapter", () => {
             }),
           },
         });
-        const turn = yield* reg.thread.startTurn("test prompt");
+        const turn = yield* reg.thread.startTurn("test prompt", {
+          runtimePolicy: { maxRuntimeMode },
+        });
         if (decision !== "auto-approved") {
           const req = yield* turn.awaitRequest();
           yield* turn.respond({ requestId: req.id, decision });
