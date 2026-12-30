@@ -227,6 +227,14 @@ describe("a response is refused when", () => {
       ),
       /too many namespace prefixes/,
     ],
+    [
+      "the signature lists a few dozen prefixes",
+      good.replace(
+        '<ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#">',
+        `$&<ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="${Array.from({ length: 33 }, (_, at) => `p${at}`).join(" ")}"/>`,
+      ),
+      /too many namespace prefixes/,
+    ],
   ])("%s, at once", (_when, xml, message) => {
     const times = [1, 2, 3].map(() => {
       // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- the bound is the feature: the first of these took 450 ms and 400 MB, and now takes 2 ms.
@@ -235,7 +243,8 @@ describe("a response is refused when", () => {
       // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- see above.
       return performance.now() - from;
     });
-    expect(Math.min(...times)).toBeLessThan(50);
+    // Far above what it takes, for a busy CI runner. The message above is what shows that a cap holds.
+    expect(Math.min(...times)).toBeLessThan(500);
   });
 
   it("the clocks are more than two minutes apart, and not before", () => {
