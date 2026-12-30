@@ -291,10 +291,6 @@ export const readableSearchText = (text: string) => decodeSearchText(text).store
 /** A message's text as it reads, for thread search. */
 export const plainSearchText = (text: string) => decodeSearchText(text).plain;
 
-/** What the index stores for a message, so a scan matches the folded query as the index does. */
-const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(foldApostrophes(readableText(row)));
-
 /**
  * The folded text without the separate accents the index drops, so a scan's substring
  * filters read "resume" in "re\u0301sume\u0301" as the index does.
@@ -320,7 +316,11 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
 export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
   sql.literal(foldApostrophes(`json_extract(${payload}, '$.text')`));
 
-// What the index stores: a message's readable text with apostrophes folded.
+/** Russian ё as е, which most people type for it. The tokenizer keeps the two apart. */
+export const foldRussianYo = (text: string) => text.replaceAll("ё", "е").replaceAll("Ё", "Е");
+const foldRussianYoSql = (text: string) => `replace(replace(${text}, 'ё', 'е'), 'Ё', 'Е')`;
+
+// What the index stores: a message's readable text with apostrophes and ё folded.
 // Migrations 69 and 74 create the triggers before migration 81 adds
 // search_text, and `t3 doctor` can rebuild a database that has not migrated,
 // so those fall back to the stored text.
@@ -332,8 +332,11 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
     WHERE name = 'search_text'
   `;
   return column.length > 0
-    ? (row: string) => foldedMessageSearchText(sql, row)
-    : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
+    ? (row: string) => sql.literal(foldRussianYoSql(foldApostrophes(readableText(row))))
+    : (row: string) =>
+        sql.literal(
+          foldRussianYoSql(foldApostrophes(`json_extract(${row}.payload_json, '$.text')`)),
+        );
 });
 
 // Hiragana, Katakana, Han and Hangul letters, without the marks and punctuation in their blocks
@@ -567,6 +570,25 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
     }
   },
 );
+
+/** Indexes the messages holding ё again, for an index filled before it was folded. */
+export const reindexRussianYoMessages = Effect.fn("MessageSearchIndex.reindexRussianYo")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  if (!(yield* hasTable(sql, "orchestration_v2_message_search"))) return;
+  const text = yield* indexedText(sql);
+  // A quote's readable text can hold ё where the payload has it URL-encoded.
+  const holds = (column: string) => `instr(${column}, 'ё') > 0 OR instr(${column}, 'Ё') > 0`;
+  yield* sql`
+    INSERT OR REPLACE INTO orchestration_v2_message_search (rowid, text)
+    SELECT messages.rowid, ${text("messages")}
+    FROM orchestration_v2_projection_messages AS messages
+    WHERE (${sql.literal(holds("messages.payload_json"))}
+        OR ${sql.literal(holds("messages.search_text"))})
+      AND ${indexedMessageCondition(sql)}
+      AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+  `;
+});
 
 /**
  * Refills the search indexes from the messages table. They are keyed by

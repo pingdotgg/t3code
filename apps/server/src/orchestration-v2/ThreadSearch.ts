@@ -44,6 +44,7 @@ import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
+  foldRussianYo,
   indexedMessageCondition,
   isCjkWord,
   nonPlaceholderMessageCondition,
@@ -107,11 +108,14 @@ const SearchRequest = Schema.Struct({
   shortSpellings: Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))),
   /** How many of the newest hits to read. */
   hitLimit: Schema.Number,
+  /** Reads only index hits older than this message rowid. */
+  beforeRowid: Schema.optional(Schema.Number),
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
 });
 const SearchRow = Schema.Struct({
+  rowid: Schema.Number,
   messageId: MessageId,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -157,6 +161,7 @@ function shortTokenSpellings(token: string): ReadonlyArray<string> {
     if (char === "σ" || char === "ς") {
       return index > 0 && index === chars.length - 1 ? ["σ", "ς", "Σ"] : [char, "Σ"];
     }
+    if (char === "е" || char === "ё") return ["е", "Е", "ё", "Ё"];
     const plain = char.normalize("NFD").replace(/\p{M}/gu, "");
     // A plain letter also matches its accented forms, as Turkish "İ" for "i".
     const accented = /^[a-z]$/.test(char) ? (accentedForms.get(char) ?? []) : [];
@@ -199,6 +204,7 @@ function accentInsensitiveGlob(token: string): string {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
     if (char === "σ" || char === "ς") return "[σςΣ]";
+    if (char === "е" || char === "ё") return "[еЕёЁ]";
     const upper = char.toUpperCase();
     if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
@@ -230,7 +236,7 @@ function buildMessageSearch(
     Array.from({ length: word.length - 1 }, (_, index) => word.slice(index, index + 2)),
   );
   const narrowing = short.filter(isLatinSubstringToken);
-  const phrases = quoted(long);
+  const phrases = quoted(long.map(foldRussianYo));
   // An exact query's words sit together, so the index reads only hits that hold them that
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
@@ -482,6 +488,7 @@ export const messageHitsQuery = (
     substrings,
     shortSpellings,
     hitLimit,
+    beforeRowid,
     projectIds,
     excludedThreadIds,
   }: typeof SearchRequest.Encoded,
@@ -490,6 +497,7 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const olderHits = beforeRowid === undefined ? sql`` : sql`AND ${index}.rowid < ${beforeRowid}`;
   const substringMissWithGlob = sql`
     instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
       AND NOT (
@@ -533,7 +541,7 @@ export const messageHitsQuery = (
             -- ascending without first reversing each doclist.
             SELECT ${index}.rowid AS rowid
             FROM ${index}
-            WHERE ${index} MATCH ${indexMatch}
+            WHERE ${index} MATCH ${indexMatch} ${olderHits}
             LIMIT ${HIT_THREAD_PROBE_LIMIT + 1}
           ),`
     }
@@ -561,6 +569,7 @@ export const messageHitsQuery = (
       indexMatch === null
         ? sql`
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -580,7 +589,7 @@ export const messageHitsQuery = (
           fts_hits AS (
             SELECT ${index}.rowid AS rowid
             FROM ${index}
-            WHERE ${index} MATCH ${indexMatch}
+            WHERE ${index} MATCH ${indexMatch} ${olderHits}
             ORDER BY ${index}.rowid DESC
             -- A CJK pair is common, and the words beside it are only checked below: a limit
             -- here would drop an older message holding all of them behind newer ones holding
@@ -589,6 +598,7 @@ export const messageHitsQuery = (
             ${cjkMatch === null ? sql`LIMIT ${MESSAGE_CANDIDATE_LIMIT}` : sql``}
           )
           SELECT
+            messages.rowid AS rowid,
             messages.message_id AS "messageId",
             messages.thread_id AS "threadId",
             eligible.project_id AS "projectId",
@@ -995,6 +1005,14 @@ export const make = Effect.gen(function* () {
       readonly offset: number;
     };
     const limit = input.limit ?? 50;
+    const matchMessage = messageMatcher(input.query);
+    const messageText = (row: typeof SearchRow.Type) => {
+      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
+      // tokens are withheld before matching, so a snippet cut inside the URL has none.
+      // search_text is already the readable text; streaming rows have none yet.
+      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
+      return readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+    };
     const rows = yield* read(
       Effect.gen(function* () {
         const indexes = yield* sql<{ readonly name: string }>`
@@ -1008,11 +1026,36 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
-          projectIds: input.projectIds,
-          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        const { match } = messageSearch;
+        let beforeRowid: number | undefined;
+        while (true) {
+          const page = yield* searchRows({
+            ...messageSearch,
+            beforeRowid,
+            projectIds: input.projectIds,
+            excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          });
+          if (
+            match?.includes("е") !== true ||
+            page.some((row) => matchMessage(messageText(row)) !== null)
+          ) {
+            return page;
+          }
+          // е also finds ё, so newer near misses in one spelling can use up either limit
+          // before an older match in the other.
+          const [oldest] =
+            page.length === messageSearch.hitLimit
+              ? page.slice(-1)
+              : yield* sql<{ readonly rowid: number }>`
+                  SELECT rowid FROM orchestration_v2_message_search
+                  WHERE orchestration_v2_message_search MATCH ${match}
+                    ${beforeRowid === undefined ? sql`` : sql`AND rowid < ${beforeRowid}`}
+                  ORDER BY rowid DESC
+                  LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
+                `;
+          if (oldest === undefined) return page;
+          beforeRowid = oldest.rowid;
+        }
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -1021,13 +1064,8 @@ export const make = Effect.gen(function* () {
     // for "rust") never add to a whole word's count.
     const hitCounts = new Map<ThreadId, number>();
     const hitCount = (threadId: ThreadId) => hitCounts.get(threadId) ?? 1;
-    const matchMessage = messageMatcher(input.query);
     for (const row of rows) {
-      // A thread shows a link as its text, so messages are matched as they read. Webhook URL
-      // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      // search_text is already the readable text; streaming rows have none yet.
-      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
-      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+      const text = messageText(row);
       const match = matchMessage(text);
       if (match === null) continue;
       const current = best.get(row.threadId);

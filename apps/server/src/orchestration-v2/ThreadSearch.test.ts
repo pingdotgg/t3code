@@ -749,6 +749,12 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
             thread(drafts, project),
             message(drafts, "drafts", "assistant", "saved two drafts and shifts"),
             message(threadId, "camel", "assistant", "Configure enableFTS today"),
+            message(
+              threadId,
+              "russian",
+              "user",
+              "Проверь отчёт за месяц, её ждут: еженедельный-отчёт-о-пересчёте.md",
+            ),
             message(threadId, "accented", "user", "Review Résumé indexing"),
             thread(addresses, project),
             message(addresses, "addresses", "user", "This addresses Résumé indexing"),
@@ -765,6 +771,38 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         for (const query of ["검색 기능", "がんばって", "部署", "fts", "enable"]) {
           assert.deepEqual(yield* threadIds(query), [threadId], query);
         }
+        // Russian text writes ё as either letter, and one message can mix them.
+        for (const query of [
+          "отчет",
+          "отчёт",
+          "ее отчет",
+          '"проверь отчет за месяц"',
+          "еженедельный-отчет-о-пересчете.md",
+        ]) {
+          assert.deepEqual(yield* threadIds(query), [threadId], query);
+        }
+        // Newer near misses in the other spelling do not use up the candidates before an
+        // older match.
+        const older = ThreadId.make("thread:older");
+        yield* Effect.forEach(
+          [thread(older, project), message(older, "older", "user", "ты: отчет готов")],
+          projections.apply,
+          { discard: true },
+        );
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          )
+          SELECT 'near-miss-' || i, ${drafts}, 'user', 0,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            '{"text":"переотчёт почти готов"}'
+          FROM n
+        `;
+        for (const query of ['"отчет готов"', "ты отчет"]) {
+          assert.deepEqual(yield* threadIds(query), [older], query);
+        }
+        assert.sameMembers(yield* threadIds('"отчет"'), [older, threadId]);
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
         // Beside a two-character CJK word, an accented word still finds its plain spelling.
@@ -850,6 +888,7 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         // Without the indexes (an SQLite build without those FTS5 options) search scans instead.
         yield* sql`DROP TABLE orchestration_v2_message_search`;
         yield* sql`DROP TABLE orchestration_v2_message_cjk_search`;
+        assert.deepEqual(yield* threadIds("пересчете"), [threadId]);
         assert.deepEqual(yield* threadIds("検索"), [threadId]);
         assert.deepEqual(yield* threadIds("fts"), [threadId]);
         // lower() folds only ASCII, so a scan still matches other scripts in any case.
