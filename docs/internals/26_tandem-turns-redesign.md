@@ -467,8 +467,12 @@ was given. It is done when all that was said is final, which happens by itself a
 pause; or, while someone talks on, when words come from a second past what the call left; or when it was
 given 3 seconds past that and had nothing to say. It is not asked to finish while it
 catches up. It heard nothing in what the call left if the sound that started its recognizer came after that, or if
-the first words end a second or more past it. The second is a guess: with the call dropped 0.1 to 0.4 s into
-the first word it was wrong in 14 of 96 synthesized runs, and the request then comes twice.
+the first words end a second or more past it. The second is a guess. With the call dropped 0.1 to 0.4 s into
+the first word it was wrong in 14 of 96 synthesized runs; if the call had already shown that word, the
+request then comes twice. Known limit: when what the call left has a sound in it but no words the Mac
+knows (a click, room noise, very quiet speech), and the next words begin within about 0.3 s, they mostly
+replace what the call had shown, and that is lost. Apple's times per word (`audioTimeRange`) don't help:
+only final words have them, about two seconds late, and the first word's start is mostly a second too early.
 
 **In a pause, two recognizers.** Apple's recognizer, asked to finish in a pause
 (`SpeechAnalyzer.finalize(through:)`), often loses or garbles what is said within the next second: 29 of
