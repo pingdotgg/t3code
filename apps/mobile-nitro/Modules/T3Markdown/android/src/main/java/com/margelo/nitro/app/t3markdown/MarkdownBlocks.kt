@@ -631,8 +631,13 @@ internal class CodeBlockView(context: Context) : ViewGroup(context) {
   }
 }
 
-// The isolates markdownNumberIsolates.ts puts around a number. A selection may cut the number off.
-private val NUMBER_ISOLATE = Regex("\u2066(?=[0-9+\u2212(\\\\-]|\\z)|(?<=[0-9Z]|\\A)\u2069")
+// The isolates markdownNumberIsolates.ts puts around a number, or the half left by a selection that
+// cut the number off.
+private const val NUMBER = "[0-9 \\u00a0\\u202f\\u2010\\u2011\\u2212+()\\\\.,:TZ-]"
+private val NUMBER_ISOLATE =
+  Regex("\\u2066($NUMBER{1,128})\\u2069|\\A($NUMBER{0,128})\\u2069|\\u2066($NUMBER{0,128})\\z")
+
+private fun String.withoutNumberIsolates() = replace(NUMBER_ISOLATE, "\$1\$2\$3")
 
 /** Copies `text`. False when the clipboard did not take it. */
 internal fun copyToClipboard(context: Context, label: String, text: String): Boolean {
@@ -909,7 +914,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
       override fun onTextContextMenuItem(id: Int): Boolean {
         if (id != android.R.id.copy || !hasSelection()) return super.onTextContextMenuItem(id)
         val selected = text.substring(min(selectionStart, selectionEnd), max(selectionStart, selectionEnd))
-        val copied = selected.replace(NUMBER_ISOLATE, "")
+        val copied = selected.withoutNumberIsolates()
         // The system's own copy keeps the text's styles, so only text it would get wrong is copied here.
         if (copied == selected) return super.onTextContextMenuItem(id)
         copyToClipboard(context, style.copyLabel, copied)
@@ -959,7 +964,7 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
                 val text = if (start == content.getSpanStart(formulaSpan) && end == content.getSpanEnd(formulaSpan)) {
                   formulaSpan.formula.source
                 } else {
-                  view.text.substring(start, end).replace(NUMBER_ISOLATE, "")
+                  view.text.substring(start, end).withoutNumberIsolates()
                 }
                 copyWithHaptic(view, style.copyMarkdownLabel, text)
               }
