@@ -46,7 +46,7 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly launchGroup?: ThreadGroup | undefined;
-      readonly onGuardedGroup?: (() => void) | undefined;
+      readonly onLaunchGroupAccepted?: (() => void) | undefined;
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -369,19 +369,19 @@ const make = Effect.gen(function* () {
           message: `The linked environment answered HTTP ${response.status}.`,
         });
       }
-      if (response.headers[McpInvocationContext.LAUNCH_GROUP_HEADER] === "guarded")
-        input.onGuardedGroup?.();
+      if (response.headers[McpInvocationContext.LAUNCH_GROUP_HEADER] === "accepted")
+        input.onLaunchGroupAccepted?.();
       yield* recordLinkExpiry(resolved.link, response.headers);
+      // A malformed 200 can follow a committed launch. Treat its outcome as unknown.
+      const unreadable = (message: string) =>
+        input.launchGroup
+          ? PeerTransportFailure.from({ kind: "replyLost" })
+          : new OrchestratorMcpFailure({ code: "orchestration_error", message });
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
-        Effect.mapError(
-          () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: "The linked environment answered in an unexpected shape.",
-            }),
+        Effect.mapError(() =>
+          unreadable("The linked environment answered in an unexpected shape."),
         ),
       );
       if (body.error !== undefined) {
@@ -389,12 +389,8 @@ const make = Effect.gen(function* () {
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
-      if (body.result === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: "The linked environment returned no result.",
-        });
-      }
+      if (body.result === undefined)
+        return yield* unreadable("The linked environment returned no result.");
       const text = body.result.content.map((part) => part.text ?? "").join("");
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
@@ -414,14 +410,10 @@ const make = Effect.gen(function* () {
       const success = Schema.fromJsonString(input.success);
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
-        Effect.mapError(
-          () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the peer's malformed answer is not relayed to the agent
-            new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message:
-                "The linked environment's answer did not match this version. Update both environments.",
-            }),
+        Effect.mapError(() =>
+          unreadable(
+            "The linked environment's answer did not match this version. Update both environments.",
+          ),
         ),
       );
     },

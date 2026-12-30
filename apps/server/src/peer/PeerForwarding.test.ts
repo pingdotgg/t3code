@@ -570,7 +570,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(seedLaptopThreads),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(layerLaptopCore),
+    Layer.provideMerge(layerLaptopCore),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-forwarding-laptop-" }).pipe(
         Layer.provide(NodeServices.layer),
@@ -627,6 +627,7 @@ const makeLaptop = Effect.gen(function* () {
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
   return {
+    threads: Context.get(here, ThreadManagement.ThreadManagementService),
     links: Context.get(linking, PeerLinks.PeerLinks),
     peers: Context.get(linking, PeerMcpClient.PeerMcpClient),
     call,
@@ -920,6 +921,9 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
       expect(launched?.group?.name).toBe("thread:laptop-plan");
+      expect((yield* a.threads.getThreadShell(ThreadId.make("thread:laptop-plan")))?.group).toEqual(
+        launched?.group,
+      );
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");
@@ -943,6 +947,9 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       yield* launch("thread:laptop-full", { clientRequestId: "groups-off" });
       expect((yield* Ref.get(seen)).launches[2]).toBeDefined();
       expect((yield* Ref.get(seen)).launches[2]?.group).toBeUndefined();
+      expect(
+        (yield* a.threads.getThreadShell(ThreadId.make("thread:laptop-full")))?.group ?? null,
+      ).toBeNull();
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.
       const outside = yield* a.callAsClient(

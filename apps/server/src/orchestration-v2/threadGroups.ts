@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- newGroupFor is a pure synchronous helper that mints the group id with randomUUID
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import * as Context from "effect/Context";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -35,13 +34,3 @@ export const newGroupFor = (
   canShareGroup(thread)
     ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
     : undefined;
-
-/** Local creation resolves the proposal under the launcher lock, alongside linked launches. */
-export const LaunchGroupFactory = Context.Reference<
-  (
-    launcher: Pick<
-      OrchestrationV2ThreadShell,
-      "id" | "title" | "lineage" | "delegatedFrom" | "workflowRun"
-    >,
-  ) => ThreadGroup | undefined
->("t3/LaunchGroupFactory", { defaultValue: () => newGroupFor });

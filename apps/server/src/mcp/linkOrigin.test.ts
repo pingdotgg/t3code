@@ -433,81 +433,38 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
-  it.effect(
-    "reconciles a lost linked launch reply without overriding a worker moved by the user",
-    () =>
-      Effect.gen(function* () {
-        const senderThread = {
-          environmentId: EnvironmentId.make("environment-laptop"),
-          threadId: ThreadId.make("thread:laptop-parent"),
-          title: "Laptop parent",
-        };
-        const peer = { ...laptop, client: { ...laptop.client!, senderThread }, threadGroups: true };
-        const original = { id: "original", name: "Original" };
-        const claimed = { id: "claimed", name: "Claimed" };
-        const start = (clientRequestId: string, launchGroup: ThreadGroup) =>
-          launch({ ...peer, launchGroup }, "Worker", { clientRequestId });
-        const confirm = (threadId: ThreadId, group: ThreadGroup = claimed) =>
-          call({ ...peer, launchGroup: group }, "t3_thread_group", {
-            action: "group",
-            threadId,
-            group,
-          });
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const wake = "2099-07-25T09:00:00.000Z";
-        yield* threads.dispatch({
-          type: "thread.snooze",
-          commandId: CommandId.make("sleep-group"),
-          threadId: yield* start("sleeping-member", claimed),
-          snoozedUntil: wake,
-        });
-        const sleeping = yield* start("linked-sleeper", claimed);
-        assert.isFalse((yield* confirm(sleeping)).isError);
-        assert.deepEqual(
-          (yield* threads.getThreadShell(sleeping))?.snoozedUntil,
-          DateTime.makeUnsafe(wake),
-        );
-        // A no-op confirmation consumed the receipt, so a later parent move cannot pull it along.
-        assert.isFalse((yield* confirm(sleeping, original)).isError);
-        assert.deepEqual((yield* threads.getThreadShell(sleeping))?.group, claimed);
-
-        const worker = yield* start("group-lost-reply", original);
-        assert.equal(yield* start("group-lost-reply", claimed), worker);
-        assert.isTrue(
-          (yield* call(peer, "t3_thread_group", {
-            action: "group",
-            threadId: worker,
-            group: claimed,
-          })).isError,
-        );
-        assert.isFalse((yield* confirm(worker)).isError);
-        assert.deepEqual((yield* threads.getThreadShell(worker))?.group, claimed);
-
-        const withIcon = {
-          ...claimed,
-          icon: { kind: "lucide", name: "rocket", color: "violet" },
-        } as const;
-        const iconRemoved = yield* start("icon-removed", withIcon);
-        assert.isFalse((yield* confirm(iconRemoved)).isError);
-        assert.deepEqual((yield* threads.getThreadShell(iconRemoved))?.group, claimed);
-        const edited = yield* start("icon-race", claimed);
-        const stale = (yield* threads.getThreadProjection(edited)).thread;
-        yield* call(peer, "t3_thread_group", {
-          action: "group",
-          threadId: edited,
-          group: withIcon,
-        });
-        yield* threads.confirmLaunchGroup(stale, senderThread, claimed).pipe(Effect.flip);
-        assert.deepEqual((yield* threads.getThreadShell(edited))?.group, withIcon);
-
-        // The icon changed before confirmation read the worker. Membership still matches.
-        assert.isFalse((yield* confirm(edited)).isError);
-        assert.deepEqual((yield* threads.getThreadShell(edited))?.group, withIcon);
-        const moved = yield* start("manual-move", original);
-        yield* call(peer, "t3_thread_group", { action: "ungroup", threadId: moved });
-        assert.isTrue((yield* confirm(moved)).isError);
-        assert.isNull((yield* threads.getThreadShell(moved))?.group ?? null);
-      }),
+  it.effect("uses the linked group at creation and never moves a replayed worker", () =>
+    Effect.gen(function* () {
+      const senderThread = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-parent"),
+        title: "Laptop parent",
+      };
+      const peer = { ...laptop, client: { ...laptop.client!, senderThread }, threadGroups: true };
+      const original = { id: "original", name: "Original" };
+      const claimed = { id: "claimed", name: "Claimed" };
+      const start = (clientRequestId: string, launchGroup: ThreadGroup) =>
+        launch({ ...peer, launchGroup }, "Worker", { clientRequestId });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const wake = "2099-07-25T09:00:00.000Z";
+      yield* threads.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("sleep-group"),
+        threadId: yield* start("sleeping-member", claimed),
+        snoozedUntil: wake,
+      });
+      const sleeping = yield* start("linked-sleeper", claimed);
+      assert.deepEqual(
+        (yield* threads.getThreadShell(sleeping))?.snoozedUntil,
+        DateTime.makeUnsafe(wake),
+      );
+      const worker = yield* start("group-lost-reply", original);
+      assert.equal(yield* start("group-lost-reply", claimed), worker);
+      assert.deepEqual((yield* threads.getThreadShell(worker))?.group, original);
+      yield* call(peer, "t3_thread_group", { action: "ungroup", threadId: worker });
+      assert.equal(yield* start("group-lost-reply", claimed), worker);
+      assert.isNull((yield* threads.getThreadShell(worker))?.group ?? null);
+    }),
   );
 
   it.effect("changes only that link's threads below full access", () =>
@@ -721,52 +678,60 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* setGroup(parent, null);
       const laptopId = EnvironmentId.make("environment:laptop");
       const running = { threadId: ThreadId.make("thread:replay"), runId: RunId.make("run:replay") };
-      let remoteGroup: ThreadGroup | undefined;
-      const started = yield* Deferred.make<void>();
-      const replay = (confirm: (group: ThreadGroup) => Effect.Effect<void>) =>
-        SpawnGroup.launchLinked(
-          agent(true),
-          threads,
-          parent,
-          laptopId,
-          (_, guarded) =>
-            Effect.sync(() => {
-              guarded?.();
-              return running;
-            }),
-          (_, group) => confirm(group),
-          "cancelled",
-        );
-      const pending = yield* replay(() =>
-        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-      ).pipe(Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* Fiber.interrupt(pending);
-      const saveRemoteGroup = (group: ThreadGroup) =>
-        Effect.sync(() => {
-          remoteGroup = group;
-        });
-      assert.deepEqual(yield* replay(saveRemoteGroup), running);
-      assert.isDefined(remoteGroup);
-      assert.deepEqual(remoteGroup, yield* groupOf(parent));
-      yield* setGroup(parent, null);
+      const noFallback = () => Effect.die("Current peers group at creation");
+      // A refused launch must roll back and allow the corrected request to try again.
       yield* SpawnGroup.launchLinked(
         agent(true),
         threads,
         parent,
         laptopId,
-        (suggested) =>
+        () => Effect.fail("refused"),
+        noFallback,
+        "concurrent",
+      ).pipe(Effect.flip);
+      assert.isNull(yield* groupOf(parent));
+      yield* SpawnGroup.launchLinked(
+        agent(true),
+        threads,
+        parent,
+        laptopId,
+        (group, accepted) =>
           Effect.gen(function* () {
             const local = yield* launch(agent(true), "Local beside a linked launch");
-            assert.isDefined(suggested);
-            assert.deepEqual(yield* groupOf(local), suggested);
-            yield* setGroup(parent, moved);
-            return { threadId: ThreadId.make("thread:pending") };
+            assert.isDefined(group);
+            assert.deepEqual(yield* groupOf(local), group);
+            accepted?.();
+            return running;
           }),
-        (_, group) => saveRemoteGroup(group),
+        noFallback,
+        "concurrent",
       );
-      assert.deepEqual(remoteGroup, moved);
-
+      // A removal during the call wins even if a new group already exists on reply.
+      for (const keyed of [true, false]) {
+        yield* setGroup(parent, keyed ? moved : null);
+        yield* SpawnGroup.launchLinked(
+          agent(true),
+          threads,
+          parent,
+          laptopId,
+          (_, accepted) =>
+            Effect.gen(function* () {
+              accepted?.();
+              if (!keyed) yield* setGroup(parent, moved);
+              yield* setGroup(parent, null);
+              if (keyed) yield* launch(agent(true), "New group before the reply");
+              return { threadId: ThreadId.make(`thread:delayed-${keyed}`) };
+            }),
+          () => Effect.die("An old launch cannot follow a removal"),
+          keyed ? "delayed" : undefined,
+        );
+        if (keyed) {
+          const current = yield* groupOf(parent);
+          assert.isNotNull(current);
+          assert.notEqual(current?.id, moved.id);
+        } else assert.isNull(yield* groupOf(parent));
+      }
+      yield* setGroup(parent, moved);
       // The first reply never arrived. Replaying after removal or another launch must
       // return the worker without moving it to the parent's next group.
       const existing = { ...running, threadId: ThreadId.make("thread:lost") };
@@ -776,9 +741,9 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           threads,
           parent,
           laptopId,
-          (_, guarded) =>
+          (_, accepted) =>
             Effect.suspend(() => {
-              guarded?.();
+              accepted?.();
               return lose
                 ? Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }))
                 : Effect.succeed(existing);
@@ -795,6 +760,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* request(false), existing);
       assert.deepEqual(yield* groupOf(parent), yield* groupOf(next));
 
+      yield* setGroup(parent, null);
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
       const startLinked = <E>(
         service: typeof threads,

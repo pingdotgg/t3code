@@ -6,10 +6,9 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import {
-  sameThreadGroup,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2Command,
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
@@ -564,7 +563,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {
       yield* threadGroupsOn;
-      const { threads, projection, scope } = yield* readThread(input.threadId);
+      const { threads, projection } = yield* readThread(input.threadId);
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const current = projection.thread.group ?? null;
       if (input.action === "group" && !input.group) {
         return yield* new OrchestratorMcpFailure({
@@ -572,27 +572,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: "group requires `group` with an id and name.",
         });
       }
-      if (input.action === "group" && scope.launchGroup) {
-        const sender = scope.client?.senderThread;
-        const result =
-          sender && sameThreadGroup(scope.launchGroup, input.group)
-            ? yield* threads
-                .confirmLaunchGroup(projection.thread, sender, scope.launchGroup)
-                .pipe(Effect.mapError(dispatchFailure))
-            : null;
-        if (result) return { sequence: result.sequence };
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The launched thread's group changed.",
-        });
-      }
+      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
       if (input.action === "group" && current !== null && current.id !== input.group?.id) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       const icon =
         input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads

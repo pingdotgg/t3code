@@ -634,7 +634,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           ? HttpServerResponse.setHeader(
               response,
               McpInvocationContext.LAUNCH_GROUP_HEADER,
-              "guarded",
+              "accepted",
             )
           : response,
       ),

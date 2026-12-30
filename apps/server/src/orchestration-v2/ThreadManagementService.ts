@@ -33,11 +33,8 @@ import {
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2ThreadProjection,
-  type ThreadGroup,
-  sameThreadGroup,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
@@ -634,18 +631,6 @@ export interface ThreadManagementServiceShape {
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
   readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
-  readonly leftGroupSinceLaunch: (
-    parent: OrchestrationV2ThreadShell,
-    key: CommandId,
-  ) => Effect.Effect<boolean>;
-  readonly confirmLaunchGroup: (
-    thread: OrchestrationV2ThreadProjection["thread"],
-    sender: OrchestrationV2LinkedSender,
-    group: ThreadGroup,
-  ) => Effect.Effect<
-    Orchestrator.OrchestratorV2DispatchResult | null,
-    Orchestrator.OrchestratorV2Error
-  >;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -855,82 +840,6 @@ const make = Effect.gen(function* () {
       Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
-
-  // The first reply can be lost before we learn the worker id. A no-op records the
-  // request's starting sequence without changing membership or publishing an event.
-  const leftGroupSinceLaunch = Effect.fn("ThreadManagement.leftGroupSinceLaunch")(
-    function* (parent: OrchestrationV2ThreadShell, key: CommandId) {
-      const group = parent.group ?? null;
-      const start = yield* orchestrator.dispatch({
-        type: "thread.group.set",
-        commandId: key,
-        threadId: parent.id,
-        group,
-        expectedGroup: group,
-      });
-      if (!start.replayed) return false;
-      const removal = yield* orchestrator
-        .streamStoredEventsFrom({
-          threadId: parent.id,
-          afterSequence: start.sequence,
-          throughSequence: yield* orchestrator.getThreadEventSequence(parent.id),
-          eventType: "thread.tags-updated",
-        })
-        .pipe(
-          // Ordinary tag edits use the same event even on an ungrouped thread.
-          Stream.filter(
-            ({ event }) => event.type === "thread.tags-updated" && event.payload.group == null,
-          ),
-          Stream.filterEffect(
-            Effect.fnUntraced(function* ({ commandId }) {
-              if (commandId === null) return false;
-              const receipt = yield* receipts.getByCommandId(commandId);
-              return Option.isSome(receipt) && receipt.value.commandType === "thread.group.set";
-            }),
-          ),
-          Stream.runHead,
-        );
-      return Option.isSome(removal);
-    },
-    Effect.orElseSucceed(() => true),
-  );
-
-  const confirmLaunchGroup = Effect.fn("ThreadManagement.confirmLaunchGroup")(function* (
-    thread: OrchestrationV2ThreadProjection["thread"],
-    sender: OrchestrationV2LinkedSender,
-    group: ThreadGroup,
-  ) {
-    const origin = thread.launchedFrom;
-    if (origin?.threadId !== sender.threadId || origin.environmentId !== sender.environmentId)
-      return null;
-    const current = thread.group;
-    if (!current) return null;
-    // A replay may carry a different proposal. Only replace the original creation group.
-    if (!sameThreadGroup(current, group)) {
-      const creation = yield* orchestrator
-        .streamStoredEventsFrom({
-          threadId: thread.id,
-          eventType: "thread.created",
-        })
-        .pipe(Stream.runHead);
-      const event = Option.getOrUndefined(creation)?.event;
-      if (event?.type !== "thread.created") return null;
-      // An edited icon or name doesn't undo membership. Confirm it without rewriting the edit.
-      if (!sameThreadGroup(event.payload.group, current)) {
-        return current.id === group.id
-          ? { sequence: yield* orchestrator.getThreadEventSequence(thread.id), storedEvents: [] }
-          : null;
-      }
-    }
-    return yield* orchestrator.dispatch({
-      type: "thread.group.set",
-      // The worker owns the receipt. A repeated confirmation cannot move it a second time.
-      commandId: CommandId.make(`spawn-group:confirm:${thread.id}`),
-      threadId: thread.id,
-      group,
-      expectedGroup: current,
-    });
-  });
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -3078,8 +2987,6 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,
-    leftGroupSinceLaunch,
-    confirmLaunchGroup,
     waitForThread,
     closeAfterRun,
     closeThread,

@@ -313,7 +313,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { canShareGroup, newGroupFor, LaunchGroupFactory } from "./threadGroups.ts";
+import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -5420,7 +5420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // one with it.
     const madeGroup =
       threadGroupsEnabled && launcher !== undefined && !launcher.group
-        ? (yield* LaunchGroupFactory)(launcher)
+        ? newGroupFor(launcher)
         : undefined;
     const group = threadGroupsEnabled ? (command.group ?? launcher?.group ?? madeGroup) : undefined;
     // An awake launcher keeps its group awake, so an ordinary launch reads no other member.

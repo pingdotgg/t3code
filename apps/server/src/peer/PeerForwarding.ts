@@ -215,12 +215,12 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    const send = (launchGroup?: ThreadGroup, onGuardedGroup?: () => void) =>
+    const send = (launchGroup?: ThreadGroup, onLaunchGroupAccepted?: () => void) =>
       peers.call({
         environmentId,
         tool: toolName,
         launchGroup,
-        onGuardedGroup,
+        onLaunchGroupAccepted,
         questionCursor,
         arguments: args,
         limits,
@@ -241,7 +241,6 @@ const make = Effect.gen(function* () {
           limits,
           ...(sender ? { sender } : {}),
           tool: "t3_thread_group",
-          launchGroup: group,
           arguments: { threadId, action: "group", group },
           success: ThreadToolkit.tools.t3_thread_group.successSchema,
         }),
