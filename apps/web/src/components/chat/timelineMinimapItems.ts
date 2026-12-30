@@ -10,7 +10,10 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
@@ -212,16 +215,29 @@ function markdownNodeText(node: Nodes): string {
 }
 
 interface ChipBlock {
-  /** The text was cut, so a literal backtick, `[` or `<` may open code or a link that ends past it. */
+  /** The text was cut here, so a literal backtick, `[` or `<` may open code or a link that ends past it. */
   readonly cut: boolean;
   opened: boolean;
+}
+
+// A `[` closed in the text is no open link, unless its destination follows.
+const MAY_OPEN = /[`<]|\[(?![^[\]]*\](?!\())/;
+
+// Code and links end with their block, so a cut leaves them open only in the last one.
+function lastChipBlock(node: Nodes): Nodes | undefined {
+  if (node.type !== "element" && node.type !== "root") return undefined;
+  for (const child of node.children.toReversed()) {
+    const block = lastChipBlock(child);
+    if (block) return block;
+  }
+  return node.type === "element" && CHIP_PARENTS.has(node.tagName) ? node : undefined;
 }
 
 // Like the message: a known model in a paragraph, list item or table cell, outside code and links, reads as its slug.
 function modelMentionsAsModels(
   node: Nodes,
   knowsModel: KnowsModel,
-  cut: boolean,
+  cutBlock: Nodes | undefined,
   block?: ChipBlock,
 ): void {
   if (node.type === "text") {
@@ -230,21 +246,27 @@ function modelMentionsAsModels(
     let read = 0;
     // Skips the slugs already written, which may hold brackets, as in `opus[1m]`.
     const opensBefore = (end?: number) =>
-      (block.opened ||= block.cut && /[`[<]/.test(text.slice(read, end)));
+      (block.opened ||= block.cut && MAY_OPEN.test(text.slice(read, end)));
     // The message scans the text on each side of a quote or context chip by itself.
     node.value = text.replace(/[^\uE000-\uF8FF]+/g, (run, offset: number) =>
-      composerModelMentionsToPlainText(run, (_source, { instanceId, model, start, end }) => {
-        if (opensBefore(offset + start) || !knowsModel(instanceId, model)) return undefined;
-        read = offset + end;
-        return model;
-      }),
+      composerModelMentionsToPlainText(
+        run,
+        (_source, { instanceId, model, start, end }) => {
+          if (opensBefore(offset + start) || !knowsModel(instanceId, model)) return undefined;
+          read = offset + end;
+          return model;
+        },
+        collectComposerModelMentions(run),
+      ),
     );
     opensBefore();
   } else if (node.type === "root") {
-    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cut);
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cutBlock);
   } else if (node.type === "element" && node.tagName !== "code" && node.tagName !== "a") {
-    const inside = CHIP_PARENTS.has(node.tagName) ? { cut, opened: false } : block;
-    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cut, inside);
+    const inside = CHIP_PARENTS.has(node.tagName)
+      ? { cut: node === cutBlock, opened: false }
+      : block;
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cutBlock, inside);
   }
 }
 
@@ -260,7 +282,7 @@ interface MarkdownPlainTextOptions {
 export function markdownPlainText(markdown: string, options?: MarkdownPlainTextOptions): string {
   const tree = markdownTree(renderCodexDirectivesForCopy(markdown), options);
   if (options?.knowsModel && markdown.includes("model:"))
-    modelMentionsAsModels(tree, options.knowsModel, options.cut === true);
+    modelMentionsAsModels(tree, options.knowsModel, options.cut ? lastChipBlock(tree) : undefined);
   return markdownNodeText(tree).replace(/\s+/g, " ").trim();
 }
 

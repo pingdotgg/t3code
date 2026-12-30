@@ -81,6 +81,25 @@ describe("resolveTimelineMinimapPreview", () => {
     );
     expect(cut?.userText).toBe("Details model:codex/o1.");
     expect(cut?.assistantText).toBe("Details o4[1m] o4 `use model:codex/o1");
+    // Only the last block can continue past the limit, and a closed bracket there is no open link.
+    const long = "x".repeat(2_000);
+    const closed = resolveTimelineMinimapPreview(
+      {
+        id: "turn-3",
+        rowIndex: 2,
+        userText: `[draft] and a [ before model:codex/o1.\n\n[wip] model:codex/o3 ${long}`,
+        assistantText: `Ask [the model:codex/o1 [docs](https://example.org/${long})`,
+      },
+      knowsModel,
+    );
+    expect(closed?.userText).toMatch(/^\[draft\] and a \[ before o1\. \[wip\] o3 x+$/);
+    expect(closed?.assistantText).toMatch(/^Ask \[the model:codex\/o1 /);
+    // Escaped backticks are text to the message, so they open no code block.
+    const escaped = resolveTimelineMinimapPreview(
+      { id: "turn-4", rowIndex: 3, userText: "\\`\\`\\`\nUse model:codex/o1", assistantText: null },
+      knowsModel,
+    );
+    expect(escaped?.userText).toBe("``` Use o1");
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({

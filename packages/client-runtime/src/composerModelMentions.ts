@@ -185,14 +185,18 @@ export function collectModelMentionsOutsideCodeBlocks(
   return excludeOverlappingRanges(mentions, composerCodeBlockRanges(text));
 }
 
-/** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
+/**
+ * Writes each model mention as its label, for one-line plain text; an unknown model stays raw.
+ * Text taken from parsed Markdown holds no code block, so its caller passes every mention.
+ */
 export function composerModelMentionsToPlainText(
   text: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
+  mentions = collectModelMentionsOutsideCodeBlocks(text),
 ): string {
   let result = "";
   let cursor = 0;
-  for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
+  for (const mention of mentions) {
     const write = (candidate: ComposerModelMentionOccurrence) => {
       const label = labelFor(candidate.source, candidate);
       if (label === undefined) return false;
