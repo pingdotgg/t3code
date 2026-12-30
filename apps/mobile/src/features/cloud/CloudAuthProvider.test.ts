@@ -5,6 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { storeOrgDefaults } from "../../state/cabricodeOrgDefaults";
 import {
   activateCloudRelayAccount,
   changeOrganization,
@@ -34,6 +35,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
   runAtomCommand: vi.fn(),
   settleAsyncResult: vi.fn(async () => AsyncResult.success(undefined)),
 }));
+vi.mock("../../state/cabricodeOrgDefaults", () => ({ storeOrgDefaults: vi.fn() }));
 vi.mock("../../state/relay", () => ({
   relayEnvironmentDiscovery: { refreshAfterMutation: "refresh" },
 }));
@@ -119,6 +121,7 @@ describe("cloudAccountService", () => {
     signIn("account-1");
     const accountId = () => appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
     await vi.waitFor(() => expect(accountId()).toBe("account-1"));
+    expect(vi.mocked(storeOrgDefaults)).not.toHaveBeenCalled();
 
     const steps: Array<readonly [string, string | null]> = [];
     vi.mocked(runAtomCommand).mockImplementation(async (_registry, command) => {
@@ -134,5 +137,6 @@ describe("cloudAccountService", () => {
       ["remove", null],
       ["refresh", "account-1"],
     ]);
+    expect(vi.mocked(storeOrgDefaults)).toHaveBeenCalledExactlyOnceWith(null);
   });
 });

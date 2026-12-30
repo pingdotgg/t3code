@@ -21,6 +21,8 @@ import {
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { orgDefaultModelSelection } from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
+import { orgModels } from "./cloud/cabricodeOrgDefaultsState";
 
 export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
@@ -274,6 +276,13 @@ export function resolveProjectDefaultProviderModelSelection(
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const orgDefault = orgDefaultModelSelection(
+    entries
+      .filter(isProviderInstanceHealthy)
+      .map(({ instanceId, driverKind, models }) => ({ instanceId, driver: driverKind, models })),
+    orgModels(),
+  );
+  if (orgDefault) return orgDefault;
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(

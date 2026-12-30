@@ -24,6 +24,11 @@ const EXTRA_OWNERS = [
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web", "t3"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
+  // apps/admin/src/lib/sharedThemes.ts imports the theme code by path.
+  [
+    /^packages\/shared\/src\/(cabricodeOrgTheme|sidebarRowLayout|theme\w+|vscodeThemeImport)\.ts$/,
+    ["@cabricode/admin"],
+  ],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],

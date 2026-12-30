@@ -29,7 +29,11 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import type { ReviewDefaultSection } from "../features/review/reviewModel";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
-import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import {
+  type AppliedOrgDefaults,
+  appliedOrgDefaultsOf,
+} from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
+import { isMobileThemeId, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
@@ -194,6 +198,10 @@ export interface Preferences {
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
+  /** The active organization's workspace defaults, kept for the next start. */
+  readonly orgDefaults?: string | null;
+  /** Which of them were applied here, by organization. */
+  readonly orgDefaultsApplied?: AppliedOrgDefaults;
   readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
@@ -317,6 +325,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
+    orgDefaults?: string | null;
+    orgDefaultsApplied?: AppliedOrgDefaults;
     sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
@@ -381,23 +391,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
   }
-  if (
-    typeof parsed.themeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.themeId)
-  ) {
-    preferences.themeId = parsed.themeId as MobileThemeId;
+  if (isMobileThemeId(parsed.themeId)) {
+    preferences.themeId = parsed.themeId;
   }
-  if (
-    typeof parsed.lightThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.lightThemeId)
-  ) {
-    preferences.lightThemeId = parsed.lightThemeId as MobileThemeId;
+  if (isMobileThemeId(parsed.lightThemeId)) {
+    preferences.lightThemeId = parsed.lightThemeId;
   }
-  if (
-    typeof parsed.darkThemeId === "string" &&
-    (MOBILE_THEME_IDS as readonly string[]).includes(parsed.darkThemeId)
-  ) {
-    preferences.darkThemeId = parsed.darkThemeId as MobileThemeId;
+  if (isMobileThemeId(parsed.darkThemeId)) {
+    preferences.darkThemeId = parsed.darkThemeId;
   }
   if (
     parsed.themeMode === "system" ||
@@ -535,6 +536,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadRowLayoutSetAt === "string") {
     preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
+  }
+  if (typeof parsed.orgDefaults === "string") {
+    preferences.orgDefaults = parsed.orgDefaults;
+  }
+  if (parsed.orgDefaultsApplied !== undefined) {
+    preferences.orgDefaultsApplied = appliedOrgDefaultsOf(parsed.orgDefaultsApplied);
   }
   if (typeof parsed.sidebarThreadGroupTint === "boolean") {
     preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;

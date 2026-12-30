@@ -23,6 +23,8 @@ import {
   readCustomModelEntries,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
+import { withOrgModelPreferences } from "@t3tools/client-runtime/cabricode-org-workspace-defaults";
+import { orgModels } from "./cloud/cabricodeOrgDefaultsState";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
@@ -123,9 +125,14 @@ function toAppModelOption(
 function readInstanceModelPreferences(
   settings: UnifiedSettings,
   instanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
 ): { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> } {
   const preferences = settings.providerModelPreferences?.[instanceId];
-  return preferences?.hiddenModels ? preferences : { hiddenModels: [], modelOrder: [] };
+  return withOrgModelPreferences(
+    driverKind,
+    preferences?.hiddenModels ? preferences : { hiddenModels: [], modelOrder: [] },
+    orgModels(),
+  );
 }
 
 function applyInstanceModelPreferences(
@@ -203,7 +210,7 @@ function getAppModelOptions(
     });
   }
 
-  const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
+  const preferences = readInstanceModelPreferences(settings, defaultInstanceId, provider);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(options, preferences),
     rawModels,
@@ -246,7 +253,7 @@ export function getAppModelOptionsForInstance(
     });
   }
 
-  const preferences = readInstanceModelPreferences(settings, entry.instanceId);
+  const preferences = readInstanceModelPreferences(settings, entry.instanceId, entry.driverKind);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(
       options,
@@ -302,7 +309,11 @@ export function resolveAppModelSelectionForInstance(
   }
   if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
     const unavailableSelection = normalizeCustomModelSlug(selectedModel);
-    const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
+    const { hiddenModels } = readInstanceModelPreferences(
+      settings,
+      entry.instanceId,
+      entry.driverKind,
+    );
     if (
       unavailableSelection &&
       !hiddenModels.includes(unavailableSelection) &&

@@ -1,5 +1,5 @@
 import type { CabriCodeOrgSettings } from "@t3tools/contracts/cabricodeAdmin";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import type { CloudDatabase } from "../db.ts";
 import { orgSettings } from "../persistence/schema.ts";
@@ -15,6 +15,13 @@ const DEFAULTS: CabriCodeOrgSettings = {
   mcpPolicyMode: "unrestricted",
   updatedAt: null,
 };
+
+/**
+ * One change at a time to what an org set and to its themes. Take it first: the org's own row is
+ * locked for much that has nothing to do with settings, so that one is only shared.
+ */
+export const lockOrgSettings = (tx: CloudDatabase, orgId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId}, 6))`);
 
 export const loadOrgSettings = async (
   db: CloudDatabase,

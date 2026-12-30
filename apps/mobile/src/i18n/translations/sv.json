@@ -1367,6 +1367,7 @@
   "af6e57d78920b33c": "Chattmeddelanden, rubriker och brödtext följer den här storleken och det här typsnittet.",
   "07b88f0e514ec75b": "Färgschema",
   "8892e553d5365d77": "Teman",
+  "12ef5f542ad3cacc": ["Hanteras av ", ["organization"], ". Du kan fortfarande välja ljust eller mörkt."],
   "c6839141901ad51e": "Navigering",
   "f9881573052f2f43": "Flytande navigering med en separat skrivknapp.",
   "ca84d713416648b5": "Standardnavigeringsfält och sidolist för Android.",

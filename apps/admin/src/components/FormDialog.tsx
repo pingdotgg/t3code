@@ -30,6 +30,7 @@ export function FormDialog<Result>({
   successMessage,
   onSubmit,
   onSaved,
+  wide = false,
   children,
   ...button
 }: {
@@ -43,6 +44,8 @@ export function FormDialog<Result>({
   readonly successMessage: string;
   readonly onSubmit: (fields: FormData) => Promise<Result>;
   readonly onSaved?: (result: Result) => void;
+  /** For fields that need two columns. */
+  readonly wide?: boolean;
   /** Uncontrolled fields: they mount with the dialog, so each opening starts over. */
   readonly children: ReactNode;
 } & Pick<ButtonProps, "variant" | "size" | "disabled">) {
@@ -68,7 +71,7 @@ export function FormDialog<Result>({
       <Dialog.Portal>
         <Dialog.Backdrop className={DIALOG_BACKDROP} />
         <Dialog.Viewport className={DIALOG_VIEWPORT}>
-          <Dialog.Popup className={DIALOG_POPUP}>
+          <Dialog.Popup className={cn(DIALOG_POPUP, wide && "max-w-4xl")}>
             <form
               className="flex min-h-0 flex-col"
               onKeyDown={(event) => {

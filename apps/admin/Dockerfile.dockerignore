@@ -8,6 +8,7 @@
 !tsconfig.effect.json
 !apps/admin
 !packages/contracts
+!packages/shared
 **/node_modules
 **/dist
 **/*.test.ts

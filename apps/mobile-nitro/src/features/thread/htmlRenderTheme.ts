@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   HTML_RENDER_DEFAULT_FONTS,
   htmlRenderTheme,
@@ -11,7 +10,7 @@ import {
   type MobileThemeAppearance,
   nativeColors,
 } from "@t3tools/shared/mobileTheme";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { useActiveThemeId } from "../../state/cabricodeOrgDefaults.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
 import {
   materialYouPaletteToMobileThemeVariables,
@@ -64,9 +63,5 @@ function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRend
 
 export function useHtmlRenderTheme(): HtmlRenderTheme {
   const appearance = useTheme().appearance;
-  const preferences = useAtomValue(preferencesAtom);
-  return themeFor(
-    appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
-    appearance,
-  );
+  return themeFor(useActiveThemeId(appearance), appearance);
 }

@@ -1367,6 +1367,7 @@
   "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
   "07b88f0e514ec75b": "Color scheme",
   "8892e553d5365d77": "Themes",
+  "12ef5f542ad3cacc": ["Managed by ", ["organization"], ". You can still choose light or dark."],
   "c6839141901ad51e": "Navigation",
   "f9881573052f2f43": "Floating navigation with a separate compose button.",
   "ca84d713416648b5": "Standard Android navigation bar and side rail.",

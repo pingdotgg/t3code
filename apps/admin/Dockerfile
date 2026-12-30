@@ -7,14 +7,16 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
 COPY patches patches
 COPY apps/admin/package.json apps/admin/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/shared/package.json packages/shared/
 # Most patches belong to packages this image leaves out, which pnpm otherwise treats as an error.
 RUN --mount=type=cache,id=pnpm,target=/var/cache/pnpm \
     --mount=type=cache,id=pnpm-metadata,target=/root/.cache/pnpm \
     /opt/pnpm/pnpm install --store-dir /var/cache/pnpm --package-import-method copy \
     --frozen-lockfile --ignore-scripts --config.allowUnusedPatches=true \
-    --filter @cabricode/admin...
+    --filter @cabricode/admin... --filter @t3tools/shared...
 COPY tsconfig.base.json tsconfig.effect.json ./
 COPY packages/contracts packages/contracts
+COPY packages/shared packages/shared
 COPY apps/admin apps/admin
 WORKDIR /app/apps/admin
 # Origin of the web app, for invitation links. Everything else is asked of the dashboard's own origin.

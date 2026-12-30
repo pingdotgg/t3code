@@ -4,6 +4,7 @@ import {
   type MobileFontId,
   type MobileMonoFontId,
 } from "./fontFamilies";
+import { isOrgMobileThemeId } from "@t3tools/shared/cabricodeMobileOrgTheme";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
 import {
   DEFAULT_MOBILE_THEME_ID,
@@ -49,7 +50,9 @@ export function getMobileUniwindThemeName(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
-  return themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you"
+  return themeId === DEFAULT_MOBILE_THEME_ID ||
+    themeId === "material-you" ||
+    isOrgMobileThemeId(themeId)
     ? appearance
     : `${themeId}-${appearance}`;
 }

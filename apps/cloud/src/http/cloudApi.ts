@@ -22,6 +22,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import * as AccountService from "../account/AccountService.ts";
+import * as OrgThemeService from "../admin/OrgThemeService.ts";
 import * as BudgetService from "../analytics/BudgetService.ts";
 import * as UsageIngestService from "../analytics/UsageIngestService.ts";
 import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
@@ -419,6 +420,17 @@ const layerBudgetStatus = HttpApiBuilder.group(
   }),
 );
 
+const layerOrgWorkspaceDefaults = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "orgWorkspaceDefaults",
+  Effect.fnUntraced(function* (handlers) {
+    const themes = yield* OrgThemeService.OrgThemeService;
+    return handlers.handle("get", ({ params }) =>
+      asCaller((caller) => themes.read(caller, params.orgId)),
+    );
+  }),
+);
+
 const layerSharedThreads = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreads",
@@ -470,6 +482,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerEnvironmentPosture,
     layerUsageReports,
     layerBudgetStatus,
+    layerOrgWorkspaceDefaults,
     layerSharedThreads,
     layerSharedThreadReader,
   ]),

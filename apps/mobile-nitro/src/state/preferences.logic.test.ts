@@ -48,7 +48,7 @@ describe("decodePreferences", () => {
     const preferences = {
       language: "de",
       theme: "light",
-      lightThemeId: "grove",
+      lightThemeId: "org:acme:brand#1f3k",
       darkThemeId: "material-you",
       toolCallVisibility: "hideSuccessful",
       fontId: "dm-sans",
@@ -125,6 +125,8 @@ describe("decodePreferences", () => {
         keep: [],
       },
       threadRowLayoutSetAt: "2026-11-30T10:00:00.000Z",
+      orgDefaults: '{"orgId":"acme"}',
+      orgDefaultsApplied: { acme: { theme: "org:acme:brand@2026-12-01T10:00:00.000Z" } },
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
       threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],

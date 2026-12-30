@@ -13,6 +13,7 @@ import type { AdminCaller } from "../admin/guards.ts";
 import * as InstanceKeysAdminService from "../admin/InstanceKeysAdminService.ts";
 import * as IssueAdminService from "../admin/IssueAdminService.ts";
 import * as McpCatalogService from "../admin/McpCatalogService.ts";
+import * as OrgThemeService from "../admin/OrgThemeService.ts";
 import * as PolicyAdminService from "../admin/PolicyAdminService.ts";
 import * as ScimAdminService from "../admin/ScimAdminService.ts";
 import * as SsoAdminService from "../admin/SsoAdminService.ts";
@@ -374,6 +375,26 @@ const layerMcpCatalog = HttpApiBuilder.group(
   }),
 );
 
+const layerOrgThemes = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "orgThemesAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const themes = yield* OrgThemeService.OrgThemeService;
+    return handlers
+      .handle("get", ({ params }) => asAdmin((caller) => themes.get(caller, params.orgId)))
+      .handle("create", ({ params, payload }) =>
+        asAdmin((caller) => themes.create(caller, params.orgId, payload)),
+      )
+      .handle("update", ({ params, payload }) =>
+        asAdmin((caller) => themes.update(caller, params, payload)),
+      )
+      .handle("delete", ({ params }) => asAdmin((caller) => themes.delete(caller, params)))
+      .handle("updateDefaults", ({ params, payload }) =>
+        asAdmin((caller) => themes.updateDefaults(caller, params.orgId, payload)),
+      );
+  }),
+);
+
 const layerWebhooks = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "webhooks",
@@ -460,6 +481,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerIssueConfig,
     layerOrgPolicy,
     layerMcpCatalog,
+    layerOrgThemes,
     layerWebhooks,
     layerAdminTokens,
     layerScimTokens,

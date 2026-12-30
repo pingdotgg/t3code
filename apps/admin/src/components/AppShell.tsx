@@ -3,6 +3,7 @@ import { ExternalLinkIcon, MenuIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useAdmin } from "../lib/admin";
+import { useOrgTheming } from "../lib/orgTheme";
 import { IS_MAC } from "../lib/shortcuts";
 import { cn } from "../lib/utils";
 import { Attribution, BrandMark } from "./Brand";
@@ -21,6 +22,7 @@ const SIDEBAR_ROW =
 export function AppShell({ children }: { readonly children: ReactNode }) {
   const { email, isSuperadmin } = useAdmin();
   const pages = usePages();
+  useOrgTheming();
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const webUrl = import.meta.env.VITE_CABRICODE_WEB_URL;

@@ -32,6 +32,7 @@ import {
   type ThemeId,
   type ThemePreference,
 } from "../../state/preferences.logic.ts";
+import { orgDefaults, useActiveThemeIds } from "../../state/cabricodeOrgDefaults.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -313,14 +314,18 @@ function Orb(props: {
 function ThemeCard(props: {
   readonly id: ThemeId;
   readonly label: string;
+  readonly locked: boolean;
   readonly systemPalettes: MaterialYouPalettes | null;
   readonly lightSelected: boolean;
   readonly darkSelected: boolean;
 }) {
   const theme = useTheme();
+  const choose = (patch: Parameters<typeof savePreferences>[0]) => {
+    if (!props.locked) void savePreferences(patch);
+  };
   return (
     <Pressable
-      onPress={() => void savePreferences({ lightThemeId: props.id, darkThemeId: props.id })}
+      onPress={() => choose({ lightThemeId: props.id, darkThemeId: props.id })}
       layout={{
         flex: 1,
         gap: 12,
@@ -338,14 +343,14 @@ function ThemeCard(props: {
           appearance="light"
           systemPalettes={props.systemPalettes}
           selected={props.lightSelected}
-          onPress={() => void savePreferences({ lightThemeId: props.id })}
+          onPress={() => choose({ lightThemeId: props.id })}
         />
         <Orb
           themeId={props.id}
           appearance="dark"
           systemPalettes={props.systemPalettes}
           selected={props.darkSelected}
-          onPress={() => void savePreferences({ darkThemeId: props.id })}
+          onPress={() => choose({ darkThemeId: props.id })}
         />
       </View>
       <Text fontSize={18} fontWeight="medium" color={theme.foreground} textAlign="center">
@@ -576,13 +581,15 @@ export function AppearanceScreen() {
   const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
-  const availableThemes = MOBILE_THEME_OPTIONS.filter(
-    (option) => option.id !== "material-you" || systemColorsAvailable,
-  );
+  const { themes: orgThemes, enforced } = useAtomValue(orgDefaults.themesAtom);
+  const themeOptions = [...orgThemes, ...MOBILE_THEME_OPTIONS];
+  const availableThemes = enforced
+    ? themeOptions.filter((option) => option.id === enforced.id)
+    : themeOptions.filter((option) => option.id !== "material-you" || systemColorsAvailable);
   const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>
     availableThemes.slice(row * 2, row * 2 + 2),
   );
-  const themeIds = { light: preferences.lightThemeId, dark: preferences.darkThemeId };
+  const themeIds = useActiveThemeIds();
   const [belowFoldReady, setBelowFoldReady] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setBelowFoldReady(true));
@@ -615,12 +622,20 @@ export function AppearanceScreen() {
 
       <View key="themes" layout={{ gap: 12 }}>
         <SectionLabel>{m(msg("Themes"))}</SectionLabel>
+        {enforced ? (
+          <Note>
+            {m(
+              msg`Managed by ${{ organization: enforced.organization }}. You can still choose light or dark.`,
+            )}
+          </Note>
+        ) : null}
         {themeRows.map((row) => (
           <View key={row[0]?.id} layout={{ flexDirection: "row", gap: 12 }}>
             {row.map((option) => (
               <ThemeCard
                 key={option.id}
                 id={option.id}
+                locked={enforced !== null}
                 label={themeName(option, m)}
                 systemPalettes={systemPalettes}
                 lightSelected={themeIds.light === option.id}

@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { storeOrgDefaults } from "../../state/cabricodeOrgDefaults";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import {
   getComposerCloudAccountId,
@@ -46,6 +47,7 @@ export function activateCloudRelayAccount(
 }
 
 const cleanUpCloudAccount = async (accountId: string | null, wasActive: boolean) => {
+  storeOrgDefaults(null);
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,

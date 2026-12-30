@@ -19,6 +19,7 @@ import { OWNERSHIP_MODES, POLICY_COMPLIANCE } from "./lib/access";
 import { AppShell } from "./components/AppShell";
 import { SessionGate } from "./components/SessionGate";
 import { ANALYTICS_DAYS, AnalyticsPage } from "./pages/Analytics";
+import { AppearancePage } from "./pages/Appearance";
 import { AuditLogsPage } from "./pages/AuditLogs";
 import { EnvironmentsPage } from "./pages/Environments";
 import { IntegrationsPage } from "./pages/Integrations";
@@ -114,6 +115,11 @@ const policiesRoute = createRoute({
   path: "/policies",
   component: PoliciesPage,
 });
+const appearanceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/appearance",
+  component: AppearancePage,
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
@@ -152,6 +158,7 @@ const routeTree = rootRoute.addChildren([
   sharedThreadsRoute,
   issuesRoute,
   policiesRoute,
+  appearanceRoute,
   usersRoute,
   ssoRoute,
   auditLogsRoute,

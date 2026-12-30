@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MobileThemeIds } from "@t3tools/shared/mobileTheme";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef } from "react";
@@ -14,6 +15,8 @@ import {
   environmentPresentations,
   environmentShell,
 } from "../state/environments.ts";
+import { useActiveThemeIds } from "../state/cabricodeOrgDefaults.ts";
+import type { ThemePreference } from "../state/preferences.logic.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "../state/preferences.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { serverEnvironment } from "../state/server.ts";
@@ -120,10 +123,10 @@ function installSubscriptionUsageRefresh(): () => void {
   };
 }
 
-function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer A> ? A : never) {
-  const light = themeFor(preferences.lightThemeId, "light").variables;
-  const dark = themeFor(preferences.darkThemeId, "dark").variables;
-  return createWidgetTheme(preferences.theme, { light, dark });
+function widgetTheme(theme: ThemePreference, themeIds: MobileThemeIds) {
+  const light = themeFor(themeIds.light, "light").variables;
+  const dark = themeFor(themeIds.dark, "dark").variables;
+  return createWidgetTheme(theme, { light, dark });
 }
 
 /**
@@ -133,7 +136,8 @@ function widgetTheme(preferences: typeof preferencesAtom extends Atom.Atom<infer
 export function WidgetSyncCoordinator() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
-  const preferences = useAtomValue(preferencesAtom);
+  const themeMode = useAtomValue(preferencesAtom, (preferences) => preferences.theme);
+  const themeIds = useActiveThemeIds();
   const resolve = useMessages();
   const locale = useLocale();
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
@@ -151,7 +155,7 @@ export function WidgetSyncCoordinator() {
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
       try {
-        const theme = widgetTheme(preferences);
+        const theme = widgetTheme(themeMode, themeIds);
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
         t3Platform().setWidgetSnapshot(
           "SubscriptionUsage",
@@ -163,20 +167,20 @@ export function WidgetSyncCoordinator() {
       }
     }, delay);
     return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, snapshot, preferences]);
+  }, [catalog.isReady, preferencesLoaded, snapshot, themeMode, themeIds]);
 
   // Always published, even with no widget placed: the widget picker reads this list.
   useEffect(() => {
     if (!catalog.isReady || !preferencesLoaded) return;
     const timer = setTimeout(() => {
       try {
-        publishHomeWidgets(homeWidgetSources, widgetTheme(preferences), resolve);
+        publishHomeWidgets(homeWidgetSources, widgetTheme(themeMode, themeIds), resolve);
       } catch {
         // Non-fatal if widget host is unavailable.
       }
     }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [catalog.isReady, preferencesLoaded, homeWidgetSources, preferences, resolve]);
+  }, [catalog.isReady, preferencesLoaded, homeWidgetSources, themeMode, themeIds, resolve]);
 
   // Taps on interactive widgets wait on the phone until the app is back in front.
   useEffect(

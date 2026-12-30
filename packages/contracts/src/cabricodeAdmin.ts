@@ -32,14 +32,20 @@ import {
   CabriCodeIssueScopeKey,
   CabriCodeNewPassword,
   CabriCodeNotFoundError,
+  CabriCodeModelIdentifier,
   CabriCodeOrgId,
   CabriCodeOrgRole,
+  CabriCodeOrgTheme,
+  CabriCodeOrgThemeId,
   CabriCodeRateLimitError,
   CabriCodeSharedThreadListPage,
   CabriCodeSharedThreadListQuery,
+  CabriCodeThemeDefinition,
   CabriCodeUtcDay,
   CabriCodeUtcMonth,
   CabriCodeValidationError,
+  CabriCodeWorkspaceDefaults,
+  ORG_THEME_LABEL_MAX_LENGTH,
 } from "./cabricodeCloud.ts";
 import { CabriCodeGrantAccessLevel } from "./cabricodeEnvironment.ts";
 import { IssueCreateInput, IssueStateCategory } from "./issue.ts";
@@ -810,6 +816,75 @@ export const CabriCodeOrgMcpSyncResult = Schema.Struct({
 });
 export type CabriCodeOrgMcpSyncResult = typeof CabriCodeOrgMcpSyncResult.Type;
 
+// Org themes and workspace defaults
+
+export const CabriCodeAdminOrgTheme = Schema.Struct({
+  ...CabriCodeOrgTheme.fields,
+  /** Null once that account is gone. */
+  createdByUserId: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAdminOrgTheme = typeof CabriCodeAdminOrgTheme.Type;
+
+export const CabriCodeOrgThemesState = Schema.Struct({
+  /** By label. */
+  themes: Schema.Array(CabriCodeAdminOrgTheme),
+  /** What else can be the default. The empty id is the stock theme. */
+  builtInThemes: Schema.Array(
+    Schema.Struct({
+      themeId: Schema.String,
+      label: TrimmedNonEmptyString,
+      appearances: Schema.Array(Schema.Literals(["light", "dark"])),
+    }),
+  ),
+  defaults: CabriCodeWorkspaceDefaults,
+});
+export type CabriCodeOrgThemesState = typeof CabriCodeOrgThemesState.Type;
+
+const OrgThemeLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(ORG_THEME_LABEL_MAX_LENGTH));
+
+export const CabriCodeOrgThemeCreateInput = Schema.Struct({
+  themeId: CabriCodeOrgThemeId,
+  label: OrgThemeLabel,
+  definition: CabriCodeThemeDefinition,
+});
+export type CabriCodeOrgThemeCreateInput = typeof CabriCodeOrgThemeCreateInput.Type;
+
+/** What is left out stays as it is. A definition is replaced as a whole, and the id never changes. */
+export const CabriCodeOrgThemeUpdateInput = Schema.Struct({
+  label: Schema.optional(OrgThemeLabel),
+  definition: Schema.optional(CabriCodeThemeDefinition),
+});
+export type CabriCodeOrgThemeUpdateInput = typeof CabriCodeOrgThemeUpdateInput.Type;
+
+/** What is left out stays as it is. */
+export const CabriCodeWorkspaceDefaultsUpdateInput = Schema.Struct({
+  defaultThemeId: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(63)))),
+  themeLocked: Schema.optional(Schema.Boolean),
+  /** Applies the default theme again for everyone who has chosen another since. */
+  reassertDefaultTheme: Schema.optional(Schema.Boolean),
+  defaultAppearance: Schema.optional(CabriCodeWorkspaceDefaults.fields.defaultAppearance),
+  defaultSidebarRowLayout: Schema.optional(
+    Schema.NullOr(
+      Schema.Record(
+        Schema.String.check(Schema.isMaxLength(16)),
+        Schema.Array(Schema.String.check(Schema.isMaxLength(64))).check(Schema.isMaxLength(32)),
+      ),
+    ),
+  ),
+  recommendedModels: Schema.optional(
+    Schema.Array(CabriCodeModelIdentifier).check(Schema.isMaxLength(100)),
+  ),
+  hiddenModels: Schema.optional(
+    Schema.Array(CabriCodeModelIdentifier).check(Schema.isMaxLength(200)),
+  ),
+  defaultProvider: Schema.optional(Schema.NullOr(ProviderDriverKind)),
+  defaultModel: Schema.optional(Schema.NullOr(CabriCodeModelIdentifier)),
+});
+export type CabriCodeWorkspaceDefaultsUpdateInput =
+  typeof CabriCodeWorkspaceDefaultsUpdateInput.Type;
+
 // Environments and grants
 
 /** An org's machine gets another owner when its owner goes; a personal one ends with them. */
@@ -1300,6 +1375,7 @@ const LabelParams = { ...ScopeParams, labelId: TrimmedNonEmptyString };
 const PolicyKeyParams = { ...OrgParams, keyId: TrimmedNonEmptyString };
 const McpServerParams = { ...OrgParams, serverId: TrimmedNonEmptyString };
 const BudgetParams = { ...OrgParams, budgetId: TrimmedNonEmptyString };
+const OrgThemeParams = { ...OrgParams, themeId: CabriCodeOrgThemeId };
 const WebhookParams = { webhookId: TrimmedNonEmptyString };
 const DeliveryParams = { ...WebhookParams, deliveryId: TrimmedNonEmptyString };
 const TemplateParams = { ...ScopeParams, templateId: TrimmedNonEmptyString };
@@ -1955,6 +2031,44 @@ const McpCatalogGroup = HttpApiGroup.make("mcpCatalog")
       .middleware(CabriCodeAdminReadAuth),
   );
 
+/** Conflicts are a suspended org, a taken id, too many themes, or deleting the default theme. */
+const OrgThemesGroup = HttpApiGroup.make("orgThemesAdmin")
+  .add(
+    HttpApiEndpoint.post("create", "/v1/admin/orgs/:orgId/themes", {
+      params: OrgParams,
+      payload: CabriCodeOrgThemeCreateInput,
+      success: CabriCodeAdminOrgTheme,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.patch("update", "/v1/admin/orgs/:orgId/themes/:themeId", {
+      params: OrgThemeParams,
+      payload: CabriCodeOrgThemeUpdateInput,
+      success: CabriCodeAdminOrgTheme,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+    HttpApiEndpoint.delete("delete", "/v1/admin/orgs/:orgId/themes/:themeId", {
+      params: OrgThemeParams,
+      success: HttpApiSchema.NoContent,
+      error: GuardedErrors,
+    }),
+    HttpApiEndpoint.patch("updateDefaults", "/v1/admin/orgs/:orgId/workspace-defaults", {
+      params: OrgParams,
+      payload: CabriCodeWorkspaceDefaultsUpdateInput,
+      success: CabriCodeWorkspaceDefaults,
+      error: GuardedErrors,
+    }).annotate(HttpApi.PayloadParseOptions, { onExcessProperty: "error" }),
+  )
+  .middleware(CabriCodeAdminAuth)
+  .add(
+    HttpApiEndpoint.get("get", "/v1/admin/orgs/:orgId/themes", {
+      params: OrgParams,
+      success: CabriCodeOrgThemesState,
+      error: Errors,
+    })
+      .annotate(CabriCodeAdminTokenAccess, "policies:read")
+      .middleware(CabriCodeAdminReadAuth),
+  );
+
 export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   OverviewGroup,
   OrganizationsGroup,
@@ -1970,6 +2084,7 @@ export const CabriCodeAdminApi = HttpApi.make("CabriCodeAdminApi").add(
   IssueConfigGroup,
   OrgPolicyGroup,
   McpCatalogGroup,
+  OrgThemesGroup,
   WebhooksGroup,
   AdminTokensGroup,
   ScimTokensGroup,
