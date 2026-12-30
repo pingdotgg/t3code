@@ -1655,7 +1655,8 @@ export const Composer = memo(function Composer(props: {
   }, [dictation.sendQueued, sendBlocked, composerKey]);
   const lastSendPressAt = useRef(-Infinity);
   const pressSend = (followUp?: ActiveTurnComposerAction) => {
-    lastSendPressAt.current = performance.now();
+    // A pick from the long-press menu names its action; only a direct tap can repeat onto Stop.
+    if (followUp === undefined) lastSendPressAt.current = performance.now();
     void (dictating ? sendDictation : send)(followUp);
   };
   const pressStop = () => {

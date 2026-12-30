@@ -874,7 +874,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
   const lastSendPressAt = useRef(-Infinity);
   const pressSend = (followUp?: ActiveTurnComposerAction) => {
-    lastSendPressAt.current = performance.now();
+    // A pick from the long-press menu names its action; only a direct tap can repeat onto Stop.
+    if (followUp === undefined) lastSendPressAt.current = performance.now();
     void submitDraft(followUp);
   };
   const pressStop = () => {
