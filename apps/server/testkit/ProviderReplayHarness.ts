@@ -41,6 +41,7 @@ import {
   ThreadWorktreeRestore,
 } from "../src/workspace/restoreMissingWorktree.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import type * as DelegateLaunches from "../src/orchestration-v2/DelegateLaunches.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import type * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
@@ -265,6 +266,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
   options: ProviderReplayLayerOptions & { readonly replayGate?: ProviderReplayGate } = {},
 ): Layer.Layer<
+  | DelegateLaunches.DelegateLaunches
   | Orchestrator.OrchestratorV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2

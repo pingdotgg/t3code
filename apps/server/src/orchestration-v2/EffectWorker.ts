@@ -29,7 +29,6 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
-import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -92,7 +91,7 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
+    options?: { readonly willRetry: boolean; readonly newLaunch?: boolean },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -135,9 +134,9 @@ export const layerExecutor: Layer.Layer<
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
-      launchSlot?: LaunchSlot,
+      newLaunch = false,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
+      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, newLaunch }).pipe(
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -163,6 +162,7 @@ export const layerExecutor: Layer.Layer<
                     runId,
                     attemptId: failure.attemptId,
                     rootNodeId: failure.rootNodeId,
+                    cause: failure,
                   });
                 }),
               ),
@@ -291,7 +291,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry, options?.launchSlot).pipe(
+            return startRun(effect, effect.request.runId, willRetry, options?.newLaunch).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -544,7 +544,7 @@ export const layerExecutor: Layer.Layer<
                 }
               }
               // Failed interruption or detach must not report the old process stopped.
-              yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
+              yield* startRun(effect, request.runId, willRetry);
             }).pipe(
               Effect.mapError(
                 (cause) =>
@@ -846,15 +846,9 @@ const retryWhile =
       // oxlint-disable-next-line t3code/no-unbounded-retry -- an unsettled row blocks its thread until restart, so this waits out the lock or the full disk
       Effect.retry(settlement, { schedule: settlementRetrySchedule, while: waitsOut }),
     );
-const retryWhileLocked = retryWhile(isLocked);
 const retryWhileLockedOrFull = retryWhile(isLockedOrFull);
 
-type ClaimFilter = Omit<
-  Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0],
-  "workerId"
-> & {
-  readonly launchSlot?: LaunchSlot | undefined;
-};
+type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: (lane: EffectOutbox.EffectLane) => Effect.Effect<void>;
@@ -986,7 +980,7 @@ export const layerWithOptions = (
 
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
-        function* ({ launchSlot, ...filter }: ClaimFilter = {}) {
+        function* (filter: ClaimFilter = {}) {
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
@@ -1027,24 +1021,13 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
-          const slot =
-            launchSlot &&
-            effect.request.type === "provider-turn.start" &&
-            effect.attemptCount === 1 &&
-            effect.commandId === `command:restart-resend:${effect.request.runId}`
-              ? {
-                  ...launchSlot,
-                  setResendWaiting: (waiting: boolean) =>
-                    // Holds a launch slot, so it does not wait for disk space.
-                    retryWhileLocked(
-                      outbox.setResendWaiting({ effectId: effect.id, workerId, waiting }),
-                    ),
-                }
-              : launchSlot;
           const execution = executor
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
-              ...(slot && { launchSlot: slot }),
+              newLaunch:
+                effect.request.type === "provider-turn.start" &&
+                effect.attemptCount === 1 &&
+                effect.commandId !== `command:restart-resend:${effect.request.runId}`,
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
@@ -1186,7 +1169,6 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
   Effect.scoped(
     Effect.gen(function* () {
       const worker = yield* OrchestrationEffectWorkerV2;
-      const launches = Option.getOrUndefined(yield* Effect.serviceOption(DelegateLaunches));
       const scope = yield* Effect.scope;
       const requestedLivenessPollIntervalMs =
         options.livenessPollIntervalMs ?? DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
@@ -1201,12 +1183,9 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
         const override = options.lanes?.[lane];
         const config = { ...DEFAULT_EFFECT_LANE_OPTIONS[lane], ...override };
         const hardSemaphore = yield* Semaphore.make(config.hardCap);
-        // Parked starts keep a hard permit. Leave room for other providers and a foreground turn.
-        const delegateFilter = Effect.fnUntraced(function* (free: number) {
-          if (lane !== "turns" || config.hardCap <= 1) return;
-          if (free <= 1) return "foreground" as const;
-          if (free === 2 && config.hardCap > 2) return launches ? yield* launches.quotaBlocks : [];
-        });
+        // Slow delegate boots can hold every other permit. Keep the last one for a person's turn.
+        const foregroundOnly = (free: number) =>
+          lane === "turns" && config.hardCap > 1 && free <= 1;
         let inFlight = 0;
 
         const runWorker = Effect.gen(function* () {
@@ -1222,17 +1201,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
                   worker
                     .runOnce({
                       lane,
-                      delegateFilter: yield* delegateFilter(free),
-                      launchSlot:
-                        lane === "turns"
-                          ? {
-                              capacity: Math.max(
-                                1,
-                                Math.min(config.concurrency, config.hardCap) - 1,
-                              ),
-                              release: Deferred.succeed(slot, "worked"),
-                            }
-                          : undefined,
+                      foregroundOnly: foregroundOnly(free),
                     })
                     .pipe(
                       Effect.map((worked) => (worked ? ("worked" as const) : ("idle" as const))),
@@ -1279,7 +1248,7 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
             const nextClaimableAt = yield* worker
               .nextClaimableAt({
                 lane,
-                delegateFilter: yield* delegateFilter(config.hardCap - inFlight),
+                foregroundOnly: foregroundOnly(config.hardCap - inFlight),
               })
               .pipe(
                 Effect.catchCause((cause) =>

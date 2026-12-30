@@ -932,6 +932,50 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "a delegate refused for a known usage limit wakes its parent once, without waiting",
+    () => {
+      const limited = Thread.ref("refused-limited");
+      const parent = Thread.ref("refused-parent");
+      const child = Thread.ref("refused-child");
+      return noContinueStory(
+        Story.runningTurn(limited, "Use up the plan"),
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.emit(
+          Provider.turnFailed(limited, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        // The clock has not moved, and an unscripted provider call would fail the story.
+        Story.runs(child, ["failed"]),
+        Story.projection(child, ({ turnItems }) => {
+          const error = turnItems.findLast((item) => item.type === "error");
+          assert.equal(error?.failure.class, "usage_limit");
+          assert.equal(error?.startFailure?.refusal?.reason, "usage_limit");
+          assert.equal(error?.startFailure?.refusal?.retryAt, error?.failure.resetAt);
+        }),
+        // The parent hears in the turn that is already running, and no second wake follows.
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: /has reached its usage limit/,
+          delegatedCompletion: true,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
+          assert.include(p.subagents[0]?.result ?? "", "has reached its usage limit");
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
   it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
     const parent = Thread.ref("terminal-retry-parent");
     const child = Thread.ref("terminal-retry-child");
@@ -985,6 +1029,17 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         assert.isTrue(
           p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
         );
+      }),
+      Story.projection(child, ({ runs, attempts, thread, turnItems }) => {
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.equal(runs[0]?.startedAt, null);
+        assert.isDefined(error?.startFailure);
+        const { stage, attemptId, taskId, refusal } = error.startFailure;
+        assert.deepEqual(
+          [stage, attemptId, refusal],
+          ["provider-thread-load-failure", attempts[0]!.id, undefined],
+        );
+        assert.equal(taskId, thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : null);
       }),
     );
   });

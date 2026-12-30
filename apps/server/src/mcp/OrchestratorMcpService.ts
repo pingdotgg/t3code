@@ -161,6 +161,7 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -1912,6 +1913,7 @@ const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+  const delegateLaunches = yield* DelegateLaunches.DelegateLaunches;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
@@ -2738,6 +2740,17 @@ const make = Effect.gen(function* () {
         ? (taskResultRun ?? childRun)
         : (childControls.runs.find((run) => run.id === resultTransfer?.sourcePoint.runId) ??
           childRun);
+    const startFailure =
+      status === "failed" && executionRun?.startedAt === null
+        ? (yield* threadManagement
+            .getThreadRecords(task.childThreadId, ["turnItems"], {
+              turnItemRunIds: [executionRun.id],
+              turnItemTypes: ["error"],
+            })
+            .pipe(Effect.mapError(threadManagementFailure))).turnItems
+            .flatMap((item) => (item.type === "error" ? (item.startFailure ?? []) : []))
+            .at(-1)
+        : undefined;
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
         instanceId: task.providerInstanceId,
@@ -2783,6 +2796,7 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(startFailure === undefined ? {} : { startFailure }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) ||
@@ -3791,6 +3805,17 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      // A launch T3 knows is blocked creates no task. A block found later fails the task instead.
+      if (!isRetryOfAcceptedDelegation) {
+        yield* delegateLaunches
+          .check(target.modelSelection.instanceId, target.modelSelection.model)
+          .pipe(
+            Effect.mapError(
+              ({ message, refusal }) =>
+                new OrchestratorMcpFailure({ code: "launch_refused", message, refusal }),
+            ),
+          );
+      }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
@@ -5134,6 +5159,7 @@ export const layer: Layer.Layer<
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
+  | DelegateLaunches.DelegateLaunches
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2

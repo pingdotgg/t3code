@@ -2109,6 +2109,32 @@ export const OrchestrationV2ProviderRetry = Schema.Struct({
 });
 export type OrchestrationV2ProviderRetry = typeof OrchestrationV2ProviderRetry.Type;
 
+/** Why T3 did not send a delegated launch to its provider. */
+export const OrchestrationV2LaunchRefusalReason = Schema.Literals([
+  "usage_limit",
+  "model_usage_limit",
+  "provider_rate_limit",
+  "capacity",
+]);
+export type OrchestrationV2LaunchRefusalReason = typeof OrchestrationV2LaunchRefusalReason.Type;
+
+export const OrchestrationV2LaunchRefusal = Schema.Struct({
+  reason: OrchestrationV2LaunchRefusalReason,
+  /** When it can start. Absent when that is not known. */
+  retryAt: Schema.optionalKey(IsoDateTime),
+});
+export type OrchestrationV2LaunchRefusal = typeof OrchestrationV2LaunchRefusal.Type;
+
+/** Where a run ended when it failed before its provider started a turn. Holds no diagnostic text. */
+export const OrchestrationV2StartFailure = Schema.Struct({
+  /** The startup step that failed, such as `launch-refused` or `provider-session-open-failure`. */
+  stage: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  attemptId: RunAttemptId,
+  taskId: Schema.optionalKey(NodeId),
+  refusal: Schema.optionalKey(OrchestrationV2LaunchRefusal),
+});
+export type OrchestrationV2StartFailure = typeof OrchestrationV2StartFailure.Type;
+
 export const OrchestrationV2UserMessageInputIntent = Schema.Literals([
   "turn_start",
   "queued_turn",
@@ -2475,6 +2501,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("error"),
       failure: OrchestrationV2ProviderFailure,
       retry: Schema.optional(OrchestrationV2ProviderRetry),
+      startFailure: Schema.optionalKey(OrchestrationV2StartFailure),
     }),
     Schema.Struct({
       ...base,

@@ -45,8 +45,10 @@ import {
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
+  OrchestrationV2LaunchRefusal,
   OrchestrationV2LinkedSender,
   OrchestrationV2RunStatus,
+  OrchestrationV2StartFailure,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
@@ -335,6 +337,9 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   }),
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
+  }),
+  startFailure: Schema.optional(OrchestrationV2StartFailure).annotate({
+    description: "The child failed before its provider started, so no work was done.",
   }),
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
@@ -1361,6 +1366,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "parent_not_active",
       "provider_unavailable",
       "model_unavailable",
+      "launch_refused",
       "runtime_mode_escalation_denied",
       "interaction_mode_escalation_denied",
       "task_not_found",
@@ -1375,5 +1381,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** Set with `launch_refused`: nothing was created. */
+    refusal: Schema.optional(OrchestrationV2LaunchRefusal),
   },
 ) {}
