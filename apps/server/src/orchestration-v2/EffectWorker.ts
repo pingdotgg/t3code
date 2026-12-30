@@ -610,6 +610,7 @@ export const layerExecutor: Layer.Layer<
               );
           }
           case "provider-thread.rollback": {
+            const { interrupted } = effect.request;
             const recordFailure = (message: string) =>
               threads
                 .dispatch({
@@ -640,12 +641,13 @@ export const layerExecutor: Layer.Layer<
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
                 progress: effect.request.progress,
-                interrupted: effect.request.interrupted,
+                interrupted,
                 ...(options?.setRewindProgress && { setProgress: options.setRewindProgress }),
               })
               .pipe(
                 Effect.tapCause((cause) =>
-                  willRetry || Cause.hasInterruptsOnly(cause)
+                  // Recording a failure would release messages the restart paused.
+                  willRetry || interrupted || Cause.hasInterruptsOnly(cause)
                     ? Effect.void
                     : recordFailure(
                         Option.match(Cause.findErrorOption(cause), {
