@@ -351,7 +351,6 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
   // Pull requests and file quotes belong to the project they were opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
@@ -359,10 +358,15 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
   if (!sameProject && current.environmentId !== null) {
     clearReviewComments({ environmentId: current.environmentId, threadId: current.threadId });
   }
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...rest,
-    ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
+  const { pullRequestReference, ...next } = {
+    ...current,
+    ...(sameProject ? {} : { pullRequestReference: undefined }),
     ...patch,
+  };
+  // The saved draft's schema takes a missing key, not an undefined one.
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...next,
+    ...(pullRequestReference !== undefined ? { pullRequestReference } : {}),
   });
 }
 
