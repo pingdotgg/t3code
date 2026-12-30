@@ -122,7 +122,12 @@ test(
       await screen.getByPlaceholder("Search files…").fill(name);
       // Rows move while the list filters, so a tap before it settles can miss.
       await expect
-        .poll(() => browser.evaluate(() => document.querySelectorAll("[role=option]").length))
+        .poll(() =>
+          browser.evaluate(
+            () =>
+              document.querySelectorAll("[data-testid=project-file-picker] [role=option]").length,
+          ),
+        )
         .toBe(1);
       await screen.getByRole("option", name, { exact: false }).tap();
     };
