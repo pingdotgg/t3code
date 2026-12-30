@@ -89,7 +89,7 @@ export function ThreadHeader(props: {
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
       titleMenu.push({
         id: `${snoozeKey}:${date.toDateString()}`,
-        title: gt`Snooze until`,
+        title: gt({ context: "verb, thread action" })`Snooze`,
         icon: "clock",
         items: [
           ...choices.map(({ pick, ...item }) => ({
@@ -116,7 +116,7 @@ export function ThreadHeader(props: {
     const settle = { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     const action =
       id === "unsnoozeThread"
-        ? { title: gt`Wake thread`, icon: "clock" }
+        ? { title: gt({ context: "verb, thread action" })`Wake`, icon: "clock" }
         : id === "unsettleThread"
           ? {
               title: gt({ context: "verb, thread action" })`Un-settle`,

@@ -8,7 +8,9 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
+import { canShareWithGuestAtom } from "../components/chat/guestShareAvailability";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
+import { canShareOnTeamRelayAtom } from "../components/teamRelay/teamRelayAvailability";
 import { openTeamRelayShareDialog } from "../components/teamRelay/teamRelayShareDialogState";
 import {
   type AtomCommandResult,
@@ -59,6 +61,7 @@ import {
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isSplitPaneThread } from "../splitViewStore";
 import {
   buildSplitContextMenuItems,
@@ -89,27 +92,19 @@ function failureToast(title: string, error: unknown, m: M) {
   );
 }
 
-const SPLIT_INTERMEDIATE_QUERY = "(min-width: 768px)";
-
-function canOpenInSplitViewport(): boolean {
-  return typeof window === "undefined" || window.matchMedia(SPLIT_INTERMEDIATE_QUERY).matches;
+export interface ThreadActionMenuTarget {
+  readonly threadRef: ScopedThreadRef;
+  /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
+  readonly onStartRename?: ((title: string) => void) | undefined;
+  /** Only from the open thread, whose messages it searches. */
+  readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** Only for the open thread, which is what the shortcuts act on. */
+  readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }
 
-export function useThreadActionMenu(input: {
-  readonly threadRef: ScopedThreadRef | null;
-  /** Null where the caller has no project at hand; the thread's own is then looked up. */
-  readonly projectCwd: string | null;
-  /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
-  readonly onStartRename?: (() => void) | undefined;
-  readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
-  readonly canShareWithGuest: boolean;
-  readonly canShareOnTeamRelay?: boolean;
-  /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
-  readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
-}) {
+/** Opens any thread's menu and runs what is picked, for every surface that offers thread actions. */
+export function useThreadActionMenu() {
   const m = useMessages();
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
-  const canShareOnTeamRelay = input.canShareOnTeamRelay === true;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -151,8 +146,12 @@ export function useThreadActionMenu(input: {
   });
 
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
-  const readMenu = (shortcutLabel?: ThreadActionMenuState["shortcutLabel"]) => {
-    if (threadRef === null) return null;
+  const readMenu = ({
+    threadRef,
+    onStartRename,
+    onFind,
+    shortcutLabel,
+  }: ThreadActionMenuTarget) => {
     const thread = readThreadShell(threadRef);
     if (!thread) return null;
     const now = new Date();
@@ -182,7 +181,6 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         // These act on the main window's layout, where a popped-out thread shows only its
         // placeholder. A pop-out's own panes open from its split view button.
-        canOpenInSplit: splitInMainWindow && canOpenInSplitViewport() && isSplitPaneThread(thread),
         splitMenuItems:
           splitInMainWindow && isSplitPaneThread(thread)
             ? buildSplitContextMenuItems(
@@ -191,7 +189,7 @@ export function useThreadActionMenu(input: {
                   environmentId: threadRef.environmentId,
                   threadId: threadRef.threadId,
                 },
-                { includeIcons: true },
+                m,
               )
             : [],
         canRename: onStartRename !== undefined,
@@ -207,12 +205,13 @@ export function useThreadActionMenu(input: {
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         supports,
         snoozePresets,
-        canShareWithGuest,
-        canShareOnTeamRelay,
+        canShareWithGuest: appAtomRegistry.get(canShareWithGuestAtom(threadRef.environmentId)),
+        canShareOnTeamRelay: appAtomRegistry.get(canShareOnTeamRelayAtom(threadRef.environmentId)),
         canMoveWorkspace: canMoveThreadWorkspace(thread),
         canContinueElsewhere:
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        confirmsDelete: confirmThreadDelete,
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       m,
@@ -369,7 +368,7 @@ export function useThreadActionMenu(input: {
           );
           return;
         case "rename":
-          onStartRename?.();
+          onStartRename?.(thread.title);
           return;
         case "regenerate-title": {
           if (isRegeneratingTitle) return;
@@ -420,7 +419,6 @@ export function useThreadActionMenu(input: {
         case "copy-path": {
           const workspacePath =
             thread.worktreePath ??
-            projectCwd ??
             readProjects().find(
               (candidate) =>
                 candidate.environmentId === thread.environmentId &&
@@ -507,11 +505,15 @@ export function useThreadActionMenu(input: {
     return { items, run };
   };
 
-  const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {
+  const openMenu = (
+    target: ThreadActionMenuTarget,
+    position: { x: number; y: number },
+    source?: ContextMenuSource,
+  ) => {
     void (async () => {
       const api = readLocalApi();
-      if (!api || threadRef === null) return;
-      const menu = readMenu(shortcutLabel);
+      if (!api) return;
+      const menu = readMenu(target);
       if (!menu) {
         failureToast(
           m(msg("Thread actions unavailable")),

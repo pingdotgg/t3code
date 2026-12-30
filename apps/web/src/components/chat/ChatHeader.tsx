@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -34,8 +35,6 @@ import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
-import { canShareWithGuestAtom } from "./guestShareAvailability";
-import { canShareOnTeamRelayAtom } from "../teamRelay/teamRelayAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
@@ -114,7 +113,6 @@ export const ChatHeader = memo(function ChatHeader({
     ? (scratchProjectDefaultLabel(activeProject, m) ??
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
     : undefined;
-  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -123,15 +121,10 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
-  const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
-  const canShareOnTeamRelay = useAtomValue(canShareOnTeamRelayAtom(activeThreadEnvironmentId));
   const originThreadRef =
     originThreadEnvironmentId !== undefined && originThreadId !== undefined
       ? scopeThreadRef(originThreadEnvironmentId, originThreadId)
       : null;
-  const canShareOriginWithGuest = useAtomValue(
-    canShareWithGuestAtom(originThreadEnvironmentId ?? activeThreadEnvironmentId),
-  );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -241,31 +234,29 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { openMenu, closeMenu } = useThreadActionMenu({
-    threadRef: isServerThread ? activeThreadRef : null,
-    projectCwd: activeProjectCwd,
+  const { openMenu, closeMenu } = useThreadActionMenu();
+  const activeMenuTarget = {
+    threadRef: activeThreadRef,
     onStartRename: startRename,
     onFind: onFindInThread,
-    canShareWithGuest,
-    canShareOnTeamRelay,
-    shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
-  });
-  const { openMenu: openOriginMenu } = useThreadActionMenu({
-    threadRef: originThreadRef,
-    projectCwd: null,
-    canShareWithGuest: canShareOriginWithGuest,
-  });
+    shortcutLabel: (command: KeybindingCommand) => shortcutLabelForCommand(keybindings, command),
+  };
   const handleOriginContextMenu = (event: ReactMouseEvent) => {
     // The header's own handler opens the current thread's menu.
     event.stopPropagation();
     if (originThreadRef === null) return;
     event.preventDefault();
-    openOriginMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+    openMenu(
+      { threadRef: originThreadRef },
+      { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
+    );
   };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    openMenu({ x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
+    if (!isServerThread) return;
+    openMenu(activeMenuTarget, { x: rect.left, y: rect.bottom + 4 }, contextMenuSourceOf(event));
   };
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -291,7 +282,7 @@ export const ChatHeader = memo(function ChatHeader({
         });
       return;
     }
-    openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+    openMenu(activeMenuTarget, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

@@ -2,6 +2,7 @@ import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { getMessages, mSource, msg } from "gt-react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 
+import type { ContextMenuIcon } from "../../contextMenuFallback";
 import type { MessageResolver } from "../../i18n/messages";
 import { announceSplitPaneCapReached } from "../../lib/accessibilityAnnouncements";
 import { readLocalApi } from "../../localApi";
@@ -158,11 +159,9 @@ export function isSplitContextAction(action: string): action is SplitContextActi
  */
 export function buildSplitContextMenuItems(
   target: PaneTarget,
-  options?: { readonly includeIcons?: boolean; readonly resolve?: MessageResolver },
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<SplitContextAction>> {
   if (!canOpenTargetInSplit()) return [];
-  const resolve = options?.resolve ?? mSource;
-  const includeIcons = options?.includeIcons === true;
   const store = useSplitViewStore.getState();
   const existing = findPaneByTargetKey(store.columns, paneTargetKey(target));
   const totalPanes = countSplitPanes(store.columns);
@@ -175,19 +174,20 @@ export function buildSplitContextMenuItems(
     focusedLoc.column.panes.length < MAX_ROWS_PER_COLUMN &&
     totalPanes < MAX_TOTAL_PANES;
 
-  const items: ContextMenuItem<SplitContextAction>[] = [];
+  const items: Array<ContextMenuItem<SplitContextAction> & { readonly icon: ContextMenuIcon }> = [];
   if (existing !== null) {
     const loc = findPaneLocation(store.columns, existing.id);
     const paneNum = loc ? loc.paneIndex + 1 : 1;
     items.push({
       id: "focus-split-pane",
       label: resolve(msg`Focus pane ${{ paneNum }}`),
-      ...(includeIcons ? { icon: "columns-2" } : {}),
+      icon: "columns-2",
     });
     if (totalPanes > 1) {
       items.push({
         id: "close-split-pane",
         label: resolve(msg`Close pane ${{ paneNum }}`),
+        icon: "x",
       });
     }
     return items;
@@ -197,17 +197,19 @@ export function buildSplitContextMenuItems(
     id: "open-in-split",
     label: resolve(msg("Open in split view")),
     disabled: totalPanes >= MAX_TOTAL_PANES,
-    ...(includeIcons ? { icon: "columns-2" } : {}),
+    icon: "columns-2",
   });
   items.push({
     id: "open-in-split-below",
     label: resolve(msg("Open below")),
+    icon: "rows-2",
     disabled: !canStackBelow,
   });
   if (totalPanes >= 2) {
     items.push({
       id: "replace-focused-pane",
       label: resolve(msg("Replace focused pane")),
+      icon: "replace",
     });
   }
   return items;

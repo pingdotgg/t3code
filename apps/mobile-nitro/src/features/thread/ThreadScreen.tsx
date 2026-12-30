@@ -878,7 +878,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "thread-share-guest",
-            title: m(msg("Share with guest")),
+            title: m(msg("Share with guest…")),
             icon: "person.badge.plus",
             onPress: () => navigation.push("ThreadGuestShare", threadRef),
           },
@@ -899,7 +899,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "thread-handoff",
-            title: m(msg("Continue on another machine")),
+            title: m(msg("Continue on another machine…")),
             icon: "arrow.up.right",
             disabled: !threadRuntimeCanArchive(shell.runtime),
             onPress: () => navigation.push("ThreadHandoff", threadRef),

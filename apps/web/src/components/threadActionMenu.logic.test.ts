@@ -2,11 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
-import {
-  buildSidebarThreadMenuItems,
-  buildThreadActionMenuItems,
-  type ThreadActionMenuState,
-} from "./threadActionMenu.logic";
+import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -19,6 +15,7 @@ const baseState: ThreadActionMenuState = {
   isRegeneratingTitle: false,
   isRunning: false,
   hasCompletedRun: true,
+  confirmsDelete: true,
   supports: {
     settlement: true,
     autoSettleOptOut: true,
@@ -45,8 +42,8 @@ describe("buildThreadActionMenuItems", () => {
       const expected = reversed
         ? [
             "unpin",
-            "unsettle",
             "unsnooze",
+            "unsettle",
             "rename",
             "regenerate-title",
             "auto-settle",
@@ -55,8 +52,8 @@ describe("buildThreadActionMenuItems", () => {
           ]
         : [
             "pin",
-            "settle",
             "snooze",
+            "settle",
             "rename",
             "regenerate-title",
             "auto-settle",
@@ -82,11 +79,9 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
-});
 
-describe("buildSidebarThreadMenuItems", () => {
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
-    const items = buildSidebarThreadMenuItems({
+    const items = buildThreadActionMenuItems({
       ...baseState,
       canOperate: false,
       canTriage: true,
@@ -95,7 +90,6 @@ describe("buildSidebarThreadMenuItems", () => {
       canShareWithGuest: true,
       canContinueElsewhere: true,
       canMoveWorkspace: true,
-      confirmsDelete: true,
     });
     const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
       list.flatMap((item) => [
@@ -109,6 +103,9 @@ describe("buildSidebarThreadMenuItems", () => {
       "organize",
       "group",
       "move-workspace",
+      "auto-settle",
+      "auto-settle:enabled",
+      "auto-settle:disabled",
       "continue-elsewhere",
       "archive",
       "delete",

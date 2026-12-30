@@ -9,16 +9,13 @@ import { T, useGT, useMessages } from "gt-react";
 import * as Schema from "effect/Schema";
 import type { ReactNode } from "react";
 
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useNowMinuteSeconds } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
+import { useSharedThreadMenu } from "../sharedThread/useSharedThreadMenu";
 import { useSharedThreadRows } from "../sharedThread/useSharedThreadRows";
-import {
-  handleSplitAltClick,
-  handleSplitAuxClick,
-  handleSplitKeyDown,
-  showSplitContextMenu,
-} from "../split/openInSplit";
+import { handleSplitAltClick, handleSplitAuxClick, handleSplitKeyDown } from "../split/openInSplit";
 import { paneTargetKey, type PaneTarget } from "../split/paneTargets";
 import { splitDragSourceProps } from "../split/useSplitDrag";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
@@ -88,6 +85,7 @@ function SharedThreadLink({
   const gt = useGT();
   const m = useMessages();
   const now = useNowMinuteSeconds();
+  const { openMenu } = useSharedThreadMenu(environmentId);
   const target: PaneTarget = { kind: "shared-thread", environmentId, groupId: row.groupId };
   const time =
     row.lastActivityAt === 0
@@ -122,7 +120,12 @@ function SharedThreadLink({
               handleSplitKeyDown(event, target, row.title);
             }}
             onContextMenu={(event) => {
-              void showSplitContextMenu(event, target, row.title);
+              event.preventDefault();
+              void openMenu(
+                { groupId: row.groupId, title: row.title, canLeave: row.sharedBy !== null },
+                { x: event.clientX, y: event.clientY },
+                contextMenuSourceOf(event),
+              );
             }}
           />
         }

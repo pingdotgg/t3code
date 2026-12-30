@@ -501,7 +501,7 @@ export function CommandPalette(props: {
         actions.push({
           key: "shareWithGuest",
           kind: "action",
-          title: gt`Share with guest`,
+          title: gt`Share with guest…`,
           searchTerms: ["share", "guest", "invite", "link", "teammate"],
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
@@ -530,7 +530,7 @@ export function CommandPalette(props: {
         actions.push({
           key: "continueElsewhere",
           kind: "action",
-          title: gt`Continue on another machine`,
+          title: gt`Continue on another machine…`,
           searchTerms: ["continue", "move", "hand off", "handoff", "machine", "environment"],
           run: () => navigation.navigate("ThreadHandoff", activeThreadRef),
         });

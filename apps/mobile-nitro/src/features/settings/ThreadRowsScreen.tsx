@@ -193,7 +193,7 @@ export function ThreadRowsScreen() {
   const swipeLabels = {
     settle: m(msg({ context: "verb, thread action" })`Settle`),
     pin: m(msg({ context: "verb, thread action" })`Pin`),
-    "copy-thread": m(msg("Copy thread")),
+    "copy-thread": m(msg("Copy link")),
     "mark-unread": m(msg("Mark unread")),
     snooze: m(msg({ context: "verb, thread action" })`Snooze`),
   };

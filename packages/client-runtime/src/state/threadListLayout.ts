@@ -316,7 +316,8 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
     readonly direct: readonly A[];
     readonly secondary?: readonly A[];
     readonly organize?: readonly A[];
-    readonly handOff?: readonly A[];
+    readonly autoSettle?: readonly A[];
+    readonly share?: readonly A[];
     readonly trailing?: readonly A[];
     readonly destructive?: readonly A[];
   },
@@ -334,15 +335,16 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
       },
       input.organize ?? [],
     ),
+    ...(input.autoSettle ?? []),
     ...submenuOrSingle(
       {
-        id: "hand-off-menu",
+        id: "share-menu",
         title: resolve(
-          msg({ context: "submenu for moving a thread to another machine or person" })`Hand off`,
+          msg({ context: "submenu for sharing a thread with a person or machine" })`Share`,
         ),
-        image: "arrow.up.right",
+        image: "square.and.arrow.up",
       },
-      input.handOff ?? [],
+      input.share ?? [],
     ),
     ...(input.trailing ?? []),
   ];

@@ -1,10 +1,12 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { useGT } from "gt-react";
 import {
   ArchiveIcon,
   CheckIcon,
   CircleCheckIcon,
   ClockIcon,
+  Columns2Icon,
   CopyIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -12,18 +14,22 @@ import {
   HashIcon,
   type LucideIcon,
   ListTreeIcon,
+  MessagesSquareIcon,
   UngroupIcon,
   MailOpenIcon,
-  MessageSquareIcon,
   MessageSquarePlusIcon,
   MonitorUpIcon,
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  ReplaceIcon,
+  Rows2Icon,
   SquareArrowDownLeftIcon,
   SquareArrowOutUpRightIcon,
   TimerIcon,
   Trash2Icon,
+  UserPlusIcon,
+  XIcon,
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
@@ -41,22 +47,27 @@ const ICONS: Record<string, LucideIcon> = {
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,
+  "columns-2": Columns2Icon,
   copy: CopyIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
   hash: HashIcon,
   "mail-open": MailOpenIcon,
-  "message-square": MessageSquareIcon,
+  "messages-square": MessagesSquareIcon,
   "message-square-plus": MessageSquarePlusIcon,
   "monitor-up": MonitorUpIcon,
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  replace: ReplaceIcon,
+  "rows-2": Rows2Icon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
   trash: Trash2Icon,
+  "user-plus": UserPlusIcon,
+  x: XIcon,
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.
@@ -66,17 +77,32 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
   "copy-thread",
 ]);
 
+// Palette search looks one submenu deep, so these list their entries as rows of their own.
+const FLATTENED: ReadonlySet<ThreadActionMenuId> = new Set(["organize", "share"]);
+
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
+  "share-guest": ["share", "guest", "invite", "link", "teammate"],
+  "share-team-relay": [
+    "share",
+    "ping",
+    "messaging",
+    "messages",
+    "team",
+    "relay",
+    "colleague",
+    "collaborate",
+    "teammate",
+  ],
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
-  readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
-  const menu = readMenu();
+  const gt = useGT();
+  const { readMenu } = useThreadActionMenu();
+  const menu = input.threadRef === null ? null : readMenu({ threadRef: input.threadRef });
   if (!menu) return [];
 
   const toPaletteItem = (
@@ -86,10 +112,11 @@ export function useCommandPaletteThreadActions(input: {
     const Icon = item.icon ? ICONS[item.icon] : undefined;
     const shared = {
       value: `thread-action:${item.id}`,
-      searchTerms: [...(SEARCH_TERMS[item.id] ?? [])],
+      searchTerms: [...(SEARCH_TERMS[item.id] ?? []), gt`${{ action: item.label }} thread`],
       title: item.label,
       icon: Icon ? <Icon className={ITEM_ICON_CLASS} /> : null,
-      ...(item.detail ? { description: item.detail } : {}),
+      // The palette lists commands for the whole app, so a bare "Pin" says what it acts on.
+      description: item.detail ?? gt`Current thread`,
       ...(item.disabled ? { disabled: true } : {}),
     };
     if (item.children) {
@@ -122,5 +149,7 @@ export function useCommandPaletteThreadActions(input: {
     };
   };
 
-  return menu.items.flatMap((item) => toPaletteItem(item) ?? []);
+  return menu.items
+    .flatMap((item) => (FLATTENED.has(item.id) ? (item.children ?? []) : [item]))
+    .flatMap((item) => toPaletteItem(item) ?? []);
 }

@@ -264,7 +264,7 @@ export function SettingsThreadRowsRouteScreen() {
   const swipeLabels = {
     settle: gt({ context: "verb, thread action" })`Settle`,
     pin: gt({ context: "verb, thread action" })`Pin`,
-    "copy-thread": gt`Copy thread`,
+    "copy-thread": gt`Copy link`,
     "mark-unread": gt`Mark unread`,
     snooze: gt({ context: "verb, thread action" })`Snooze`,
   };

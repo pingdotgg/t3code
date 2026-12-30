@@ -2,6 +2,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
@@ -94,6 +95,12 @@ vi.mock("../state/use-atom-command", () => ({
     return AsyncResult.success(undefined);
   },
 }));
+vi.mock("../components/chat/guestShareAvailability", () => ({
+  canShareWithGuestAtom: () => Atom.make(false),
+}));
+vi.mock("../components/teamRelay/teamRelayAvailability", () => ({
+  canShareOnTeamRelayAtom: () => Atom.make(false),
+}));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({
     contextMenu: { show: state.show, close: () => {} },
@@ -177,14 +184,7 @@ const target = {
   threadId: ThreadId.make("thread"),
 };
 const position = { x: 10, y: 20 };
-const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => void } = {}) =>
-  useThreadActionMenu({
-    threadRef: target,
-    projectCwd: "/project",
-    onStartRename: () => recordEffect("rename"),
-    onFind: options.onFind,
-    canShareWithGuest: false,
-  });
+const openMenu = () => useThreadActionMenu().openMenu({ threadRef: target }, position);
 
 beforeEach(() => {
   state.granted = new Set(["primary"]);
@@ -199,7 +199,7 @@ describe("thread menu permissions", () => {
     state.granted.add("secondary");
     const choice = deferred<ThreadActionMenuId | null>();
     state.show.mockReturnValue(choice.promise);
-    createMenu().openMenu(position);
+    openMenu();
     state.granted.delete("secondary");
     choice.resolve(action);
     await state.completed.promise;
@@ -216,7 +216,7 @@ describe("thread menu settle", () => {
       recordEffect("settle-and-advance");
     });
     state.show.mockResolvedValue("settle");
-    createMenu().openMenu(position);
+    openMenu();
     await state.completed.promise;
     unregister();
     expect(state.effects).toEqual(["settle-and-advance"]);
@@ -226,7 +226,7 @@ describe("thread menu settle", () => {
   it("settles in place when no sidebar is mounted", async () => {
     state.granted.add("secondary");
     state.show.mockResolvedValue("settle");
-    createMenu().openMenu(position);
+    openMenu();
     await state.completed.promise;
     expect(state.effects).toEqual(["settleThread"]);
   });
@@ -246,7 +246,7 @@ describe("thread menu snooze", () => {
         recordEffect("snooze-and-advance");
       });
       state.show.mockResolvedValue(action);
-      createMenu().openMenu(position);
+      openMenu();
       await state.completed.promise;
       unregister();
       expect(state.effects).toEqual(["snooze-and-advance"]);
@@ -257,7 +257,7 @@ describe("thread menu snooze", () => {
   it("snoozes in place when no sidebar is mounted", async () => {
     state.granted.add("secondary");
     state.show.mockResolvedValue("snooze:hour");
-    createMenu().openMenu(position);
+    openMenu();
     await state.completed.promise;
     expect(state.effects).toEqual(["snoozeThread"]);
   });

@@ -84,8 +84,9 @@ describe("layoutThreadListRowMenuActions", () => {
         "move-up",
         "move-down",
       ),
-      handOff: actions("continue-elsewhere", "share-guest"),
-      trailing: actions("copy-thread", "copy-thread-id", "auto-settle", "archive"),
+      autoSettle: actions("auto-settle"),
+      share: actions("share-guest", "continue-elsewhere"),
+      trailing: actions("copy-thread", "copy-thread-id", "archive"),
       destructive: actions("delete"),
     };
     const laidOut = layoutThreadListRowMenuActions(full);
@@ -104,10 +105,10 @@ describe("layoutThreadListRowMenuActions", () => {
       "mark-unread",
       "regenerate-title",
       "organize-menu",
-      "hand-off-menu",
+      "auto-settle",
+      "share-menu",
       "copy-thread",
       "copy-thread-id",
-      "auto-settle",
       "archive",
     ]);
     expect(leafIds(laidOut).toSorted()).toEqual(
@@ -115,7 +116,8 @@ describe("layoutThreadListRowMenuActions", () => {
         ...full.direct,
         ...full.secondary,
         ...full.organize,
-        ...full.handOff,
+        ...full.autoSettle,
+        ...full.share,
         ...full.trailing,
         ...full.destructive,
       ]
@@ -127,7 +129,7 @@ describe("layoutThreadListRowMenuActions", () => {
     const singleChild = layoutThreadListRowMenuActions({
       ...full,
       organize: actions("arrange"),
-      handOff: actions("continue-elsewhere"),
+      share: actions("continue-elsewhere"),
     });
     expect(
       singleChild.find((action) => action.id === "more")?.subactions?.map((a) => a.id),
@@ -135,10 +137,10 @@ describe("layoutThreadListRowMenuActions", () => {
       "mark-unread",
       "regenerate-title",
       "arrange",
+      "auto-settle",
       "continue-elsewhere",
       "copy-thread",
       "copy-thread-id",
-      "auto-settle",
       "archive",
     ]);
 

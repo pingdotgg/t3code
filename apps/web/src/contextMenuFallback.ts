@@ -8,7 +8,9 @@ import { focusedThreadPopout } from "./threadPopoutStore";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<string, string> }>> = {
+type IconPaths = ReadonlyArray<{ tag: string; attrs: Record<string, string> }>;
+
+const ICON_PATHS = {
   archive: [
     { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
     { tag: "path", attrs: { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" } },
@@ -185,6 +187,72 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
     { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
   ],
+  link: [
+    {
+      tag: "path",
+      attrs: { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" },
+    },
+    {
+      tag: "path",
+      attrs: { d: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" },
+    },
+  ],
+  "log-out": [
+    { tag: "path", attrs: { d: "m16 17 5-5-5-5" } },
+    { tag: "path", attrs: { d: "M21 12H9" } },
+    { tag: "path", attrs: { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" } },
+  ],
+  "messages-square": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
+      },
+    },
+    {
+      tag: "path",
+      attrs: {
+        d: "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1",
+      },
+    },
+  ],
+  replace: [
+    { tag: "path", attrs: { d: "M14 4a1 1 0 0 1 1-1" } },
+    { tag: "path", attrs: { d: "M15 10a1 1 0 0 1-1-1" } },
+    { tag: "path", attrs: { d: "M21 4a1 1 0 0 0-1-1" } },
+    { tag: "path", attrs: { d: "M21 9a1 1 0 0 1-1 1" } },
+    { tag: "path", attrs: { d: "m3 7 3 3 3-3" } },
+    { tag: "path", attrs: { d: "M6 10V5a2 2 0 0 1 2-2h2" } },
+    { tag: "rect", attrs: { width: "7", height: "7", x: "3", y: "14", rx: "1" } },
+  ],
+  "rows-2": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "M3 12h18" } },
+  ],
+  "share-2": [
+    { tag: "circle", attrs: { cx: "18", cy: "5", r: "3" } },
+    { tag: "circle", attrs: { cx: "6", cy: "12", r: "3" } },
+    { tag: "circle", attrs: { cx: "18", cy: "19", r: "3" } },
+    { tag: "line", attrs: { x1: "8.59", x2: "15.42", y1: "13.51", y2: "17.49" } },
+    { tag: "line", attrs: { x1: "15.41", x2: "8.59", y1: "6.51", y2: "10.49" } },
+  ],
+  "square-arrow-down-left": [
+    { tag: "rect", attrs: { width: "18", height: "18", x: "3", y: "3", rx: "2" } },
+    { tag: "path", attrs: { d: "m16 8-8 8" } },
+    { tag: "path", attrs: { d: "M16 16H8V8" } },
+  ],
+  "square-arrow-out-up-right": [
+    {
+      tag: "path",
+      attrs: { d: "M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6" },
+    },
+    { tag: "path", attrs: { d: "m21 3-9 9" } },
+    { tag: "path", attrs: { d: "M15 3h6v6" } },
+  ],
+  x: [
+    { tag: "path", attrs: { d: "M18 6 6 18" } },
+    { tag: "path", attrs: { d: "m6 6 12 12" } },
+  ],
   trash: [
     { tag: "path", attrs: { d: "M3 6h18" } },
     { tag: "path", attrs: { d: "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" } },
@@ -192,10 +260,13 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "10", x2: "10", y1: "11", y2: "17" } },
     { tag: "line", attrs: { x1: "14", x2: "14", y1: "11", y2: "17" } },
   ],
-};
+} satisfies Record<string, IconPaths>;
+
+/** An icon this menu can draw. Any other name in `icon` leaves the row without one. */
+export type ContextMenuIcon = keyof typeof ICON_PATHS;
 
 function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSVGElement | null {
-  const paths = ICON_PATHS[name];
+  const paths: IconPaths | undefined = (ICON_PATHS as Record<string, IconPaths>)[name];
   if (!paths || typeof document.createElementNS !== "function") {
     return null;
   }

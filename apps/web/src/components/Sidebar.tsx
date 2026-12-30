@@ -6,7 +6,7 @@ import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -120,7 +120,6 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
-import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import { SidebarSharedThreads } from "./sidebar/SidebarSharedThreads";
@@ -143,11 +142,7 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
-import {
-  canTurnThreadIntoProject,
-  useMarkThreadVisited,
-  useThreadActions,
-} from "../hooks/useThreadActions";
+import { useMarkThreadVisited, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -189,17 +184,8 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "../state/session";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import {
-  canShareOnTeamRelayAtom,
-  useTeamRelayChatEnvironmentId,
-} from "./teamRelay/teamRelayAvailability";
-import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
-import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -233,14 +219,12 @@ import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
   buildGroupMenuItems,
-  buildSidebarThreadMenuItems,
   canMarkLatestRunUnread,
   joinMenuGroups,
   isThreadTriageAction,
-  threadActionRequiresOperate,
+  THREAD_ACTION_ICONS,
 } from "./threadActionMenu.logic";
-import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
-import { popOutThread } from "../threadPopoutActions";
+import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
 import {
   applySidebarThreadDrop,
   groupSidebarThreadsByProject,
@@ -288,8 +272,6 @@ import {
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
-import { copyThreadReference } from "../lib/copyThreadReference";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -1123,9 +1105,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const composerRef = useComposerHandleContext();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
-  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
-  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
     settleThread,
@@ -1137,11 +1117,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
     requestThreadsUnpinConfirmation,
-    turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
-    archiveThread,
     deleteThread,
   } = useThreadActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1175,17 +1153,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         stackedThreadToast({
           type: "error",
           title: gt`Failed to copy branch`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    },
-  });
-  const { copyToClipboard: copyThreadIdToClipboard } = useCopyToClipboard<{ threadId: ThreadId }>({
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to copy thread ID`,
           description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
@@ -3312,6 +3279,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
+  const { openMenu: openThreadMenu } = useThreadActionMenu();
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -3378,13 +3346,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           joinMenuGroups([
             [
               ...(unpinMenuItem
-                ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
+                ? [
+                    {
+                      ...unpinMenuItem,
+                      icon: THREAD_ACTION_ICONS.unpin,
+                      disabled: !canOperateThreads(pinnedSelectedThreads),
+                    },
+                  ]
                 : []),
               ...(canSnoozeSelection
                 ? [
                     {
                       id: "snooze",
                       label: gt`Snooze (${{ count }})`,
+                      icon: THREAD_ACTION_ICONS.snooze,
                       disabled: !canOperateThreads(selectedThreads, true),
                       children: [
                         ...snoozePresets.map((preset) => ({
@@ -3406,6 +3381,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 id: "settle",
                 label: gt`Settle (${{ count: settlingThreads.length }})`,
+                icon: THREAD_ACTION_ICONS.settle,
                 disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads, true),
               },
               ...(markUnreadThreads.length > 0
@@ -3413,6 +3389,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       id: "mark-unread",
                       label: gt`Mark unread (${{ count: markUnreadThreads.length }})`,
+                      icon: THREAD_ACTION_ICONS["mark-unread"],
                     },
                   ]
                 : []),
@@ -3422,6 +3399,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? [
                     {
                       ...titleRegenerationMenuItem,
+                      icon: THREAD_ACTION_ICONS["regenerate-title"],
                       disabled:
                         titleRegenerationMenuItem.disabled ||
                         !canOperateThreads(regeneratableTitleThreads),
@@ -3442,7 +3420,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             [
               {
                 id: "delete",
-                label: gt`Delete (${{ count }})`,
+                label: confirmThreadDelete ? gt`Delete (${{ count }})…` : gt`Delete (${{ count }})`,
+                icon: THREAD_ACTION_ICONS.delete,
                 destructive: true,
                 disabled: !canOperateThreads(selectedThreads),
               },
@@ -3626,7 +3605,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 hasPath: Boolean(workspacePath),
                 hasBranch: Boolean(session.branch),
                 hasProject: projectGroup != null,
-                splitMenuItems: buildSplitContextMenuItems(draftTarget),
+                splitMenuItems: buildSplitContextMenuItems(draftTarget, messages),
               },
               messages,
             ),
@@ -3671,291 +3650,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       source: ContextMenuSource,
       fromSearch = false,
     ) => {
-      void (async () => {
-        const api = readLocalApi();
-        if (!api) return;
-        const threadKey = scopedThreadKey(threadRef);
-        const selectionState = useThreadSelectionStore.getState();
-        // Search results are not selectable rows, so they always act on their own thread.
-        if (
-          !fromSearch &&
-          selectionState.hasSelection() &&
-          selectionState.selectedThreadKeys.has(threadKey)
-        ) {
-          await handleMultiSelectContextMenu(position, source);
-          return;
-        }
-        // Search results also reach threads in collapsed shelves, which are not rendered rows.
-        const thread =
-          threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
-        if (!thread) return;
-        const threadWorkspacePath =
-          thread.worktreePath ??
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-          null;
-        const configLoaded = serverConfigs.has(thread.environmentId);
-        const isRegeneratingTitle = thread.titleRegeneration != null;
-        const isSettled = settledThreadKeysRef.current.has(threadKey);
-        const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
-        const isPinned = thread.pinnedAt != null;
-        const snoozePresets = resolveSnoozePresets(
-          new Date(),
-          timestampFormat,
-          thread.environmentId,
-          messages,
-        );
-        // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
-        const wasPoppedOut = isThreadPoppedOut(threadRef);
-        const threadSplitTarget = {
-          kind: "thread",
-          environmentId: threadRef.environmentId,
-          threadId: threadRef.threadId,
-        } as const;
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            buildSidebarThreadMenuItems(
-              {
-                canOperate: readEnvironmentScope(
-                  threadRef.environmentId,
-                  AuthOrchestrationOperateScope,
-                ),
-                canTriage: threadTriagePermitted(threadRef.environmentId),
-                splitMenuItems: isSplitPaneThread(thread)
-                  ? buildSplitContextMenuItems(threadSplitTarget)
-                  : [],
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                  ? { grouped: !!thread.group }
-                  : {}),
-                branch: thread.branch ?? null,
-                isPinned,
-                isSettled,
-                isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-                isRegeneratingTitle,
-                isRunning: !threadRuntimeCanArchive(thread.runtime),
-                hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
-                canShareOnTeamRelay: appAtomRegistry.get(
-                  canShareOnTeamRelayAtom(threadRef.environmentId),
-                ),
-                canShareWithGuest: appAtomRegistry.get(
-                  canShareWithGuestAtom(threadRef.environmentId),
-                ),
-                canMoveWorkspace: canMoveThreadWorkspace(thread),
-                canContinueElsewhere:
-                  threadCanStartHandoff(thread.handoff) &&
-                  readCanMoveThreads(threadRef.environmentId),
-                canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-                canRename: !fromSearch,
-                // With Labs off, an open window still offers its way back.
-                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
-                isPoppedOut: wasPoppedOut,
-                ...(threadKey === routeThreadKey
-                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
-                  : {}),
-                supports: {
-                  settlement: configLoaded,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
-                  titleRegeneration: configLoaded,
-                },
-                snoozePresets,
-                confirmsDelete: confirmThreadDelete,
-              },
-              messages,
-            ),
-            position,
-            source,
-            { minWidth: 176 },
-          ),
-        );
-        if (clicked._tag === "Failure" || clicked.value === null) return;
-        if (isSplitContextAction(clicked.value)) {
-          runSplitContextMenuAction(clicked.value, threadSplitTarget, thread.title);
-          return;
-        }
-        if (
-          threadActionRequiresOperate(clicked.value) &&
-          !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
-        )
-          return;
-        if (clicked.value?.startsWith("snooze:")) {
-          const preset =
-            clicked.value === "snooze:custom"
-              ? await requestCustomSnooze()
-              : pickSnoozePreset(
-                  snoozePresets,
-                  clicked.value.slice("snooze:".length),
-                  timestampFormat,
-                  thread.environmentId,
-                  messages,
-                );
-          if (preset) attemptSnooze(threadRef, preset);
-          return;
-        }
-        switch (clicked.value) {
-          case "group":
-            openThreadGroupDialog({ kind: "add", threads: [thread] });
-            return;
-          case "ungroup":
-            void setThreadGroups(ungrouped([thread]));
-            return;
-          case "popout":
-            if (wasPoppedOut) closeThreadPopout(threadRef);
-            else popOutThread(threadRef, messages);
-            return;
-          case "settle":
-            attemptSettle(threadRef);
-            return;
-          case "unsettle":
-            attemptUnsettle(threadRef);
-            return;
-          case "unsnooze":
-            attemptUnsnooze(threadRef);
-            return;
-          case "pin":
-            attemptPin(threadRef);
-            return;
-          case "unpin":
-            attemptUnpin(threadRef);
-            return;
-          case "turn-into-project": {
-            const result = await turnThreadIntoProject(threadRef);
-            if (result._tag === "Success") {
-              toastManager.add({
-                type: "success",
-                title: gt`Project created`,
-                description: thread.title,
-              });
-            } else if (!isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Could not turn thread into a project`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-            }
-            return;
-          }
-          case "rename":
-            startThreadRename(threadRef, thread.title);
-            return;
-          case "share-guest":
-            openGuestShareDialog(threadRef);
-            return;
-          case "share-team-relay":
-            openTeamRelayShareDialog(threadRef);
-            return;
-          case "move-workspace":
-            openThreadWorkspaceDialog(threadRef, "project");
-            return;
-          case "continue-elsewhere":
-            openThreadHandoffDialog(threadRef);
-            return;
-          case "regenerate-title": {
-            if (isRegeneratingTitle) return;
-            const toast = titleRegenerationToast(
-              [
-                await regenerateThreadTitle({
-                  environmentId: threadRef.environmentId,
-                  input: { threadId: threadRef.threadId },
-                }),
-              ],
-              messages,
-            );
-            if (toast) toastManager.add(toast);
-            return;
-          }
-          case "mark-unread":
-            markThreadUnread(threadRef);
-            return;
-          case "copy-path":
-            if (!threadWorkspacePath) {
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Path unavailable`,
-                  description: gt`This thread does not have a workspace path to copy.`,
-                }),
-              );
-              return;
-            }
-            copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
-            return;
-          case "copy-branch":
-            if (thread.branch) {
-              copyBranchToClipboard(thread.branch, { branch: thread.branch });
-            }
-            return;
-          case "copy-thread":
-            void copyThreadReference(
-              threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl(), messages),
-            );
-            return;
-          case "copy-thread-id":
-            copyThreadIdToClipboard(thread.id, { threadId: thread.id });
-            return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt`Thread archived, but navigation failed`
-                    : gt`Failed to archive thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
-            return;
-          }
-          case "delete": {
-            if (confirmThreadDelete) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
-                  ].join("\n"),
-                  { variant: "destructive" },
-                ),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            const result = await deleteThread(threadRef);
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Failed to delete thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
-            return;
-          }
-          default:
-            return;
-        }
-      })();
+      const threadKey = scopedThreadKey(threadRef);
+      const selectionState = useThreadSelectionStore.getState();
+      // Search results are not selectable rows, so they always act on their own thread.
+      if (
+        !fromSearch &&
+        selectionState.hasSelection() &&
+        selectionState.selectedThreadKeys.has(threadKey)
+      ) {
+        void handleMultiSelectContextMenu(position, source);
+        return;
+      }
+      openThreadMenu(
+        {
+          threadRef,
+          // A search result has no inline title editor.
+          onStartRename: fromSearch ? undefined : (title) => startThreadRename(threadRef, title),
+          // No Find: it searches the open thread's messages, from that thread's own header.
+          ...(threadKey === routeThreadKey
+            ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
+            : {}),
+        },
+        position,
+        source,
+      );
     },
   );
   const handleSearchResultContextMenu = useStableCallback(

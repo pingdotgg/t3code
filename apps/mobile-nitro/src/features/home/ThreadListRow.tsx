@@ -1966,7 +1966,7 @@ const SWIPE_BUTTONS = {
   },
   pin: { label: msg({ context: "verb, thread action" })`Pin`, icon: "pin" },
   unpin: { label: msg({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" },
-  "copy-thread": { label: msg("Copy thread"), shortLabel: msg("Copy"), icon: "text.bubble" },
+  "copy-thread": { label: msg("Copy link"), shortLabel: msg("Copy"), icon: "link" },
   "mark-unread": {
     label: msg("Mark unread"),
     shortLabel: msg({ context: "short swipe button to mark a thread unread" })`Unread`,
@@ -2021,7 +2021,7 @@ function threadRowMenu(input: {
   const { thread, context, resolve: m } = input;
   const DELETE: RowMenuAction = {
     id: "delete",
-    title: m(msg({ context: "verb, thread action" })`Delete`),
+    title: m(msg({ context: "verb, thread action" })`Delete…`),
     image: "trash",
     destructive: true,
   };
@@ -2044,7 +2044,7 @@ function threadRowMenu(input: {
   ];
   const arrangeAction: RowMenuAction = {
     id: "arrange",
-    title: m(msg("Arrange threads")),
+    title: m(msg("Arrange threads…")),
     image: "line.3.horizontal",
   };
   const reorder: RowMenuAction[] = context.reorderSupported
@@ -2169,6 +2169,25 @@ function threadRowMenu(input: {
           },
         ]
       : []),
+  ];
+  const share: RowMenuAction[] = [
+    ...(input.canShareWithGuest
+      ? [{ id: "share-guest", title: m(msg("Share with guest…")), image: "person.badge.plus" }]
+      : []),
+    ...(input.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere",
+            title: m(msg("Continue on another machine…")),
+            image: "arrow.up.right",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
+          },
+        ]
+      : []),
+  ];
+  const copy: RowMenuAction[] = [
+    { id: "copy-thread", title: m(msg("Copy link")), image: "link" },
+    { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
     ...(thread.branch
       ? [
           {
@@ -2179,31 +2198,13 @@ function threadRowMenu(input: {
         ]
       : []),
   ];
-  const handOff: RowMenuAction[] = [
-    ...(input.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere",
-            title: m(msg("Continue on another machine")),
-            image: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
-        ]
-      : []),
-    ...(input.canShareWithGuest
-      ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
-      : []),
-  ];
-  const copy: RowMenuAction[] = [
-    { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
-    { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
-  ];
   const shared = {
     secondary: groupsUnderMore ? [...secondaryMeta, ...groupMenuItems] : secondaryMeta,
-    handOff,
+    autoSettle,
+    share,
     destructive: [DELETE],
   };
-  const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
+  const trailingWithArchive = [...copy, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
     layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   const settle: RowMenuAction = {
@@ -2215,7 +2216,7 @@ function threadRowMenu(input: {
     return layout({
       ...shared,
       direct: [
-        { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" },
+        { id: "unsnooze", title: m(msg({ context: "verb, thread action" })`Wake`), image: "clock" },
         ...(canSettleSnoozedThread({
           settledOverride: thread.settledOverride,
           settlementSupported: context.settlementSupported,
@@ -2240,12 +2241,12 @@ function threadRowMenu(input: {
     return layout({
       ...shared,
       direct: [
+        ...pin,
         {
           id: "unsettle",
           title: m(msg({ context: "verb, thread action" })`Un-settle`),
           image: "arrow.uturn.backward",
         },
-        ...pin,
         ...quickTail,
       ],
       organize: [
@@ -2266,7 +2267,7 @@ function threadRowMenu(input: {
     : [];
   const entries = layout({
     ...shared,
-    direct: [settle, ...snooze, ...pin, ...quickTail],
+    direct: [...pin, ...snooze, settle, ...quickTail],
     organize: [...organizeBase, ...reorder],
     trailing: trailingWithArchive,
   });

@@ -100,7 +100,6 @@ import {
   PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
-  UserPlusIcon,
   Code2Icon,
   ListIcon,
   MessagesSquareIcon,
@@ -315,13 +314,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
-import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
-import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import {
-  canShareOnTeamRelayAtom,
-  useTeamRelayChatEnvironmentId,
-} from "./teamRelay/teamRelayAvailability";
-import { openTeamRelayShareDialog } from "./teamRelay/teamRelayShareDialogState";
+import { useTeamRelayChatEnvironmentId } from "./teamRelay/teamRelayAvailability";
 import { useBotsEnabledEnvironmentIds } from "./bots/botPresentation";
 import { useCommsTabs } from "./comms/useCommsTabs";
 import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
@@ -617,12 +610,6 @@ function OpenCommandPaletteDialog(props: {
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
-  );
-  const canShareActiveThreadWithGuest = useAtomValue(
-    canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
-  );
-  const canShareActiveThreadOnTeamRelay = useAtomValue(
-    canShareOnTeamRelayAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
   const teamRelayEnvId = useTeamRelayChatEnvironmentId();
   const commsTabs = useCommsTabs(teamRelayEnvId).tabs;
@@ -1009,7 +996,6 @@ function OpenCommandPaletteDialog(props: {
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
-    projectCwd: currentProjectCwd,
   });
   const currentProjectCwdForBrowse =
     workspaceFolder === null &&
@@ -1977,44 +1963,6 @@ function OpenCommandPaletteDialog(props: {
         run: runSharing(entry),
       });
     }
-  }
-
-  if (activeThread !== null && canShareActiveThreadWithGuest) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:share-thread-with-guest",
-      searchTerms: ["share", "guest", "invite", "link", "teammate"],
-      title: gt`Share with guest`,
-      icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openGuestShareDialog(threadRef);
-      },
-    });
-  }
-
-  if (activeThread !== null && canShareActiveThreadOnTeamRelay) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:share-thread-on-team-relay",
-      searchTerms: [
-        "share",
-        "ping",
-        "messaging",
-        "messages",
-        "team",
-        "relay",
-        "colleague",
-        "collaborate",
-        "teammate",
-      ],
-      title: gt`Share in Ping`,
-      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openTeamRelayShareDialog(threadRef);
-      },
-    });
   }
 
   if (activeThread !== null) {

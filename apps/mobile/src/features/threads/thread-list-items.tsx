@@ -408,7 +408,7 @@ const CARD_MENU_ACTIONS: UnresolvedMenuAction[] = [
   { id: "settle", title: msg({ context: "verb, thread action" })`Settle`, image: "checkmark" },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -422,17 +422,17 @@ const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
 ];
 
 const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "unsnooze", title: msg("Wake thread"), image: "clock" },
+  { id: "unsnooze", title: msg({ context: "verb, thread action" })`Wake`, image: "clock" },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -446,7 +446,7 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
   {
     id: "delete",
-    title: msg({ context: "verb, thread action" })`Delete`,
+    title: msg({ context: "verb, thread action" })`Delete…`,
     image: "trash",
     attributes: { destructive: true },
   },
@@ -2035,6 +2035,26 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             } satisfies MenuAction,
           ]
         : []),
+    ];
+    const shareActions: MenuAction[] = [
+      ...(canShareWithGuest
+        ? [{ id: "share-guest", title: gt`Share with guest…`, image: "person.badge.plus" }]
+        : []),
+      ...(canContinueElsewhere
+        ? [
+            {
+              id: "continue-elsewhere",
+              title: gt`Continue on another machine…`,
+              image: "arrow.up.right",
+              // The server refuses a move while a turn runs.
+              attributes: { disabled: !threadCanArchive(thread.runtime) },
+            } satisfies MenuAction,
+          ]
+        : []),
+    ];
+    const copyActions: MenuAction[] = [
+      { id: "copy-thread", title: gt`Copy link`, image: "link" },
+      { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
       ...(thread.branch
         ? [
             {
@@ -2045,32 +2065,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ]
         : []),
     ];
-    const handOffActions: MenuAction[] = [
-      ...(canContinueElsewhere
-        ? [
-            {
-              id: "continue-elsewhere",
-              title: gt`Continue on another machine`,
-              image: "arrow.up.right",
-              // The server refuses a move while a turn runs.
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
-            } satisfies MenuAction,
-          ]
-        : []),
-      ...(canShareWithGuest
-        ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
-        : []),
-    ];
-    const copyActions: MenuAction[] = [
-      { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
-      { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
-    ];
     const archiveAction = localized(LEGACY_MENU_ACTIONS[0]!);
     const shared = {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
-      handOff: handOffActions,
+      autoSettle: autoSettleMenuItems,
+      share: shareActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const trailingWithArchive = [...copyActions, archiveAction];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2108,7 +2109,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       return layoutThreadListRowMenuActions(
         {
           ...shared,
-          direct: [localized(SLIM_MENU_ACTIONS[0]!), ...pinMenuItems, ...quickTail],
+          direct: [...pinMenuItems, localized(SLIM_MENU_ACTIONS[0]!), ...quickTail],
           organize: [
             ...organizeBase,
             ...reorderMenuItems.filter(
@@ -2125,7 +2126,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       {
         ...shared,
         direct: [
-          localized(CARD_MENU_ACTIONS[0]!),
+          ...pinMenuItems,
           ...(swipeActions.secondary === "snooze"
             ? [
                 {
@@ -2136,7 +2137,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
                 },
               ]
             : []),
-          ...pinMenuItems,
+          localized(CARD_MENU_ACTIONS[0]!),
           ...quickTail,
         ],
         organize: [...organizeBase, ...reorderMenuItems],
@@ -2373,13 +2374,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : id === "unpin"
           ? ([gt({ context: "verb, thread action" })`Unpin`, "pin.slash"] as const)
           : id === "copy-thread"
-            ? ([gt`Copy`, "text.bubble"] as const)
+            ? ([gt`Copy`, "link"] as const)
             : ([
                 gt({ context: "short swipe button to mark a thread unread" })`Unread`,
                 "envelope.badge",
               ] as const);
     const name =
-      id === "copy-thread" ? gt`Copy thread` : id === "mark-unread" ? gt`Mark unread` : label;
+      id === "copy-thread" ? gt`Copy link` : id === "mark-unread" ? gt`Mark unread` : label;
     return {
       label,
       icon,

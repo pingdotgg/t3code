@@ -25,9 +25,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { EllipsisIcon, EyeIcon, LogOutIcon, SquareIcon, UsersIcon } from "lucide-react";
+import { EllipsisIcon, EyeIcon, SquareIcon, UsersIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { isElectron } from "~/env";
 import { useNowMinuteSeconds } from "~/hooks/useNowMinute";
 import { useEnvironmentQuery } from "~/state/query";
@@ -53,15 +54,6 @@ import {
   type TeamRelayComposerSubmit,
 } from "../teamRelay/TeamRelayComposer";
 import { useTeamRelayChatAction } from "../teamRelay/useTeamRelayChatAction";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -72,11 +64,11 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "../ui/empty";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { useSharedThreadMenu } from "./useSharedThreadMenu";
 
 /** Drafts outlive the view, so going to another thread and back keeps what was typed. */
 const drafts: RelayDrafts = new Map();
@@ -105,12 +97,7 @@ export function SharedThreadView({
   const channel = overview.data?.channels.find((candidate) => candidate.groupId === groupId);
   if (overview.data !== null && channel?.member === true)
     return (
-      <SharedThread
-        environmentId={environmentId}
-        overview={overview.data}
-        channel={channel}
-        onChanged={() => overview.refresh()}
-      />
+      <SharedThread environmentId={environmentId} overview={overview.data} channel={channel} />
     );
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -221,12 +208,10 @@ function SharedThread({
   environmentId,
   overview,
   channel,
-  onChanged,
 }: {
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly channel: TeamRelayChatChannel;
-  readonly onChanged: () => void;
 }) {
   const gt = useGT();
   const { groupId } = channel;
@@ -311,15 +296,7 @@ function SharedThread({
       title={channel.name}
       subtitle={channel.owner === true ? gt`Shared by you` : gt`Shared by ${{ name: owner }}`}
     >
-      <SharedThreadTools
-        environmentId={environmentId}
-        channel={channel}
-        access={access}
-        busy={busy}
-        onLeave={async () => {
-          if ((await act({ _tag: "leaveThread", groupId })) !== null) onChanged();
-        }}
-      />
+      <SharedThreadTools environmentId={environmentId} channel={channel} access={access} />
     </SharedThreadHeader>
   );
 
@@ -437,19 +414,15 @@ function SharedThreadTools({
   environmentId,
   channel,
   access,
-  busy,
-  onLeave,
 }: {
   readonly environmentId: EnvironmentId;
   readonly channel: TeamRelayChatChannel;
   readonly access: SharedThreadAccess;
-  readonly busy: boolean;
-  readonly onLeave: () => Promise<void>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
-  const [leaving, setLeaving] = useState(false);
+  const { openMenu } = useSharedThreadMenu(environmentId);
   const { threadId } = channel;
   return (
     <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
@@ -475,47 +448,26 @@ function SharedThreadTools({
         conversationKey={teamRelayConversationKey({ _tag: "group", groupId: channel.groupId })}
         kind="t3_thread"
       />
-      {channel.owner === true || channel.botThread === true ? null : (
-        <Menu>
-          <MenuTrigger
-            render={<Button size="icon-sm" variant="ghost" aria-label={gt`Thread actions`} />}
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem variant="destructive" disabled={busy} onClick={() => setLeaving(true)}>
-              <LogOutIcon />
-              <T>Leave shared thread</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
-      )}
-      <AlertDialog open={leaving} onOpenChange={setLeaving}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              <T>Leave this shared thread?</T>
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <T>It leaves your Threads list. Its owner can share it with you again.</T>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                setLeaving(false);
-                void onLeave();
-              }}
-            >
-              <T context="leave a shared thread">Leave</T>
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label={gt`Thread actions`}
+        aria-haspopup="menu"
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          void openMenu(
+            {
+              groupId: channel.groupId,
+              title: channel.name,
+              canLeave: channel.owner !== true && channel.botThread !== true,
+            },
+            { x: rect.right, y: rect.bottom + 4 },
+            contextMenuSourceOf(event),
+          );
+        }}
+      >
+        <EllipsisIcon />
+      </Button>
     </div>
   );
 }
