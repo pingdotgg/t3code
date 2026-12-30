@@ -55,6 +55,9 @@
     ["port"],
     "). Başka bir makinedeki bir T3 Code uygulaması bunu SSH üzerinden başlattıysa, o uygulama sunucuyu yeniden başlatır: oradaki SSH ortamını kaldırın ya da bağlantısını kesin veya o uygulamadan çıkın. Ardından sunucuyu durdurun ve T3 Code uygulamasını yeniden açın. Ayrıca ayrı bir T3CODE_HOME ayarlayıp çalışan sunucuyla eşleşebilirsiniz."
   ],
+  "98f22d2462790e6b": "Yerel ortam kapatılsın mı?",
+  "d477df43f982cd14": "Arka plan hizmeti zaten çalıştığından T3 Code kendi sunucusunu başlatamıyor. Hizmet çalışmaya devam eder; Ayarlar → Ortamlar bölümünden ona bağlanabilirsiniz.",
+  "ef38662af2745542": "Kapat ve aç",
   "8d0e24a49eef1cd1": "Geliştirme sunucusunu kontrol edip tekrar deneyin.",
   "84da4a267b180590": "Web uygulamasını bu klasöre derleyin. index.html göründüğünde pencere yeniden yüklenir.",
   "248cca9d2ff58753": "Özel ön yüz kullanılamıyor",
@@ -134,6 +137,7 @@
   "ed6261c81e85b1be": "Diğerlerini Gizle",
   "683ee862a8f20cb3": "Tümünü Göster",
   "3b81d07d6c446645": [["appName"], " Uygulamasından Çık"],
+  "e7526290d42a763c": [["appName"], " uygulamasını aç"],
   "0d91c5bf1f88e860": "Dosya",
   "3d4f5cfdfbc1ee83": "Geliştirici Araçlarını Kapat",
   "2fc9e196cf9b50a6": "Pencereyi Kapat",
