@@ -203,6 +203,17 @@ def main(exe):
         event = None
     check("Escape twice sends a stop event", event == {"event": "stop", "reason": "escape"}, str(event))
 
+    # The server calls a running batch off: it lets go of what it held, and the next one is unaffected.
+    request_id = helper.send("act", steps=[{"kind": "hold", "flags": 0x20000}, {"kind": "wait", "seconds": 8}], generation=0)
+    time.sleep(1)
+    helper.proc.stdin.write(json.dumps({"op": "cancel-act"}) + "\n")
+    helper.proc.stdin.flush()
+    cancelled = helper.reply(request_id, seconds=5)
+    check("a cancel stops the running batch", cancelled.get("stopped") == "cancelled", str(cancelled))
+    check("a cancelled batch holds no key", user32.GetAsyncKeyState(0x10) & 0x8000 == 0)
+    after = helper.call("act", steps=[{"kind": "wait", "seconds": 0.1}], generation=0)
+    check("the batch after a cancel runs", "stopped" not in after, str(after))
+
     # A person's mouse move while the agent holds the pointer ends the batch and keeps their cursor.
     request_id = helper.send("act", steps=[{"kind": "move", "at": {"x": 400, "y": 400}, "preset": "fast"}, {"kind": "wait", "seconds": 8}], generation=0)
     time.sleep(0.5)

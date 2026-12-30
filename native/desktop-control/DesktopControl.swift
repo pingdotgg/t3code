@@ -486,8 +486,8 @@ private func windowActedOn(by step: [String: Any]) -> CGWindowID? {
   }
 }
 
-func act(_ steps: [[String: Any]], generation: Int) -> [String: Any] {
-  stopSignal.begin(generation: generation)
+func act(_ steps: [[String: Any]], generation: Int, line: Int) -> [String: Any] {
+  stopSignal.begin(generation: generation, line: line)
   // Pointer stays borrowed across the turn (not released between batches/flushes); only released on
   // Session.finish or immediate user physical mouse takeover.
   defer {
@@ -533,8 +533,8 @@ private let tandemOps: Set<String> = [
   "read_screen", "act_element", "list_windows", "manage_window", "list_tabs", "manage_tab",
 ]
 
-func handle(_ line: String) async {
-  guard let data = line.data(using: .utf8),
+func handle(_ line: RequestLines.Line) async {
+  guard let data = line.text.data(using: .utf8),
     let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
   else { return reply(["ok": false, "error": "bad-request"]) }
   let id = request["id"] ?? NSNull()
@@ -567,7 +567,7 @@ func handle(_ line: String) async {
     let steps = request["steps"] as? [[String: Any]] ?? []
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
-    answer(act(steps, generation: request["generation"] as? Int ?? 0))
+    answer(act(steps, generation: request["generation"] as? Int ?? 0, line: line.number))
   case "launcher":
     onMain { launcher.summon() }
     answer([:])
@@ -675,7 +675,7 @@ func handle(_ line: String) async {
     let writes = !["read_screen", "list_windows", "list_tabs"].contains(op)
     onMain { session.begin(writes ? "Working" : "Looking") }
     defer { DispatchQueue.main.async { session.end() } }
-    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0) }
+    if writes { stopSignal.begin(generation: request["generation"] as? Int ?? 0, line: line.number) }
     answer(tandemRequest(op, request))
   case "cursor":
     let prefs = CursorPrefs(style: request["style"] as? String, color: request["color"] as? String)
@@ -713,8 +713,13 @@ struct DesktopControlHelper {
     }
     menuBar.refresh()
 
+    let lines = RequestLines(stopping: stopSignal)
     Thread.detachNewThread {
-      while let line = readLine() {
+      while let line = readLine() { lines.add(line) }
+      lines.close()
+    }
+    Thread.detachNewThread {
+      while let line = lines.next() {
         let finished = DispatchSemaphore(value: 0)
         Task.detached {
           await handle(line)

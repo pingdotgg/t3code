@@ -46,9 +46,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1063,6 +1065,7 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 /** A pill request stopped the batch; it is the thread's next message. */
 const STOPPED_THIS_TURN =
   "The user stopped Tandem for this turn. Don't use it again until they send a new message.";
+const TURN_ENDED = "This turn was stopped, which stopped these actions.";
 const STEERED =
   "The user sent you a new request from the Tandem pill, which stopped these actions. It's the next message in this thread: read it and follow it.";
 const USER_INTERRUPTED =
@@ -1426,10 +1429,38 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     Effect.map((current) => current.desktopControlRealtimeVoice === true),
     Effect.orElseSucceed(() => false),
   );
+  /** Calls at work in a thread, by the run that made them. */
+  const calls = new Set<{
+    readonly threadId: ThreadId;
+    readonly run: RunId | null | undefined;
+    readonly ended: Deferred.Deferred<never, DesktopControlUnavailableError>;
+  }>();
+  const endCalls = (threadId: ThreadId, runId: RunId) =>
+    Effect.forEach(
+      [...calls].filter((call) => call.threadId === threadId && call.run === runId),
+      (call) => Deferred.fail(call.ended, unavailable(TURN_ENDED)),
+      { discard: true },
+    );
+  /** Not every provider cancels a tool call when its turn is stopped, so the turn's end does it. */
+  const whileTurnLasts = <A, E, R>(caller: Caller, effect: Effect.Effect<A, E, R>) => {
+    const { threadId } = caller;
+    if (threadId === undefined) return effect;
+    return Effect.gen(function* () {
+      const ended = yield* Deferred.make<never, DesktopControlUnavailableError>();
+      const run = (yield* turns.current(threadId))?.run;
+      const call = { threadId, run, ended };
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() => calls.add(call)),
+        () => Effect.raceFirst(effect, Deferred.await(ended)),
+        () => Effect.sync(() => calls.delete(call)),
+      );
+    });
+  };
   yield* turns.runs.pipe(
     Stream.runForEach(({ threadId, runId, status }) =>
       Effect.gen(function* () {
         const word = FINISHED[status];
+        if (status === "interrupted" || status === "cancelled") yield* endCalls(threadId, runId);
         // A run that ended without saying "…" itself, as with tools only, isn't waiting.
         if (word !== undefined) {
           yield* setWait(threadId, (wait) => (wait?.run === runId ? wait : undefined));
@@ -2748,8 +2779,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   return DesktopControl.of({
     observe,
     snapshot,
-    act,
-    extended,
+    act: Effect.fnUntraced(function* (input, caller) {
+      return yield* whileTurnLasts(caller, act(input, caller));
+    }),
+    extended: Effect.fnUntraced(function* (op, params, caller, options) {
+      return yield* whileTurnLasts(caller, extended(op, params, caller, options));
+    }),
     speakReply,
     voice: tandemVoice.handle,
     voiceState: tandemVoice.state,
@@ -2820,6 +2855,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const helperName = windows ? "The Windows desktop helper" : "The macOS desktop helper";
   const layerScope = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
+  // Lines leave one at a time: a cancel is written while a request waits for its reply.
+  const writing = yield* Semaphore.make(1);
   const current = yield* Ref.make(Option.none<Running>());
   const stops = yield* PubSub.unbounded<StopReason>();
   const prompts = yield* PubSub.unbounded<PillEvent>();
@@ -3000,18 +3037,24 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     return running;
   });
 
+  const writeLine = (running: Running, line: string) =>
+    Stream.run(Stream.encodeText(Stream.make(`${line}\n`)), running.handle.stdin);
+
   // The helper answers one request at a time, in order, so a request is one line out and the next
   // line back.
   /**
-   * `whole` finishes once sent, even if its caller is interrupted: a reply nobody took would answer
-   * the next request, which ends the helper.
+   * A request that was sent is always answered, so an interrupted caller leaves its reply to be read
+   * before the next request goes out: read later, it would answer that one and end the helper.
+   * `cancels` also has the helper stop the request's steps, which would otherwise run to the end.
    */
   const request = (
     body: Record<string, unknown>,
     timeout: Duration.Input | undefined,
-    whole = false,
-  ) =>
-    lock.withPermits(1)(
+    cancels = false,
+  ) => {
+    /** The helper at work on this request; unset again before the next request can go out. */
+    let sentTo: Running | undefined;
+    const exchange = lock.withPermits(1)(
       Effect.gen(function* () {
         const running = Option.getOrUndefined(yield* Ref.get(current)) ?? (yield* start);
         const id = nextId++;
@@ -3020,9 +3063,14 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
         const line = yield* encodeRequest({ ...body, id }).pipe(
           Effect.catch(() => lost("The Hub could not encode a desktop helper request.")),
         );
-        yield* Stream.run(Stream.encodeText(Stream.make(`${line}\n`)), running.handle.stdin).pipe(
-          Effect.catch(() => lost(`${helperName} stopped.`)),
-        );
+        yield* writing
+          .withPermits(1)(
+            Effect.suspend(() => {
+              sentTo = running;
+              return writeLine(running, line);
+            }),
+          )
+          .pipe(Effect.catch(() => lost(`${helperName} stopped.`)));
         const take = Queue.take(running.replies);
         const next =
           timeout === undefined
@@ -3042,8 +3090,30 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
           return yield* unavailable(`${helperName} failed: ${header.error ?? "unknown"}.`);
         }
         return value;
-      }).pipe(whole ? Effect.uninterruptible : (exchange) => exchange),
+      }).pipe(Effect.ensuring(Effect.sync(() => (sentTo = undefined)))),
     );
+    // The one line with no id and no reply. A helper that is gone has stopped too.
+    const cancelSent = writing
+      .withPermits(1)(
+        Effect.suspend(() =>
+          sentTo === undefined ? Effect.void : writeLine(sentTo, '{"op":"cancel-act"}'),
+        ),
+      )
+      .pipe(Effect.ignore);
+    return Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const running = yield* exchange.pipe(
+          Effect.interruptible,
+          Effect.forkIn(layerScope, { startImmediately: true }),
+        );
+        return yield* restore(Fiber.join(running)).pipe(
+          Effect.onInterrupt(() =>
+            sentTo === undefined ? Fiber.interrupt(running) : cancels ? cancelSent : Effect.void,
+          ),
+        );
+      }),
+    );
+  };
 
   const unreadable = () => unavailable(`${helperName} answered in a form The Hub does not read.`);
 
@@ -3070,13 +3140,13 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 
   // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
   const act = (steps: ReadonlyArray<HelperStep>, generation: number) =>
-    request({ op: "act", steps, generation }, undefined).pipe(
+    request({ op: "act", steps, generation }, undefined, true).pipe(
       Effect.flatMap((value) => decodeAct(value).pipe(Effect.mapError(unreadable))),
     );
 
   // Longer than the helper's own limits: a waitFor of 10s, and a browser script of 8s.
   const extended = (op: TandemOp, params: Readonly<Record<string, unknown>>) =>
-    request({ ...params, op }, Duration.seconds(40));
+    request({ ...params, op }, Duration.seconds(40), TANDEM_WRITES.has(op));
 
   const stop = lock.withPermits(1)(
     Ref.get(current).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: end }))),
@@ -3088,7 +3158,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const status = (working: boolean, text: string) =>
     request({ op: "status", working, text }, undefined).pipe(Effect.flatMap(done));
   const notice = (text: string) =>
-    request({ op: "notice", text }, Duration.seconds(5), true).pipe(Effect.flatMap(done));
+    request({ op: "notice", text }, Duration.seconds(5)).pipe(Effect.flatMap(done));
   const reply = (text: string) =>
     request({ op: "reply", text }, undefined).pipe(Effect.flatMap(done));
   const answer = (text: string) =>
@@ -3106,8 +3176,6 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
             first,
           },
           Duration.seconds(5),
-          // A new reply interrupts the old one's pieces; a reply left unread would end the helper.
-          true,
         ).pipe(Effect.flatMap(done))
       : windowsPlayer
           .play(pcm, rate, first)

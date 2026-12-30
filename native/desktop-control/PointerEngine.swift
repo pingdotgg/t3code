@@ -1137,13 +1137,16 @@ func drag(from a: CGPoint, to b: CGPoint) throws {
     let end = pointer.agentLocation
     DispatchQueue.main.async { cursorEngine.setDragging(false, at: end) }
   }
-  try glide(to: b, dragging: .left)
+  let moved = Result { try glide(to: b, dragging: .left) }
+  // A stopped drag lets go where it got to; the button must never stay down.
+  let end = if case .success = moved { b } else { pointer.agentLocation }
   let up = CGEvent(
-    mouseEventSource: eventSource, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left)
+    mouseEventSource: eventSource, mouseType: .leftMouseUp, mouseCursorPosition: end, mouseButton: .left)
   if held.flags != 0 { up?.flags = CGEventFlags(rawValue: held.flags) }
   up?.setIntegerValueField(.mouseEventClickState, value: 1)
   setMouseDeltas(up, dx: 0, dy: 0)
   postMouse(up, waitForDelivery: true)
+  try moved.get()
 }
 
 /// Smooth pixel-unit scrolling (`kCGScrollEventUnitPixel`) with location and held modifiers preserved.

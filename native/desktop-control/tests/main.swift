@@ -267,6 +267,31 @@ expectStop(signal, "steer", "a batch chosen before the newest request stops at o
 signal.begin(generation: second)
 expectStop(signal, nil, "a batch chosen after reading the newest request runs")
 
+// RequestLines: a cancel reaches a running batch, and stops nothing sent after it.
+let lineSignal = StopSignal()
+let lines = RequestLines(stopping: lineSignal)
+lines.add(#"{"id":1,"op":"act"}"#)
+lines.add(#"{"id":2,"op":"type","text":"cancel-act"}"#)
+let begun = lines.next()!
+lineSignal.begin(generation: 0, line: begun.number)
+expectStop(lineSignal, nil, "a request that mentions cancel-act stops nothing")
+lines.add(#"{"op":"cancel-act"}"#)
+expectStop(lineSignal, "cancelled", "a cancel stops the batch that runs")
+let queued = lines.next()!
+lineSignal.begin(generation: 0, line: queued.number)
+expectStop(lineSignal, "cancelled", "a cancel stops a batch read before it that had not begun")
+lines.add(#"{"id":3,"op":"act"}"#)
+let later = lines.next()!
+lineSignal.begin(generation: 0, line: later.number)
+expectStop(lineSignal, nil, "a batch sent after the cancel runs")
+lines.close()
+if begun.text.contains("act"), queued.text.contains("type"), later.text.contains(":3"), lines.next() == nil {
+  print("ok - requests come in order and the end comes last")
+} else {
+  failures += 1
+  print("FAIL - requests come in order and the end comes last")
+}
+
 // Timing log: voiceEnd follows the microphone's last loud sound, not a late transcript arrival.
 var timed = VoiceEndpointer(careful: false)
 timed.level(0.4, at: 10.0)

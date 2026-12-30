@@ -1335,6 +1335,97 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("a cancelled batch stops in the helper before the next one starts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // A batch that waits runs until it is called off; everything else waits its turn behind it.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+const log = [];
+let queued = [], running;
+const answer = (body) => console.log(JSON.stringify(body));
+const next = () => {
+  while (running === undefined && queued.length > 0) {
+    const { id, op, steps } = queued.shift();
+    if (op === "act" && steps[0].kind === "wait") {
+      running = id;
+      log.push("wait");
+      answer({ event: "opened" });
+    } else {
+      if (op === "act") log.push(steps[0].kind);
+      answer({ id, ok: true, results: steps?.map(() => ({ status: "done", detail: log.join() })) });
+    }
+  }
+};
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.op !== "cancel-act") queued.push(request);
+  else if (running !== undefined) {
+    log.push("cancelled");
+    answer({ id: running, ok: true, results: [], stopped: "cancelled" });
+    running = undefined;
+  }
+  next();
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const began = yield* mac.prompts.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const batch = yield* mac
+          .act([{ kind: "wait", seconds: 60 }], 0)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.join(began);
+        const unsent = yield* mac
+          .act([{ kind: "type", text: "unsent" }], 0)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.interrupt(unsent);
+        yield* Fiber.interrupt(batch);
+        const after = yield* mac.act([{ kind: "press", keyCode: 0, flags: 0 }], 0);
+        // The same helper process, or its log would start over.
+        expect(after.results).toEqual([{ status: "done", detail: "wait,cancelled,press" }]);
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ends a stopped turn's batch even when its agent never cancels the call", () =>
+    Effect.gen(function* () {
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const began = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
+      const { sent, layer } = setup({
+        runs,
+        whileActing: () =>
+          Deferred.succeed(began, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(ended, undefined)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const batch = yield* desktop
+          .act({ commands: "click 1 1\nwait 60" }, thread)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(began);
+        yield* Queue.offer(runs, { threadId: other.threadId, status: "interrupted" });
+        yield* Queue.offer(runs, { threadId: thread.threadId, status: "interrupted" });
+        expect((yield* Fiber.join(batch)).message).toContain("turn was stopped");
+        yield* Deferred.await(ended);
+        expect(sent).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.live("names the utterance it acknowledges apart from the request", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
