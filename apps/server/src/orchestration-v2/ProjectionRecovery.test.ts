@@ -1090,6 +1090,56 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s settles a stale provider thread without making it active again",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread(`stale-provider:${trigger}`);
+      const previousId = ProviderThreadId.make(`provider-thread:${trigger}:previous`);
+      const currentId = ProviderThreadId.make(`provider-thread:${trigger}:current`);
+      for (const [id, name, status] of [
+        [previousId, "antigravity", "active"],
+        [currentId, "codex", "idle"],
+      ] as const) {
+        yield* projections.apply({
+          id: EventId.make(`event:${id}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver: ProviderDriverKind.make(name),
+          providerInstanceId: ProviderInstanceId.make(name),
+          occurredAt: now,
+          payload: {
+            id,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            driver: ProviderDriverKind.make(name),
+            providerInstanceId: ProviderInstanceId.make(name),
+            providerSessionId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            pendingBackgroundTasks: [],
+          },
+        });
+      }
+
+      yield* recovery.reconcile(trigger);
+
+      const recovered = yield* projections.getThreadProjection(threadId);
+      assert.equal(recovered.providerThreads.find(({ id }) => id === previousId)?.status, "idle");
+      assert.equal(recovered.thread.activeProviderThreadId, currentId);
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
