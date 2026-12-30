@@ -394,6 +394,8 @@ export const DiffViewModel = Schema.Struct({
   ),
   /** Whether the folder is a git repository; apps/web offers Diff only there. True until known. */
   gitRepository: Schema.Boolean,
+  /** The folder `gitRepository` answers for; another folder is a repository until known. */
+  gitRepositoryCwd: Schema.String,
   /** The tab whose context menu is open. */
   tabMenu: Schema.NullOr(Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number })),
   /** apps/web's Shift-click range, from the active tab to `endId`. */
@@ -540,7 +542,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   PaintedAfterMissedFocus: { id: Schema.String, attempt: Schema.Number },
   ReceivedRelations: { relations: ThreadRelations },
   RequestedRevealFolder: { path: Schema.String },
-  ChangedGitRepository: { isRepository: Schema.Boolean },
+  ChangedGitRepository: { cwd: Schema.String, isRepository: Schema.Boolean },
   RequestedOpenPullRequest: {
     host: Schema.String,
     repository: Schema.String,
@@ -1443,6 +1445,10 @@ const withDiffContext = (
     : model;
 };
 
+/** Whether the panel's folder is a repository; a folder not yet asked about counts as one. */
+const inRepository = (props: DiffViewProps, model: DiffViewModel) =>
+  model.gitRepository || model.gitRepositoryCwd !== props.cwd;
+
 /** Which surfaces the panel can open now, as its launcher and "+" menu offer them. */
 const surfaceAvailability = (props: DiffViewProps, model: DiffViewModel) => {
   const threadId = props.threadId;
@@ -1450,7 +1456,7 @@ const surfaceAvailability = (props: DiffViewProps, model: DiffViewModel) => {
     browser: model.serverBrowser && threadId.length > 0,
     terminal: threadId.length > 0 && props.cwd.length > 0,
     files: props.cwd.length > 0,
-    diff: props.cwd.length > 0 && model.gitRepository,
+    diff: props.cwd.length > 0 && inRepository(props, model),
     pullRequest: model.relations?.current != null,
     pullRequests:
       linkedPullRequests(model.relations).length > 0 || (model.relations?.issues.length ?? 0) > 0,
@@ -1646,6 +1652,7 @@ export const DiffViewNoDeps = Html.component({
       filesReveal: "",
       pendingSaves: [],
       gitRepository: true,
+      gitRepositoryCwd: "",
       tabMenu: null,
       selection: null,
       shiftPressedId: null,
@@ -1812,7 +1819,8 @@ export const DiffViewNoDeps = Html.component({
     PressedBackToSubagents: ($) => openSurface($, SUBAGENTS_SURFACE),
     PressedRemoteSubagentRow: ($, { thread }) =>
       $.emit(DiffViewEvents.RequestedOpenThread({ thread })),
-    ChangedGitRepository: ($, { isRepository }) => $.evolve({ gitRepository: isRepository }),
+    ChangedGitRepository: ($, { cwd, isRepository }) =>
+      $.evolve({ gitRepository: isRepository, gitRepositoryCwd: cwd }),
     ChangedTabFavicon: ($, { tabId, favicon }) => {
       const { [tabId]: _previous, ...others } = $.model.tabFavicons;
       return $.evolve({ tabFavicons: favicon === null ? others : { ...others, [tabId]: favicon } });
@@ -2452,7 +2460,7 @@ export const DiffViewNoDeps = Html.component({
                     Stream.map((status) => status.isRepo),
                     Stream.changes,
                     Stream.map((isRepository) =>
-                      DiffViewMessage.ChangedGitRepository({ isRepository }),
+                      DiffViewMessage.ChangedGitRepository({ cwd: props.cwd, isRepository }),
                     ),
                     Stream.catch(() => Stream.empty),
                   ),
@@ -3129,7 +3137,7 @@ export const DiffViewNoDeps = Html.component({
     const body = (surface: Surface) => {
       switch (surface.kind) {
         case "diff":
-          if (!model.gitRepository) {
+          if (!inRepository(props, model)) {
             return Empty(h, {
               size: "compact",
               title: m(msg("Diff")),

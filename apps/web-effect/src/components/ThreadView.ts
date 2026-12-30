@@ -5587,7 +5587,8 @@ const ThreadViewBase = Html.component({
             props: { revision: snapshot?.meta.workspaceRevision ?? null },
             view: () =>
               DiffView(h, {
-                key: `diff:${h.props.threadId}:${workspaceCwd}`,
+                // apps/web keys the panel by its thread: the workspace arriving later must not remount it.
+                key: `diff:${h.props.threadId}`,
                 props: {
                   ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
                   ...(h.props.diffPanelOpen ? {} : { open: false }),

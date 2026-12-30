@@ -143,7 +143,7 @@ it("diff.toggle leaves a folder with no diff as it was, as apps/web (#52359, #52
     .shared(RightPanelStore, emptyStore("rightPanel"))
     .keepPending("config")
     .keepPending("diffContext")
-    .send(DiffViewMessage.ChangedGitRepository({ isRepository: false }))
+    .send(DiffViewMessage.ChangedGitRepository({ cwd: props.cwd, isRepository: false }))
     .send(DiffViewMessage.ReceivedDiffToggle({ show: true }))
     .emitted(DiffViewEvents.RequestedClose());
   assert.notInclude(
@@ -152,6 +152,12 @@ it("diff.toggle leaves a folder with no diff as it was, as apps/web (#52359, #52
   );
   s.send(DiffViewMessage.ReceivedDiffToggle({ show: false })).expectNone();
   assert.notStrictEqual(s.current.model.activeId, "diff");
+  // The panel keeps its thread across a move to a worktree: that folder offers Diff until known.
+  s.props((current) => ({ ...current, cwd: "/repo/codething-mvp-worktree" }))
+    .send(DiffViewMessage.ReceivedDiffToggle({ show: true }))
+    .resolve(ChangeRightPanel, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.strictEqual(s.current.model.activeId, "diff");
 });
 
 it("a commit link opens its commit in the Diff tab unless a panel action came first (#48573)", () => {
