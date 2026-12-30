@@ -4976,50 +4976,57 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const gateway429 = {
+    message: "exceeded retry limit, last status: 429 Too Many Requests",
+    codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+  };
+  const planLimit = (scope: string) => ({
+    message: `You’ve hit your usage limit${scope}.`,
+    codexErrorInfo: "usageLimitExceeded",
+  });
   it.effect.each([
-    {
-      name: "gateway-429",
-      previousModel: "large-model",
-      error: {
-        message: "exceeded retry limit, last status: 429 Too Many Requests",
-        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
-      },
-      recovers: true,
-    },
-    {
-      name: "plan-limit-on-one-model",
-      previousModel: "large-model",
-      error: {
-        message: "You’ve hit your usage limit for Large. Switch to another model now.",
-        codexErrorInfo: "usageLimitExceeded",
-      },
-      recovers: true,
-    },
-    {
-      name: "plan-limit-on-every-model",
-      previousModel: "large-model",
-      error: { message: "You’ve hit your usage limit.", codexErrorInfo: "usageLimitExceeded" },
-      recovers: false,
-    },
-    {
-      name: "same-model",
-      previousModel: CODEX_TEST_MODEL_SELECTION.model,
-      error: {
-        message: "exceeded retry limit, last status: 429 Too Many Requests",
-        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
-      },
-      recovers: false,
-    },
+    { name: "smaller window", window: 47_500, error: gateway429, recovers: true },
+    { name: "limit on one model", window: 47_500, error: planLimit(" for Large"), recovers: true },
+    { name: "limit on the plan", window: 47_500, error: planLimit(""), recovers: false },
+    // Codex compacts on the selected model here, once its own lower threshold is reached.
+    { name: "equal windows", window: 258_400, error: gateway429, recovers: false },
+    { name: "history still fits", window: 200_000, error: gateway429, recovers: false },
+    { name: "same model", window: 47_500, last: "selected", error: gateway429, recovers: false },
   ])(
-    "[#69024] leaves a session whose previous model has no quota left to compact it ($name)",
-    ({ name, previousModel, error, recovers }) =>
+    "[#69024] blames the previous model only for an opening compaction it ran ($name)",
+    ({ name, window, last, error, recovers }) =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = `${yield* fs.makeTempDirectoryScoped()}/rollout.jsonl`;
+        const started = (turn_id: string, model_context_window: number) => ({
+          type: "event_msg",
+          payload: { type: "task_started", turn_id, model_context_window },
+        });
+        const usage = {
+          last_token_usage: { total_tokens: 180_000 },
+          model_context_window: 258_400,
+        };
         const { thread } = yield* openCodexHarness({
-          scenario: `previous-model-compaction-${name}`,
+          scenario: `opening-compaction-${name}`,
           client: {
             // Codex 0.180: the compaction never completes, and the prompt is recorded after it.
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
+                const model = last === "selected" ? CODEX_TEST_MODEL_SELECTION.model : "large";
+                const lines = [
+                  started("answered", 258_400),
+                  { type: "turn_context", payload: { turn_id: "answered", model } },
+                  { type: "event_msg", payload: { type: "token_count", info: usage } },
+                  // The previous model's own quota failure reports no usage.
+                  started("limited", 258_400),
+                  { type: "turn_context", payload: { turn_id: "limited", model } },
+                  { type: "event_msg", payload: { type: "token_count", info: null } },
+                  started(turnId, window),
+                ];
+                yield* fs.writeFileString(
+                  path,
+                  lines.map((line) => JSON.stringify(line)).join("\n"),
+                );
                 yield* controller.emitItem({
                   phase: "started",
                   threadId,
@@ -5028,14 +5035,18 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                 });
                 yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
                 yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
-              }),
-            onRequest: (method, _params, _ctrl, fallback) =>
+              }).pipe(Effect.orDie),
+            onRequest: (method, params, _ctrl, fallback) =>
               method === "account/rateLimits/read"
                 ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
-                : fallback(),
+                : method === "thread/read"
+                  ? Effect.succeed({
+                      thread: { id: (params as { readonly threadId: string }).threadId, path },
+                    })
+                  : fallback(),
           },
         });
-        const { terminal } = yield* thread.turn("Continue.", { previousModel });
+        const { terminal } = yield* thread.turn("Continue.");
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, recovers ? "provider_error" : "usage_limit");

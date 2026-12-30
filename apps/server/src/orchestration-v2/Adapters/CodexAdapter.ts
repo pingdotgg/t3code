@@ -32,6 +32,7 @@ import {
 } from "../../provider/CodexTurnTokenUsage.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import type { CodexEffectiveRuntime } from "../../provider/CodexManagedRuntime.ts";
+import { codexPreviousCompactionModel } from "../../provider/codexPreviousModelCompaction.ts";
 import {
   classifyCodexManagedError,
   CODEX_PREVIOUS_MODEL_LIMIT_CODE,
@@ -1586,6 +1587,19 @@ function failureResetAt(
   );
 }
 
+// Reaches the turn before the failed one without reading a rollout that can be hundreds of MB.
+const CODEX_ROLLOUT_TAIL_BYTES = 16 * 1024 * 1024;
+
+const readFileTail = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: string,
+  maxBytes: number,
+) {
+  const { size } = yield* fileSystem.stat(path);
+  const offset = Math.max(0, Number(size) - maxBytes);
+  return yield* fileSystem.stream(path, { offset }).pipe(Stream.decodeText(), Stream.mkString);
+});
+
 /** Codex names the model in a limit on one model; the plan's own limit blocks every model. */
 function codexLimitSparesOtherModels(
   failure: OrchestrationV2ProviderFailure,
@@ -1601,6 +1615,8 @@ function codexLimitSparesOtherModels(
 interface ActiveCodexTurnContext extends CodexSteerState {
   /** The turn failed in the compaction it opened with, before its own model was called. */
   openingCompactionFailed?: true;
+  /** The exhausted model that compaction ran on, when Codex's rollout shows it was the previous one. */
+  previousCompactionModel?: string;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -3066,7 +3082,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
-        const lastUsageModels = new Map<string, string>();
         const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
           const rerouted = reroutedTurnModels.get(nativeTurnId);
           reroutedTurnModels.delete(nativeTurnId);
@@ -6607,8 +6622,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               DateTime.formatIso(yield* DateTime.now),
             );
             context.latestContextUsage = tokenUsage;
-            if (context.subagent === null)
-              lastUsageModels.set(payload.threadId, context.input.modelSelection.model);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -8323,16 +8336,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             };
           }
           const model = context.input.modelSelection.model;
-          const compactedOn =
-            lastUsageModels.get(context.providerThread.nativeThreadRef?.nativeId ?? "") ??
-            context.input.previousModel;
+          const compactedOn = context.previousCompactionModel;
           if (
-            context.openingCompactionFailed === true &&
             compactedOn !== undefined &&
-            compactedOn !== model &&
             current.status === "failed" &&
             current.failure.class === "usage_limit" &&
-            !isCompactionCommandMessage({ ...context.input.message, role: "user" }) &&
             codexLimitSparesOtherModels(
               current.failure,
               activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) !==
@@ -8370,6 +8378,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
+        const readPreviousCompactionModel = Effect.fn("CodexAdapter.readPreviousCompactionModel")(
+          function* (context: ActiveCodexTurnContext) {
+            const { thread } = yield* client
+              .request("thread/read", {
+                threadId: yield* getNativeThreadId(context.providerThread),
+                includeTurns: false,
+              })
+              .pipe(Effect.timeout("10 seconds"));
+            if (thread.path == null) return;
+            const model = codexPreviousCompactionModel(
+              yield* readFileTail(fileSystem, thread.path, CODEX_ROLLOUT_TAIL_BYTES),
+              context.nativeTurnId,
+              context.input.modelSelection.model,
+            );
+            if (model !== undefined) context.previousCompactionModel = model;
+          },
+          // Without the evidence the failure stays the selected model's usage limit.
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterrupts(cause),
+            (cause) =>
+              Effect.logWarning("orchestration-v2.codex-compaction-model-read-failed", { cause }),
+          ),
+        );
+
         const emitRootTerminal = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
@@ -8388,7 +8420,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               !classifyCodexManagedError(event.failure.code)?.usageLimit &&
               codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)) === null;
           }
-          if (!awaitsReset) yield* publishRootTerminal(context, event);
+          const awaitsCompactionModel =
+            context.openingCompactionFailed === true &&
+            event.status === "failed" &&
+            event.failure.class === "usage_limit" &&
+            !isCompactionCommandMessage({ ...context.input.message, role: "user" });
+          const awaitsRead = awaitsReset || awaitsCompactionModel;
+          if (!awaitsRead) yield* publishRootTerminal(context, event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];
           if (event.status !== "completed") {
             yield* Ref.update(
@@ -8406,9 +8444,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (nativeThreadId != null && rootProviderThread !== undefined) {
             rootProviderThreads.set(nativeThreadId, { ...rootProviderThread, status: "idle" });
           }
-          // Notification handlers block response routing, so the read and terminal get a fiber.
-          if (awaitsReset) {
-            yield* readUsageLimitReset.pipe(
+          // Notification handlers block response routing, so the reads and terminal get a fiber.
+          if (awaitsRead) {
+            yield* Effect.all(
+              [
+                awaitsReset ? readUsageLimitReset : Effect.void,
+                awaitsCompactionModel ? readPreviousCompactionModel(context) : Effect.void,
+              ],
+              { concurrency: "unbounded", discard: true },
+            ).pipe(
               Effect.andThen(
                 turnTerminalizationPermit.withPermits(1)(publishRootTerminal(context, event)),
               ),

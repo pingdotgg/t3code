@@ -2552,7 +2552,6 @@ export const layer: Layer.Layer<
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
         return {
           sameNativeThread,
-          previousModel: sameNativeThread ? measuredContext?.modelSelection.model : undefined,
           handoffUsage,
           deliveredItemIds,
           isCovered,
@@ -3121,10 +3120,9 @@ export const layer: Layer.Layer<
           )).some(
             (item) =>
               item.failure.code === "invalid_encrypted_content" ||
-              // Back on the model the history was built with, Codex has nothing to compact first.
+              // Another model may not need that compaction, so only the one that failed leaves.
               (item.failure.code === CODEX_PREVIOUS_MODEL_LIMIT_CODE &&
-                latestNativeContextUsage(projection, providerThread)?.modelSelection.model !==
-                  run.modelSelection.model) ||
+                previous.modelSelection.model === run.modelSelection.model) ||
               classifyCodexManagedError(item.failure.message)?.code ===
                 "invalid_encrypted_content" ||
               isCodexRejectedAudioInput(item.failure),
@@ -4152,7 +4150,6 @@ export const layer: Layer.Layer<
           (acceptedAttempts.length > 0 &&
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
-        previousModel: handoffContext.previousModel,
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
