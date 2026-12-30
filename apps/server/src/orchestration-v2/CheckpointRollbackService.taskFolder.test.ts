@@ -719,37 +719,41 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
   ),
 );
 
-/** web's contents after its rewind failed, was left partly restored, and a second one failed. */
-const webAfterSecondFailure = (options: {
+/** A repository's file after a rewind left it partly restored and a second rewind failed. */
+const fileAfterSecondFailure = (options: {
   readonly firstByOlderServer: boolean;
   readonly secondIsNewRequest: boolean;
 }) =>
   withThread({ projectIsRepository: true }, (thread) =>
     Effect.gen(function* () {
-      const { path, folders, write, read, fileSystem } = thread;
-      const file = path.join(folders.web, "a.txt");
+      const { path, write, read, fileSystem, taskFolder } = thread;
+      // Repositories restore in the order the task folder lists them, and that order varies. The
+      // second rewind has to reach the first one before it fails on the last.
+      const first = taskFolder.repositories[0]!.worktreePath;
+      const last = taskFolder.repositories.at(-1)!.worktreePath;
+      const file = path.join(first, "a.txt");
       const lockOf = (cwd: string) =>
         thread
           .run(cwd, "rev-parse", "--git-path", "index.lock")
           .pipe(Effect.map((lock) => path.resolve(cwd, lock)));
-      const webLock = yield* lockOf(folders.web);
-      const apiLock = yield* lockOf(folders.api);
+      const firstLock = yield* lockOf(first);
+      const lastLock = yield* lockOf(last);
       const edit = (contents: string) =>
-        Effect.all([write(file, contents), write(path.join(folders.api, "a.txt"), contents)]);
+        Effect.all([write(file, contents), write(path.join(last, "a.txt"), contents)]);
       yield* thread.turn(1, edit("1"));
       yield* thread.turn(2, edit("2"));
       const requestId = CommandId.make("command:rewind:retried");
       const requestedAt = yield* DateTime.now;
-      thread.onRollbackThread(() => write(webLock, ""));
+      thread.onRollbackThread(() => write(firstLock, ""));
       // Older servers named the snapshot without the request, as a rewind without an id does.
       yield* thread
         .rewind(1, options.firstByOlderServer ? undefined : requestId, requestedAt)
         .pipe(Effect.flip);
-      yield* fileSystem.remove(webLock);
+      yield* fileSystem.remove(firstLock);
 
       // Stands in for a folder the first attempt left partly restored.
       yield* write(file, "partly restored");
-      thread.onRollbackThread(() => write(apiLock, ""));
+      thread.onRollbackThread(() => write(lastLock, ""));
       yield* thread
         .rewind(
           1,
@@ -764,31 +768,31 @@ const webAfterSecondFailure = (options: {
 
 it.live("a retried rewind puts back the files from before its first attempt", () =>
   Effect.gen(function* () {
-    const web = yield* webAfterSecondFailure({
+    const contents = yield* fileAfterSecondFailure({
       firstByOlderServer: false,
       secondIsNewRequest: false,
     });
-    assert.equal(web, "2");
+    assert.equal(contents, "2");
   }),
 );
 
 it.live("a rewind replayed after a server update puts back the files from before it began", () =>
   Effect.gen(function* () {
-    const web = yield* webAfterSecondFailure({
+    const contents = yield* fileAfterSecondFailure({
       firstByOlderServer: true,
       secondIsNewRequest: false,
     });
-    assert.equal(web, "2");
+    assert.equal(contents, "2");
   }),
 );
 
 it.live("a new rewind does not put back a snapshot an older server's failed rewind left", () =>
   Effect.gen(function* () {
-    const web = yield* webAfterSecondFailure({
+    const contents = yield* fileAfterSecondFailure({
       firstByOlderServer: true,
       secondIsNewRequest: true,
     });
-    assert.equal(web, "partly restored");
+    assert.equal(contents, "partly restored");
   }),
 );
 
