@@ -20,7 +20,11 @@ describe("resolveEnvironmentNameEdit", () => {
     ["keeps the text after a paste", "Mac 😀", `Mac ${a(70)}😀`, `Mac ${a(58)}😀`],
     ["keeps a full name", `${a(62)}😀`, `x${a(62)}😀`, `${a(62)}😀`],
     ["keeps emoji that share a surrogate whole", `${a(60)}😀`, `${a(60)}😁😁😀`, `${a(60)}😁😀`],
-    ["keeps a selection its replacement is too long for", `${a(63)}b`, `${a(63)}😀`, `${a(63)}b`],
+    ["replaces a selection when nothing fits", `${a(63)}b`, `${a(63)}😀`, a(63)],
+    ["replaces a selection with the part that fits", `${a(62)}bc`, `${a(62)}b😀`, `${a(62)}b`],
+    ["does not count spaces around the name", "Old", ` ${a(62)}😀 `, ` ${a(62)}😀 `],
+    ["cuts a paste after its leading space", "Old", ` ${a(62)}😀b`, ` ${a(62)}😀`],
+    ["leaves a name already past the limit", a(70), `${a(70)}b`, a(70)],
     ["shortens a name already past the limit", a(70), a(69), a(69)],
   ])("%s", (_name, text, proposedText, expected) => {
     expect(resolveEnvironmentNameEdit({ text, proposedText })).toBe(expected);

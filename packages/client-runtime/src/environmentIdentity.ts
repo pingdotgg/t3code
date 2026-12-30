@@ -47,7 +47,8 @@ export function environmentIconLock(
 /**
  * The text a name field accepts for an edit. An edit past the limit keeps the text around it and as
  * much of what it inserts as fits in whole graphemes. The platforms' own length limits cut flags,
- * joined emoji and, on Android, surrogate pairs in half.
+ * joined emoji and, on Android, surrogate pairs in half. Spaces around the name do not count, since
+ * saving drops them.
  */
 export function resolveEnvironmentNameEdit({
   text,
@@ -62,7 +63,10 @@ export function resolveEnvironmentNameEdit({
   /** How much of `proposedText` follows the caret, where the platform reports that instead. */
   readonly afterCaret?: number;
 }): string {
-  if (proposedText.length <= ENVIRONMENT_NAME_MAX_LENGTH || proposedText.length <= text.length) {
+  if (
+    proposedText.trim().length <= ENVIRONMENT_NAME_MAX_LENGTH ||
+    proposedText.length <= text.length
+  ) {
     return proposedText;
   }
   const added = proposedText.length - text.length;
@@ -82,11 +86,12 @@ export function resolveEnvironmentNameEdit({
   start = sliceCodeUnits(text, start).length;
 
   const suffix = text.slice(end);
+  const leadingSpace = proposedText.length - proposedText.trimStart().length;
   const kept = sliceCodeUnits(
     proposedText.slice(0, proposedText.length - suffix.length),
-    ENVIRONMENT_NAME_MAX_LENGTH - suffix.length,
+    leadingSpace + ENVIRONMENT_NAME_MAX_LENGTH - suffix.trimEnd().length,
   );
-  return kept.length > start ? kept + suffix : text;
+  return (kept.length > start ? kept : text.slice(0, start)) + suffix;
 }
 
 /**
