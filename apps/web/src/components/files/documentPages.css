@@ -58,7 +58,8 @@ span[data-odf-whitespace],
 p[data-rtf-whitespace] {
   white-space: pre-wrap;
 }
-[data-rtf-caps] {
+[data-rtf-caps],
+[data-odf-caps] {
   text-transform: uppercase;
 }
 [data-odf-normal-weight] {

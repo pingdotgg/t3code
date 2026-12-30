@@ -233,8 +233,9 @@ function setup() {
   state.inApp = false;
   state.onlyWhenNeeded = false;
   state.settingsListeners.clear();
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  const unfiltered = { sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] };
+  useUiStateStore.setState(unfiltered);
+  stack.defer(() => useUiStateStore.setState(unfiltered));
   registry.set(environmentIdsAtom, ["one", "two"]);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
@@ -565,6 +566,22 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   expect(titles()).toEqual(["Thread completed"]);
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("stays quiet for environments hidden in the sidebar", async () => {
+  await using app = setup();
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("two")] });
+  app.start();
+
+  state.shells.set("two", shell({ title: "Hidden", hasPendingApprovals: true }));
+  state.shells.set("one", shell({ title: "Visible", hasPendingApprovals: true }));
+
+  await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(0));
+  expect(TestNotification.sent.map(({ options }) => options.body)).toEqual(["Visible"]);
+
+  useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [EnvironmentId.make("one")] });
   expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });

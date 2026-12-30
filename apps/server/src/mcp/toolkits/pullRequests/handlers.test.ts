@@ -602,7 +602,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -622,7 +622,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
-          next: expect.stringContaining("t3_thread_organize unsettle"),
+          next: expect.stringContaining("settleThread:false"),
         });
         expect(
           yield* harness
@@ -1431,9 +1431,31 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("a settlement write defect never turns an accepted merge into a failed merge", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            runAction: () => Effect.succeed(makeSummary({ state: "merged" })),
+          },
+          reject: () => {
+            throw new Error("Settlement write failed");
+          },
+        });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "abc123",
+          settleThread: true,
+        });
+        expect(result.state).toBe("merged");
+        expect(result.next).toContain("Do not merge again");
+        expect(result.next).not.toContain("unsettle");
+      }),
+    );
+
     it.effect("a stack merge pins every open layer up to the PR", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];
+        let landsStack = false;
         let lowerHead: string | undefined = "bbb";
         let targetHead = "stale";
         const layer = (number: number, state: "open" | "merged", headSha: string | undefined) => ({
@@ -1445,6 +1467,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
+            mergeLandsStack: () => Effect.succeed(landsStack),
             stack: (_input, options) =>
               options?.bypassCache !== true
                 ? Effect.die("a merge must not pin heads from the cache")
@@ -1471,8 +1494,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const result = yield* harness.call("pull_request_merge", {
           expectedHeadSha: "ccc",
           stack: true,
+          settleThread: false,
         });
         expect(result).toMatchObject({ number: 42, state: "merged" });
+        expect(result.next).toBeUndefined();
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          {
+            type: "thread.pull-request.merge-settlement",
+            settleThread: false,
+            pullRequests: [{ number: 41 }, { number: 42 }],
+          },
+        ]);
         expect(actions).toMatchObject([
           {
             number: 42,
@@ -1497,6 +1529,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           .pipe(Effect.flip);
         expect(unpinned._tag).toBe("PullRequestForgeError");
         expect(actions).toHaveLength(2);
+
+        landsStack = true;
+        yield* harness.call("pull_request_merge", {
+          expectedHeadSha: fullHead,
+          settleThread: false,
+        });
+        expect(actions[2]?.expectedStackHeads).toBeUndefined();
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
+
+        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
+        expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
+          settleThread: null,
+          pullRequests: [{ number: 41 }, { number: 42 }],
+        });
       }),
     );
 
@@ -2083,7 +2131,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const small =
-          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
+          "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\r+50%\r-10%\n--- a comment\n+++ b\n";
         const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
         // GitHub keeps a file's header when it withholds the hunks.
         const firstPatch =

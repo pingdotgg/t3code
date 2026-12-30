@@ -1,6 +1,7 @@
 import {
   canBecomeHexColor,
   COLOR_SWATCH_ROWS,
+  shortHexColor,
   typedHexColor,
 } from "@t3tools/client-runtime/color-picker";
 import { msg } from "gt-i18n";
@@ -27,8 +28,12 @@ export function ColorSheet(props: {
   readonly onClose: () => void;
 }) {
   return (
-    // The lower height, the smallest a sheet can have, just fits the content.
-    <PresentedGroup presentation="formSheet" detents={[0.45, 0.9]} onDismiss={props.onClose}>
+    <PresentedGroup
+      presentation="formSheet"
+      detents={[0.45, 0.9]}
+      fitsContent
+      onDismiss={props.onClose}
+    >
       <SingleScreenStack title={props.title} headerShown>
         <ColorSheetContent {...props} />
       </SingleScreenStack>
@@ -116,7 +121,7 @@ function ColorSheetContent(props: Parameters<typeof ColorSheet>[0]) {
           verbatim
           onChange={(next) => {
             setText(next);
-            props.onChange(typedHexColor(next) ?? initial);
+            props.onChange(typedHexColor(next) ?? shortHexColor(next) ?? initial);
           }}
         />
         {props.canClear && initial !== undefined ? (
