@@ -49,6 +49,7 @@ import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -77,6 +78,9 @@ import {
   removeMcpServer,
   removeMcpServerCopy,
   saveMcpServerPatch,
+  BUILT_IN_TOOLS_DESCRIPTION,
+  BUILT_IN_TOOLS_TITLE,
+  builtInToolGroupRows,
   type McpServerNote,
   type McpServerNoteTone,
   type McpServerSource,
@@ -109,11 +113,21 @@ export function ToolsSettingsPanel() {
     );
   }
   return (
-    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <ToolsSections
+      key={environment.environmentId}
+      environmentId={environment.environmentId}
+      builtInToolGroups={environment.serverConfig?.builtInToolGroups}
+    />
   );
 }
 
-function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function ToolsSections({
+  environmentId,
+  builtInToolGroups,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly builtInToolGroups: boolean | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups } = useSettingsScope();
@@ -179,9 +193,18 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
     ? managed
     : undefined;
-
   return (
     <SettingsPageContainer>
+      {settings !== null ? (
+        <BuiltInToolGroupsSection
+          environmentId={environmentId}
+          settings={settings}
+          builtInToolGroups={builtInToolGroups}
+          policy={policy}
+          canWriteSettings={canWriteSettings}
+          projectScoped={projectScoped}
+        />
+      ) : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {
@@ -381,6 +404,67 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       ) : null}
       {servers.dialog}
     </SettingsPageContainer>
+  );
+}
+
+function BuiltInToolGroupsSection({
+  environmentId,
+  settings,
+  builtInToolGroups,
+  policy,
+  canWriteSettings,
+  projectScoped,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
+  readonly builtInToolGroups: boolean | undefined;
+  readonly policy: ReturnType<typeof useManagedPolicy>;
+  readonly canWriteSettings: boolean;
+  readonly projectScoped: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const rows = builtInToolGroupRows(
+    [{ settings, builtInToolGroups, policy, canWriteSettings }],
+    projectScoped,
+  );
+  if (rows.length === 0) return null;
+  return (
+    <FoldedSettingsSection id="built-in-tools" title={m(BUILT_IN_TOOLS_TITLE)}>
+      <p className="px-3 py-3 text-xs leading-normal text-muted-foreground sm:px-4">
+        {m(BUILT_IN_TOOLS_DESCRIPTION)}
+      </p>
+      {rows.map((row) => {
+        const target = row.targets[0];
+        if (!target) return null;
+        const reasonRaw = target.blocked.on;
+        const reason = reasonRaw === undefined || reasonRaw === null ? undefined : m(reasonRaw);
+        const lockedReason = target.managed ? reason : undefined;
+        const disabledReason = target.managed ? undefined : reason;
+        return (
+          <SettingsRow
+            key={row.group}
+            title={m(row.label)}
+            control={
+              <EditControl lockedReason={lockedReason} disabledReason={disabledReason}>
+                <Switch
+                  checked={target.on}
+                  disabled={reason !== undefined}
+                  onCheckedChange={(checked) =>
+                    void updateSettings({
+                      environmentId,
+                      input: { patch: row.patch(checked) },
+                    })
+                  }
+                  aria-label={gt`Enable ${{ toolGroup: m(row.label) }}`}
+                />
+              </EditControl>
+            }
+          />
+        );
+      })}
+    </FoldedSettingsSection>
   );
 }
 

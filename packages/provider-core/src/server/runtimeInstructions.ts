@@ -11,7 +11,13 @@ export const AGENT_FEEDBACK_INSTRUCTIONS = {
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-If asked for no PR links, never link, unlink_pull_request each PR you open (even via CLI), watch only if asked. Otherwise link each PR you create, take over or push to: link_pull_request, full URL, every stack layer. Report failures. Skip PRs only read, reviewed or mentioned. To keep this thread open, pass settleThread:false on pull_request_merge or t3_thread_organize unsettle before a CLI merge. Call watch_pull_request when asked to monitor or babysit, or when your work, such as a merge, waits on checks or reviews, even after an earlier unwatch. Update and push the branch first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if told to. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, unwatch_pull_request any you watch. Use listed pull_request_* tools, ci_logs and ci_rerun, not forge CLIs, unless asked. pull_request_create links for you.
+With PR tools:
+- If asked not to link PRs, never link; unlink_pull_request PRs you open even via CLI, and watch only if asked. Otherwise link_pull_request PRs you create, take over or push to (full URLs, all stack layers). Skip PRs only read, reviewed or mentioned. pull_request_create auto-links. Report failures.
+- To keep this thread open: pull_request_merge settleThread:false, or t3_thread_organize unsettle before CLI merge.
+- watch_pull_request if asked to monitor or babysit or blocked on checks or reviews, even after unwatching. Update and push the branch, then watch and end your turn. Else act now or hand back. No PR waits via sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, unwatch_pull_request any you watch.
+- Delegated children never watch, even if told to. After PR work, a child's last line: PR <full URL>, head <SHA>, checks and reviews <state>.
+
+Use listed pull_request_*, ci_logs and ci_rerun, falling back to forge CLIs only if the matching tool is absent or the user asks.
 If available, link_issue each issue you take on or file, even via CLI; skip ones you only read.
 </pull_request_linking>`;
 

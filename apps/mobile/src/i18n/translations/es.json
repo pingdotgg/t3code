@@ -8509,5 +8509,13 @@
   "9ccddfede1724878": "espacios en blanco",
   "e3b04ad131fd5924": "contraer archivos",
   "427c3fd406560dff": "daltonismo",
-  "3e97b85dbe7cd3ff": "revisión"
+  "3e97b85dbe7cd3ff": "revisión",
+  "f6bc2b27deb6a4be": "Las herramientas integradas se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlas.",
+  "408bf11d9d6383db": "Herramientas integradas",
+  "1ee7ece3508b1e69": "Los agentes pierden inmediatamente el acceso a las herramientas desactivadas. Reinicia las sesiones del agente para actualizar las listas de herramientas en caché. Los servidores MCP externos no se ven afectados.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Incidencias",
+  "dd52aea15db9ef48": "Dispositivos",
+  "348410c3b5376954": "Gestión de servidores MCP",
+  "29150f26a842d812": "Comentarios"
 }

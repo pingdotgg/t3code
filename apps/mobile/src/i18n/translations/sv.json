@@ -8269,5 +8269,13 @@
   "9ccddfede1724878": "blanksteg",
   "e3b04ad131fd5924": "fäll ihop filer",
   "427c3fd406560dff": "färgblind",
-  "3e97b85dbe7cd3ff": "granskning"
+  "3e97b85dbe7cd3ff": "granskning",
+  "f6bc2b27deb6a4be": "Inbyggda verktyg gäller för hela miljön. Välj Alla projekt för att ändra dem.",
+  "408bf11d9d6383db": "Inbyggda verktyg",
+  "1ee7ece3508b1e69": "Agenter förlorar omedelbart åtkomsten till inaktiverade verktyg. Starta om agentsessioner för att uppdatera cachade verktygslistor. Externa MCP-servrar påverkas inte.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Ärenden",
+  "dd52aea15db9ef48": "Enheter",
+  "348410c3b5376954": "Hantering av MCP-servrar",
+  "29150f26a842d812": "Feedback"
 }

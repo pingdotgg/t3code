@@ -7,7 +7,13 @@ import {
   toolsLoading,
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
+import {
+  BUILT_IN_TOOLS_DESCRIPTION,
+  BUILT_IN_TOOLS_TITLE,
+  builtInToolGroupRows,
+} from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -22,10 +28,12 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { McpSignInSheet, type McpSignInTarget } from "../threads/McpSignInSheet";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { ScopedSettingSwitch } from "./components/ScopedSettingSwitch";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
-import { useTools, useToolsEnvironment } from "./tools";
+import { toolCommands, useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
 
 /**
@@ -66,6 +74,7 @@ export function SettingsToolsRouteScreen() {
           </Text>
         ) : (
           <>
+            <BuiltInToolsSection environments={online} projectSelected={projectSelected} />
             <UnreadToolsSection environments={environments} />
             <EnvironmentMatrix
               rows={rows}
@@ -110,6 +119,31 @@ export function SettingsToolsRouteScreen() {
       )}
       {signIn.sheet}
     </SettingsScreen>
+  );
+}
+
+function BuiltInToolsSection(props: {
+  readonly environments: ReadonlyArray<ToolsEnvironment>;
+  readonly projectSelected: boolean;
+}) {
+  const m = useMessages();
+  const rows = builtInToolGroupRows(props.environments, props.projectSelected);
+  if (rows.length === 0) return null;
+  return (
+    <SettingsSection
+      separated
+      title={m(BUILT_IN_TOOLS_TITLE)}
+      footer={m(BUILT_IN_TOOLS_DESCRIPTION)}
+    >
+      {rows.map((row) => (
+        <ScopedSettingSwitch
+          key={row.group}
+          label={m(row.label)}
+          targets={row.targets}
+          write={(environment, on) => toolCommands(environment.environmentId).save(row.patch(on))}
+        />
+      ))}
+    </SettingsSection>
   );
 }
 

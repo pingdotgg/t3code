@@ -8017,5 +8017,13 @@
   "9ccddfede1724878": "whitespace",
   "e3b04ad131fd5924": "collapse files",
   "427c3fd406560dff": "colorblind",
-  "3e97b85dbe7cd3ff": "review"
+  "3e97b85dbe7cd3ff": "review",
+  "f6bc2b27deb6a4be": "Built-in tools apply to the whole environment. Select All projects to change them.",
+  "408bf11d9d6383db": "Built-in tools",
+  "1ee7ece3508b1e69": "Agents lose access to disabled tools immediately. Restart agent sessions to refresh cached tool lists. External MCP servers are unaffected.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Issues",
+  "dd52aea15db9ef48": "Devices",
+  "348410c3b5376954": "MCP server management",
+  "29150f26a842d812": "Feedback"
 }

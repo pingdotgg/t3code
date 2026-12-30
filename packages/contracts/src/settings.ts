@@ -1284,6 +1284,20 @@ export type ResponseStreamingMode = typeof ResponseStreamingMode.Type;
 export const AgentFeedbackMode = Schema.Literals(["off", "on-request", "auto"]);
 export type AgentFeedbackMode = typeof AgentFeedbackMode.Type;
 
+export const BUILT_IN_TOOL_GROUPS = [
+  "pullRequests",
+  "ci",
+  "issues",
+  "devices",
+  "themes",
+  "projects",
+  "mcpServers",
+  "feedback",
+  "scheduledTasks",
+] as const;
+export const BuiltInToolGroup = Schema.Literals(BUILT_IN_TOOL_GROUPS);
+export type BuiltInToolGroup = typeof BuiltInToolGroup.Type;
+
 const StorageRetentionDays = Schema.NullOr(
   Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
 );
@@ -1702,6 +1716,10 @@ export const ServerSettings = Schema.Struct({
   ),
   /** MCP servers from the agents' own configs that T3's agent sessions skip, by name. */
   disabledAgentMcpServers: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Built-in tool groups hidden from agent threads on this environment. */
+  disabledBuiltInToolGroups: Schema.Array(BuiltInToolGroup).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
@@ -2473,6 +2491,11 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
+  disabledBuiltInToolGroups: Schema.optionalKey(Schema.Array(BuiltInToolGroup)),
+  /** Toggle one built-in tool group against the latest settings, preserving concurrent edits to others. */
+  setBuiltInToolGroupOff: Schema.optionalKey(
+    Schema.Struct({ group: BuiltInToolGroup, off: Schema.Boolean }),
+  ),
   setAgentMcpServerOff: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
   ),

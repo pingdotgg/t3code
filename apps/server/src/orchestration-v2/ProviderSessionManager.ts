@@ -646,7 +646,11 @@ export const layerWithOptions = (
       const agentFeedbackMode = Option.isNone(serverSettings)
         ? Effect.succeed("off" as const)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.agentFeedback.mode),
+            Effect.map((settings) =>
+              settings.disabledBuiltInToolGroups.includes("feedback")
+                ? ("off" as const)
+                : settings.agentFeedback.mode,
+            ),
             Effect.orElseSucceed(() => "off" as const),
           );
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({

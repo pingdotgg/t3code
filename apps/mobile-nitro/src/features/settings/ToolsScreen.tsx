@@ -10,6 +10,11 @@ import {
   unreadToolsEnvironments,
 } from "@t3tools/client-runtime/tools-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  BUILT_IN_TOOLS_DESCRIPTION,
+  BUILT_IN_TOOLS_TITLE,
+  builtInToolGroupRows,
+} from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useNavigation } from "nitro-ui-navigation";
@@ -28,7 +33,8 @@ import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
-import { useTools, useToolsEnvironment } from "./tools.ts";
+import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
+import { toolCommands, useTools, useToolsEnvironment } from "./tools.ts";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -60,6 +66,13 @@ export function ToolsScreen() {
             {m(msg("Use the filter above to select a connected environment."))}
           </Note>
         ) : null}
+        {online.length === 0 ? null : (
+          <BuiltInToolsSection
+            key="built-in"
+            environments={online}
+            projectSelected={projectSelected}
+          />
+        )}
         {unreadToolsEnvironments(environments).length > 0 ? (
           <UnreadToolsSection key="unread" environments={environments} />
         ) : null}
@@ -102,6 +115,31 @@ export function ToolsScreen() {
         )}
       </SettingsPage>
     </View>
+  );
+}
+
+function BuiltInToolsSection(props: {
+  readonly environments: ReadonlyArray<ToolsEnvironment>;
+  readonly projectSelected: boolean;
+}) {
+  const m = useMessages();
+  const rows = builtInToolGroupRows(props.environments, props.projectSelected);
+  if (rows.length === 0) return null;
+  return (
+    <GroupedSection
+      separated
+      title={m(BUILT_IN_TOOLS_TITLE)}
+      footer={m(BUILT_IN_TOOLS_DESCRIPTION)}
+    >
+      {rows.map((row) => (
+        <ScopedSettingSwitch
+          key={row.group}
+          title={m(row.label)}
+          targets={row.targets}
+          write={(environment, on) => toolCommands(environment.environmentId).save(row.patch(on))}
+        />
+      ))}
+    </GroupedSection>
   );
 }
 

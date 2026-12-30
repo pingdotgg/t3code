@@ -9151,5 +9151,13 @@
   "9ccddfede1724878": "białe znaki",
   "e3b04ad131fd5924": "zwijaj pliki",
   "427c3fd406560dff": "daltonizm",
-  "3e97b85dbe7cd3ff": "przegląd"
+  "3e97b85dbe7cd3ff": "przegląd",
+  "f6bc2b27deb6a4be": "Wbudowane narzędzia dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "408bf11d9d6383db": "Wbudowane narzędzia",
+  "1ee7ece3508b1e69": "Agenci natychmiast tracą dostęp do wyłączonych narzędzi. Uruchom ponownie sesje agentów, aby odświeżyć listy narzędzi z pamięci podręcznej. Zewnętrzne serwery MCP pozostają bez zmian.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Zgłoszenia",
+  "dd52aea15db9ef48": "Urządzenia",
+  "348410c3b5376954": "Zarządzanie serwerami MCP",
+  "29150f26a842d812": "Opinie"
 }

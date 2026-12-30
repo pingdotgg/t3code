@@ -8669,5 +8669,13 @@
   "9ccddfede1724878": "Leerzeichen",
   "e3b04ad131fd5924": "Dateien einklappen",
   "427c3fd406560dff": "farbenblind",
-  "3e97b85dbe7cd3ff": "Review"
+  "3e97b85dbe7cd3ff": "Review",
+  "f6bc2b27deb6a4be": "Integrierte Tools gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "408bf11d9d6383db": "Integrierte Tools",
+  "1ee7ece3508b1e69": "Agenten verlieren sofort den Zugriff auf deaktivierte Tools. Starte Agentensitzungen neu, um zwischengespeicherte Tool-Listen zu aktualisieren. Externe MCP-Server sind nicht betroffen.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Issues",
+  "dd52aea15db9ef48": "Geräte",
+  "348410c3b5376954": "MCP-Serververwaltung",
+  "29150f26a842d812": "Feedback"
 }

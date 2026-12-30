@@ -77,6 +77,7 @@ export interface ToolsEnvironment extends MatrixEnvironment {
   /** Null while offline, or until its settings arrive. */
   readonly settings: ServerSettings | null;
   readonly policy: ManagedPolicySummary | undefined;
+  readonly builtInToolGroups: boolean | undefined;
   readonly agentMcpServerUpdates: boolean;
   /** Takes edits to a project's own server. */
   readonly projectMcpServerEdits: boolean;
@@ -136,6 +137,7 @@ export function createToolsEnvironmentsAtom(input: {
         online,
         settings,
         policy: config?.managedPolicy,
+        builtInToolGroups: config?.builtInToolGroups,
         agentMcpServerUpdates: config?.environment.capabilities.agentMcpServerUpdates === true,
         projectMcpServerEdits: config?.environment.capabilities.projectMcpServerEdits === true,
         canManage,

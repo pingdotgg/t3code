@@ -1663,7 +1663,7 @@ it.effect(
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
-        const listedTools = (token: string) =>
+        const rpc = (token: string, method: "tools/list" | "tools/call", params: object = {}) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
@@ -1676,18 +1676,22 @@ it.effect(
                 "application/json",
               ),
             });
-            const listed = yield* httpClient.post("/mcp", {
+            const response = yield* httpClient.post("/mcp", {
               headers: {
                 ...headers,
                 "mcp-session-id": initialize.headers["mcp-session-id"]!,
                 "mcp-protocol-version": "2025-06-18",
               },
               body: HttpBody.text(
-                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+                JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
                 "application/json",
               ),
             });
-            const body = (yield* listed.json) as {
+            return yield* response.json;
+          });
+        const listedTools = (token: string) =>
+          Effect.gen(function* () {
+            const body = (yield* rpc(token, "tools/list")) as {
               readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
             };
             return body.result.tools.map((tool) => tool.name);
@@ -1721,6 +1725,20 @@ it.effect(
         expect(
           noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
         ).toEqual([]);
+
+        const settings = Context.get(supportContext, ServerSettings.ServerSettingsService);
+        yield* settings.updateSettings({ disabledBuiltInToolGroups: ["pullRequests"] });
+        const disabledTools = yield* listedTools(parentToken);
+        expect(disabledTools).toContain("ci_logs");
+        expect(disabledTools).not.toContain("pull_request_read");
+        expect(disabledTools).not.toContain("watch_pull_request");
+        const denied = yield* rpc(parentToken, "tools/call", {
+          name: "pull_request_read",
+          arguments: {},
+        });
+        expect(denied).toMatchObject({
+          error: { message: expect.stringContaining("Tool 'pull_request_read' not found") },
+        });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

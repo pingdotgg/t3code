@@ -8529,5 +8529,13 @@
   "9ccddfede1724878": "espaces",
   "e3b04ad131fd5924": "réduire les fichiers",
   "427c3fd406560dff": "daltonisme",
-  "3e97b85dbe7cd3ff": "revue"
+  "3e97b85dbe7cd3ff": "revue",
+  "f6bc2b27deb6a4be": "Les outils intégrés s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
+  "408bf11d9d6383db": "Outils intégrés",
+  "1ee7ece3508b1e69": "Les agents perdent immédiatement l’accès aux outils désactivés. Redémarrez les sessions de l’agent pour actualiser les listes d’outils en cache. Les serveurs MCP externes ne sont pas affectés.",
+  "857561e89a3bffab": "CI",
+  "77c0f975e83753fb": "Tickets",
+  "dd52aea15db9ef48": "Appareils",
+  "348410c3b5376954": "Gestion des serveurs MCP",
+  "29150f26a842d812": "Retours"
 }

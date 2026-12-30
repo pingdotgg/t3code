@@ -40,6 +40,7 @@ const environment = (
   online: true,
   settings: { ...DEFAULT_SERVER_SETTINGS, ...settings },
   policy: undefined,
+  builtInToolGroups: undefined,
   agentMcpServerUpdates: true,
   projectMcpServerEdits: true,
   canManage: true,

@@ -143,6 +143,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("merges concurrent built-in tool group toggles and removes duplicates on enable", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* Effect.forEach(
+        ["ci", "issues", "ci"] as const,
+        (group) => service.updateSettings({ setBuiltInToolGroupOff: { group, off: true } }),
+        { concurrency: "unbounded", discard: true },
+      );
+      const raw = yield* fs.readFileString(config.settingsPath);
+      const saved = yield* decodeServerSettingsJson(raw);
+      assert.sameDeepMembers([...saved.disabledBuiltInToolGroups], ["ci", "issues"]);
+      assert.notInclude(raw, "setBuiltInToolGroupOff");
+
+      yield* service.updateSettings({ disabledBuiltInToolGroups: ["ci", "ci", "themes"] });
+      const enabled = yield* service.updateSettings({
+        setBuiltInToolGroupOff: { group: "ci", off: false },
+      });
+      assert.deepEqual(enabled.disabledBuiltInToolGroups, ["themes"]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("persists and broadcasts model preferences to other connected clients", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2035,6 +2058,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.notInclude(yield* fs.readFileString(config.settingsPath), "defaultRuntimeMode");
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
+
+    it.effect("vets built-in tool group toggles against the lock, not the stored list", () => {
+      const layer = layerServerSettings({
+        ...policy,
+        settings: { disabledBuiltInToolGroups: { value: ["issues"], locked: true } },
+      });
+      return Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(settingsPath, '{"disabledBuiltInToolGroups":["ci","themes"]}');
+
+        const rejected = yield* service
+          .updateSettings({ setBuiltInToolGroupOff: { group: "ci", off: true } })
+          .pipe(Effect.flip);
+        assert.equal(rejected.operation, "write-managed-setting");
+        assert.equal(rejected.managedSetting, "disabledBuiltInToolGroups");
+        const allowed = yield* service.updateSettings({
+          setBuiltInToolGroupOff: { group: "ci", off: false },
+        });
+        assert.deepEqual(allowed.disabledBuiltInToolGroups, ["issues"]);
+        const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+        assert.deepEqual(saved.disabledBuiltInToolGroups, ["ci", "themes"]);
+      }).pipe(Effect.provide(layer));
+    });
 
     it.effect("lays locks over the user's own and per-project values without persisting them", () =>
       Effect.gen(function* () {

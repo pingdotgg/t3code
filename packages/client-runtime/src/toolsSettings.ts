@@ -11,7 +11,12 @@ import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contra
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  BUILT_IN_TOOL_GROUPS,
+  type BuiltInToolGroup,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
@@ -66,6 +71,66 @@ export function projectMcpServerConfigs(
         transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
+}
+
+export const BUILT_IN_TOOLS_TITLE = msg("Built-in tools");
+export const BUILT_IN_TOOLS_DESCRIPTION = msg(
+  "Agents lose access to disabled tools immediately. Restart agent sessions to refresh cached tool lists. External MCP servers are unaffected.",
+);
+
+const BUILT_IN_TOOL_GROUP_LABELS: Record<BuiltInToolGroup, string> = {
+  pullRequests: msg("Pull requests"),
+  ci: msg("CI"),
+  issues: msg("Issues"),
+  devices: msg("Devices"),
+  themes: msg("Themes"),
+  projects: msg("Projects"),
+  mcpServers: msg("MCP server management"),
+  feedback: msg("Feedback"),
+  scheduledTasks: msg("Scheduled tasks"),
+};
+
+interface BuiltInToolsEnvironment {
+  readonly settings: Pick<ServerSettings, "disabledBuiltInToolGroups"> | null;
+  readonly builtInToolGroups: boolean | undefined;
+  readonly policy: ManagedPolicySummary | undefined;
+  readonly canWriteSettings: boolean;
+}
+
+export function builtInToolGroupRows<Environment extends BuiltInToolsEnvironment>(
+  environments: ReadonlyArray<Environment>,
+  projectSelected: boolean,
+) {
+  const supported = environments.flatMap((environment) => {
+    const { settings, builtInToolGroups, policy, canWriteSettings } = environment;
+    if (builtInToolGroups !== true || settings === null) return [];
+    const managed =
+      policy !== undefined && isManagedSettingPath(policy, "disabledBuiltInToolGroups");
+    const reason = managed
+      ? msg`Managed by ${{ organization: policy.organization }}.`
+      : !canWriteSettings
+        ? msg("This connection lacks permission to change settings on the selected environment.")
+        : projectSelected
+          ? msg(
+              "Built-in tools apply to the whole environment. Select All projects to change them.",
+            )
+          : null;
+    return [{ environment, disabled: settings.disabledBuiltInToolGroups, managed, reason }];
+  });
+  if (supported.length === 0) return [];
+  return BUILT_IN_TOOL_GROUPS.map((group) => ({
+    group,
+    label: BUILT_IN_TOOL_GROUP_LABELS[group],
+    targets: supported.map(({ environment, disabled, managed, reason }) => ({
+      environment,
+      on: !disabled.includes(group),
+      managed,
+      blocked: { on: reason, off: reason },
+    })),
+    patch: (enabled: boolean): ServerSettingsPatch => ({
+      setBuiltInToolGroupOff: { group, off: !enabled },
+    }),
+  }));
 }
 
 /** Saves one server: a project's own, or the environment's without `projectId`. */

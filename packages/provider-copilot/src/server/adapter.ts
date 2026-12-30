@@ -2304,7 +2304,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           { agent: "copilot", cwd: threadCwd, environment },
         );
         const agentFeedback = yield* host.settings.get.pipe(
-          Effect.map((settings) => settings.agentFeedback.mode),
+          Effect.map((settings) =>
+            settings.disabledBuiltInToolGroups.includes("feedback")
+              ? ("off" as const)
+              : settings.agentFeedback.mode,
+          ),
           Effect.orElseSucceed(() => "off" as const),
         );
         const config: SessionConfig = {

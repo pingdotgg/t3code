@@ -2493,6 +2493,7 @@ export const layerServerConfigWsRpc = (options: {
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          builtInToolGroups: true as const,
           secretReferences: true,
           secretRequestReferences: true,
           pastedSecretFiles: true,
