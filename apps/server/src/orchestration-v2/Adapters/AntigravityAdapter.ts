@@ -86,6 +86,8 @@ import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityC
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+const ANTIGRAVITY_DECLINED_PROMPT =
+  "The user declined that action. Do not retry it or work around it. Carry on with the rest of the task, or give your answer if nothing is left to do.";
 // Updates agy sends only once it works on a prompt, unlike session metadata.
 const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
   "user_message_chunk",
@@ -476,6 +478,12 @@ export function makeAntigravityAcpAdapterFlavor(
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
+    // agy ends the prompt at a refused call without another model call. A subagent's refused call
+    // ends only that subagent's work.
+    resumeAfterDecline: ({ toolCall, sessionId }) =>
+      antigravityChildToolSessionId(toolCall.toolCallId, sessionId) === undefined
+        ? ANTIGRAVITY_DECLINED_PROMPT
+        : undefined,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
       runtime,
