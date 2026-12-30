@@ -10,7 +10,6 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
-  AcpCommandProgress,
   AcpPromptBackgroundActivity,
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
@@ -36,16 +35,10 @@ const METADATA_TOOL_CALL = 4;
 const STEP_PLANNER_RESPONSE = 20;
 const PLANNER_REPLY_TEXT = 1;
 const PLANNER_TOOL_CALLS = 7;
-const STEP_SYSTEM_MESSAGE = 114;
-const SYSTEM_MESSAGE_TEXT = 1;
-const STEP_GENERIC_TOOL_CALL = 140;
-const GENERIC_TOOL_RESULT = 2;
-const GENERIC_TOOL_RESULT_TEXT = 1;
 const STEP_INVOKE_SUBAGENT = 143;
 const INVOKE_SPECS = 9;
 const INVOKE_RESULTS = 10;
 const INVOKE_SUBAGENT_STEP_TYPE = 127;
-const GENERIC_TOOL_STEP_TYPE = 132;
 
 // One open reads at most this much; past any bound the batch view stays as it was.
 const MAX_STEP_BYTES = 1024 * 1024;
@@ -1122,387 +1115,28 @@ async function resolveAntigravityInvokeRecord(
 }
 
 const BACKGROUND_TASK_ID = /^(?:([A-Za-z0-9-]{1,64})\/)?task-(\d{1,9})$/;
-const PLANNER_RESPONSE_STEP_TYPE = 15;
-const SYSTEM_MESSAGE_STEP_TYPE = 101;
 const DONE_STEP_STATUS = 3;
-const CANCELED_STEP_STATUS = 6;
-const ERROR_STEP_STATUS = 7;
-const MAX_TOOL_CALL_ID_BYTES = 256;
-const MAX_COMMAND_SCAN_ROWS = 512;
-const MAX_COMMAND_SCAN_WINDOW = 2_048;
-const MAX_TERMINAL_SCAN_SLICES = 32;
-const MAX_TERMINAL_SCAN_SLICE_BYTES = 4 * 1024 * 1024;
-const MAX_REMEMBERED_COMMAND_STEPS = 256;
-const UNAVAILABLE_COMMAND_PROGRESS: AcpCommandProgress = { status: "unavailable" };
-const ENDED_COMMAND_PROGRESS: AcpCommandProgress = { status: "ended" };
-const rememberedCommandSteps = new Map<string, number>();
-
-interface CommandTerminalScanCursor {
-  readonly toolCallId: string;
-  systemCheckedIdx: number;
-  toolCheckedIdx: number;
-  readonly pendingManageTaskIdxs: Set<number>;
-  terminal: boolean;
-}
-
-const rememberedTerminalScans = new Map<string, CommandTerminalScanCursor>();
-
-function rememberCommandStep(cacheKey: string, stepIdx: number) {
-  rememberedCommandSteps.delete(cacheKey);
-  rememberedCommandSteps.set(cacheKey, stepIdx);
-  if (rememberedCommandSteps.size > MAX_REMEMBERED_COMMAND_STEPS) {
-    const [oldest] = rememberedCommandSteps.keys();
-    if (oldest !== undefined) rememberedCommandSteps.delete(oldest);
-  }
-}
-
-function rememberTerminalScan(scanKey: string, cursor: CommandTerminalScanCursor) {
-  rememberedTerminalScans.delete(scanKey);
-  rememberedTerminalScans.set(scanKey, cursor);
-  if (rememberedTerminalScans.size > MAX_REMEMBERED_COMMAND_STEPS) {
-    const [oldest] = rememberedTerminalScans.keys();
-    if (oldest !== undefined) rememberedTerminalScans.delete(oldest);
-  }
-}
-
-const yieldToEventLoop = () =>
-  new Promise<void>((resolve) => {
-    setImmediate(resolve);
-  });
-
-const blobOf = (row: unknown, column: string) =>
-  row !== null && typeof row === "object" && column in row
-    ? (() => {
-        const value = (row as Record<string, unknown>)[column];
-        return value instanceof Uint8Array ? value : undefined;
-      })()
-    : undefined;
-
-const rowStatus = (row: unknown) =>
-  row !== null && typeof row === "object" && "status" in row && typeof row.status === "number"
-    ? row.status
-    : null;
-
-const metadataToolCallId = safely((metadata) => text(message(metadata, METADATA_TOOL_CALL), 1));
-const metadataToolCallName = safely((metadata) => text(message(metadata, METADATA_TOOL_CALL), 2));
 const stepToolCallId = safely((payload) =>
   text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
 );
-const stepToolCallName = safely((payload) =>
-  text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 2),
-);
-const stepSystemMessageText = safely((payload) =>
-  text(message(payload, STEP_SYSTEM_MESSAGE), SYSTEM_MESSAGE_TEXT),
-);
-const stepGenericToolResultText = safely((payload) =>
-  text(
-    message(message(payload, STEP_GENERIC_TOOL_CALL), GENERIC_TOOL_RESULT),
-    GENERIC_TOOL_RESULT_TEXT,
-  ),
-);
 
-function rowToolCallId(row: unknown): string | undefined {
-  const meta = blobOf(row, "metadata");
-  if (meta !== undefined) return metadataToolCallId(meta);
-  const payload = blobOf(row, "step_payload");
+/** agy names a background task after the session step that started it; that step has the call id. */
+function backgroundTaskToolCallId(
+  database: NodeSqlite.DatabaseSync,
+  stepIdx: number,
+  options?: { readonly excludeFinished: boolean },
+) {
+  const payload = payloadOf(
+    database
+      .prepare(
+        `SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?
+         ${options?.excludeFinished ? `AND status IS NOT ${DONE_STEP_STATUS}` : ""}`,
+      )
+      .get(stepIdx, MAX_STEP_BYTES),
+  );
   return payload === undefined ? undefined : stepToolCallId(payload);
 }
 
-function rowToolCallName(row: unknown): string | undefined {
-  const meta = blobOf(row, "metadata");
-  if (meta !== undefined) return metadataToolCallName(meta);
-  const payload = blobOf(row, "step_payload");
-  return payload === undefined ? undefined : stepToolCallName(payload);
-}
-
-function findCommandStep(
-  database: NodeSqlite.DatabaseSync,
-  cacheKey: string,
-  toolCallId: string,
-):
-  | {
-      readonly idx: number;
-      readonly status: number | null;
-      readonly hasFormat: boolean;
-      readonly hasStatus: boolean;
-      readonly hasMetadata: boolean;
-    }
-  | undefined {
-  const columns = new Set(
-    database
-      .prepare("SELECT name FROM pragma_table_info('steps')")
-      .all()
-      .flatMap((column) =>
-        column !== null &&
-        typeof column === "object" &&
-        "name" in column &&
-        typeof column.name === "string"
-          ? [column.name]
-          : [],
-      ),
-  );
-  if (!columns.has("idx") || !columns.has("step_type") || !columns.has("step_payload")) {
-    return undefined;
-  }
-  const hasStatus = columns.has("status");
-  const hasFormat = columns.has("step_format");
-  const hasMetadata = columns.has("metadata");
-  const formatFilter = hasFormat ? "AND step_format = 0" : "";
-  const selectColumns = `idx, ${hasStatus ? "status" : "NULL"} AS status,
-    ${hasMetadata ? "CASE WHEN length(metadata) <= ? THEN metadata END" : "NULL"} AS metadata,
-    CASE WHEN ${hasMetadata ? "metadata IS NULL AND " : ""}length(step_payload) <= ? THEN step_payload END AS step_payload`;
-  const sizeParams = hasMetadata ? [MAX_STEP_BYTES, MAX_STEP_BYTES] : [MAX_STEP_BYTES];
-
-  // Fast path: direct primary-key read once this call id's step index is known.
-  const cachedIdx = rememberedCommandSteps.get(cacheKey);
-  if (cachedIdx !== undefined) {
-    const row = database
-      .prepare(`SELECT ${selectColumns} FROM steps WHERE idx = ? ${formatFilter}`)
-      .get(...sizeParams, cachedIdx);
-    if (row !== undefined && rowToolCallId(row) === toolCallId) {
-      rememberCommandStep(cacheKey, cachedIdx);
-      return { idx: cachedIdx, status: rowStatus(row), hasFormat, hasStatus, hasMetadata };
-    }
-    rememberedCommandSteps.delete(cacheKey);
-  }
-
-  // Bounded reverse walk preferring compact `metadata` blobs over full `step_payload`s.
-  const maxRow = database.prepare("SELECT max(idx) AS maxIdx FROM steps").get();
-  const maxIdx =
-    maxRow !== undefined && typeof maxRow.maxIdx === "number" ? maxRow.maxIdx : undefined;
-  if (maxIdx === undefined) return undefined;
-  const minIdx = maxIdx - MAX_COMMAND_SCAN_WINDOW;
-  let rows = 0;
-  let bytes = 0;
-  const statement = database.prepare(
-    `SELECT ${selectColumns}
-     FROM steps
-     WHERE idx >= ? AND step_type NOT IN (?, ?) ${formatFilter}
-     ORDER BY idx DESC`,
-  );
-  for (const row of statement.iterate(
-    ...sizeParams,
-    minIdx,
-    PLANNER_RESPONSE_STEP_TYPE,
-    SYSTEM_MESSAGE_STEP_TYPE,
-  )) {
-    rows += 1;
-    if (rows > MAX_COMMAND_SCAN_ROWS) return undefined;
-    const meta = blobOf(row, "metadata");
-    const payload = meta === undefined ? blobOf(row, "step_payload") : undefined;
-    bytes += (meta?.byteLength ?? 0) + (payload?.byteLength ?? 0);
-    if (bytes > MAX_SCAN_BYTES) return undefined;
-    if (row === null || typeof row !== "object") continue;
-    const idx = "idx" in row && typeof row.idx === "number" ? row.idx : undefined;
-    if (idx === undefined) continue;
-    const id =
-      meta !== undefined
-        ? metadataToolCallId(meta)
-        : payload === undefined
-          ? undefined
-          : stepToolCallId(payload);
-    if (id !== toolCallId) continue;
-    rememberCommandStep(cacheKey, idx);
-    return { idx, status: rowStatus(row), hasFormat, hasStatus, hasMetadata };
-  }
-  return undefined;
-}
-
-async function checkTerminalBackgroundTaskStep(
-  database: NodeSqlite.DatabaseSync,
-  sessionId: string,
-  scanKey: string,
-  toolCallId: string,
-  step: {
-    readonly idx: number;
-    readonly hasFormat: boolean;
-    readonly hasStatus: boolean;
-    readonly hasMetadata: boolean;
-  },
-  signal: AbortSignal,
-): Promise<"live" | "terminal" | "unknown"> {
-  const maxRow = database.prepare("SELECT max(idx) AS maxIdx FROM steps").get();
-  const maxIdx = typeof maxRow?.maxIdx === "number" ? maxRow.maxIdx : step.idx;
-  let cursor = rememberedTerminalScans.get(scanKey);
-  if (
-    cursor === undefined ||
-    cursor.toolCallId !== toolCallId ||
-    maxIdx < cursor.systemCheckedIdx ||
-    maxIdx < cursor.toolCheckedIdx
-  ) {
-    cursor = {
-      toolCallId,
-      systemCheckedIdx: step.idx,
-      toolCheckedIdx: step.idx,
-      pendingManageTaskIdxs: new Set(),
-      terminal: false,
-    };
-  }
-  rememberTerminalScan(scanKey, cursor);
-  if (cursor.terminal) return "terminal";
-
-  const taskId = `${sessionId}/task-${step.idx}`;
-  const formatFilter = step.hasFormat ? "AND step_format = 0" : "";
-  const fetchPayload = database.prepare(
-    `SELECT CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
-     FROM steps WHERE idx = ? ${formatFilter}`,
-  );
-  const fetchPendingManageTask = database.prepare(
-    `SELECT ${step.hasStatus ? "status" : "NULL"} AS status,
-       CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
-     FROM steps WHERE idx = ? ${formatFilter}`,
-  );
-
-  // 0. Re-check any `manage_task` step that was still running when an earlier sample saw it.
-  for (const pendingIdx of cursor.pendingManageTaskIdxs) {
-    const row = fetchPendingManageTask.get(MAX_STEP_BYTES, pendingIdx);
-    if (row === undefined) {
-      cursor.pendingManageTaskIdxs.delete(pendingIdx);
-      continue;
-    }
-    const status = rowStatus(row);
-    if (status === CANCELED_STEP_STATUS || status === ERROR_STEP_STATUS) {
-      cursor.pendingManageTaskIdxs.delete(pendingIdx);
-      continue;
-    }
-    if (status !== null && status !== DONE_STEP_STATUS) continue;
-    const payload = payloadOf(row);
-    if (payload === undefined) return "unknown";
-    cursor.pendingManageTaskIdxs.delete(pendingIdx);
-    const resultText = stepGenericToolResultText(payload);
-    if (resultText !== undefined && BACKGROUND_TASK_CANCELLED.exec(resultText)?.[1] === taskId) {
-      cursor.terminal = true;
-      return "terminal";
-    }
-  }
-
-  // 1. Incrementally scan `SYSTEM_MESSAGE` notices in event-loop-friendly ascending slices.
-  const nextSystemRows = database.prepare(
-    `SELECT idx, length(step_payload) AS size,
-       CASE WHEN length(step_payload) <= ? THEN step_payload END AS step_payload
-     FROM steps
-     WHERE idx > ? AND step_type = ? ${formatFilter}
-     ORDER BY idx ASC
-     LIMIT ?`,
-  );
-  for (let slice = 0; slice < MAX_TERMINAL_SCAN_SLICES; slice += 1) {
-    if (signal.aborted) return "unknown";
-    if (slice > 0) {
-      await yieldToEventLoop();
-      if (cursor.terminal) return "terminal";
-      if (signal.aborted) return "unknown";
-    }
-    let rows = 0;
-    let sliceBytes = 0;
-    let hitByteBound = false;
-    for (const row of nextSystemRows.iterate(
-      MAX_STEP_BYTES,
-      cursor.systemCheckedIdx,
-      SYSTEM_MESSAGE_STEP_TYPE,
-      MAX_COMMAND_SCAN_ROWS,
-    )) {
-      const idx =
-        row !== null && typeof row === "object" && "idx" in row && typeof row.idx === "number"
-          ? row.idx
-          : undefined;
-      const size = row !== null && typeof row === "object" && "size" in row ? Number(row.size) : 0;
-      if (idx === undefined || size > MAX_STEP_BYTES) return "unknown";
-      if (rows > 0 && sliceBytes + size > MAX_TERMINAL_SCAN_SLICE_BYTES) {
-        hitByteBound = true;
-        break;
-      }
-      rows += 1;
-      sliceBytes += size;
-      const payload = payloadOf(row);
-      const content = payload === undefined ? undefined : stepSystemMessageText(payload);
-      if (
-        content !== undefined &&
-        systemNoticeBackgroundTask(content, BACKGROUND_TASK_TERMINAL) === taskId
-      ) {
-        cursor.terminal = true;
-        return "terminal";
-      }
-      cursor.systemCheckedIdx = Math.max(cursor.systemCheckedIdx, idx);
-    }
-    if (!hitByteBound && rows < MAX_COMMAND_SCAN_ROWS) break;
-    if (slice === MAX_TERMINAL_SCAN_SLICES - 1) return "unknown";
-  }
-
-  // 2. Incrementally scan generic tool steps for paired `manage_task` cancel results.
-  const selectCancelColumns = `idx, ${step.hasStatus ? "status" : "NULL"} AS status,
-    ${step.hasMetadata ? "CASE WHEN length(metadata) <= ? THEN metadata END" : "NULL"} AS metadata,
-    CASE WHEN ${step.hasMetadata ? "metadata IS NULL AND " : ""}length(step_payload) <= ? THEN step_payload END AS step_payload`;
-  const cancelSizeParams = step.hasMetadata ? [MAX_STEP_BYTES, MAX_STEP_BYTES] : [MAX_STEP_BYTES];
-  const nextToolRows = database.prepare(
-    `SELECT ${selectCancelColumns}
-     FROM steps
-     WHERE idx > ? AND step_type = ? ${formatFilter}
-     ORDER BY idx ASC
-     LIMIT ?`,
-  );
-  for (let slice = 0; slice < MAX_TERMINAL_SCAN_SLICES; slice += 1) {
-    if (signal.aborted) return "unknown";
-    if (slice > 0) {
-      await yieldToEventLoop();
-      if (cursor.terminal) return "terminal";
-      if (signal.aborted) return "unknown";
-    }
-    let rows = 0;
-    let sliceBytes = 0;
-    let hitByteBound = false;
-    for (const row of nextToolRows.iterate(
-      ...cancelSizeParams,
-      cursor.toolCheckedIdx,
-      GENERIC_TOOL_STEP_TYPE,
-      MAX_COMMAND_SCAN_ROWS,
-    )) {
-      const idx =
-        row !== null && typeof row === "object" && "idx" in row && typeof row.idx === "number"
-          ? row.idx
-          : undefined;
-      if (idx === undefined) return "unknown";
-      const meta = blobOf(row, "metadata");
-      const inlinePayload = meta === undefined ? blobOf(row, "step_payload") : undefined;
-      const rowBytes = (meta?.byteLength ?? 0) + (inlinePayload?.byteLength ?? 0);
-      if (rows > 0 && sliceBytes + rowBytes > MAX_TERMINAL_SCAN_SLICE_BYTES) {
-        hitByteBound = true;
-        break;
-      }
-      rows += 1;
-      sliceBytes += rowBytes;
-      if (rowToolCallName(row) === "manage_task") {
-        const status = rowStatus(row);
-        if (status === CANCELED_STEP_STATUS || status === ERROR_STEP_STATUS) {
-          cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
-          continue;
-        }
-        if (status !== null && status !== DONE_STEP_STATUS) {
-          cursor.pendingManageTaskIdxs.add(idx);
-          cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
-          continue;
-        }
-        const payload = inlinePayload ?? payloadOf(fetchPayload.get(MAX_STEP_BYTES, idx));
-        if (payload === undefined) return "unknown";
-        if (inlinePayload === undefined) sliceBytes += payload.byteLength;
-        const resultText = stepGenericToolResultText(payload);
-        if (
-          resultText !== undefined &&
-          BACKGROUND_TASK_CANCELLED.exec(resultText)?.[1] === taskId
-        ) {
-          cursor.terminal = true;
-          return "terminal";
-        }
-      }
-      cursor.toolCheckedIdx = Math.max(cursor.toolCheckedIdx, idx);
-    }
-    if (!hitByteBound && rows < MAX_COMMAND_SCAN_ROWS) break;
-    if (slice === MAX_TERMINAL_SCAN_SLICES - 1) return "unknown";
-  }
-
-  return cursor.terminal ? "terminal" : "live";
-}
-
-/** agy names a background task after the session step that started it; that step has the call id. */
 export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
   "readAntigravityBackgroundTaskToolCallId",
 )(function* (input: {
@@ -1522,21 +1156,9 @@ export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
       "file",
     );
     if (file === undefined) return undefined;
-    const stepIdx = Number(parsed[2]);
     const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
     try {
-      const payload = payloadOf(
-        database
-          .prepare(
-            "SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?",
-          )
-          .get(stepIdx, MAX_STEP_BYTES),
-      );
-      const toolCallId = payload === undefined ? undefined : stepToolCallId(payload);
-      if (toolCallId !== undefined) {
-        rememberCommandStep(`${file.path}\0${toolCallId}`, stepIdx);
-      }
-      return toolCallId;
+      return backgroundTaskToolCallId(database, Number(parsed[2]));
     } finally {
       database.close();
     }
@@ -1547,88 +1169,63 @@ export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
   }).pipe(Effect.orElseSucceed(() => undefined));
 });
 
+const TASK_LOG_NAME = /^task-(\d{1,9})\.log$/;
+
 /**
- * Progress state for a backgrounded `run_command` whose stdout/stderr streams only to agy's task
- * log file (`task-<stepIdx>.log`) and not over ACP. Distinguishes a live command with no output
- * yet (`token: null`) from ended commands and unreadable/unavailable state so silent commands
- * still expire on schedule.
+ * When unfinished background commands last wrote output after `since`, by tool call id. agy writes that
+ * output only to the task's log and never reports it over ACP.
  */
-export const readAntigravityBackgroundCommandProgress = Effect.fn(
-  "readAntigravityBackgroundCommandProgress",
-)(function* (input: {
-  readonly profileDirectory: string;
-  readonly sessionId: string;
-  readonly toolCallId: string;
-}): Effect.fn.Return<AcpCommandProgress> {
-  if (
-    !NATIVE_ID.test(input.sessionId) ||
-    input.toolCallId.length === 0 ||
-    input.toolCallId.length > MAX_TOOL_CALL_ID_BYTES
-  ) {
-    return UNAVAILABLE_COMMAND_PROGRESS;
-  }
-  const read = async (signal: AbortSignal): Promise<AcpCommandProgress> => {
-    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined || signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
-    const file = await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${input.sessionId}.db`],
-      "file",
-    );
-    if (file === undefined || signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
-    let stepIdx: number | undefined;
-    const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
-    try {
-      database.exec("PRAGMA busy_timeout = 100");
-      const step = findCommandStep(database, `${file.path}\0${input.toolCallId}`, input.toolCallId);
-      if (step === undefined) return UNAVAILABLE_COMMAND_PROGRESS;
-      if (
-        step.status === DONE_STEP_STATUS ||
-        step.status === CANCELED_STEP_STATUS ||
-        step.status === ERROR_STEP_STATUS
-      ) {
-        return ENDED_COMMAND_PROGRESS;
-      }
-      const state = await checkTerminalBackgroundTaskStep(
-        database,
-        input.sessionId,
-        `${file.path}\0${step.idx}`,
-        input.toolCallId,
-        step,
-        signal,
+export const readAntigravityCommandOutputTimes = Effect.fn("readAntigravityCommandOutputTimes")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly since: number;
+  }) {
+    const read = async () => {
+      const times = new Map<string, number>();
+      if (!NATIVE_ID.test(input.sessionId)) return times;
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return times;
+      const tasks = await antigravityManagedPath(
+        profileRoot,
+        ["antigravity-acp", "brain", input.sessionId, ".system_generated", "tasks"],
+        "directory",
       );
-      if (state === "terminal") return ENDED_COMMAND_PROGRESS;
-      if (state === "unknown") return UNAVAILABLE_COMMAND_PROGRESS;
-      stepIdx = step.idx;
-    } finally {
-      database.close();
-    }
-    if (signal.aborted) return UNAVAILABLE_COMMAND_PROGRESS;
-    const taskLog = await antigravityManagedPath(
-      profileRoot,
-      [
-        "antigravity-acp",
-        "brain",
-        input.sessionId,
-        ".system_generated",
-        "tasks",
-        `task-${stepIdx}.log`,
-      ],
-      "file",
-    );
-    if (taskLog === undefined || taskLog.info.size <= 0) {
-      return { status: "active", token: null };
-    }
-    return {
-      status: "active",
-      token: `${stepIdx}:${taskLog.info.size}:${Math.trunc(taskLog.info.mtimeMs)}`,
+      if (tasks === undefined) return times;
+      const written: Array<{ readonly stepIdx: number; readonly at: number }> = [];
+      for (const name of await NodeFSP.readdir(tasks.path)) {
+        const stepIdx = TASK_LOG_NAME.exec(name)?.[1];
+        if (stepIdx === undefined) continue;
+        const info = await NodeFSP.lstat(NodePath.join(tasks.path, name)).catch(() => undefined);
+        const at = info?.isFile() ? Math.floor(info.mtimeMs) : 0;
+        if (at > input.since) written.push({ stepIdx: Number(stepIdx), at });
+      }
+      if (written.length === 0) return times;
+      const file = await antigravityManagedPath(
+        profileRoot,
+        ["antigravity-acp", "conversations", `${input.sessionId}.db`],
+        "file",
+      );
+      if (file === undefined) return times;
+      const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+      try {
+        for (const { stepIdx, at } of written) {
+          const toolCallId = backgroundTaskToolCallId(database, stepIdx, {
+            excludeFinished: true,
+          });
+          if (toolCallId !== undefined) times.set(toolCallId, at);
+        }
+      } finally {
+        database.close();
+      }
+      return times;
     };
-  };
-  return yield* Effect.tryPromise({
-    try: (signal) => read(signal),
-    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-  }).pipe(Effect.orElseSucceed(() => UNAVAILABLE_COMMAND_PROGRESS));
-});
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => new Map<string, number>()));
+  },
+);
 
 interface SubagentTranscript {
   readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;
@@ -2121,8 +1718,6 @@ interface DiskSwarmMember {
 
 const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
 const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" finished with result:/u;
-const BACKGROUND_TASK_TERMINAL =
-  /^Task id "([^"]+)" (?:finished|was canceled|failed) with result:/u;
 const BACKGROUND_TASK_CANCELLED =
   /^(?:Created At: .*\nCompleted At: .*\n)*Task "([^"]+)" cancelled\.\s*$/u;
 const RUNNING_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
@@ -2134,10 +1729,11 @@ const recordedSince = (step: TranscriptStep, agentStartedAt: number) => {
 };
 
 /**
- * The task a system notice is from. The notice's header is its first `[Message] ` line, and the
- * task sends it itself, so the sender is the task id. The result text after it can quote anything.
+ * The task a system finish notice is from. The notice's header is its first `[Message] ` line,
+ * and the task sends it itself, so the sender is the task id. The result text after it can quote
+ * anything.
  */
-function systemNoticeBackgroundTask(content: string, pattern: RegExp) {
+function finishedBackgroundTask(content: string) {
   const start = content.startsWith("[Message] ") ? 0 : content.indexOf("\n[Message] ") + 1;
   if (start === 0 && !content.startsWith("[Message] ")) return undefined;
   const end = content.indexOf("\n", start);
@@ -2149,12 +1745,8 @@ function systemNoticeBackgroundTask(content: string, pattern: RegExp) {
     .split(" ")
     .find((field) => field.startsWith("sender="))
     ?.slice("sender=".length);
-  const taskId = pattern.exec(header.slice(contentAt + " content=".length))?.[1];
+  const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
   return taskId !== undefined && taskId === sender ? taskId : undefined;
-}
-
-function finishedBackgroundTask(content: string) {
-  return systemNoticeBackgroundTask(content, BACKGROUND_TASK_FINISHED);
 }
 
 /**
