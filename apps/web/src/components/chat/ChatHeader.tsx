@@ -72,6 +72,8 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
+  /** Set on an unsent draft, where a new thread in the same project would change nothing. */
+  onToggleProjectPicker?: ((anchor: HTMLElement) => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -100,6 +102,7 @@ export const ChatHeader = memo(function ChatHeader({
   originThreadId,
   rightPanelOpen,
   onNewThreadInProject,
+  onToggleProjectPicker,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -347,18 +350,29 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
+                      aria-label={
+                        onToggleProjectPicker
+                          ? activeProjectName
+                          : gt`New thread in ${{ project: activeProjectName }}`
+                      }
+                      aria-haspopup={onToggleProjectPicker ? "dialog" : undefined}
+                      onClick={(event) =>
+                        onToggleProjectPicker
+                          ? onToggleProjectPicker(event.currentTarget)
+                          : onNewThreadInProject()
+                      }
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       data-abandons-rename
                     />
                   }
                   label={
-                    <>
+                    onToggleProjectPicker ? (
+                      gt`Choose a project`
+                    ) : (
                       <T>
                         New thread in <Var>{activeProjectName}</Var>
                       </T>
-                    </>
+                    )
                   }
                 >
                   {projectLabel}

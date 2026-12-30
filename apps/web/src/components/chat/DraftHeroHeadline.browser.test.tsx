@@ -88,3 +88,38 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   });
   expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
 });
+
+it("opens the project picker from the header of an unsent draft and keeps its text", async () => {
+  const otherProjectId = ProjectId.make("project-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: otherProjectId, title: "Other project" }],
+  });
+  const draftId = DraftId.make("draft-header-project-picker");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, otherProjectId), draftId);
+  store.setPrompt(draftId, "Fix the login redirect");
+
+  await using _app = await openApp(`/draft/${draftId}`);
+
+  const breadcrumb = page.getByRole("navigation", { name: "Thread breadcrumb" });
+  const headerProject = breadcrumb.getByRole("button", { name: "Other project" });
+  const search = page.getByRole("combobox", { name: "Search projects" });
+  await headerProject.click();
+  await expect.element(search).toBeVisible();
+  await headerProject.click();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(headerProject).toHaveFocus();
+
+  await headerProject.click();
+  const options = page.getByRole("option");
+  await expect.element(options.nth(1)).toBeVisible();
+  const picked = options
+    .elements()
+    .find((option) => !/Other project|Add project/.test(option.textContent ?? ""));
+  await userEvent.click(picked!);
+
+  await expect.element(headerProject).not.toBeInTheDocument();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+    "Fix the login redirect",
+  );
+});
