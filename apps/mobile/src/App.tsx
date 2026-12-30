@@ -92,6 +92,7 @@ import {
 import {
   resolvePendingNewTaskPromptLink,
   takeNewTaskPromptLink,
+  takeProjectDraftLink,
 } from "./features/prompt-links/newTaskPromptLink";
 import {
   resolvePendingThreadPromptLink,
@@ -162,7 +163,7 @@ const linkingConfig = {
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
   return Function.pipe(
     getStateFromPath(path, options),
-    (state) => restoreDraftLinkState(state, path),
+    (state) => restoreDraftLinkState(state, path, takeProjectDraftLink),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
     takeNewTaskPromptLink,

@@ -24,6 +24,25 @@ https://app.t3.codes/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 | `model`    | Model ID or name for that provider.                               |
 | `pr`       | Pull request: `owner/name/123` on GitHub, or a pull request URL.  |
 
+## Open a draft on a specific machine
+
+Use `new/draft` when several machines have the same repository and the draft must open in a specific checkout. On iPhone, open the app link directly.
+
+```text
+t3code://new/draft?environmentId=env-1&projectId=project-1&prompt=Review%20the%20failed%20job%0ARead%20only.
+```
+
+Use T3 Code’s exact `environmentId` for the machine and the `projectId` from that machine. Supply each ID once. Omit `prompt` for a blank draft. To build the link, pass the original text to `URLSearchParams` so newlines, plus signs and other special characters are encoded once.
+
+```js
+const query = new URLSearchParams({ environmentId, projectId, prompt });
+const link = `t3code://new/draft?${query}`;
+```
+
+For a browser link, use `https://app.t3.codes/new/draft` with the same query. A supplied prompt must contain visible text and fit the 8,000-character limit. T3 Code removes hidden characters and warns you before you send.
+
+T3 Code waits for the named machine and opens a separate unsent draft, leaving existing drafts intact. Only the two IDs and the prompt apply. If the machine or project is unavailable, check the IDs, reconnect to that machine and open the link again. T3 Code never redirects the prompt to another copy of the repo.
+
 ## How links open
 
 Opening a link on `app.t3.codes` asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.

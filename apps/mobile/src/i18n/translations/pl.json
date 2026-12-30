@@ -3116,6 +3116,8 @@
   "6b5c7ae770d1cd1c": ["Nie udało się dodać: ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
+  "c0489a7851318328": "Sprawdź link. Musi wskazywać jedną maszynę, jeden projekt i co najwyżej jeden prompt.",
+  "599892e75fd9115e": "Wybrany projekt jest niedostępny. Sprawdź maszynę i projekt, połącz się ponownie i jeszcze raz otwórz link.",
   "a4656c0da1840e7b": ["Używanie ", ["names"], " wymaga ", ["providerName"], " ", ["version"], " lub nowszego, ale beczka Homebrew claude-code ma tylko ", ["latestVersion"], ". Przejdź na beczkę claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [

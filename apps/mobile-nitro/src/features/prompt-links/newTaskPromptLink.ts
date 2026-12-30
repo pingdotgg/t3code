@@ -1,3 +1,4 @@
+import { openProjectDraftLink } from "@t3tools/client-runtime/project-draft-link";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   availableScratchWorkspaceRoot,
@@ -32,6 +33,7 @@ import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
 import {
   beginNewChat,
+  beginNewChatInProject,
   beginNewChatFromPullRequest,
   newChatDraftAtom,
   selectNewChatProject,
@@ -40,7 +42,8 @@ import {
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { environmentCatalog, environmentShell } from "../../state/environments.ts";
+import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import { workspaceConnections, workspaceStateAtom } from "../../state/threadList.ts";
 import {
   environmentProjects,
@@ -95,6 +98,27 @@ function dropPendingLink(): void {
   pendingLink = null;
   stopWaitingForShells?.();
   stopWaitingForShells = null;
+}
+
+export function takeProjectDraftLink(search: string, showDraft: () => void) {
+  dropPendingLink();
+  return openProjectDraftLink({
+    search,
+    registry: appAtomRegistry,
+    resolve: m,
+    environmentCatalog,
+    environmentShell,
+    environmentSession,
+    waitForDrafts: waitForComposerDraftsLoaded,
+    fail: (message) => alert(m(msg("Could not open link")), message),
+    open: ({ target, prompt }) => {
+      const { threadId } = beginNewChatInProject(target);
+      if (prompt)
+        queueComposerDraft({ environmentId: target.environmentId, threadId }, prompt.text);
+      showDraft();
+      if (prompt) showPromptLinkNotice(promptLinkNotice(prompt));
+    },
+  });
 }
 
 export function takeNewTaskPromptLink(search: string): void {

@@ -13,6 +13,7 @@ export type AppLink =
   | { readonly kind: "wrapped" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
+  | { readonly kind: "project-draft"; readonly search: string }
   | { readonly kind: "new-chat"; readonly promptSearch?: string }
   | {
       readonly kind: "thread";
@@ -259,6 +260,12 @@ export function parseAppLink(href: string): AppLink | null {
     case undefined:
       return { kind: "chats" };
     case "new": {
+      if (segments.length === 2 && segments[1] === "draft") {
+        return {
+          kind: "project-draft",
+          search: queryStart === -1 ? "" : rest.slice(queryStart + 1),
+        };
+      }
       if (segments.length !== 1 && !(segments.length === 2 && segments[1] === "project")) {
         return null;
       }

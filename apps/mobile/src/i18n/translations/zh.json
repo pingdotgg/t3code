@@ -3094,6 +3094,8 @@
   "6b5c7ae770d1cd1c": ["无法添加 ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code 将名称 ", ["name"], " 用于提供方本身。请为此账户选择其他名称。"],
   "964bf1f1730cb384": ["未安装 ", ["provider"]],
+  "c0489a7851318328": "请检查链接。链接必须指定一台机器和一个项目，且最多只能包含一条提示词。",
+  "599892e75fd9115e": "所选项目不可用。请检查机器和项目，重新连接后再打开链接。",
   "a4656c0da1840e7b": ["使用 ", ["names"], " 需要 ", ["providerName"], " ", ["version"], " 或更高版本，但 Homebrew 的 claude-code cask 只有 ", ["latestVersion"], "。请切换到 claude-code@latest cask：", ["command"]],
   "20538d70a2b66a9f": [
     [

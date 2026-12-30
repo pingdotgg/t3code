@@ -86,11 +86,23 @@ export const FILE_PATH_LINK_PARAM = ":path(.+)";
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,
   path: string,
+  takeProjectDraftLink?: (search: string) => void,
 ) {
-  const pathname = path.split("?")[0]?.replace(/^\/+|\/+$/g, "");
+  const [href = ""] = path.split("#");
+  const pathname = href.split("?")[0]?.replace(/^\/+|\/+$/g, "");
   if (!state || !pathname || !/^new\/draft(?:\/|$)/.test(pathname)) return state;
   const target = state.routes.at(-1);
   if (!target) return state;
+  const routes = state.routes.slice(0, -1);
+  if (pathname === "new/draft" && href.includes("?")) {
+    const search = href.slice(href.indexOf("?") + 1);
+    if (new URLSearchParams(search).has("prompt")) {
+      // Hold the link on the picker. No draft, checkout or existing thread mounts from its params.
+      takeProjectDraftLink?.(search);
+      routes.push({ name: "NewTaskProject" });
+      return { ...state, index: routes.length - 1, routes };
+    }
+  }
   // The draft screen checks out its branch on mount; the checkout comes from the draft, not the link.
   const {
     branch: _branch,
@@ -99,7 +111,6 @@ export function restoreDraftLinkState(
   } = (target.params ?? {}) as {
     readonly [param: string]: unknown;
   };
-  const routes = state.routes.slice(0, -1);
   routes.push({ name: "Thread", params: { draft } });
   if (pathname !== "new/draft") routes.push(target);
   return { ...state, index: routes.length - 1, routes };

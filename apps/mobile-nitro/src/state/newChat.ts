@@ -320,6 +320,14 @@ export function beginNewChat(): void {
   });
 }
 
+export function beginNewChatInProject(target: ScopedProjectRef): NewChatDraft {
+  const draft = { ...freshDraft(), ...target };
+  // Stamp it before the composer mounts so a disappearing project cannot select a fallback.
+  setNewChatTarget(draft, { attachments: [] });
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
+}
+
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
 export function beginNewChatFromPullRequest(input: {
   readonly environmentId: EnvironmentId;

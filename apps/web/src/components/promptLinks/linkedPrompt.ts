@@ -32,6 +32,14 @@ export function warnAboutHiddenCharacters(prompt: LinkedPrompt, m: M): void {
   });
 }
 
+export function showLinkedPromptNotice(m: M, notes: ReadonlyArray<string> = []) {
+  toastManager.add({
+    type: "info",
+    title: m(msg("Prompt added from a link")),
+    description: [m(msg("Read it before you send.")), ...notes].join(" "),
+  });
+}
+
 export function placeLinkedPrompt(
   target: ComposerThreadTarget,
   prompt: LinkedPrompt,
@@ -41,11 +49,7 @@ export function placeLinkedPrompt(
   warnAboutHiddenCharacters(prompt, m);
   const place = () => {
     useComposerDraftStore.getState().setPrompt(target, prompt.text);
-    toastManager.add({
-      type: "info",
-      title: m(msg("Prompt added from a link")),
-      description: [m(msg("Read it before you send.")), ...notes].join(" "),
-    });
+    showLinkedPromptNotice(m, notes);
   };
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(target);

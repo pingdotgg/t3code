@@ -114,6 +114,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
       environmentSelection?: "manual";
+      /** A targeted link must never reuse or remap a different machine's draft. */
+      freshDraft?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -283,7 +285,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     const environmentOverride = options?.environmentSelection
       ? { environmentSelection: options.environmentSelection }
       : {};
-    const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
+    const storedDraftThread = options?.freshDraft
+      ? null
+      : getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
       : null;
@@ -387,6 +391,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      !options?.freshDraft &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&

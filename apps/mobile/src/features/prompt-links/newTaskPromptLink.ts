@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { openProjectDraftLink } from "@t3tools/client-runtime/project-draft-link";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   StackActions,
@@ -34,6 +35,7 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg, type M } from "gt-react-native";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -42,6 +44,8 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentSession } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import {
   createNewTaskDraft,
@@ -90,6 +94,50 @@ const shellsSettledAtom = Atom.make((get) => {
 
 let pendingLink: string | null = null;
 let stopWaitingForShells: (() => void) | null = null;
+let projectLink: { search: string; routeKey?: string; cancel?: () => void } | null = null;
+
+export function takeProjectDraftLink(search: string): void {
+  dropPendingLink();
+  projectLink = { search };
+}
+
+function resolveProjectDraftLink(
+  state: NavigationState | undefined,
+  link: NonNullable<typeof projectLink>,
+) {
+  const screen = findStackRoute(state, NEW_TASK_ROUTE);
+  if (!screen?.focused || (link.routeKey && link.routeKey !== screen.routeKey)) {
+    dropPendingLink();
+    return;
+  }
+  if (link.routeKey) return;
+  link.routeKey = screen.routeKey;
+  void getMessages().then((m) => {
+    if (projectLink !== link) return;
+    link.cancel = openProjectDraftLink({
+      search: link.search,
+      registry: appAtomRegistry,
+      resolve: m,
+      environmentCatalog,
+      environmentShell,
+      environmentSession,
+      waitForDrafts: waitForComposerDraftsLoaded,
+      fail: (message) => {
+        dropPendingLink();
+        Dialog.alert(m(msg("Could not open link")), message);
+      },
+      open: ({ target, prompt }, title) => {
+        const current = findStackRoute(rootNavigationRef.getRootState(), NEW_TASK_ROUTE);
+        dropPendingLink();
+        if (!current?.focused || current.routeKey !== link.routeKey) return;
+        const draftId = createNewTaskDraft(target);
+        if (prompt) setComposerDraftText(draftId, prompt.text);
+        dispatchFromNewTask(StackActions.replace("Thread", { draft: { draftId, title } }));
+        if (prompt) showPromptLinkNotice(m, promptLinkNotice(prompt, m));
+      },
+    });
+  });
+}
 
 /**
  * `new?prompt=…&repo=…` drops its params as it arrives, so the screen never sees them and each
@@ -104,6 +152,7 @@ export function takeNewTaskPromptLink(
     route?.params as Readonly<Record<string, unknown>> | undefined,
   );
   if (search === null) return state;
+  dropPendingLink();
   pendingLink = search;
   return updateLinkedRoute(state, NEW_TASK_ROUTES, (linked) => ({
     ...linked,
@@ -113,6 +162,7 @@ export function takeNewTaskPromptLink(
 
 /** Wired to the navigation container's state changes. */
 export function resolvePendingNewTaskPromptLink(state: NavigationState | undefined): void {
+  if (projectLink) return resolveProjectDraftLink(state, projectLink);
   if (pendingLink === null) return;
   const step = stepPendingPromptLink(pendingLink, {
     // A screen pushed above New task (such as Add project) drops the link, so it never lands
@@ -131,6 +181,8 @@ export function resolvePendingNewTaskPromptLink(state: NavigationState | undefin
 }
 
 function dropPendingLink(): void {
+  projectLink?.cancel?.();
+  projectLink = null;
   pendingLink = null;
   stopWaitingForShells?.();
   stopWaitingForShells = null;

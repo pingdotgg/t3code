@@ -3141,6 +3141,8 @@
   "6b5c7ae770d1cd1c": [["provider"], " konnte nicht hinzugefügt werden"],
   "d9fa5c9ce5143da4": ["T3 Code verwendet den Namen ", ["name"], " für den Anbieter selbst. Wähle einen anderen für dieses Konto."],
   "964bf1f1730cb384": [["provider"], " ist nicht installiert"],
+  "c0489a7851318328": "Überprüfe den Link. Er muss genau einen Rechner, ein Projekt und höchstens einen Prompt angeben.",
+  "599892e75fd9115e": "Das ausgewählte Projekt ist nicht verfügbar. Überprüfe den Rechner und das Projekt, stelle die Verbindung wieder her und öffne den Link erneut.",
   "a4656c0da1840e7b": [["names"], " erfordert ", ["providerName"], " ", ["version"], " oder neuer, aber der Homebrew-Cask claude-code hat nur ", ["latestVersion"], ". Wechsle zum Cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
