@@ -227,6 +227,7 @@ describe("server browser element refs", () => {
       <input id="pin" style="-webkit-text-security:disc" value="private pin">
       <button aria-labelledby="pin">Reveal</button>
       <a href="#pin" aria-labelledby="pin"><h4>Reset</h4></a>
+      <button>Copy <span role="img" aria-labelledby="pin">i</span></button>
       <div id="slot-host"><a href="#">Slotted link</a></div>
       <script>document.querySelector("#slot-host").attachShadow({mode:"open"}).innerHTML="<slot></slot>"</script>
       <h2><a href="#heading">Linked title</a></h2>
@@ -294,12 +295,13 @@ describe("server browser element refs", () => {
     const frame = (await page.locator("#scaled").boundingBox())!;
     const [left, top, width, height] = named("Scaled")[0]!.lines[0]!;
     expect([left, top, width, height]).toEqual([frame.x + 50, frame.y + 20, 40, 15]);
-    // A long article above must not use up the reader's budget.
-    await page.evaluate(
-      `document.querySelector("#below").insertAdjacentHTML("beforebegin", "<p>One <b>two</b></p> ".repeat(24000))`,
-    );
+    // A long article above must not use up the reader's budget, nor hide a menu it holds.
+    await page.evaluate(`document.querySelector("#below").insertAdjacentHTML("beforebegin",
+      '<header style="height:50px">Top<nav style="position:fixed;left:0;top:0"><button>Pinned</button></nav></header>' +
+      "<p>One</p>\\n".repeat(42000))`);
     await page.locator("#below").scrollIntoViewIfNeeded();
-    expect(JSON.stringify(await readPreviewAccessibility(cdp))).toContain("Below the fold");
+    const bottom = (await readPreviewAccessibility(cdp))?.nodes.map((n) => n.name);
+    expect(bottom).toEqual(expect.arrayContaining(["Pinned", "Below the fold"]));
   });
 
   it("updates a name even when no new video frame arrives and disposes the reader", async () => {

@@ -6,8 +6,8 @@ function visibleText(maxNodes, roles) {
   const elements = [];
   let remaining = 32_000;
   let visited = 0;
-  // On a huge page the parts out of view would use up the budget before the view is reached.
-  const prune = document.getElementsByTagName("*").length > 20_000;
+  // The page cannot run while this reads it. Partial text beats a frozen page.
+  const deadline = performance.now() + 1_000;
   const semantic = "a[href],button,input,textarea,select,summary,img,h1,h2,h3,h4,h5,h6";
   const visible = (r, clip) =>
     Math.max(r.left, clip.left) < Math.min(r.right, clip.right) &&
@@ -43,15 +43,25 @@ function visibleText(maxNodes, roles) {
     );
   }
 
-  // A label elsewhere on the page can lend a control its masked text as a name.
+  // A label elsewhere on the page can lend a control its masked text as a name, also through
+  // something inside the control.
+  const maskedLabels = new Map();
+  const outer = new Map();
   function namedByMasked(element) {
-    const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
     const root = element.getRootNode();
-    return [...ids.map((id) => root.getElementById(id)), ...(element.labels ?? [])].some(
-      (label) =>
-        label &&
-        [label, ...label.querySelectorAll("*")].some((el) => isMasked(getComputedStyle(el))),
-    );
+    const labels = [...(element.labels ?? [])];
+    for (const named of [element, ...element.querySelectorAll("[aria-labelledby]")])
+      for (const id of (named.getAttribute("aria-labelledby") ?? "").split(/\s+/))
+        if (id) labels.push(root.getElementById(id));
+    return labels.some((label) => {
+      if (!label) return false;
+      if (!maskedLabels.has(label))
+        maskedLabels.set(
+          label,
+          [label, ...label.querySelectorAll("*")].some((el) => isMasked(getComputedStyle(el))),
+        );
+      return maskedLabels.get(label);
+    });
   }
 
   function add(element, box, clip) {
@@ -137,33 +147,44 @@ function visibleText(maxNodes, roles) {
     }
   }
 
+  function mask(owner) {
+    for (let item = owner; item; item = outer.get(item)) item.masked = true;
+  }
+
   function visit(node, owner, clip, depth) {
-    if (depth > 100 || ++visited > 40_000 || remaining <= 0) return;
-    if (node.nodeType === Node.TEXT_NODE) return readText(node, owner, clip);
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const text = node.nodeType === Node.TEXT_NODE;
+    if (text ? !node.data.trim() : node.nodeType !== Node.ELEMENT_NODE) return;
+    if (depth > 100 || ++visited > 40_000 || remaining <= 0 || performance.now() > deadline) {
+      // What was not read could be masked.
+      mask(owner);
+      return;
+    }
+    if (text) return readText(node, owner, clip);
+    // On a long page the parts out of view must not use up the budget before the view is reached.
+    // They can still hold a fixed or absolute control, so only an element without children is
+    // skipped. Inside a control everything is read, because its name may come from a masked child.
+    let outside = false;
+    if (!owner) {
+      const rect = node.getBoundingClientRect();
+      outside =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        !visible(rect, clip.view) &&
+        node.scrollHeight <= node.clientHeight &&
+        node.scrollWidth <= node.clientWidth;
+      if (outside) visited -= 0.8;
+      if (outside && !node.childElementCount && !node.shadowRoot) return;
+    }
     if (node.matches("script,style,noscript,template,head,[aria-hidden=true],[inert]")) return;
     const style = getComputedStyle(node);
     if (node.matches("input[type=password]") || isMasked(style)) {
       // A control can inherit its accessible name or value from a masked descendant.
-      if (owner) owner.masked = true;
+      mask(owner);
       return;
     }
     if (style.display === "none" || style.contentVisibility === "hidden") return;
     // A descendant can turn visibility back on, so only this element's own content is skipped.
     const hidden = style.visibility !== "visible";
-    if (prune && (style.position === "static" || style.position === "relative")) {
-      const rect = node.getBoundingClientRect();
-      if (
-        rect.width > 0 &&
-        rect.height > 0 &&
-        !visible(rect, clip) &&
-        node.scrollHeight <= node.clientHeight &&
-        node.scrollWidth <= node.clientWidth
-      ) {
-        visited -= 0.8;
-        return;
-      }
-    }
     // Some sites place transparent, accessible checkboxes over visible menu icons.
     if (
       style.opacity === "0" &&
@@ -209,6 +230,7 @@ function visibleText(maxNodes, roles) {
           scaleY: clip.scaleY * scaleY,
           floating: clip.floating,
           ...bounds,
+          view: bounds,
           fixed: bounds,
           absolute: bounds,
         },
@@ -233,7 +255,9 @@ function visibleText(maxNodes, roles) {
         if (owner && node.matches("img,[role=img]")) return;
         if (owner) owner.nested = true;
         if (items.length >= maxNodes) return;
+        const parent = owner;
         owner = add(node, box, clip);
+        if (parent) outer.set(owner, parent);
         owner.button = node.matches("button,[role=button]");
         const link = node.closest("a[href],[role=link]");
         owner.labelledLink = !!link?.matches("[aria-label],[aria-labelledby]");
@@ -280,8 +304,8 @@ function visibleText(maxNodes, roles) {
     const children = assigned?.length ? assigned : (node.shadowRoot ?? node).childNodes;
     for (const child of children) {
       // Finish the last control's text and masking checks even when no more nodes fit.
-      if (visited >= 40_000 || (!owner && items.length >= maxNodes) || remaining <= 0) break;
-      if (hidden && child.nodeType === Node.TEXT_NODE) continue;
+      if (!owner && (visited >= 40_000 || items.length >= maxNodes || remaining <= 0)) break;
+      if ((hidden || outside) && child.nodeType === Node.TEXT_NODE) continue;
       visit(child, owner, clip, depth + 1);
     }
   }
@@ -290,7 +314,16 @@ function visibleText(maxNodes, roles) {
     visit(
       document.documentElement,
       null,
-      { x: 0, y: 0, scaleX: 1, scaleY: 1, ...bounds, fixed: bounds, absolute: bounds },
+      {
+        x: 0,
+        y: 0,
+        scaleX: 1,
+        scaleY: 1,
+        ...bounds,
+        view: bounds,
+        fixed: bounds,
+        absolute: bounds,
+      },
       0,
     );
   }
