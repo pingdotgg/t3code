@@ -110,6 +110,7 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const THREAD_POPOUT_CASCADE_PX = 28;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -253,6 +254,38 @@ function normalBoundsOnWindowDisplay(
     width,
     height,
   };
+}
+
+// Every pop-out opens at the same default place, where it would hide the one before it.
+// A step away from one pop-out must not fully cover a smaller one either.
+function cascadedPopoutBounds(
+  bounds: DisplayBounds,
+  openPopouts: readonly DisplayBounds[],
+  workArea: DisplayBounds,
+): DisplayBounds {
+  let { x, y } = bounds;
+  const coversPopout = () =>
+    openPopouts.some(
+      (open) =>
+        (Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
+          Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX) ||
+        (open.x >= x &&
+          open.y >= y &&
+          open.x + open.width <= x + bounds.width &&
+          open.y + open.height <= y + bounds.height),
+    );
+  const tried = new Set<string>();
+  while (coversPopout()) {
+    const position = `${x},${y}`;
+    // Wrapped back to a place already tried, so no step finds a free one.
+    if (tried.has(position)) return bounds;
+    tried.add(position);
+    x += THREAD_POPOUT_CASCADE_PX;
+    y += THREAD_POPOUT_CASCADE_PX;
+    if (x + bounds.width > workArea.x + workArea.width) x = workArea.x;
+    if (y + bounds.height > workArea.y + workArea.height) y = workArea.y;
+  }
+  return { ...bounds, x, y };
 }
 
 function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
@@ -1008,6 +1041,15 @@ export const make = Effect.gen(function* () {
       },
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
+      if (threadPopouts.size > 0 && !popout.isFullScreen()) {
+        const bounds = popout.getBounds();
+        const cascaded = cascadedPopoutBounds(
+          bounds,
+          Array.from(threadPopouts.values(), (open) => open.getBounds()),
+          Electron.screen.getDisplayMatching(bounds).workArea,
+        );
+        if (!windowBoundsEqual(cascaded, bounds)) popout.setBounds(cascaded);
+      }
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
