@@ -107,3 +107,20 @@ it.effect(
       }
     }),
 );
+
+it.effect("finds no Stable release while npm's latest tag names a release candidate", () =>
+  Effect.gen(function* () {
+    setup().mockReturnValue(
+      Atom.make(AsyncResult.success({ version: "1.2.0-rc.2", databaseMigration: 42 })),
+    );
+    const registry = AtomRegistry.make();
+    const release = npmReleaseAtom("latest");
+    const unmount = registry.mount(release);
+    try {
+      expect(yield* AtomRegistry.getResult(registry, release)).toBeNull();
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  }),
+);

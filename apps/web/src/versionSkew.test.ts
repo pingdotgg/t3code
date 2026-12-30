@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
-import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+import {
+  manualServerUpdateCommand,
+  resolveServerConfigVersionMismatch,
+  resolveVersionMismatch,
+} from "./versionSkew";
 
 const MISMATCH_HINT =
   "Version mismatch. Try syncing the client and server to the same T3 Code version.";
@@ -40,6 +44,15 @@ describe("versionSkew", () => {
       serverVersion: "0.0.33",
       hint: MISMATCH_HINT,
     });
+  });
+
+  it("offers servers this client's version only when a channel offers it", () => {
+    const behind = { environment: { serverVersion: "0.0.33" } } as Parameters<
+      typeof resolveServerConfigVersionMismatch
+    >[0];
+    expect(resolveServerConfigVersionMismatch(behind)?.clientVersion).toBe("0.0.34");
+    branding.APP_VERSION = "0.0.34-rc.1";
+    expect(resolveServerConfigVersionMismatch(behind)).toBeNull();
   });
 
   it("does not warn when the server is ahead of the client", () => {

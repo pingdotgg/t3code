@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { publishedCliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
@@ -82,11 +83,20 @@ export function resolveVersionMismatch(
   };
 }
 
+/** Whether this client's version is one to update servers to. Release candidates and pull request
+ * builds are not: no channel offers them. */
+export function clientVersionIsUpdateTarget(): boolean {
+  return publishedCliReleaseChannelOf(APP_VERSION) !== undefined;
+}
+
+/** The update to this client's version that a server behind it should be offered. */
 export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
+  return clientVersionIsUpdateTarget()
+    ? resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve)
+    : null;
 }
 
 export function resolveServerSelfUpdateCapability(
