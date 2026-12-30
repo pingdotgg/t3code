@@ -142,8 +142,8 @@ const paragraphCases: ReadonlyArray<{
       { at: 100, text: "A\n\nB\n\nC", shows: null },
       { at: 200, text: "A\n\nB\n\nC\n\nD", shows: null },
       { at: 300, text: "A\n\nB\n\nC\n\nD\n\nE", shows: null },
-      { idle: 1_099, shows: [] },
-      { idle: 1_100, shows: ["A\n\nB\n\nC\n\nD\n\nE"] },
+      { idle: 799, shows: [] },
+      { idle: 800, shows: ["A\n\nB\n\nC\n\nD\n\nE"] },
     ],
   },
   {
@@ -209,17 +209,20 @@ const paragraphCases: ReadonlyArray<{
       { idle: 2_000, shows: ["Intro\r\nBody\r\n\r\nNext"] },
     ],
   },
-  {
-    name: "reasoning that keeps growing without a boundary",
-    reasoning: true,
+  ...([undefined, true] as const).map((isReasoning) => ({
+    name: `${isReasoning ? "reasoning" : "a reply"} that keeps growing without a boundary`,
+    ...(isReasoning ? { reasoning: isReasoning } : {}),
     steps: [
       { at: 0, text: "Checking", shows: null },
       { at: 500, text: "Checking the diff", shows: null },
+      { dueAt: 800 },
       { idle: 800, shows: ["Checking the diff"] },
       { at: 900, text: "Checking the diff again", shows: null },
+      { at: 1_300, text: "Checking the diff again and", shows: null },
       { dueAt: 1_700 },
+      { idle: 1_700, shows: ["Checking the diff again and"] },
     ],
-  },
+  })),
   {
     name: "nothing of a browser-complete marker",
     steps: [

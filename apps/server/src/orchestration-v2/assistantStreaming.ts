@@ -172,7 +172,7 @@ function readyBoundary(scan: AssistantTextScan): number {
 }
 
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
-// long tool call or background wait does not look lost.
+// long tool call or background wait does not look lost. Also the longest undelivered text waits.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
 
 type StreamedMessage = {
@@ -232,16 +232,17 @@ function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
 
 /**
  * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
- * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
- * provider that pauses mid-turn still shows everything it wrote.
+ * held back that way is delivered whole once its message has had undelivered text for
+ * `idleFlushMs`, so a provider that pauses mid-turn, or writes on without a boundary, still shows
+ * what it wrote.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
-  // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
-  // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
+  // Earliest deadline of any held snapshot, or earlier: a newer snapshot never moves its own
+  // deadline earlier, so the cache stays O(1) per event and is recomputed when it comes due.
   let nextDueAt: number | null = null;
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
@@ -279,14 +280,9 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
-        // pending deadline while replacing the snapshot it will deliver.
-        dueAt:
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "reasoning" &&
-          previous?.held
-            ? previous.dueAt
-            : now + idleFlushMs,
+        // Continuous text may never pause or reach a boundary. Keep the first pending deadline
+        // while replacing the snapshot it will deliver.
+        dueAt: previous?.held ? previous.dueAt : now + idleFlushMs,
         scan,
       },
     });
