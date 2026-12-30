@@ -20,6 +20,7 @@ export type TurnFoldReplyEntry =
       readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
+      readonly interrupted?: boolean;
     }
   | { readonly kind: "steer" }
   /** A settled subagent wake run folded into this turn starts here. */
@@ -252,12 +253,12 @@ export function selectSupersededWakeAnswerIds(
 ): ReadonlySet<string> {
   const superseded = new Set<string>();
   let lastReply: AssistantReply | null = null;
-  let awaitingReplacement: string[] = [];
+  let awaitingReplacement: string | null = null;
   let answersUser = false;
   for (const entry of entries) {
     if (entry.kind === "steer" || entry.kind === "question-answer") {
       lastReply = null;
-      awaitingReplacement = [];
+      awaitingReplacement = null;
       answersUser = true;
     } else if (entry.kind === "wake") {
       if (
@@ -266,7 +267,7 @@ export function selectSupersededWakeAnswerIds(
         isThinReply(lastReply.text.trim()) &&
         !isSubstantiveReply(lastReply)
       ) {
-        awaitingReplacement.push(lastReply.id);
+        awaitingReplacement = lastReply.id;
       }
       lastReply = null;
     } else if (
@@ -274,10 +275,10 @@ export function selectSupersededWakeAnswerIds(
       !isAsyncAssistantReply(entry) &&
       entry.phase !== "commentary"
     ) {
-      lastReply = answersUser ? null : entry;
-      if (entry.phase === "partial_answer") continue;
-      for (const id of awaitingReplacement) superseded.add(id);
-      awaitingReplacement = [];
+      lastReply = answersUser || entry.interrupted ? null : entry;
+      if (entry.phase === "partial_answer" || entry.interrupted) continue;
+      if (awaitingReplacement !== null) superseded.add(awaitingReplacement);
+      awaitingReplacement = null;
       answersUser = false;
     }
   }

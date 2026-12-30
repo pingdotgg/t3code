@@ -1600,6 +1600,7 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
         hasAttachments: entry.message.attachments.length > 0,
         phase: assistantItem?.phase,
         delivery: assistantItem?.delivery,
+        interrupted: assistantItem?.status === "interrupted",
       },
     ];
   }
