@@ -121,6 +121,20 @@
         border-radius: 2px;
         background: var(--on-inverse);
       }
+      .mark.hearing {
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 2px #4d8eff;
+      }
+      .mark.on-call::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        right: 3px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #34c759;
+      }
       .words {
         flex: 1;
         min-width: 0;

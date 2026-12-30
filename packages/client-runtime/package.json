@@ -28,6 +28,8 @@
     "./tandem-tasks": "./src/tandemTasks.ts",
     "./tandem-board": "./src/tandemBoard.ts",
     "./tandem-pill": "./src/tandemPill.ts",
+    "./tandem-microphone": "./src/tandemMicrophone.ts",
+    "./tandem-call-connection": "./src/tandemCallConnection.ts",
     "./tandem-card-placement": "./src/tandemCardPlacement.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",

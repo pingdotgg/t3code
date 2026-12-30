@@ -613,6 +613,9 @@ importers:
       tldts:
         specifier: 'catalog:'
         version: 7.4.2
+      ws:
+        specifier: 8.22.0
+        version: 8.22.0(patch_hash=c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f)
     devDependencies:
       '@effect/vitest':
         specifier: 4.2.0
@@ -620,6 +623,9 @@ importers:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       acorn:
         specifier: 8.16.0
         version: 8.16.0

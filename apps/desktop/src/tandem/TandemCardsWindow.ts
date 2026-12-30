@@ -148,6 +148,10 @@ export class TandemCardsWindow {
     this.settle();
   }
 
+  clearAll() {
+    for (const id of this.cards.keys()) this.clear(id);
+  }
+
   destroy() {
     this.stopFollowing();
     this.page?.destroy();

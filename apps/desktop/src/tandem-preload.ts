@@ -29,6 +29,7 @@ function pillView() {
   const pill = find("#pill");
   const stop = find("#pill .stop");
   const mic = find("#pill .mic");
+  const mark = find("#pill .mark");
   let pressed: { readonly x: number; readonly y: number } | undefined;
   let dragging = false;
   pill.addEventListener("pointerdown", (event) => {
@@ -62,6 +63,8 @@ function pillView() {
   return (update: Update<"pill">) => {
     pill.classList.toggle("dimmed", update.dimmed);
     pill.classList.toggle("asking", update.asking);
+    mark.classList.toggle("hearing", update.hearing);
+    mark.classList.toggle("on-call", update.onCall);
     const logo = document.querySelector("#pill .logo")!;
     logo.toggleAttribute("hidden", update.mark !== "logo" && update.mark !== "faded-logo");
     logo.classList.toggle("faded", update.mark === "faded-logo");

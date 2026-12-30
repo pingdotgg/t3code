@@ -1,6 +1,7 @@
 /**
- * Tandem's pill and cards where the desktop app draws them instead of the desktop helper: on Windows,
- * whose helper has no windows. The app and this server talk over their own file descriptors.
+ * Tandem's pill, cards and microphone where the desktop app has them instead of the desktop helper: on
+ * Windows, whose helper has no windows and no sound. The app and this server talk over their own file
+ * descriptors, so none of it waits for a batch the helper runs.
  */
 import * as NodeNet from "node:net";
 
@@ -111,6 +112,24 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
       return { kind: "listening", state: event.state };
     case "prompt":
       return { kind: "prompt", text: event.text, generation: event.generation };
+    case "transcript":
+      return { kind: "transcript", id: event.id, text: event.text, call: event.call };
+    case "utterance":
+      return {
+        kind: "utterance",
+        id: event.id,
+        rev: event.call.rev,
+        final: true,
+        continuation: false,
+        interrupt: false,
+        text: event.text,
+        generation: 0,
+        call: event.call,
+      };
+    case "call": {
+      const { event: _event, ...said } = event;
+      return { kind: "call", said };
+    }
     default:
       return undefined;
   }
@@ -126,11 +145,12 @@ const usesKeyboard = (step: HelperStep) =>
 const usesPointer = (step: HelperStep) =>
   step.kind !== "ink" && ("at" in step || "points" in step || "from" in step);
 
-/** The helper with its pill and cards drawn by `surface` while the live session is on. */
+/** The helper with its pill, cards and voice in `surface` while the live session is on. */
 export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
   helper: MacHelper["Service"],
   surface: Surface,
 ) {
+  const scope = yield* Effect.scope;
   const drawing = yield* Ref.make(false);
   const ask = (op: TandemSurfaceOp) => Effect.asVoid(surface.request(op));
   const session = (on: boolean) =>
@@ -157,15 +177,28 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     );
   };
 
-  // The helper's own pill goes with it when it ends, and comes back when it is told to listen again.
-  yield* helper.exits.pipe(
-    Stream.runForEach(() => session(false).pipe(Effect.ignore)),
+  // The server forgets its call and cards with the helper, whoever ended it.
+  yield* (helper.gone ?? helper.exits).pipe(
+    Stream.runForEach(() => choose(ask({ op: "helper-gone" }), Effect.void).pipe(Effect.ignore)),
     Effect.forkScoped,
   );
 
+  if (helper.controlKeys !== undefined) {
+    yield* helper.controlKeys.pipe(
+      Stream.runForEach((action) =>
+        choose(ask({ op: "control-key", action }), Effect.void).pipe(Effect.ignore),
+      ),
+      Effect.forkScoped,
+    );
+  }
+
+  const endSession = session(false).pipe(Effect.ignore);
+
   return {
     ...helper,
-    stop: helper.stop.pipe(Effect.andThen(session(false)), Effect.ignore),
+    endSession,
+    // Everything here goes to the app first, as the helper answers only once its batch is over.
+    stop: endSession.pipe(Effect.andThen(helper.stop)),
     stops: Stream.merge(
       helper.stops,
       surface.events.pipe(
@@ -178,14 +211,22 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       surface.events.pipe(Stream.map(pillEventOf), Stream.filter(defined)),
     ),
     voice: (careful, realtime, provider, live = false, aloud = false) =>
-      helper
-        .voice(careful, realtime, provider, live, aloud)
-        .pipe(Effect.ensuring(session(live).pipe(Effect.ignore))),
+      session(live).pipe(
+        Effect.ignore,
+        Effect.andThen(helper.voice(careful, realtime, provider, live, aloud)),
+      ),
     // The helper follows the turn too, to give the user's pointer back when it ends.
     status: (working, text) =>
-      helper
-        .status(working, text)
-        .pipe(Effect.andThen(choose(ask({ op: "status", working, text }), Effect.void))),
+      choose(
+        ask({ op: "status", working, text }).pipe(
+          Effect.ensuring(
+            Effect.forkIn(helper.status(working, text).pipe(Effect.ignore), scope, {
+              startImmediately: true,
+            }),
+          ),
+        ),
+        helper.status(working, text),
+      ),
     openLauncher: choose(ask({ op: "launcher" }), helper.openLauncher),
     reader: (input) =>
       choose(ask({ op: "reader", title: input.title, text: input.text }), helper.reader(input)),
@@ -201,6 +242,20 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       const typed = steps.some(usesKeyboard) ? passing("keyboard-passthrough", act) : act;
       return steps.some(usesPointer) ? passing("pointer-passthrough", typed) : typed;
     },
+    // Played by the app, so that its microphone knows Tandem's own voice.
+    play: (pcm, rate, first) =>
+      choose(
+        ask({
+          op: "play",
+          pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength),
+          rate,
+          first,
+        }),
+        helper.play(pcm, rate, first),
+      ),
+    // The app sends nothing twice.
+    ack: (id, rev, outcome) => choose(Effect.void, helper.ack(id, rev, outcome)),
+    call: (line) => ask({ op: "call", line }).pipe(Effect.ignore),
     sessionPill: (mood) => ask({ op: "session-pill", ...mood }),
     cards: {
       show: (card) => ask({ op: "card", card }),

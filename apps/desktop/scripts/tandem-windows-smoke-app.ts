@@ -99,7 +99,10 @@ async function main() {
       made.push(window);
       return window;
     },
-    NodePath.join(__dirname, "tandem-preload.cjs"),
+    {
+      view: NodePath.join(__dirname, "tandem-preload.cjs"),
+      voice: NodePath.join(__dirname, "tandem-voice-preload.cjs"),
+    },
     (event) => events.push(event),
   );
   const shoot = async (name: string) => {

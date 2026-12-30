@@ -106,6 +106,7 @@
         "src/mac-permission-preload.ts!",
         "src/tandem-preload.ts!",
         "scripts/tandem-windows-smoke-app.ts",
+        "scripts/tandem-windows-voice-smoke-app.ts",
         "src/preview/Annotation.css!",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs

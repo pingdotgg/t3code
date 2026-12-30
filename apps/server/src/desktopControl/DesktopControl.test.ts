@@ -66,6 +66,8 @@ const setup = (options: {
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
   readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly exits?: Queue.Queue<void>;
+  readonly lost?: Queue.Queue<void>;
+  readonly liveSession?: boolean;
   readonly runs?: Queue.Queue<{
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
@@ -206,6 +208,7 @@ const setup = (options: {
     stops: options.stops === undefined ? Stream.never : Stream.fromQueue(options.stops),
     prompts: options.prompts === undefined ? Stream.never : Stream.fromQueue(options.prompts),
     exits: options.exits === undefined ? Stream.never : Stream.fromQueue(options.exits),
+    ...(options.lost === undefined ? {} : { lost: Stream.fromQueue(options.lost) }),
     openLauncher: Effect.void,
     frames:
       options.streamEvents === undefined ? Stream.never : Stream.fromQueue(options.streamEvents),
@@ -356,6 +359,7 @@ const setup = (options: {
         ? Layer.empty
         : Layer.succeed(TandemSession.TandemSession, {
             ...idleSession,
+            on: Effect.succeed(options.liveSession ?? true),
             told: (text, aloud) => Effect.sync(() => void told.push({ text, aloud })),
           }),
     ),
@@ -377,6 +381,7 @@ const setup = (options: {
     Layer.provideMerge(
       ServerSettingsService.layerTest({
         enableDesktopControl: options.enabled ?? true,
+        tandemLiveSession: options.liveSession ?? false,
         desktopControlCarefulVoice: options.carefulVoice ?? false,
         desktopControlRealtimeVoice: options.realtimeVoice ?? false,
         tandemTaskLedgerEnabled: options.ledger ?? false,
@@ -910,6 +915,27 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect("tells a helper that took the place of a stuck one about the live session", () =>
+    Effect.gen(function* () {
+      for (const liveSession of [true, false]) {
+        const lost = yield* Queue.unbounded<void>();
+        const { voices, layer } = setup({
+          lost,
+          liveSession,
+          sessionCards: yield* Queue.unbounded<string>(),
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Effect.yieldNow;
+          const before = voices.length;
+          yield* Queue.offer(lost, undefined);
+          yield* TestClock.adjust("2 seconds");
+          expect(voices.length - before).toBe(liveSession ? 1 : 0);
+        }).pipe(Effect.provide(layer));
+      }
+    }),
+  );
+
   it.effect("sends a request the pill resent whole as a revision of the session's last one", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -1362,8 +1388,13 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", ()
           Stream.runHead,
           Effect.forkChild({ startImmediately: true }),
         );
+        const lost = yield* mac.lost!.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
         expect((yield* Effect.exit(mac.notice("hello")))._tag).toBe("Failure");
         yield* Fiber.join(gone);
+        yield* Fiber.join(lost);
       }).pipe(Effect.provide(layerScriptedHelper(helper)));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

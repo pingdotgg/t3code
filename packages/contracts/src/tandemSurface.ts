@@ -1,13 +1,52 @@
-// Tandem's pill and cards where the desktop app draws them instead of the desktop helper: on Windows,
-// whose helper has no windows of its own. Newline-delimited JSON over its own pair of file descriptors.
+// Tandem's pill, cards and microphone where the desktop app has them instead of the desktop helper: on
+// Windows, whose helper has no windows of its own and no sound. Newline-delimited JSON over its own pair of file descriptors.
 import * as Schema from "effect/Schema";
 
+import { TandemCallClientFrame, TandemCallRefusal } from "./tandemCall.ts";
 import { TandemCard, TandemListeningState, TandemSessionHelperEvent } from "./tandemSession.ts";
+
+/** A gesture made with the Control key alone (native/desktop-control-win/src/gesture.rs). */
+export const TandemControlKey = Schema.Literals([
+  /** The second press began, which is a hold or a double press. */
+  "pressed",
+  /** It was neither. */
+  "abandoned",
+  "double-press",
+  "hold",
+  "hold-ended",
+]);
+export type TandemControlKey = typeof TandemControlKey.Type;
+
+/** One line about the cluster call, whose connection the app holds, or its microphone. */
+export const TandemCallLine = Schema.Union([
+  /** What the session decided about a microphone that is on. It never turns one on. */
+  Schema.Struct({ microphone: TandemListeningState }),
+  Schema.Struct({
+    /** The token opens the connection, and goes no further than the app's main process. */
+    connect: Schema.Struct({
+      callId: Schema.String,
+      endpoint: Schema.String,
+      token: Schema.String,
+    }),
+  }),
+  /** What was heard so far, and any call, were another account's. */
+  Schema.Struct({ accountChanged: Schema.Literal(true) }),
+  /** There is no call for now. */
+  Schema.Struct({ refused: TandemCallRefusal }),
+  Schema.Struct({ callId: Schema.String, hello: TandemCallClientFrame }),
+  /** Not yet: the fallback still decides on earlier words. */
+  Schema.Struct({ callId: Schema.String, stay: Schema.Literal(true) }),
+  Schema.Struct({ callId: Schema.String, frame: TandemCallClientFrame }),
+  Schema.Struct({ callId: Schema.String, close: Schema.Literal(true) }),
+]);
+export type TandemCallLine = typeof TandemCallLine.Type;
 
 /** The helper's ops of the same names (docs/internals/19_desktop-control.md#helper-contract). */
 export const TandemSurfaceOp = Schema.Union([
   /** The live session begins or ends, and the pill with it. */
   Schema.Struct({ op: Schema.Literal("voice"), session: Schema.Boolean }),
+  /** The desktop helper ended, and with it what the server knew of the call and the cards. */
+  Schema.Struct({ op: Schema.Literal("helper-gone") }),
   Schema.Struct({
     op: Schema.Literal("session-pill"),
     sleeping: Schema.optionalKey(Schema.Boolean),
@@ -19,6 +58,15 @@ export const TandemSurfaceOp = Schema.Union([
   /** Empty `text` closes it. */
   Schema.Struct({ op: Schema.Literal("reader"), title: Schema.String, text: Schema.String }),
   Schema.Struct({ op: Schema.Literal("listening"), on: Schema.Boolean }),
+  Schema.Struct({ op: Schema.Literal("control-key"), action: TandemControlKey }),
+  Schema.Struct({ op: Schema.Literal("call"), line: TandemCallLine }),
+  /** Queues 16-bit mono PCM on the speaker; `first` cuts off what it was saying. */
+  Schema.Struct({
+    op: Schema.Literal("play"),
+    pcm: Schema.Uint8ArrayFromBase64,
+    rate: Schema.Number,
+    first: Schema.Boolean,
+  }),
   /** Opens the pill's composer. */
   Schema.Struct({ op: Schema.Literal("launcher") }),
   /** The agent has the pointer, so its clicks must go to what is under the pill. */
@@ -41,6 +89,14 @@ export const TandemSurfaceReply = Schema.Struct({
 });
 export type TandemSurfaceReply = typeof TandemSurfaceReply.Type;
 
+/** Which words of the call an utterance is; `settled` of its words can no longer change. */
+const HeardByCall = Schema.Struct({
+  callId: Schema.String,
+  rev: Schema.Int,
+  settled: Schema.Int,
+  audioMs: Schema.Int,
+});
+
 export const TandemSurfaceEvent = Schema.Union([
   Schema.Struct({ event: Schema.Literal("listening"), state: TandemListeningState }),
   Schema.Struct({ event: Schema.Literal("opened") }),
@@ -50,6 +106,21 @@ export const TandemSurfaceEvent = Schema.Union([
     text: Schema.String,
     /** Counts the user's requests. */
     generation: Schema.Int,
+  }),
+  /** All of an utterance so far, or once it is finished. */
+  Schema.Struct({
+    event: Schema.Literals(["transcript", "utterance"]),
+    id: Schema.String,
+    text: Schema.String,
+    call: HeardByCall,
+  }),
+  /** The helper's event of the same name (`HelperCall` in the server's TandemCallSource.ts). */
+  Schema.Struct({
+    event: Schema.Literal("call"),
+    callId: Schema.optionalKey(Schema.String),
+    state: Schema.optionalKey(Schema.Literals(["wanted", "idle", "live", "ended"])),
+    reason: Schema.optionalKey(Schema.String),
+    frame: Schema.optionalKey(Schema.Unknown),
   }),
   /** The pill's Stop. */
   Schema.Struct({ event: Schema.Literal("stop") }),

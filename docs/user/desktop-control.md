@@ -15,9 +15,9 @@ Then ask an agent in one of your threads to do something on your Mac, such as "o
 
 Tandem also works in The Hub desktop app on Windows, on by default in **Settings → Labs → Tandem**, with no permissions to grant. Agents look at the screen, then click, type, scroll, drag, hold keys, press shortcuts and open apps by their Start menu name, using your real mouse pointer. When they type Command shortcuts such as Command-C, Windows gets Control-C. Press Escape twice quickly to stop them, or move your mouse to take it back. When the agent finishes, the pointer goes back to where you left it.
 
-Voice, drawing on screen and the agent's own cursor are Mac-only for now, so on Windows you usually ask Tandem from a thread in The Hub.
+Drawing on screen and the agent's own cursor are Mac-only for now, and so is voice outside the live session, so on Windows you usually ask Tandem from a thread in The Hub.
 
-To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**, which needs the desktop app. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. It can't listen yet, so its microphone stays off.
+To ask from anywhere, turn on **Settings → Tandem → Live session (experimental)**, which needs the desktop app. A pill then sits at the top of your screen. Click it, type what you want and press Enter (Shift-Enter adds a line); you can add to it or correct it while Tandem works. Answers and questions appear on cards near your pointer. Clicks go through a card, and one that is in the way moves aside; point at it again to close it. Drag the pill to move it, or double-click it to put it back. You can also [talk to it](#live-session-experimental), with the same keys as on a Mac, if your TruSphere account has access and there's room: Windows has no other way to hear you yet. When it can't connect, a card says so and the microphone turns off.
 
 ## Ask from the pill
 
@@ -94,7 +94,7 @@ The first time an agent works with browser tabs, macOS asks whether The Hub may 
 - Talk that isn't for Tandem, such as a phone call or someone else in the room, is ignored.
 - Say just "stop", press Escape twice, or press Stop on the pill to stop everything it's doing.
 
-While the live session is on, the Control key starts and stops listening anywhere on your Mac:
+While the live session is on, the Control key starts and stops listening anywhere on your computer (on Windows, except over an app running as administrator):
 
 - **Press Control twice** to start listening, and twice again to stop.
 - **Tap Control, then press and hold it** to talk only while you hold it. Listening starts after a second, and what you said during that second counts. Let go when you're done; Tandem carries on with what you asked.
@@ -110,7 +110,7 @@ To see everything it's working on, open **Tandem live session** at the bottom of
 It is off by default, and changes apply the next time listening starts. Tandem picks one of two ways to hear you and switches between them by itself, keeping your words and the work in progress:
 
 - **Connected through TruSphere**, if your TruSphere account has access and there's room. Your microphone's sound goes to Truly Free's own computers, which turn it into text and decide what to do. That includes while Tandem is asleep, so it can hear you wake it. When listening is off, nothing is sent.
-- **Using your own subscription**, the rest of the time. Your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. That uses some of your plan's usage while you talk.
+- **Using your own subscription**, the rest of the time, on a Mac. Your Mac turns speech into text, and the last half minute of what you said goes to a fast model on a subscription you're signed in to: Claude Haiku, or a small GPT model through Codex. That uses some of your plan's usage while you talk.
 
 Either way, what you say is kept in memory only, never in a thread or a log. If no fast model can answer, the pill works the way it does with the live session off. **Wait for finished sentences**, **Real-time voice** and **Gemini Live** don't apply while it's on.
 

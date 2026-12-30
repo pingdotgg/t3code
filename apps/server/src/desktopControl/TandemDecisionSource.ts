@@ -27,6 +27,8 @@ export type SourceEvent =
   | { readonly kind: "asked"; readonly heard: TandemHeard }
   /** Heard while Tandem slept: the user wants it back. Only a source that hears the audio can tell. */
   | { readonly kind: "wake" }
+  /** It answered, but nothing that can be read, and asks again only when something changes. */
+  | { readonly kind: "undecided" }
   /** It hears the user now. Only for a source that hears the audio. */
   | { readonly kind: "live" }
   /** It cannot decide now, so speech goes to the Tandem thread. */
