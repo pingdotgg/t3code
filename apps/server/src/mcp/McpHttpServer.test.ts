@@ -734,6 +734,35 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps a page's few errors and failed requests beside a large ARIA tree", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const consoleEntries = [{ level: "error", text: "boom-load", timestamp: "t" }];
+      const networkEntries = [
+        {
+          url: "http://127.0.0.1/missing.json",
+          method: "GET",
+          status: 404,
+          failed: true,
+          timestamp: "t",
+        },
+      ];
+      yield* serveSnapshots("mcp-large-tree-diagnostics", {
+        ...snapshotResult,
+        accessibilityTree: Array.from(
+          { length: 1_000 },
+          (_, index) => `- button "Order ${index}" [ref=t3-snapshot-e${index}]`,
+        ).join("\n"),
+        consoleEntries,
+        networkEntries,
+      });
+      const result = yield* callSnapshot({ includeImage: false });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({ consoleEntries, networkEntries });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(
     Effect.gen(function* () {
