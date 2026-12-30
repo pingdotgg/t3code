@@ -108,6 +108,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
+import { diffFilesCollapsedAtom } from "../../state/diff-preferences";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -1433,8 +1434,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       setFoldChoices((current) => withFileDiffFold(current, requestedFileId, false));
   }
   const viewedIdSet = new Set(viewedIds);
+  const startsFolded = useAtomValue(diffFilesCollapsedAtom) ? "folded" : null;
   const collapsedIds = data.files
-    .filter((file) => isFileDiffCollapsed(file.id, null, foldChoices, viewedIdSet.has(file.id)))
+    .filter((file) =>
+      isFileDiffCollapsed(file.id, startsFolded, foldChoices, viewedIdSet.has(file.id)),
+    )
     .map((file) => file.id);
   // Android counts only the rows it draws, iOS every row.
   const countedRows =
@@ -1527,7 +1531,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
     if (!id) return;
     setFocusShown(true);
     setFoldChoices((current) =>
-      withFileDiffFold(current, id, !isFileDiffCollapsed(id, null, current, viewedIdSet.has(id))),
+      withFileDiffFold(
+        current,
+        id,
+        !isFileDiffCollapsed(id, startsFolded, current, viewedIdSet.has(id)),
+      ),
     );
   };
   const visibleFile = data.files.find((file) => file.id === visibleFileId) ?? targetFile;
@@ -1759,7 +1767,11 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
                   const file = data.files.find((file) => file.id === event.nativeEvent.fileId);
                   if (!file || (!commit && !viewed.canToggle)) return;
                   setFocusShown(true);
-                  setFoldChoices((current) => withFileDiffFold(current, file.id, undefined));
+                  // Unmarking opens a file, also where files start folded.
+                  const opens = startsFolded !== null && viewedIdSet.has(file.id);
+                  setFoldChoices((current) =>
+                    withFileDiffFold(current, file.id, opens ? false : undefined),
+                  );
                   if (commit)
                     setCommitViewedPaths((current) => {
                       const next = new Set(current);

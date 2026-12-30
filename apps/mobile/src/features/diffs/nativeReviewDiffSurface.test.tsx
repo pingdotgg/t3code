@@ -97,6 +97,7 @@ function RawView({
   );
 }
 
+vi.mock("./useDiffColorOverrides", () => ({ useDiffColorOverrides: () => null }));
 vi.mock("expo", () => ({ requireNativeView: () => RawView }));
 vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
