@@ -1386,15 +1386,6 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
         yield* workflows.waitFor(other.runId, atVerdict);
         const address = { workflow: "review", channel: "other" };
         assert.equal(yield* workflows.signal(address, { merge: false }, { id: "s2" }), "buffered");
-        // Kept for no time at all, a first send no run waits for is still not an error.
-        assert.equal(
-          yield* workflows.signal(
-            { workflow: "review", channel: "nobody" },
-            { merge: true },
-            { id: "brief", ttl: 0 },
-          ),
-          "buffered",
-        );
         assert.equal(yield* workflows.signal(address, { merge: true }, { id: "own" }), "delivered");
         const otherDone = yield* workflows.waitFor(other.runId, status("completed"));
         assert.equal(otherDone.result, "2 checks, merge: true");
@@ -1410,8 +1401,8 @@ it.effect("a buffered signal stays on its original channel when retried on anoth
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
-  "a signal buffered as its wait opens %s",
+it.effect.each(["stays live", "expires", "is delivered concurrently", "loses to a retry"] as const)(
+  "a signal sent before a wait opens %s",
   (how) =>
     Effect.gen(function* () {
       const looked = yield* Deferred.make<void>();
@@ -1419,7 +1410,7 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
       const checked = yield* Deferred.make<void>();
       const claiming = yield* Deferred.make<void>();
       const claim = yield* Deferred.make<void>();
-      // Holds the signal between finding no wait and buffering, while the wait opens and finds no mail.
+      // Hold the signal between finding no wait and buffering it.
       const store = Layer.effect(
         WorkflowStore.WorkflowStore,
         Effect.gen(function* () {
@@ -1460,6 +1451,16 @@ it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
             ),
           );
           yield* Deferred.await(looked);
+          if (how === "loses to a retry") {
+            // Only the send that stored the signal can succeed with a zero TTL.
+            assert.equal(
+              yield* workflows.signal(address, { merge: false }, { id: "s9", ttl: 0 }),
+              "buffered",
+            );
+            yield* Deferred.succeed(opened, undefined);
+            assert.equal(yield* Fiber.join(sent), "WorkflowInputError");
+            return;
+          }
           const { runId } = yield* workflows.start(
             "review",
             { change: "c9" },

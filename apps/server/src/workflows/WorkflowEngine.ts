@@ -1347,10 +1347,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           ? DateTime.formatIso(now)
           : "9999-12-31T23:59:59.999Z";
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-      yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
+      const inserted = yield* store.mailPut({
+        signalId: options.id,
+        address,
+        valueJson,
+        expiresAt,
+        sender,
+      });
       kept = yield* store.mailForSignal(options.id, address);
-      // A ttl can run out at once. With no wait to miss it, that is no error for a first send.
-      if (kept === "expired" && (yield* store.waitAt(address)) === undefined) {
+      // Only the sender that stored the copy can treat immediate expiry as a successful first send.
+      if (inserted && kept === "expired" && (yield* store.waitAt(address)) === undefined) {
         return "buffered" as const;
       }
     }

@@ -481,7 +481,7 @@ export class WorkflowStore extends Context.Service<
       readonly expiresAt: string;
       /** Kept beside the value, never in it: the wait that takes the signal may be a question. */
       readonly sender: SignalSender;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<boolean>;
     /** The oldest signal kept for any of these addresses, but `passed`. It stays until `mailDelete`. */
     readonly mailNext: (
       addresses: ReadonlyArray<SignalAddress>,
@@ -1756,9 +1756,9 @@ export const make = Effect.gen(function* () {
       WHERE watch_json IS NOT NULL AND signalled_at IS NULL ORDER BY opened_at
     `.pipe(Effect.orDie),
     mailPut: Effect.fn("WorkflowStore.mailPut")(function* (mail) {
-      yield* sql
+      const inserted = yield* sql
         .withTransaction(
-          Effect.andThen(
+          Effect.tap(
             sql`
               INSERT INTO workflow_mail (signal_id, address, value_json, expires_at, sender_json)
               VALUES (
@@ -1766,6 +1766,7 @@ export const make = Effect.gen(function* () {
                 ${mail.expiresAt}, ${senderText(mail.sender)}
               )
               ON CONFLICT (signal_id) DO NOTHING
+              RETURNING signal_id
             `,
             // A copy kept by a retry that raced the first delivery outlives no receipt of it.
             sql`
@@ -1775,6 +1776,7 @@ export const make = Effect.gen(function* () {
           ),
         )
         .pipe(Effect.orDie);
+      return inserted.length > 0;
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
