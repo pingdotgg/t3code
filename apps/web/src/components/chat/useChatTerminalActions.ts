@@ -16,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { type SetStateAction } from "react";
+import { type SetStateAction, useRef } from "react";
 import { claimProjectScriptLaunch } from "@t3tools/client-runtime/state/project-script-launch";
 import {
   isAtomCommandInterrupted,
@@ -228,6 +228,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     storeCloseTerminal(activeThreadRef, terminalId);
     focusActiveDrawerTerminal(activeThreadRef);
   };
+  const lastLaunch = useRef<{
+    readonly script: ProjectScript;
+    readonly threadRef: ScopedThreadRef;
+    readonly terminalId: string;
+  } | null>(null);
   const runProjectScript = async (
     script: ProjectScript,
     options?: {
@@ -294,6 +299,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     uncoverDrawer();
     const targetTerminalId = launched.terminalId;
     focusTerminal(activeThreadRef, targetTerminalId);
+    lastLaunch.current = { script, threadRef: activeThreadRef, terminalId: targetTerminalId };
     const reportFailure = (error?: unknown) =>
       setThreadError(
         activeThreadId,
@@ -346,7 +352,19 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     if (!activeThreadId) return;
     const [script] = args;
     const release = claimProjectScriptLaunch({ environmentId, threadId: activeThreadId, script });
-    if (release) await runProjectScript(...args).finally(release);
+    if (release) {
+      await runProjectScript(...args).finally(release);
+      return;
+    }
+    // The ignored click took focus from the terminal it already started.
+    const last = lastLaunch.current;
+    if (
+      last?.threadRef.threadId === activeThreadId &&
+      last.script.id === script.id &&
+      last.script.command === script.command
+    ) {
+      focusTerminal(last.threadRef, last.terminalId);
+    }
   };
   const runProjectScriptStable = useStableCallback(launchScriptOnce);
 
