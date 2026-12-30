@@ -242,7 +242,7 @@ export function routesAfterThreadRemoval<
     }
     const preview = params?.inspector;
     if (
-      preview?.type === "thread" &&
+      (preview?.type === "thread" || preview?.type === "linkedThread") &&
       preview.environmentId === thread.environmentId &&
       removed(preview.threadId)
     )
