@@ -86,10 +86,11 @@ Use the [internal docs index](docs/README.md#internals-in-reading-order) to find
 
 ## Pull requests
 
-- Only open a PR on explicit request. One request, one PR unless asked to split.
+- Ship autonomously end-to-end: once requested work passes its targeted checks, commit, push, open a PR on `Truly-Free-Inc/t3code`, and squash-merge it into `main` without waiting for human review or explicit permission. Never leave finished work sitting in unpushed local commits or stalled Draft PRs. (Use a merge commit only for `sync/upstream` PRs; see [06_trucode-fork.md](docs/operations/06_trucode-fork.md).) One request, one PR unless asked to split.
+- For releases, wait in CI only for build, release, and publish — do not block releases on full test suites or routine update-path gates. Keep startup-crash auto-recovery working and tested so a broken startup automatically installs a fix when one publishes.
 - This fork opens PRs only on `Truly-Free-Inc/t3code`, never on upstream `pingdotgg/t3code`. Use `gh pr create -R Truly-Free-Inc/t3code`; the `pull_request_create` tool and a bare `gh pr create` can target upstream. If an upstream PR gets opened by mistake, close it. Check `git remote get-url origin` before forge commands and use the matching tools. See [contribution policy](CONTRIBUTING.md#one-problem).
 - Use a plain conventional title and the [PR template](.github/pull_request_template.md), including **Surfaces**, verification and model/harness credit. Capture before/after images for UI changes and a short video for motion or timing. Upload PR evidence to GitHub. Never commit PR-only assets.
-- When babysitting, call `watch_pull_request` and end the turn. Never poll. Verify findings against source, fix real ones and explain dismissals. Stay quiet until something changes. Stop when bots are green on the latest commit.
+- Only pause for human input when a real product decision, missing credential, or destructive data action requires it.
 
 ## Documentation
 
