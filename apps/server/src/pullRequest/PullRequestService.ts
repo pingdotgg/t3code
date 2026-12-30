@@ -560,8 +560,10 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  if (error.reason === "missing-tool") return requirement.missing;
-  return requirement.unauthenticated ?? error.detail;
+  return (
+    (error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated) ??
+    error.detail
+  );
 }
 
 function repositoryReadError(
@@ -1143,7 +1145,8 @@ const make = Effect.gen(function* () {
     });
 
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
+    Effect.flatMap(sharedProjectReads, (outer) => {
+      if (outer?.open) return effect;
       const shared = { open: true, reads: new Map() };
       return effect.pipe(
         Effect.provideService(sharedProjectReads, shared),
@@ -2571,6 +2574,9 @@ const make = Effect.gen(function* () {
             ...(changeRequest.autoMergeMethod === undefined
               ? {}
               : { autoMergeMethod: changeRequest.autoMergeMethod }),
+            ...(changeRequest.unresolvedThreadsBlockMerge === undefined
+              ? {}
+              : { unresolvedThreadsBlockMerge: changeRequest.unresolvedThreadsBlockMerge }),
             ...(changeRequest.mergeQueue === undefined
               ? {}
               : { mergeQueue: changeRequest.mergeQueue }),
@@ -5206,15 +5212,14 @@ const make = Effect.gen(function* () {
     ) =>
     (input: I, ...args: Args) =>
       Effect.gen(function* () {
-        const ref = yield* canonicalRef(input);
+        const { ref, project } = yield* resolveCanonicalRef(input);
         const credential = yield* routingCredential;
-        const fingerprint =
-          credential?.credentialFingerprint ?? (yield* requireProject(ref)).credentialScope;
+        const fingerprint = credential?.credentialFingerprint ?? project.credentialScope;
         return yield* read(
           fingerprint === "" ? ref : { ...ref, [credentialNamespace]: fingerprint },
           ...args,
         );
-      });
+      }).pipe(withSharedProjectReads);
 
   // Cache small filename lists even when patches exceed limits, avoiding diff refetches on file expansion.
   const diffFiles = (() => {
@@ -5356,7 +5361,7 @@ const make = Effect.gen(function* () {
         canonicalRef(ref).pipe(Effect.option),
       );
       return yield* listStats({ ...input, refs: refs.flatMap(Option.toArray) });
-    }),
+    }, withSharedProjectReads),
     summary: credentialCached(summary),
     batchesReads,
     mergeLandsStack,
