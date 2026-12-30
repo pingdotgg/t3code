@@ -1507,9 +1507,10 @@ function isStalePullRequestWatchStamp(
       candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
   );
   if (link === undefined) return true;
-  // Only a wake without remarks names a head. What someone wrote stays news after a merge or close.
+  // What someone wrote stays news after a merge or close.
   const endedBySnapshot =
-    stamp.headSha !== null && pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt);
+    stamp.includesRemarks !== true &&
+    pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt);
   if (stamp.watchEnded === true) {
     // The final notice outlives its watch, but a replacement watch supersedes it.
     const latestWatch = link.watch ?? link.endedWatch;
@@ -5687,6 +5688,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         watchStartedAt: entry.startedAt,
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
+        ...(entry.includesRemarks === true ? { includesRemarks: true } : {}),
         ...(entries.length > 1 && sections?.[index] !== undefined
           ? { section: sections[index] }
           : {}),

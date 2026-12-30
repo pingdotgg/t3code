@@ -2082,7 +2082,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             includesRemarks: news === "review",
           },
         });
-      yield* read(news, { ...watch, headSha: "abc123", wakes: 1 });
+      // Some hosts name no head commit, so the wake has none either.
+      assert.isNull(watch.headSha);
+      yield* read(news, { ...watch, wakes: 1 });
       yield* read("merged", null);
       yield* orchestrator.dispatch({
         type: "thread.pull-request-link.sync",
