@@ -1720,7 +1720,7 @@ const make = Effect.gen(function* () {
           "--get-regexp",
           "^(filter\\..*\\.(clean|process)|lfs\\.extension\\..*)$",
         ],
-        { allowNonZeroExit: true },
+        { env: { GIT_CONFIG: undefined }, allowNonZeroExit: true },
       );
       // 1 means no match. Anything else means Git could not tell.
       if (filters.exitCode > 1) return UNREADABLE;
