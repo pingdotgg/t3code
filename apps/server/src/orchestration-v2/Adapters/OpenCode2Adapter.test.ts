@@ -2786,36 +2786,67 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps waiting on a command that a steer moved to the background", () =>
+  it.effect.each([null, 0, 7])("a steer moves a command with exit %s to the background", (exit) =>
     Effect.gen(function* () {
+      const command = exit === null ? "sleep 90" : `exit ${exit}`;
       const shell = toolOk(
         "call-shell",
         "shell",
-        { command: "sleep 90" },
+        { command },
         [{ type: "text", text: "Moved to the background" }],
         { shellID: "sh_1", status: "running" },
       );
-      const { thread } = yield* openResumed([
+      const { harness, thread } = yield* openResumed([
         ...promptSeq(),
         execStart(),
         ...steerSeq(STEER_ID, "follow up"),
         ...shell.slice(0, 2),
+        ev("shell.created", { info: shellInfo("sh_1", { command }) }),
         ev("session.tool.progress", {
           ...toolOf(SESSION, "call-shell"),
           metadata: { shellID: "sh_1" },
         }),
         ...req("session.background", { sessionID: SESSION }),
+        // A fast command can exit and report before OpenCode returns its stale running status.
+        ...(exit === null
+          ? []
+          : [
+              ev("shell.exited", { id: "sh_1", status: "exited", exit }),
+              ev("session.inbox.enqueued", {
+                inboxID: "msg_shell_report",
+                sessionID: SESSION,
+                item: {
+                  type: "synthetic",
+                  payload: {
+                    text: "Command finished",
+                    description: command,
+                    metadata: { source: "shell", shellID: "sh_1", state: "completed", exit },
+                  },
+                  delivery: "steer",
+                },
+              }),
+            ]),
         ...shell.slice(2),
         ...shellOut("", 0),
         delivered(STEER_ID),
+        ...(exit === null ? [] : [delivered("msg_shell_report")]),
         execOk(),
       ]);
       const turn = yield* thread.startTurn("hi");
       yield* turn.steer("follow up");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
-        { taskId: "sh_1", kind: "command", description: "sleep 90", awaited: true },
-      ]);
+      const item = harness.turnItems().findLast((i) => i.type === "command_execution");
+      const pending = thread.currentProviderThread().pendingBackgroundTasks ?? [];
+      if (exit === null) {
+        assert.deepEqual(pending, [
+          { taskId: "sh_1", kind: "command", description: command, awaited: true },
+        ]);
+        assert.equal(item?.status, "running");
+      } else {
+        assert.deepEqual(pending, []);
+        assert.equal(item?.status, exit === 0 ? "completed" : "failed");
+        assert.equal(item?.exitCode, exit);
+      }
     }),
   );
 

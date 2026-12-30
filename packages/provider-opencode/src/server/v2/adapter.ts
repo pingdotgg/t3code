@@ -3850,7 +3850,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            else {
+              shells.delete(shellId);
+              shellInfo.delete(shellId);
+            }
             yield* syncRosterAncestors(state);
             return;
           }
@@ -4156,8 +4159,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(exit === undefined ? {} : { exit }),
           });
         }
-        if (id !== undefined && shell?.stopping !== true) {
-          if (shell?.running === true && shell.state === state) {
+        // The report can beat the launch's tool result. Keep its exit until that result arrives.
+        if (id !== undefined && shell !== undefined && shell.stopping !== true) {
+          if (shell.running) {
             yield* readShellOutput(id, true).pipe(Effect.ignore({ log: true }));
             shell.running = false;
             const outcome = reportOutcome(stringField(payload.metadata, "state"));
