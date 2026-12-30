@@ -66,6 +66,15 @@ const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
       entry.commandId === b[index]!.commandId && entry.attempted === b[index]!.attempted,
   );
 
+/** `stored` with the entries `current` already holds: storage decodes new objects on every read. */
+function reuseEntries(current: PendingThreadTriages, stored: PendingThreadTriages) {
+  const held = new Map(current.map((entry) => [entry.commandId, entry]));
+  return stored.map((entry) => {
+    const same = held.get(entry.commandId);
+    return same !== undefined && same.attempted === entry.attempted ? same : entry;
+  });
+}
+
 /** The queued action as seen before the server took it; the thread itself when it cannot apply. */
 const applyQueuedTriage = (
   thread: OrchestrationV2ThreadShell,
@@ -89,7 +98,10 @@ export function applyQueuedTriages(
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      if (entry === undefined) return thread;
+      return ThreadShellUpdates.applyOnce(entry, thread, (row) =>
+        applyQueuedTriage(row, entry.action, entry.queuedAt),
+      );
     }),
   };
 }
@@ -126,7 +138,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     store.update(change).pipe(
       Effect.tap((stored) =>
         SubscriptionRef.update(entries, (current) =>
-          sameEntries(current, stored) ? current : stored,
+          sameEntries(current, stored) ? current : reuseEntries(current, stored),
         ),
       ),
       order.withPermit,
