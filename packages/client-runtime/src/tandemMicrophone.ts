@@ -75,6 +75,8 @@ export class TandemMicrophone {
   private gate = new HearingGate();
   private hearing = false;
   private face = "";
+  /** While the screen is locked: what the microphone does after it. */
+  private afterLock: TandemListeningState | undefined;
 
   constructor(ports: TandemMicrophonePorts) {
     this.ports = ports;
@@ -84,14 +86,43 @@ export class TandemMicrophone {
     return this.on;
   }
 
+  /**
+   * Locked, it is off as if the user switched it off, and afterwards it does what it did before. Work
+   * goes on meanwhile.
+   */
+  screen(isLocked: boolean) {
+    const after = this.afterLock;
+    if (isLocked === (after !== undefined)) return;
+    if (isLocked) {
+      // A held key opened it only for as long as it is held.
+      const held = this.talk !== "none" || this.closing !== undefined;
+      if (this.talk === "armed") this.letGo();
+      this.afterLock = held ? "off" : this.state;
+      if (this.on) this.stop();
+      return;
+    }
+    this.afterLock = undefined;
+    if (after !== "off") this.listen(true, after === "sleeping");
+  }
+
+  get isLocked() {
+    return this.afterLock !== undefined;
+  }
+
   /** The microphone button. */
   toggle() {
+    if (this.isLocked) return;
     if (this.on && this.sleeping) this.sleep(false);
     else if (this.on) this.stop();
     else this.start();
   }
 
   listen(on: boolean, sleeping = false) {
+    if (this.isLocked) {
+      if (this.afterLock !== "off")
+        this.afterLock = !on ? "off" : sleeping ? "sleeping" : "listening";
+      return;
+    }
     if (on) this.sleep(sleeping);
     if (on === this.on) return;
     if (on) this.start();
@@ -108,6 +139,7 @@ export class TandemMicrophone {
   }
 
   controlKey(action: TandemControlKey) {
+    if (this.isLocked) return;
     switch (action) {
       case "pressed":
         if (this.on) return;
@@ -133,6 +165,8 @@ export class TandemMicrophone {
 
   line(line: TandemCallLine) {
     if ("microphone" in line) {
+      const { microphone } = line;
+      if (this.isLocked) return this.listen(microphone !== "off", microphone === "sleeping");
       if (!this.on) return;
       if (line.microphone === "off") this.stop();
       else this.sleep(line.microphone === "sleeping");
@@ -203,6 +237,7 @@ export class TandemMicrophone {
 
   /** The live session or its server is gone. */
   end() {
+    if (this.isLocked) this.afterLock = "off";
     const { call } = this;
     this.call = undefined;
     call?.close("closed");

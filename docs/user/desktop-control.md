@@ -105,6 +105,8 @@ Pressing any other key, clicking or scrolling while you hold Control ends it, so
 
 You can also tell Tandem to **stop listening**, which turns the microphone off, or to **go to sleep**. Asleep, the pill shows a moon and Tandem ignores everything you say; work already running carries on. When it's connected through TruSphere, just ask for it to wake it. Otherwise it can't hear you call it back: press the pill's microphone or press Control twice.
 
+When you lock your computer, Tandem turns its microphone off, with the live session on or off. Work already running carries on. After you unlock, the microphone goes back to what it did before: on, asleep or off.
+
 With **Read replies aloud** on, the live session says its replies instead of writing them on screen. Tandem leaves its own voice out of what it hears, and you can talk over a reply to cut it off. While it's listening, macOS may turn other apps' sound down a little.
 
 To see everything it's working on, open **Tandem live session** at the bottom of the sidebar, or **Settings → Tandem** on your phone. Each piece of work shows what it's for and the last thing it found. From there you can open its transcript, end it, clear it once it's done, or stop everything. This work stays out of your thread list. To keep a piece of it or reply to it yourself, choose **Keep as a thread**, or ask Tandem to keep it. Work that changes files in one of your projects, or that you share or link to a pull request, becomes a thread on its own. Finished work also leaves by itself when you ask for something on another subject. The board also says how Tandem is hearing you right now; on the pill, a green dot means it's connected through TruSphere.

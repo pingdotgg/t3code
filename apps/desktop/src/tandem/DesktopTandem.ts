@@ -16,6 +16,7 @@ import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as TandemScreenLock from "./TandemScreenLock.ts";
 import { TandemWindows } from "./TandemWindows.ts";
 
 const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(TandemSurfaceRequest));
@@ -54,6 +55,7 @@ const make = Effect.gen(function* () {
     },
     (event: TandemSurfaceEvent) => void runSync(publish(event)),
   );
+  yield* Effect.forkScoped(TandemScreenLock.watch((isLocked) => windows.screen(isLocked)));
   // The app quits when its last window closes, and Tandem's are never the user's last.
   const leaveWithLast = (_event: Electron.Event, window: Electron.BrowserWindow) => {
     window.once("closed", () => {

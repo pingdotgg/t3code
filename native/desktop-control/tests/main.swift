@@ -822,6 +822,7 @@ do {
 }
 checkTandemCall()
 checkTandemDrops()
+checkScreenLock()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)
