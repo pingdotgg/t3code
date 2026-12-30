@@ -198,8 +198,10 @@ class HybridT3WebSocket private constructor(
   private fun finish(errorMessage: String?, cancelSocket: Boolean) {
     val errListener: Callback<(message: String) -> Unit>?
     val closeListener: Callback<() -> Unit>?
+    val wasOpened: Boolean
     synchronized(lock) {
       if (isClosed) return
+      wasOpened = isOpened
       isClosed = true
       pendingMessages.clear()
       pendingByteCount = 0
@@ -212,7 +214,8 @@ class HybridT3WebSocket private constructor(
       onClosed = null
     }
     if (cancelSocket) {
-      socket.close(1000, null)
+      // Before the socket opens, close() only queues a close frame and leaves it connecting.
+      if (wasOpened) socket.close(1000, null) else socket.cancel()
     }
     if (errorMessage != null) {
       errListener?.callAndForget(errorMessage)
