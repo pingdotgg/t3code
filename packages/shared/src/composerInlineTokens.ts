@@ -460,9 +460,11 @@ export function parseShellCommand(text: string): string | null {
   const quotes = /["'`\\\u2018-\u201f]|<</;
   const canQuote = !quotes.test(composerFileLinksToPlainText(command, () => ""));
   let safe = true;
-  const expanded = composerFileLinksToPlainText(command, (path) => {
+  const expanded = composerFileLinksToPlainText(command, (link) => {
+    const path = link.startsWith("-") ? `./${link}` : link;
     if (/^[\w+=:./-]+$/.test(path)) return path;
-    safe &&= canQuote && !quotes.test(path);
+    // A line break in the name would end a comment and run the rest of the name.
+    safe &&= canQuote && !quotes.test(path) && !/\p{Cc}/u.test(path);
     return `'${path}'`;
   });
   return safe ? expanded : null;

@@ -952,7 +952,7 @@ export function useThreadComposerState(input: {
         : null;
     if (shellCommand === "") return null;
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    const freshArmed = beforeDispatch === undefined && isFreshSessionPending(threadKey);
     if (shellCommand !== null) {
       // Cleared before the wait, so a reopened thread cannot run it again.
       clearComposerDraftContent(threadKey);
@@ -1021,6 +1021,8 @@ export function useThreadComposerState(input: {
         ? null
         : followUpAction;
 
+    // It can be dismissed while a command runs.
+    const freshContext = freshArmed && isFreshSessionPending(threadKey);
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.

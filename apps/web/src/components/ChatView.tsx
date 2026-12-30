@@ -3721,7 +3721,7 @@ export default function ChatView(props: ChatViewProps) {
         : await runTerminalCommand({ environmentId, input: { threadId, command } });
     if (result._tag === "Failure") {
       setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== messageId));
-      const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+      const mayHaveRun = settings._tag === "Success" && isAtomCommandOutcomeUnknown(result);
       setThreadError(
         threadId,
         mayHaveRun

@@ -1558,7 +1558,12 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    // It can be dismissed while a command runs.
+    const freshContext =
+      freshSession &&
+      appAtomRegistry.get(freshSessionAtom(composerKey)) &&
+      local.offersFreshSession &&
+      approvals.length === 0;
     const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =

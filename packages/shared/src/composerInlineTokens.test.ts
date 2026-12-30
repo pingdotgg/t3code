@@ -23,6 +23,7 @@ describe("parseShellCommand", () => {
     ["!git add [a.ts](src/a.ts) ", "git add src/a.ts"],
     ['!cat "[a.ts](src/a.ts)"', 'cat "src/a.ts"'],
     [`!cat ${serializeComposerFileLink("my docs/a.md")}`, "cat 'my docs/a.md'"],
+    [`!cat ${serializeComposerFileLink("-n.txt")}`, "cat ./-n.txt"],
     ["!", ""],
     ["![logo](a.png)", null],
   ])("reads %j", (text, command) => {
@@ -36,6 +37,7 @@ describe("parseShellCommand", () => {
       `!echo "see ${link}"`,
       `!cat <<EOF\n${link}\nEOF`,
       `!cat ${serializeComposerFileLink("a';id;'.md")}`,
+      `!echo ok # ${serializeComposerFileLink("a\nid #.md")}`,
     ]) {
       expect(parseShellCommand(command)).toBeNull();
     }
