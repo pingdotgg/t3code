@@ -1530,6 +1530,23 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const matchingPrimaryRemote = Effect.fn("GitManager.matchingPrimaryRemote")(function* (
+    cwd: string,
+    url: string,
+  ) {
+    const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
+    const remoteUrl = yield* readRemoteUrl(cwd, remoteName);
+    const key = pullRequestRepositoryKey(url);
+    return remoteUrl !== null &&
+      key !== null &&
+      sourceControlDefinitions.canonicalRepositoryKey(key) ===
+        sourceControlDefinitions.canonicalRepositoryKey(
+          sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
+        )
+      ? remoteName
+      : null;
+  });
+
   const materializePullRequestHeadBranchBase = Effect.fn("materializePullRequestHeadBranch")(
     function* (
       cwd: string,
@@ -1547,17 +1564,8 @@ export const make = Effect.gen(function* () {
             pullRequest.isCrossRepository === true || pullRequest.state !== "open"
               ? Effect.fail(cause)
               : Effect.gen(function* () {
-                  const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
-                  const remoteUrl = yield* readRemoteUrl(cwd, remoteName);
-                  const pullRequestKey = pullRequestRepositoryKey(pullRequest.url);
-                  if (
-                    remoteUrl === null ||
-                    pullRequestKey === null ||
-                    sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey) !==
-                      sourceControlDefinitions.canonicalRepositoryKey(
-                        sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
-                      )
-                  ) {
+                  const remoteName = yield* matchingPrimaryRemote(cwd, pullRequest.url);
+                  if (remoteName === null) {
                     return yield* cause;
                   }
                   yield* gitCore.fetchRemoteBranch({
@@ -4972,31 +4980,59 @@ export const make = Effect.gen(function* () {
               settledHeadSha,
               localPullRequestBranch,
             );
-      if (settledHeadCommit === null) {
-        yield* materializePullRequestHeadBranch(
-          input.cwd,
+      let expectedHead = settledHeadCommit ?? undefined;
+      if (
+        settledHeadCommit === null &&
+        needsSeparateBranch &&
+        !pullRequestWithRemoteInfo.isCrossRepository &&
+        pullRequestSummary.headSha !== undefined
+      ) {
+        // Verify in a temporary ref so a racing push cannot leave an unmarked branch behind.
+        const cwd = input.cwd;
+        const repository = resolveHeadRepositoryNameWithOwner(pullRequestWithRemoteInfo);
+        const fetchRef = changeRequestHeadRef(
+          cwd,
           pullRequestWithRemoteInfo,
           localPullRequestBranch,
-        );
-      }
-
-      const expectedHead =
-        settledHeadCommit ??
-        (needsSeparateBranch && !pullRequestWithRemoteInfo.isCrossRepository
-          ? pullRequestSummary.headSha
-          : undefined);
-      if (expectedHead !== undefined && settledHeadCommit === null) {
-        const branchHead = yield* gitCore.resolveCommit({
-          cwd: input.cwd,
-          revision: `refs/heads/${localPullRequestBranch}`,
-        });
-        if (branchHead.commitSha !== expectedHead) {
+        ).pipe(Effect.flatMap((head) => gitCore.fetchRefCommit({ cwd, ...head })));
+        const remoteName =
+          repository === null
+            ? yield* matchingPrimaryRemote(cwd, pullRequest.url)
+            : yield* ensurePullRequestHeadRemote(cwd, pullRequestWithRemoteInfo, repository).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+        const fetched = yield* remoteName === null
+          ? fetchRef
+          : gitCore
+              .fetchRefCommit({
+                cwd,
+                remoteName,
+                ref: `refs/heads/${pullRequest.headBranch}`,
+              })
+              .pipe(Effect.catch(() => fetchRef));
+        const recorded = pullRequestSummary.headSha;
+        const resolved = isCommitSha(recorded)
+          ? yield* gitCore.resolveCommit({ cwd, revision: recorded }).pipe(Effect.option)
+          : Option.none();
+        if (Option.isNone(resolved) || resolved.value.commitSha !== fetched.commitSha) {
           return yield* new GitManagerError({
             operation: "preparePullRequestThread",
             cwd: input.cwd,
             detail: `The fetched branch does not match the head of pull request #${pullRequest.number}.`,
           });
         }
+        expectedHead = fetched.commitSha;
+        yield* gitCore.createBranch({
+          cwd,
+          branch: localPullRequestBranch,
+          startPoint: expectedHead,
+        });
+      } else if (settledHeadCommit === null) {
+        yield* materializePullRequestHeadBranch(
+          input.cwd,
+          pullRequestWithRemoteInfo,
+          localPullRequestBranch,
+        );
       }
       const existingBranchAfterFetch = yield* findLocalHeadBranch(input.cwd);
       const existingBranchAfterFetchPath = existingBranchAfterFetch?.worktreePath
