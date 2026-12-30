@@ -8067,7 +8067,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(requested.payload_json, '$.delegatedTaskId') IS NOT NULL
                   AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   AND task.child_thread_id = requested.thread_id
-                  AND json_extract(task.payload_json, '$.completedAt') IS NULL
+                  AND CASE WHEN json_valid(task.payload_json)
+                    THEN json_extract(task.payload_json, '$.completedAt') IS NULL
+                    ELSE 0 END
                   AND CASE WHEN json_valid(child.payload_json)
                     THEN json_type(child.payload_json, '$.takenOver') = 'object'
                     ELSE 0 END
