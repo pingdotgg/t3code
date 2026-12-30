@@ -18,10 +18,18 @@ import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
-import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
+import type {
+  OptimisticProjectFile,
+  OptimisticProjectFileTarget,
+} from "@t3tools/client-runtime/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import {
+  onEnvironmentFileDraftsCleared,
+  storeFileDraft,
+  takeStoredFileDrafts,
+} from "./fileDraftStorage";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -39,12 +47,23 @@ export function optimisticFileAtom(
 }
 
 // Dirty contents must survive a closed preview, including failed or unauthorized saves.
-const unsavedFileMounts = new Map<ReturnType<typeof optimisticFileAtom>, () => void>();
+const unsavedFileMounts = new Map<
+  ReturnType<typeof optimisticFileAtom>,
+  { readonly target: OptimisticProjectFileTarget; readonly unmount: () => void }
+>();
+
+function setUnsavedFile(target: OptimisticProjectFileTarget, file: UnsavedProjectFile): void {
+  const atom = optimisticFileAtom(target.environmentId, target.cwd, target.relativePath);
+  if (!unsavedFileMounts.has(atom)) {
+    unsavedFileMounts.set(atom, { target, unmount: appAtomRegistry.mount(atom) });
+  }
+  appAtomRegistry.set(atom, file);
+}
 
 function releaseUnsavedFile(atom: ReturnType<typeof optimisticFileAtom>): void {
-  const unmount = unsavedFileMounts.get(atom);
+  const mount = unsavedFileMounts.get(atom);
   unsavedFileMounts.delete(atom);
-  unmount?.();
+  mount?.unmount();
 }
 
 interface ProjectQueryState<A> {
@@ -98,23 +117,25 @@ export function setProjectFileQueryData(
   contents: string,
   shown: string,
 ): void {
-  const atom = optimisticFileAtom(environmentId, cwd, relativePath);
-  const previous = appAtomRegistry.get(atom);
-  if (!unsavedFileMounts.has(atom)) {
-    unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
-  }
-  appAtomRegistry.set(atom, {
-    ...(previous?.saved === false
-      ? previous
-      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
-    data: {
-      relativePath,
-      contents,
-      byteLength: new TextEncoder().encode(contents).byteLength,
-      truncated: false,
+  setUnsavedFile(
+    { environmentId, cwd, relativePath },
+    {
+      ...(getUnsavedProjectFile(environmentId, cwd, relativePath) ?? {
+        saved: false,
+        replaces: [fileContentRevision(shown)],
+        changedOnDisk: false,
+      }),
+      data: editedFileData(relativePath, contents),
     },
-  });
+  );
 }
+
+const editedFileData = (relativePath: string, contents: string): ProjectReadFileResult => ({
+  relativePath,
+  contents,
+  byteLength: new TextEncoder().encode(contents).byteLength,
+  truncated: false,
+});
 
 export function getOptimisticProjectFileQueryData(
   environmentId: EnvironmentId,
@@ -161,19 +182,54 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Whether a file has typed text that is not on disk, going by the finished saves. */
-export const hasUnsavedProjectFile = (): boolean =>
-  [...unsavedFileMounts.keys()].some((atom) => {
+/** Files with typed text that is not on disk, going by the finished saves. */
+const unsavedProjectFiles = () =>
+  [...unsavedFileMounts].flatMap(([atom, { target }]) => {
     const file = appAtomRegistry.get(atom);
-    if (file?.saved !== false) return false;
+    if (file?.saved !== false) return [];
     // An edit taken back leaves the text the file already holds.
     const revision = fileContentRevision(file.data.contents);
     const isFileText =
       !file.changedOnDisk &&
       !!file.replaces?.length &&
       file.replaces.every((replaced) => replaced === revision);
-    return !isFileText;
+    return isFileText ? [] : [{ target, file, revision }];
   });
+
+/** Whether a file has typed text that is not on disk. */
+export const hasUnsavedProjectFile = (): boolean => unsavedProjectFiles().length > 0;
+
+/** Keeps unsaved text for the next start, for a page that closes without asking. */
+export function storeUnsavedProjectFiles(storage: Storage): void {
+  for (const { target, file, revision } of unsavedProjectFiles()) {
+    storeFileDraft(storage, {
+      ...target,
+      contents: file.data.contents,
+      // A save sent just before closing may still arrive, and is not somebody else's change.
+      replaces: [...new Set([...(file.replaces ?? []), revision])],
+      changedOnDisk: file.changedOnDisk,
+    });
+  }
+}
+
+/** Brings back what the last page stored; opening such a file saves it or asks which text to keep. */
+export function restoreUnsavedProjectFiles(storage: Storage): void {
+  for (const { contents, replaces, changedOnDisk, ...target } of takeStoredFileDrafts(storage)) {
+    setUnsavedFile(target, {
+      saved: false,
+      replaces,
+      changedOnDisk,
+      data: editedFileData(target.relativePath, contents),
+    });
+  }
+}
+
+onEnvironmentFileDraftsCleared((environmentId) => {
+  for (const { target } of unsavedFileMounts.values()) {
+    if (target.environmentId !== environmentId) continue;
+    clearProjectFileQueryData(environmentId, target.cwd, target.relativePath);
+  }
+});
 
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,

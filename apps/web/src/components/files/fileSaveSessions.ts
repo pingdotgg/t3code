@@ -28,6 +28,8 @@ import {
   getProjectFileQueryAtom,
   getUnsavedProjectFile,
   hasUnsavedProjectFile,
+  restoreUnsavedProjectFiles,
+  storeUnsavedProjectFiles,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
@@ -329,8 +331,12 @@ export function dropFileDraft(target: FileSaveTarget): void {
 }
 
 // A reload drops every draft, so save now and ask while one is not saved. No question on desktop,
-// where a prevented unload keeps the window open without a word.
+// where a prevented unload keeps the window open without a word; its drafts are stored instead.
 if (typeof window !== "undefined") {
+  if (window.desktopBridge !== undefined) {
+    restoreUnsavedProjectFiles(window.localStorage);
+    window.addEventListener?.("pagehide", () => storeUnsavedProjectFiles(window.localStorage));
+  }
   window.addEventListener?.("beforeunload", (event) => {
     fileSaveSessions.flushAll();
     if (window.desktopBridge !== undefined) return;

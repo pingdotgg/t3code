@@ -18,13 +18,17 @@ vi.mock("~/rpc/atomRegistry", async () => {
     }),
   };
 });
+import { clearEnvironmentFileDrafts } from "./fileDraftStorage";
 import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
   getUnsavedProjectFile,
   resolveProjectFileQueryData,
+  restoreUnsavedProjectFiles,
   setProjectFileQueryData,
+  storeUnsavedProjectFiles,
+  updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
@@ -37,12 +41,52 @@ function drainRegistryTasks(): void {
   }
 }
 
+function memoryStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() {
+      return items.size;
+    },
+    key: (index) => [...items.keys()][index] ?? null,
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+    clear: () => items.clear(),
+  };
+}
+
 describe("project files queries", () => {
   afterEach(() => {
     clearProjectFileQueryData(environmentId, "/repo", "convex.json");
     drainRegistryTasks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("brings unsaved text back after the page closed, with its open question", () => {
+    vi.stubGlobal("window", {});
+    const storage = memoryStorage();
+    const draft = () => getUnsavedProjectFile(environmentId, "/repo", "convex.json");
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", "mine", "read");
+    updateUnsavedProjectFile(environmentId, "/repo", "convex.json", { changedOnDisk: true });
+    storeUnsavedProjectFiles(storage);
+    clearProjectFileQueryData(environmentId, "/repo", "convex.json");
+    expect(draft()).toBeNull();
+
+    restoreUnsavedProjectFiles(storage);
+    expect(draft()).toMatchObject({
+      data: { contents: "mine" },
+      changedOnDisk: true,
+      // The closing page's last save may have arrived, so its own text is not a foreign change.
+      replaces: [fileContentRevision("read"), fileContentRevision("mine")],
+    });
+    // Saved text must not come back from an old copy.
+    expect(storage.length).toBe(0);
+
+    storeUnsavedProjectFiles(storage);
+    clearEnvironmentFileDrafts(environmentId, storage);
+    expect(draft()).toBeNull();
+    expect(storage.length).toBe(0);
   });
 
   it("keeps the latest optimistic draft when an older write finishes", () => {
