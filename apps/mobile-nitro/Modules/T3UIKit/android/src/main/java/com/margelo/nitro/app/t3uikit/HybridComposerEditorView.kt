@@ -138,7 +138,8 @@ private constructor(
   // A draft past the height limit scrolls through the editor's full height.
   private fun applyVerticalInset() {
     val inset = if (scrollEnabled) 0.0 else contentInsetVertical
-    editor.verticalInset = (inset * editor.resources.displayMetrics.density).roundToInt()
+    // Rounded down, so the text always fits between the insets.
+    editor.verticalInset = (inset * editor.resources.displayMetrics.density).toInt()
   }
 
   override var editable: Boolean = true

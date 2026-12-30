@@ -1671,7 +1671,7 @@ export const Composer = memo(function Composer(props: {
   const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
   const textHeight =
     draft === ""
-      ? (suggestion?.height ?? LINE_HEIGHT)
+      ? (suggestion?.height ?? textSize.height)
       : Math.max(textSize.height, expandedForSuggestion ? suggestion.height : 0);
   const suggestionHint = m(msg("Space to use"));
   // A new offer is sized from a native measure before it draws. The editor's own report lands
@@ -1702,8 +1702,7 @@ export const Composer = memo(function Composer(props: {
         ? size
         : { text: offeredPromptSuggestion, height: measured.height, expanded: !fitsInline },
     );
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the editor's height changes when a rotation or resize rewraps the offer
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth, textSize.height]);
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -2229,9 +2228,14 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  // A rotation or resize rewraps the offer, so its height no longer fits the draft.
-                  if (draftRef.current !== "" && Math.abs(viewWidth - editorWidth.current) > 1) {
-                    setSuggestionSize(null);
+                  // A rotation or resize rewraps the offer: follow it while it shows, and drop the
+                  // old height from under a draft.
+                  if (Math.abs(viewWidth - editorWidth.current) > 1) {
+                    setSuggestionSize((size) =>
+                      draftRef.current === "" && size?.text === offeredPromptSuggestion
+                        ? { ...size, height }
+                        : null,
+                    );
                   }
                   editorWidth.current = viewWidth;
                   setTextSize((size) =>
