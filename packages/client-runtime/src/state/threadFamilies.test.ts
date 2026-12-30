@@ -334,12 +334,18 @@ describe("createThreadFamilyAtoms", () => {
       registry.set(shellState, AsyncResult.success(shellAt(3)));
       yield* Queue.offer(
         replies,
-        Effect.succeed({ snapshotSequence: 7, threads: [child], nextCursor: 40 }),
+        Effect.succeed({ snapshotSequence: 7, threads: [child, parent], nextCursor: 40 }),
       );
       expect((yield* Queue.take(requests)).before).toBeUndefined();
       expect((yield* Queue.take(requests)).before).toBe(40);
       expect(threadFamilyRead(registry.get(family))).toBe("pending");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+      // A caller that needs only the thread's own row has it while older pages are held back.
+      const own = yield* Effect.promise(() =>
+        families.readThreadFamily(registry, TARGET.environmentId, parent.id),
+      );
+      expect(own?.threads.map(({ id }) => id)).toEqual(["idle-child", "parent"]);
+      expect(threadFamilyRead(registry.get(family))).toBe("pending");
       yield* Queue.offer(
         replies,
         Effect.succeed({ snapshotSequence: 6, threads: [row("older-child")] }),

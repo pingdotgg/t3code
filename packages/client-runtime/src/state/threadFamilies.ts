@@ -32,10 +32,10 @@ interface MountedRows {
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
 // A thread can have tens of thousands of finished subagents, and each costs the server several
-// disk reads. The newest are shown from a small first page; the rest follow in pages short enough
-// that a read nobody waits for any more ends within one of them.
-const FAMILY_FIRST_PAGE = 100;
-const FAMILY_NEXT_PAGE = 500;
+// disk reads. A family that fits one page is one request, as it always was. A longer one shows its
+// newest page first and reads the rest in pages short enough that a read nobody waits for any more
+// ends within one of them.
+const FAMILY_PAGE = 1_000;
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
@@ -120,16 +120,16 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
-      const readPage = (limit: number, before?: number) =>
+      const readPage = (before?: number) =>
         request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
           threadId: input.threadId,
           compactShell: true,
           compactIds: true,
-          limit,
+          limit: FAMILY_PAGE,
           ...(before === undefined ? {} : { before }),
         });
       // A server without pages ignores `limit` and answers with the whole family.
-      const first = yield* readPage(FAMILY_FIRST_PAGE);
+      const first = yield* readPage();
       if (first.nextCursor === undefined) return first;
       // Provisional: the read stays pending, so nothing decides a thread is gone from this page.
       yield* emit(first);
@@ -137,7 +137,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       let snapshotSequence = first.snapshotSequence;
       let before: number | undefined = first.nextCursor;
       while (before !== undefined) {
-        const page: OrchestrationV2ThreadFamily = yield* readPage(FAMILY_NEXT_PAGE, before);
+        const page: OrchestrationV2ThreadFamily = yield* readPage(before);
         for (const thread of page.threads) threads.push(thread);
         // The oldest page's sequence: a thread removed after any page was read stays removed.
         snapshotSequence = Math.min(snapshotSequence, page.snapshotSequence);
@@ -282,6 +282,46 @@ export function createThreadFamilyAtoms<R, ER, E>(
     });
   };
 
+  /**
+   * The thread's family as soon as it holds the thread's own row, which the first page of a long
+   * family can before the rest arrive; else the settled family. Null when the read fails or
+   * `timeoutMs` passes: only a settled family says the thread is gone.
+   */
+  const readThreadFamily = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    timeoutMs = 5_000,
+  ): Promise<OrchestrationV2ThreadFamily | null> =>
+    new Promise((resolve) => {
+      let done = false;
+      let unsubscribe: (() => void) | undefined;
+      let timeoutFiber: Fiber.Fiber<void> | undefined;
+      const finish = (family: OrchestrationV2ThreadFamily | null) => {
+        if (done) return;
+        done = true;
+        if (timeoutFiber !== undefined) Effect.runFork(Fiber.interrupt(timeoutFiber));
+        unsubscribe?.();
+        resolve(family);
+      };
+      timeoutFiber = Effect.runFork(
+        Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.sync(() => finish(null)))),
+      );
+      unsubscribe = registry.subscribe(
+        familyAtom(familyKey(environmentId, threadId)),
+        (result) => {
+          const read = threadFamilyRead(result);
+          if (read === "failed") return finish(null);
+          if (!AsyncResult.isSuccess(result)) return;
+          if (read === "settled" || result.value.threads.some((row) => row.id === threadId)) {
+            finish(result.value);
+          }
+        },
+        { immediate: true },
+      );
+      if (done) unsubscribe();
+    });
+
   const mountAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
     return Atom.make((get) => {
@@ -375,6 +415,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     mount,
     mountRows,
     readWithFamily,
+    readThreadFamily,
     refresh,
   };
 }

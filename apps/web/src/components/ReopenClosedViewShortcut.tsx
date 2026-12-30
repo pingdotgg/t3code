@@ -101,16 +101,7 @@ const readWorkflowRunIds = (environmentId: EnvironmentId) =>
 
 /** The thread's family, which has rows the shell leaves out, or null when it does not arrive. */
 const readThreadFamily = (ref: ScopedThreadRef) =>
-  Effect.runPromise(
-    AtomRegistry.getResult(
-      appAtomRegistry,
-      threadFamilies.familyAtom(ref.environmentId, ref.threadId),
-      { suspendOnWaiting: true },
-    ).pipe(
-      Effect.timeout("5 seconds"),
-      Effect.orElseSucceed(() => null),
-    ),
-  );
+  threadFamilies.readThreadFamily(appAtomRegistry, ref.environmentId, ref.threadId);
 
 type OwnerFamilies = ReadonlyMap<string, OrchestrationV2ThreadFamily | null>;
 const familyRow = (families: OwnerFamilies, ref: ScopedThreadRef) =>

@@ -1912,7 +1912,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
 
 type ShellThreadRow = {
   readonly thread_id: string;
-  readonly row_id: number;
+  /** Only `familyPage` reads select it. */
+  readonly row_id?: number;
   readonly payload_json: string;
   readonly updated_at: string;
   readonly inherits_history: number;
@@ -13509,7 +13510,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
-              t.rowid AS row_id,
+              ${familyPage === undefined ? sql`` : sql`t.rowid AS row_id,`}
               t.payload_json,
               t.updated_at,
               ${inheritsShellHistory} AS inherits_history,
