@@ -156,6 +156,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
           Layer.provide(
             Layer.succeed(TandemCallClient.TandemCallClient, {
               grant: Effect.succeed({ granted: false as const, reason: "not-enabled" as const }),
+              onAccountChange: () => Effect.void,
             }),
           ),
         ),

@@ -15,6 +15,11 @@ extension Launcher {
 
   /// One line from the server, which never waits behind the helper's other requests.
   func callLine(_ request: [String: Any]) {
+    if let state = request["microphone"] as? String {
+      guard sessionVoice, listening else { return }
+      if state == "off" { _ = setListening(false) } else { sessionMood.sleeping = state == "sleeping" }
+      return
+    }
     if let connect = request["connect"] as? [String: Any],
       let callId = connect["callId"] as? String, let endpoint = connect["endpoint"] as? String,
       let token = connect["token"] as? String
@@ -108,7 +113,11 @@ extension Launcher {
   }
 
   private func hearOnMac(_ rest: TandemCallWords.Rest) {
-    guard listening, !asleep else { return }
+    guard listening else { return }
+    if asleep {
+      if closing { stopListening() }
+      return
+    }
     let now = ProcessInfo.processInfo.systemUptime
     if let id = rest.id {
       realtimeEndpointer.resume(id, after: rest.stands, at: now)
@@ -139,7 +148,6 @@ extension Launcher {
       let event: [String: Any] = ["event": "transcript", "id": utterance.id, "text": utterance.text]
       return reply(event.merging(heard) { _, new in new })
     }
-    history.record(utterance.text)
     sendUtterance(
       .init(
         id: utterance.id, rev: rev, final: true, continuation: false, text: utterance.text,

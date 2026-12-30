@@ -294,7 +294,9 @@ Decided by Braden:
 and off, and reports every change as a `listening` event, whoever made it; the session's board
 follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
 A decision never opens a microphone that is off, because a late one can still rest on words from
-before the user closed it.
+before the user closed it. What it decides about one that is on goes to the helper as a line read at
+once, like the call's: behind a batch, "off" would leave the microphone open, and "sleeping" could
+reach one the user had since turned off and on.
 Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
 starts a new recognizer, because the old one's text still holds what was said while it slept.
 
@@ -642,7 +644,10 @@ what was heard and how far it has been acted on; neither path keeps its own.
   decided ones marked as already acted on.
 - _A decision that arrives after its call has ended_ is dropped, because the fallback now owns those
   words.
-- Typed words go to the fallback on either path: the call has no frame for them.
+- _Another account, relay key or TruSphere:_ the call ends before the binding changes, and a grant
+  asked for before that is not used, so nothing is heard under the old identity.
+- Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
+  to type asks for no call.
 
 ## Bubbles (decided: a bubble kind of thread)
 

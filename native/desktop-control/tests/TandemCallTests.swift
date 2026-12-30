@@ -56,6 +56,20 @@ func checkTandemCall() {
   check(
     audio.hears(pcm(10, 7)) == .local(replay: pcm(10, 6)), "audio held for a call that never came is heard here")
 
+  // An endpoint that is no address ends the call at once, on its own queue.
+  let call = TandemCall()
+  var ended = false
+  call.onEvent = { if case .ended = $0 { ended = true } }
+  call.connect(callId: "c", endpoint: "", token: "")
+  Thread.sleep(forTimeInterval: 0.1)
+  // The microphone opens before the pill has heard of that.
+  call.audio.hold()
+  _ = call.audio.hears(pcm(10, 8))
+  while !ended { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+  check(
+    call.audio.hears(pcm(10, 9)) == .local(replay: pcm(10, 8)),
+    "the Mac hears a microphone that opened just as the call ended")
+
   var endpointer = RealtimeVoiceEndpointer(nextId: { "new" })
   endpointer.resume("c:1", after: "ask Sam", at: 10)
   endpointer.heard("about the invoice", final: false, at: 10.2)

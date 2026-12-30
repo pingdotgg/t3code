@@ -25,6 +25,7 @@ import type { Answer } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
+import * as TandemSessionPill from "./TandemSessionPill.ts";
 
 const granted = (callId: string): TandemCallGrant => ({
   granted: true,
@@ -45,6 +46,7 @@ const makeSession = Effect.gen(function* () {
   const sent = yield* Queue.unbounded<string>();
   const judged = yield* Queue.unbounded<string>();
   const verdict = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const accountIs = yield* Deferred.make<(bound: boolean) => Effect.Effect<void>>();
   const session = yield* TandemSession.make.pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -82,6 +84,8 @@ const makeSession = Effect.gen(function* () {
           Layer.provide(
             Layer.succeed(TandemCallClient.TandemCallClient, {
               grant: Queue.offer(grantsAsked, undefined).pipe(Effect.andThen(Queue.take(grants))),
+              onAccountChange: (listener) =>
+                Deferred.succeed(accountIs, listener).pipe(Effect.asVoid),
             }),
           ),
         ),
@@ -128,6 +132,8 @@ const makeSession = Effect.gen(function* () {
     line,
     frame,
     fallback: yield* Deferred.await(decider),
+    accountIs: (bound: boolean) =>
+      Effect.flatMap(Deferred.await(accountIs), (change) => change(bound)),
     /** The call hears `text` as one utterance. */
     hears: (
       callId: string,
@@ -161,17 +167,17 @@ const makeSession = Effect.gen(function* () {
 });
 
 const start = (goal: string): TandemAction => ({ kind: "start", goal });
-const none = <A>(queue: Queue.Dequeue<A>) =>
+const none = <A>(queue: Queue.Dequeue<A>, before = 0) =>
   Effect.gen(function* () {
     yield* Effect.yieldNow;
-    assert.strictEqual(yield* Queue.size(queue), 0);
+    assert.strictEqual(yield* Queue.size(queue), before);
   });
 
 it.effect("gives the call the microphone only once the fallback has decided on what it heard", () =>
   Effect.gen(function* () {
     const { session, call, grants, line, fallback } = yield* makeSession;
     yield* Queue.offer(grants, granted("c1"));
-    yield* call.warm;
+    yield* call.take({ state: "wanted" });
     assert.deepStrictEqual(yield* line("connect"), {
       connect: { callId: "c1", endpoint: "wss://trusphere.example/connect", token: "one-time" },
     });
@@ -294,6 +300,184 @@ it.effect(
       yield* TestClock.adjust("30 seconds");
       yield* line("connect");
     }).pipe(Effect.scoped),
+);
+
+it.effect("waits longer each time a call goes live and drops again", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line } = yield* makeSession;
+    for (let n = 1; n <= 9; n += 1) yield* Queue.offer(grants, granted(`c${n}`));
+    const drops = Effect.fnUntraced(function* (callId: string) {
+      yield* line("connect");
+      yield* call.take({ callId, state: "live" });
+      yield* call.take({ callId, state: "ended", reason: "dropped" });
+    });
+    yield* call.take({ state: "wanted" });
+    yield* drops("c1");
+    // One drop is an accident, and the next call may be fine.
+    yield* drops("c2");
+    yield* none(grantsAsked, 2);
+    yield* TestClock.adjust("4 seconds");
+    yield* drops("c3");
+    yield* TestClock.adjust("4 seconds");
+    yield* none(grantsAsked, 3);
+    yield* TestClock.adjust("4 seconds");
+    yield* line("connect");
+    yield* call.take({ callId: "c4", state: "live" });
+    // This one lasted, so its drop is an accident again.
+    yield* TestClock.adjust("1 minute");
+    yield* call.take({ callId: "c4", state: "ended", reason: "dropped" });
+    yield* line("connect");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks again at once after the first drop, however often it was refused before", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line } = yield* makeSession;
+    yield* call.take({ state: "wanted" });
+    for (let n = 1; n <= 6; n += 1) {
+      yield* Queue.take(grantsAsked);
+      yield* Queue.offer(grants, refused("busy"));
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("30 seconds");
+    }
+    yield* Queue.offer(grants, granted("c1"));
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "live" });
+    yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+    yield* line("connect");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("holds no call for a helper that ended while it was asked for", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line } = yield* makeSession;
+    yield* call.take({ state: "wanted" });
+    yield* Queue.take(grantsAsked);
+    yield* call.gone;
+    yield* Queue.offer(grants, granted("nobody's"));
+    yield* none(grants);
+    yield* Effect.yieldNow;
+    // The next helper's microphone.
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    const connect = yield* line("connect");
+    assert.strictEqual("connect" in connect ? connect.connect.callId : undefined, "c1");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks at once when the account is back before the last call is wound up", () =>
+  Effect.gen(function* () {
+    const { grants, grantsAsked, launched, judged, verdict, joins, hears, decides, accountIs } =
+      yield* makeSession;
+    yield* accountIs(true);
+    yield* joins("c1");
+    yield* Queue.take(grantsAsked);
+    yield* hears("c1", 1, "message Sam");
+    yield* decides("c1", "d1", 1, start("Message Sam"));
+    yield* Queue.take(launched);
+    const decided = yield* Deferred.make<void>();
+    yield* Ref.set(verdict, Deferred.await(decided));
+    yield* hears("c1", 2, "message Sam no Alex");
+    yield* decides("c1", "d2", 2, { kind: "steer", bubbleId: "b1", text: "Alex, not Sam" });
+    yield* Queue.take(judged);
+    yield* accountIs(false);
+    yield* accountIs(true);
+    yield* Deferred.succeed(decided, undefined);
+    yield* Queue.offer(grants, granted("c2"));
+    yield* Queue.take(grantsAsked);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("ends the call as the account changes, and uses no grant from before", () =>
+  Effect.gen(function* () {
+    const { session, call, grants, grantsAsked, reads, line, joins, hears, accountIs } =
+      yield* makeSession;
+    yield* joins("c1");
+    yield* Queue.take(grantsAsked);
+    yield* hears("c1", 1, "open the dashboard");
+    // A renewal for the same account.
+    yield* accountIs(true);
+    assert.strictEqual((yield* session.board).path, "call");
+    yield* accountIs(false);
+    assert.deepStrictEqual(yield* line("close"), { callId: "c1", close: true });
+    assert.strictEqual(yield* Queue.take(reads), "||open the dashboard");
+
+    // Asked for while nobody knows whose account it is.
+    yield* TestClock.adjust("30 seconds");
+    yield* Queue.take(grantsAsked);
+    yield* accountIs(true);
+    yield* Queue.offer(grants, granted("old"));
+    yield* Queue.take(grantsAsked);
+    yield* Queue.offer(grants, granted("new"));
+    const connect = yield* line("connect");
+    assert.strictEqual("connect" in connect ? connect.connect.callId : undefined, "new");
+    yield* call.take({ callId: "new", state: "idle" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks for a call again as soon as an account is there", () =>
+  Effect.gen(function* () {
+    const { call, grants, grantsAsked, line, accountIs } = yield* makeSession;
+    yield* Queue.offer(grants, refused("signed-out"));
+    yield* call.take({ state: "wanted" });
+    yield* Queue.take(grantsAsked);
+    yield* Queue.offer(grants, granted("c1"));
+    yield* accountIs(true);
+    yield* line("connect");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("takes no version of the words older than the one it has", () =>
+  Effect.gen(function* () {
+    const { session, call, reads, sent, launched, joins, hears, decides } = yield* makeSession;
+    yield* joins("c1");
+    yield* hears("c1", 10, "message Sam Rivera", { final: true, settled: 3 });
+    yield* hears("c1", 14, "message Sam Rivers", { final: true, settled: 3 });
+    yield* decides("c1", "d1", 14, start("Message Sam Rivers"));
+    assert.strictEqual(yield* Queue.take(launched), "Message Sam Rivers");
+    yield* hears("c1", 15, "and email Sam", { utterance: 2 });
+    // The helper sends again whatever it was not told arrived.
+    yield* hears("c1", 10, "message Sam Rivera", { final: true, settled: 3 });
+    yield* hears("c1", 14, "message Sam Rivers", { final: true, settled: 3 });
+    yield* decides("c1", "d2", 14, { kind: "keep" });
+    yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+    assert.strictEqual(yield* Queue.take(reads), "message Sam Rivers||and email Sam");
+    yield* none(sent);
+
+    // The Mac counts its own versions of the same utterance from the start.
+    const onMac = (rev: number, text: string) =>
+      session.hear({ id: "c1:2", text, final: true, typed: false, rev });
+    yield* onMac(1, "and email Sam Rivera");
+    yield* onMac(2, "and email Sam Rivers");
+    yield* onMac(1, "and email Sam Rivera");
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), [
+      "message Sam Rivers|and email Sam Rivera|",
+      "message Sam Rivers|and email Sam Rivers|",
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks for a call when the microphone opens, not when the pill does", () =>
+  Effect.gen(function* () {
+    const { session, grantsAsked } = yield* makeSession;
+    const pill = yield* TandemSessionPill.make({
+      show: () => Effect.void,
+      reply: () => Effect.void,
+      listen: Effect.succeed,
+      mood: () => Effect.void,
+      screen: Effect.undefined,
+      watch: Effect.void,
+      reached: () => Effect.void,
+      toThread: () => Effect.void,
+      call: { send: () => Effect.void, gone: Stream.never },
+    }).pipe(Effect.provideService(TandemSession.TandemSession, session));
+    yield* pill!.take({ kind: "opened" });
+    yield* none(grantsAsked);
+    yield* pill!.take({ kind: "call", said: { state: "wanted" } });
+    yield* Queue.take(grantsAsked);
+    assert.strictEqual((yield* session.board).path, "fallback");
+  }).pipe(Effect.scoped),
 );
 
 it.effect("goes to the fallback when the call hears words and decides nothing", () =>

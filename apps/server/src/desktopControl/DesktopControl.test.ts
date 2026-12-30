@@ -1341,6 +1341,33 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("says the helper is gone, and the call it held, when the server ends it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      // An answer to a request nobody made.
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", () => {
+  console.log(JSON.stringify({ id: -1, ok: true }));
+});
+`,
+      );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.gen(function* () {
+        const mac = yield* DesktopControl.MacHelper;
+        const gone = yield* mac.gone!.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect((yield* Effect.exit(mac.notice("hello")))._tag).toBe("Failure");
+        yield* Fiber.join(gone);
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("a cancelled batch stops in the helper before the next one starts", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
