@@ -4612,6 +4612,46 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  // regression: #69324 a command from an earlier turn stayed running after the agent was stopped
+  it.effect("fails an earlier turn's running command when a silent prompt retires the agent", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-silent-bg-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const commandStatus = () =>
+        agy.harness
+          .eventsOf("turn_item.updated")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId)
+          .at(-1)?.turnItem.status;
+      assert.equal(commandStatus(), "running");
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      yield* TestClock.adjust("15 minutes");
+      const silent = yield* turn2.awaitTerminal();
+      assert.equal(silent.status, "failed");
+      assert.include(silent.failure?.message, "15 minutes");
+
+      assert.equal(commandStatus(), "failed");
+      assert.lengthOf(agy.harness.eventsOf("background_work.lost"), 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");
