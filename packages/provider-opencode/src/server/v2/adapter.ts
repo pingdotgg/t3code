@@ -6311,13 +6311,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const stopBackground = Effect.fnUntraced(function* (
       state: ThreadState,
+      owner: OrchestrationV2ProviderThread["appThreadId"],
       stoppedJobs: Set<string> | undefined,
     ) {
+      // Another thread can import a deleted thread's session before or while that thread's stop runs.
+      const reowned = () => state.providerThread.appThreadId !== owner;
       for (const [id, shell] of shells) {
+        if (reowned()) return;
         if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
         stoppedJobs?.add(id);
         yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
       }
+      if (reowned()) return;
       // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
       const calls = runningCalls(state).filter(
         (call) => call.background && (call.child !== undefined || stoppedJobs === undefined),
@@ -7128,7 +7133,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (turn?.providerTurn.id === interruptInput.providerTurnId) {
               turn.stoppedJobs ??= new Set();
             }
-            yield* stopBackground(state, turn?.stoppedJobs);
+            yield* stopBackground(
+              state,
+              interruptInput.providerThread.appThreadId,
+              turn?.stoppedJobs,
+            );
           }
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
             return;
@@ -7367,6 +7376,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
+        const { appThreadId } = state.providerThread;
         // OpenCode answers a stopped command with a new turn, which only a loaded thread cancels.
         yield* Effect.sync(() =>
           sessionsOf(state).every((session) => session.stoppedChildren.size === 0),
@@ -7374,7 +7384,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.repeat({ until: (value) => value, schedule: Schedule.spaced("50 millis") }),
           Effect.timeoutOption("5 seconds"),
         );
-        if (state.active !== undefined || hasBackground(state)) return;
+        if (
+          state.active !== undefined ||
+          hasBackground(state) ||
+          state.providerThread.appThreadId !== appThreadId
+        ) {
+          return;
+        }
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;
