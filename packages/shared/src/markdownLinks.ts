@@ -1585,14 +1585,16 @@ export function absoluteFilePathMatches(
   return paths;
 }
 
-/** A path in a compact table cell can touch either pipe. Only the precheck needs
- * spaces in their place: the Markdown parser gives us the cell text without them. */
+// Skips padded cells and delimiter rows (`|---|:-:|`), so only a compact table is read twice.
+const PIPE_TOUCHING_TEXT = /\|[^\s|:-]|[^\s|:-][:-]*\|/;
+
+/** Whether a document's Markdown source may hold a path to link. A path in a compact table cell
+ * touches its pipes, which the parsed cell text no longer holds. */
 export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
-  if (absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0) return true;
   return (
-    markdown.includes("|") &&
-    (markdown.includes("/") || (windowsDrivePaths !== false && markdown.includes("\\"))) &&
-    absoluteFilePathMatches(markdown.replaceAll("|", " "), windowsDrivePaths, true).length > 0
+    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
+    (PIPE_TOUCHING_TEXT.test(markdown) &&
+      absoluteFilePathMatches(markdown.replaceAll("|", " "), windowsDrivePaths, true).length > 0)
   );
 }
 
