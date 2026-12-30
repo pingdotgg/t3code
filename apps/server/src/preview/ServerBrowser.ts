@@ -1367,7 +1367,7 @@ const make = Effect.gen(function* () {
     const control = new SessionControl(
       snapshot.automationOwner ?? null,
       () => ServerBrowserPage.invalidateRefs(page),
-      (run, agent) => whilePainting(tab, run, agent),
+      (run, agent, leavesPage) => whilePainting(tab, run, agent, leavesPage),
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -2263,13 +2263,14 @@ const make = Effect.gen(function* () {
     tab: ServerTab,
     run: () => Promise<A>,
     agent: boolean,
+    leavesPage: boolean,
   ): Promise<A> => {
     tab.working += 1;
     if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
-      if (agent && !tab.dialog) await tab.caughtUp;
+      if (agent && !leavesPage && !tab.dialog) await tab.caughtUp;
       return await run();
     } finally {
       tab.working -= 1;
@@ -2982,9 +2983,9 @@ const make = Effect.gen(function* () {
   };
 
   let pointerSequence = 0;
-  const pointerFor =
-    (tab: ServerTab): ServerBrowserPage.PointerReporter =>
-    async ({ x, y }, phase) => {
+  const pointerFor = (tab: ServerTab): ServerBrowserPage.PointerReporter | undefined => {
+    if (!hasActiveViewer(tab) && !tab.recording && !tab.desktop) return undefined;
+    return async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
       const hasViewer = hasActiveViewer(tab);
       if (!hasViewer && !encoder && !tab.desktop) return;
@@ -3024,6 +3025,7 @@ const make = Effect.gen(function* () {
       void show("click");
       if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
+  };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
     const event: {
@@ -3280,6 +3282,7 @@ const make = Effect.gen(function* () {
             return statusWithTitle(tab, request.agentSessionId, reveal === true);
           },
           deadlineMs,
+          Boolean(existing && url),
         );
       }
       case "recordingStop": {
@@ -3400,6 +3403,7 @@ const make = Effect.gen(function* () {
         }
       },
       deadlineMs,
+      request.operation === "navigate",
     );
     if (request.operation !== "recordingStart") return acting;
     tab.pendingRecordingStarts += 1;

@@ -1032,11 +1032,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const childThreadId = ThreadId.make("thread:mcp-next-child");
       const taskId = NodeId.make("node:mcp-next-task");
       const followupTaskId = NodeId.make("node:mcp-next-peer-followup");
+      const remoteTaskId = NodeId.make("node:mcp-next-remote-task");
       let finished = false;
       let firstRun = false;
       let restarted = false;
       let quietFollowup = false;
       let joined = false;
+      let remoteDisposed = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1049,6 +1051,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               status: finished ? "completed" : "running",
               result: finished ? "done" : null,
               completionDelivery: { state: "pending", observedByRunId: null },
+            }),
+            makeSubagent({
+              id: remoteTaskId,
+              threadId: parentThreadId,
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("environment:mcp-next-box"),
+                threadId: ThreadId.make("thread:mcp-next-remote-child"),
+                label: "Box",
+              },
+              model: "gpt-5.6-terra",
+              status: finished ? "completed" : "running",
+              result: finished ? "remote done" : null,
+              completionDelivery: {
+                state: remoteDisposed ? "disposed" : "pending",
+                observedByRunId: null,
+              },
             }),
             ...(quietFollowup
               ? [
@@ -1134,6 +1153,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const running = yield* service.taskStatus(scope, taskId);
         assert.equal(running.status, "running");
         assert.equal(running.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        const runningRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(runningRemote.status, "running");
+        assert.equal(runningRemote.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+        remoteDisposed = true;
+        const disposedRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(disposedRemote.status, "running");
+        assert.notProperty(disposedRemote, "next");
+        remoteDisposed = false;
         const waiting = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(waiting.timedOut);
         assert.equal(waiting.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
@@ -1172,6 +1199,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const completed = yield* service.taskStatus(scope, taskId);
         assert.equal(completed.status, "completed");
         assert.notProperty(completed, "next");
+        const completedRemote = yield* service.taskStatus(scope, remoteTaskId);
+        assert.equal(completedRemote.status, "completed");
+        assert.notProperty(completedRemote, "next");
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
