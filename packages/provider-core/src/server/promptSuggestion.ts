@@ -29,18 +29,12 @@ export function canSuggestPrompt(turn: {
   readonly delegatedCompletionFromUserTurn?: boolean;
 }): boolean {
   const { message } = turn;
-  const isUserPrompt =
-    message.createdBy === "user" &&
-    (message.creationSource === "web" || message.creationSource === "mobile");
-  const isUserDelegatedCompletion =
-    turn.delegatedCompletionFromUserTurn === true &&
-    message.delegatedCompletion !== undefined &&
-    message.createdBy === "agent" &&
-    message.creationSource === "server";
   return (
     !turn.resume &&
     turn.restartContinuationOfRunId === undefined &&
-    (isUserPrompt || isUserDelegatedCompletion) &&
+    (turn.delegatedCompletionFromUserTurn === true ||
+      (message.createdBy === "user" &&
+        (message.creationSource === "web" || message.creationSource === "mobile"))) &&
     message.scheduledTaskId === undefined &&
     !isDelegatedAppThread(turn.appThread) &&
     !isCompactionCommandMessage({

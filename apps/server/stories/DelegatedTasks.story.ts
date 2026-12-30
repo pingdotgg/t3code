@@ -1466,7 +1466,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.startTurn, {
           threadId: parent,
           text: /PART_ONE_DONE/,
-          delegatedCompletionFromUserTurn: true,
+          canSuggestPrompt: true,
         }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(parent)),
@@ -1478,7 +1478,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.startTurn, {
           threadId: parent,
           text: /PART_TWO_DONE/,
-          delegatedCompletionFromUserTurn: true,
+          canSuggestPrompt: true,
         }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(parent)),
@@ -1501,7 +1501,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.call(Provider.startTurn, {
           threadId: autoParent,
           text: /AUTO_DONE/,
-          delegatedCompletionFromUserTurn: false,
+          canSuggestPrompt: false,
         }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(autoParent)),
