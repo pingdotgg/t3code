@@ -6,7 +6,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
@@ -22,6 +21,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import {
   FileSurfaceAction,
   FileSurfaceFailure,
@@ -80,44 +80,6 @@ export type PdfViewState = {
   left: number;
 };
 
-function readDevicePixelRatio(view: Window): number {
-  const ratio = view.devicePixelRatio;
-  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
-}
-
-function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => void {
-  if (typeof view.matchMedia !== "function") return () => {};
-  let disposed = false;
-  let media: MediaQueryList | null = null;
-  const arm = () => {
-    media?.removeEventListener("change", handleChange);
-    media = null;
-    if (disposed || view.closed) return;
-    // Resolution queries track only their initial ratio; re-arm after every display change.
-    media = view.matchMedia(`(resolution: ${readDevicePixelRatio(view)}dppx)`);
-    media.addEventListener("change", handleChange);
-  };
-  const handleChange = () => {
-    if (disposed) return;
-    arm();
-    onChange();
-  };
-  arm();
-  return () => {
-    disposed = true;
-    media?.removeEventListener("change", handleChange);
-    media = null;
-  };
-}
-
-function useOwnerDevicePixelRatio(view: Window): number {
-  return useSyncExternalStore(
-    (onStoreChange) => subscribeDevicePixelRatio(view, onStoreChange),
-    () => readDevicePixelRatio(view),
-    () => 1,
-  );
-}
-
 function PdfPage(props: {
   document: PDFDocumentProxy;
   index: number;
@@ -158,7 +120,6 @@ function PdfPage(props: {
       onSize(index, natural.height / natural.width);
       const viewport = page.getViewport({ scale: width / natural.width });
       const ratio = Math.min(
-        2,
         pixelRatio,
         Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
       );
@@ -324,7 +285,7 @@ export default function PdfViewer(props: {
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const view = useOwnerWindow();
-  const pagePixelRatio = Math.min(2, useOwnerDevicePixelRatio(view));
+  const pagePixelRatio = Math.min(2, useOwnerPixelRatio());
   const [savedPosition] = useState(() =>
     props.positionKey === undefined ? undefined : positions.get(props.positionKey),
   );
