@@ -520,23 +520,19 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               if (cont.isActive) cont.resume(0.0)
             }
           } else if (buttons.size <= 3) {
+            val slots = assignAlertButtonSlots(buttons.map { it.style })
             buttons.forEachIndexed { index, button ->
-              val listener = android.content.DialogInterface.OnClickListener { _, _ ->
+              val listener = DialogInterface.OnClickListener { _, _ ->
                 resolved = true
                 if (cont.isActive) cont.resume(index.toDouble())
               }
-              val which = when {
-                button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
-                index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
-                else -> DialogInterface.BUTTON_NEUTRAL
-              }
+              val which = slots[index]
               when (which) {
                 DialogInterface.BUTTON_NEGATIVE -> builder.setNegativeButton(button.title, listener)
                 DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
-              // Buttons sharing a slot replace each other, so the last one decides its color.
-              if (button.style == "destructive") destructive.add(which) else destructive.remove(which)
+              if (button.style == "destructive") destructive.add(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -1723,4 +1719,48 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
     override fun constructor() = HybridT3UIKit()
   }
+}
+
+/**
+ * Assigns up to 3 alert buttons to distinct Android AlertDialog slots (`BUTTON_POSITIVE`,
+ * `BUTTON_NEGATIVE`, `BUTTON_NEUTRAL`) so buttons never overwrite each other regardless of
+ * where a `cancel` action sits in the list.
+ */
+internal fun assignAlertButtonSlots(styles: List<String>): IntArray {
+  require(styles.size <= 3) { "AlertDialog has at most 3 button slots, got ${styles.size}" }
+  // 0 is unassigned; DialogInterface.BUTTON_* constants are negative (-1, -2, -3).
+  val slots = IntArray(styles.size)
+  val used = HashSet<Int>(3)
+
+  fun assign(index: Int, slot: Int) {
+    slots[index] = slot
+    used.add(slot)
+  }
+
+  val cancelIndex = styles.indexOfFirst { it == "cancel" }
+  if (cancelIndex >= 0) {
+    assign(cancelIndex, DialogInterface.BUTTON_NEGATIVE)
+  }
+
+  val positiveIndex =
+    styles.indices.lastOrNull { slots[it] == 0 && styles[it] != "cancel" }
+      ?: styles.indices.lastOrNull { slots[it] == 0 }
+  if (positiveIndex != null) {
+    assign(positiveIndex, DialogInterface.BUTTON_POSITIVE)
+  }
+
+  // Assign remaining buttons right-to-left into free slots so a 3-button alert without Cancel
+  // preserves left-to-right order (NEUTRAL, NEGATIVE, POSITIVE).
+  val remainingSlots =
+    listOf(
+      DialogInterface.BUTTON_NEGATIVE,
+      DialogInterface.BUTTON_NEUTRAL,
+      DialogInterface.BUTTON_POSITIVE,
+    ).filter { it !in used }
+  val remainingIndices = styles.indices.filter { slots[it] == 0 }.reversed()
+  for ((index, slot) in remainingIndices.zip(remainingSlots)) {
+    assign(index, slot)
+  }
+
+  return slots
 }
