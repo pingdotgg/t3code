@@ -2404,6 +2404,10 @@ export const makeClaudeQueryRunner = (
 
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
+      // getSettings exists at runtime but is missing from the SDK's Query type.
+      const { getSettings } = queryRuntime as {
+        getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
+      };
       return {
         ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
         retriedMcpServers: background.map(([name]) => name),
@@ -2682,14 +2686,25 @@ export const makeClaudeQueryRunner = (
               }),
             catch: (cause) => queryRunnerError(cause, "callMcpTool"),
           }),
-        // getSettings exists at runtime but is missing from the SDK's Query type. Only let
-        // T3 prepare a paid summary after disabling Claude's own precompute for this query.
+        // Ask only on auth failure. Claude merges managed policy and live edits into its settings.
+        hasOAuthToken: Effect.tryPromise({
+          try: async () => {
+            if (!getSettings) return undefined;
+            const { effective } = await getSettings.call(queryRuntime);
+            const token =
+              effective.env?.CLAUDE_CODE_OAUTH_TOKEN ??
+              (sdkOptions.env ?? hostEnvironment).CLAUDE_CODE_OAUTH_TOKEN;
+            return Boolean(token?.trim());
+          },
+          catch: (cause) => queryRunnerError(cause, "getSettings"),
+        }).pipe(
+          Effect.timeout("1 second"),
+          Effect.orElseSucceed(() => undefined),
+        ),
+        // Only let T3 prepare a paid summary after disabling Claude's own precompute for this query.
         claimBackgroundCompaction: yield* Effect.cached(
           Effect.tryPromise({
             try: async () => {
-              const { getSettings } = queryRuntime as {
-                getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
-              };
               if (!getSettings) return false;
               const { effective } = await getSettings.call(queryRuntime);
               if (effective.precomputeCompactionEnabled === false) return false;
@@ -6724,7 +6739,6 @@ interface ClaudeLiveQueryContext {
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
-  readonly hasOAuthToken: boolean;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
@@ -7482,7 +7496,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
-      hasOAuthToken: Boolean(readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim()),
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -14841,8 +14854,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
               }
               if (message.error === "authentication_failed") {
-                context.authenticationFailureMessage = liveQuery.hasOAuthToken
-                  ? "Claude could not authenticate. Signing in won't replace `CLAUDE_CODE_OAUTH_TOKEN`. If you use this token, update or remove it where you set it (provider environment, `settings.json` or `--settings`)."
+                let hasOAuthToken = yield* liveQuery.query.hasOAuthToken ?? Effect.undefined;
+                if (hasOAuthToken === undefined) {
+                  const { settingsCwd, launchArgSettings } = liveQuery;
+                  const { readEnv } = yield* readSettingsSnapshot(settingsCwd, launchArgSettings);
+                  hasOAuthToken = Boolean(readEnv("CLAUDE_CODE_OAUTH_TOKEN")?.trim());
+                }
+                context.authenticationFailureMessage = hasOAuthToken
+                  ? "Claude could not authenticate. Signing in won't replace `CLAUDE_CODE_OAUTH_TOKEN`. If you use this token, update or remove it where you set it (provider environment, `settings.json` or `--settings`). For managed settings, contact your administrator."
                   : claudeSignedOutMessage({
                       configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
                       cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
@@ -17718,7 +17737,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
-            hasOAuthToken: startupEnvSettings.hasOAuthToken,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
