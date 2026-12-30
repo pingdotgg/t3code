@@ -2895,7 +2895,11 @@ const make = Effect.gen(function* () {
       yield* acknowledgeTask(scope, task.id, source);
     }
     // A parent that reads the result here may never get the completion message that says this too.
-    const next = openQuestionsText([task]).trimEnd();
+    const next = terminal
+      ? openQuestionsText([task]).trimEnd()
+      : task.completionDelivery?.state === "disposed"
+        ? ""
+        : ORCHESTRATOR_MCP_RUNNING_TASK_NEXT;
     return {
       taskId: task.id,
       childThreadId: null,
