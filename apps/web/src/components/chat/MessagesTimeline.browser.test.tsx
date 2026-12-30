@@ -1877,45 +1877,66 @@ describe("MessagesTimeline citations", () => {
     for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
   });
 
-  it("pins a long selection's endpoints without mounting every row", async () => {
+  it("keeps a long selection's text endpoints pinned while rows recycle", async () => {
     setup();
-    const entries = Array.from({ length: 400 }, (_, index) =>
-      message(
-        `Message ${index}`,
-        { role: index % 2 === 0 ? "user" : "assistant" },
-        `long-${index}`,
-      ),
+    const routeThreadKey = `environment-local:thread-long-select-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 120 }, (_, index) => [
+      message(`Question ${index}`, {}, `long-user-${index}`),
+      message(`Marker[${index}] reply`, { role: "assistant" }, `long-assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
     );
-    await using screen = await renderTimeline(entries);
-    const countRows = () =>
-      screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]").length;
-    await vi.waitFor(() => expect(countRows()).toBeGreaterThan(0));
-    const mountedBefore = countRows();
-    const mountedRows = [
-      ...screen.container.querySelectorAll<HTMLElement>("[data-timeline-row-id]"),
-    ];
-    const range = document.createRange();
-    range.setStartBefore(mountedRows[0]!);
-    range.setEndAfter(mountedRows.at(-1)!);
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const countRows = () => screen.container.querySelectorAll("[data-timeline-row-id]").length;
+    const reply = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="entry-long-assistant-${index}"] p`,
+      );
+    await vi.waitFor(() => expect(reply(117)).not.toBeNull());
+    const mountedAtStart = countRows();
+    const start = reply(117)!.firstChild!;
     const selection = getSelection()!;
-    selection.removeAllRanges();
-    await act(() => {
-      selection.addRange(range);
-      document.dispatchEvent(new Event("selectionchange"));
-    });
+    selection.setBaseAndExtent(start, 12, start, 4);
 
-    expect(selection.isCollapsed).toBe(false);
-    expect(countRows()).toBeLessThanOrEqual(mountedBefore + 2);
-    expect(
-      screen.container.querySelector(
-        `[data-timeline-row-id="${mountedRows[0]!.dataset.timelineRowId}"]`,
-      ),
-    ).not.toBeNull();
-    expect(
-      screen.container.querySelector(
-        `[data-timeline-row-id="${mountedRows.at(-1)!.dataset.timelineRowId}"]`,
-      ),
-    ).not.toBeNull();
+    await userEvent.wheel(viewport, { delta: { y: -200_000 } });
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBe(0);
+      expect(reply(1)).not.toBeNull();
+      expect(reply(117)).not.toBeNull();
+      expect(reply(60)).toBeNull();
+    });
+    const mountedAtTop = countRows();
+    await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+
+    await vi.waitFor(() => {
+      expect(selection.anchorNode).toBe(start);
+      expect(selection.focusNode).not.toBe(start);
+    });
+    const focusNode = selection.focusNode;
+    const focusOffset = selection.focusOffset;
+    const mountedBound = Math.max(mountedAtStart, mountedAtTop) + 4;
+    expect(selection.anchorOffset).toBe(12);
+    expect(reply(1)!.contains(focusNode)).toBe(true);
+    expect(countRows()).toBeLessThanOrEqual(mountedBound);
+
+    await userEvent.wheel(viewport, { delta: { y: 5_000 } });
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(reply(2)).toBeNull();
+    });
+    expect(countRows()).toBeLessThanOrEqual(mountedBound);
+    expect(selection.anchorNode).toBe(start);
+    expect(selection.anchorOffset).toBe(12);
+    expect(selection.focusNode).toBe(focusNode);
+    expect(selection.focusOffset).toBe(focusOffset);
+    expect(start.isConnected).toBe(true);
+    expect(reply(1)!.contains(selection.focusNode)).toBe(true);
+    expect(reply(117)).not.toBeNull();
   });
 });
 
