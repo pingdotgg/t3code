@@ -157,7 +157,7 @@ export function composerModelMentionSources(text: string): ReadonlyArray<string>
   ].sort();
 }
 
-const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
+const LINK_TAIL = "(?:’s|[.;:!?”’])";
 
 /**
  * Regex source matching the known mention `sources` where `collectComposerModelMentions` and its
@@ -166,14 +166,20 @@ const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
 export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string {
   const known = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
+    .map((source) => {
+      // The collector ends a mention at the curly quote that opened it, so a slug holding that quote can't match there.
+      const guard =
+        (source.includes("”") ? `(?<!“${DIRECTION_MARK}{0,8})` : "") +
+        (source.includes("’") ? `(?<!‘${DIRECTION_MARK}{0,8})` : "");
+      return `${guard}${escapeRegExp(source)}`;
+    })
     .join("|");
   // ICU and java.util.regex need a bounded lookbehind. Past the bound, a known mention links.
   const closed = (open: string, close: string) =>
     `${LINK_TAIL}*(?<=${open}${DIRECTION_MARK}{0,8}model:[^\\s,"'${open}${close}]{1,256})${close}`;
   // apps/mobile's renderer ignores a pattern with a quantifier in its first lookbehind.
   const inWord = `[^\\s,(\\["'“‘\\u200E\\u200F]`;
-  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
+  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${LINK_TAIL}*[)\\]]|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
