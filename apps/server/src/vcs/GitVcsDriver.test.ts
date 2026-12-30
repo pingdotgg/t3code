@@ -2045,6 +2045,7 @@ it.effect.each(["full", "targeted"] as const)(
       const nested = path.join(cwd, "nested");
       yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
       const deleted = path.join(cwd, "deleted.log");
+      const intended = path.join(cwd, "intended.log");
       if (restore === "full") {
         // An older commit that untracked the file says nothing about the checkpoint.
         yield* fs.writeFileString(path.join(cwd, ".env"), "OLD\n");
@@ -2062,8 +2063,12 @@ it.effect.each(["full", "targeted"] as const)(
       yield* fs.makeDirectory(nested);
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
+      yield* fs.writeFileString(intended, "INTENDED\n");
+      // Later than every file written here.
+      yield* TestClock.setTime(2_000_000_000_000);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
+      yield* git(["add", "-f", "-N", "intended.log"]);
       if (restore === "targeted") yield* fs.writeFileString(deleted, "turn\n");
       yield* git(["add", "-f", ".env", "added.txt"]);
       if (restore === "full") {
@@ -2086,6 +2091,7 @@ it.effect.each(["full", "targeted"] as const)(
         );
       }
       assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
+      assert.equal(yield* fs.readFileString(intended), "INTENDED\n");
       assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
       assert.isFalse(yield* fs.exists(deleted));
       assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
@@ -2093,11 +2099,29 @@ it.effect.each(["full", "targeted"] as const)(
 );
 
 it.effect.each([
-  { workspace: ".", restore: "full" },
-  { workspace: "pkg", restore: "prepared" },
+  { workspace: ".", restore: "full", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: true, turn: "" },
+  { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: false, turn: "" },
+  { workspace: ".", restore: "prepared", rules: "app/.gitignore", staged: false, turn: "" },
+  // The new rule file ignores itself, so Git does not list it.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: ".gitignore",
+  },
+  // The checkpoint ignores rule files, but this one is the turn's and hides another of its files.
+  {
+    workspace: ".",
+    restore: "prepared",
+    rules: "app/.gitignore",
+    staged: false,
+    turn: "added.txt",
+  },
 ] as const)(
-  "a $restore restore of $workspace keeps a local file staged after the turn dropped its ignore rule",
-  ({ workspace, restore }) =>
+  "a $restore restore of $workspace keeps a local file the turn stopped ignoring in $rules (staged: $staged, also ignores: $turn)",
+  ({ workspace, restore, rules, staged, turn }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2105,18 +2129,28 @@ it.effect.each([
       const cwd = path.join(root, workspace);
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
-      yield* fs.makeDirectory(cwd, { recursive: true });
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "*.local\n");
+      yield* fs.makeDirectory(path.join(cwd, "app"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(root, ".gitignore"),
+        turn === "added.txt" ? "*.local\n.gitignore\n" : "*.local\n",
+      );
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "before\n");
-      yield* git(["add", "-A"]);
+      const deleted = path.join(cwd, "app", "deleted.local");
+      yield* fs.writeFileString(deleted, "committed\n");
+      yield* git(["add", "-Af"]);
       yield* git(["commit", "-qm", "rules"]);
-      yield* fs.writeFileString(path.join(cwd, "overrides.local"), "theme=red\n");
+      yield* fs.writeFileString(path.join(cwd, "app", "overrides.local"), "theme=red\n");
+      yield* git(["rm", "-q", deleted]);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      yield* fs.writeFileString(path.join(root, ".gitignore"), "dist/\n");
+      yield* fs.writeFileString(path.join(root, rules), `!.gitignore\n!*.local\n${turn}\n`);
       yield* fs.writeFileString(path.join(cwd, "tracked.txt"), "turn\n");
-      yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
-      yield* git(["add", "-A"]);
+      yield* fs.writeFileString(path.join(cwd, "app", "added.txt"), "turn\n");
+      yield* fs.writeFileString(deleted, "turn\n");
+      if (staged) yield* git(["add", "-A"]);
+      yield* git(["config", "splitIndex.sharedIndexExpire", "now"]);
+      yield* git(["update-index", "--split-index"]);
+      yield* git(["config", "core.splitIndex", "true"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
@@ -2132,9 +2166,14 @@ it.effect.each([
           ...(prepared === undefined ? {} : { currentCheckpointRef, prepared }),
         }),
       );
-      assert.equal(yield* fs.readFileString(path.join(cwd, "overrides.local")), "theme=red\n");
+      assert.equal(
+        yield* fs.readFileString(path.join(cwd, "app", "overrides.local")),
+        "theme=red\n",
+      );
       assert.equal(yield* fs.readFileString(path.join(cwd, "tracked.txt")), "before\n");
-      assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+      assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
+      assert.isFalse(yield* fs.exists(deleted));
+      assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2680,12 +2719,69 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
 
+    // Under submodule.recurse, a submodule removed since the capture comes back with its edits.
+    const libraryCheckout = path.join(root, "library");
+    yield* git(root, ["config", "submodule.recurse", "true"]);
+    for (const removed of [path.join(libraryCheckout, "nested"), libraryCheckout]) {
+      yield* fileSystem.remove(removed, { recursive: true });
+      yield* driver.checkpoints.restoreCheckpoint({ cwd: root, checkpointRef });
+      assert.deepStrictEqual(
+        yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
+        ["original\n", "captured\n", "original\n"],
+      );
+    }
+
+    // Files the turn wrote in place of a captured submodule make way for it.
+    yield* git(root, ["rm", "-f", "--", "library"]);
+    yield* fileSystem.makeDirectory(libraryCheckout);
+    yield* fileSystem.writeFileString(path.join(libraryCheckout, "plain.txt"), "vendored\n");
+    yield* driver.checkpoints.restoreCheckpoint({ cwd: root, checkpointRef });
+    assert.deepStrictEqual(
+      yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
+      ["original\n", "captured\n", "original\n"],
+    );
+    assert.isFalse(yield* fileSystem.exists(path.join(libraryCheckout, "plain.txt")));
+
+    // A submodule initialized after the capture has no checkpoint; its edits and branch stay, and
+    // a checkout removed inside it comes back at the commit its HEAD records.
+    yield* git(libraryCheckout, ["update-ref", "-d", checkpointRef]);
+    yield* git(libraryCheckout, ["checkout", "-b", "local-work"]);
+    yield* fileSystem.writeFileString(files[0]!, "changed\n");
+    yield* fileSystem.writeFileString(files[1]!, "local edit\n");
+    yield* fileSystem.remove(path.join(libraryCheckout, "nested"), { recursive: true });
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({
+        cwd: root,
+        checkpointRef,
+        fallbackToHead: false,
+      }),
+    );
+    assert.strictEqual(yield* fileSystem.readFileString(files[0]!), "original\n");
+    assert.strictEqual(yield* fileSystem.readFileString(files[1]!), "local edit\n");
+    assert.strictEqual(yield* fileSystem.readFileString(files[2]!), "original\n");
+    assert.strictEqual(
+      (yield* git(libraryCheckout, ["branch", "--show-current"])).stdout.trim(),
+      "local-work",
+    );
+
     yield* git(root, ["rm", "--", ".gitmodules"]);
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
     for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
       const ref = yield* git(cwd, ["for-each-ref", "refs/t3"]);
       assert.strictEqual(ref.stdout, "");
     }
+
+    // No checkpoint holds files in a deinitialized submodule's folder, so a restore leaves them.
+    yield* git(root, ["checkout", "HEAD", "--", ".gitmodules"]);
+    yield* git(root, ["config", "submodule.active", "."]);
+    yield* git(root, ["submodule", "deinit", "-f", "--", "library"]);
+    yield* fileSystem.writeFileString(files[1]!, "local file\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
+    yield* fileSystem.writeFileString(files[0]!, "changed\n");
+    yield* driver.checkpoints.restoreCheckpoint({ cwd: root, checkpointRef });
+    assert.strictEqual(yield* fileSystem.readFileString(files[0]!), "original\n");
+    assert.strictEqual(yield* fileSystem.readFileString(files[1]!), "local file\n");
+    assert.isFalse(yield* fileSystem.exists(path.join(libraryCheckout, ".git")));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
@@ -2955,11 +3051,13 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-restore-" });
     const git = (args: ReadonlyArray<string>) => driver.execute({ operation: "test", cwd, args });
     yield* git(["init"]);
+    yield* git(["config", "core.eol", "lf"]);
     yield* git(["config", "user.email", "test@test.com"]);
     yield* git(["config", "user.name", "Test"]);
     yield* fileSystem.writeFileString(path.join(cwd, "keep.txt"), "original\n");
     yield* fileSystem.writeFileString(path.join(cwd, "deleted.txt"), "bring back\n");
     yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\ntwo\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "edited-before.txt"), "committed\n");
     yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "excluded"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "excluded", "stay.txt"), "initial\n");
@@ -2972,7 +3070,27 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       "* text=auto\n",
     );
     yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\n");
+    const untouched = ["edited-before.txt", "added-before.txt"];
+    for (const file of untouched) {
+      yield* fileSystem.writeFileString(path.join(cwd, file), "one\r\ntwo\n");
+    }
+    const assertUntouched = Effect.forEach(untouched, (file) =>
+      Effect.map(fileSystem.readFileString(path.join(cwd, file)), (contents) =>
+        assert.strictEqual(contents, "one\r\ntwo\n", file),
+      ),
+    );
 
+    // Same size and times as the file it replaces, like a copy on Windows: Git's stat check misses it.
+    const writeSameStat = Effect.fnUntraced(function* (contents: string) {
+      yield* fileSystem.writeFileString(path.join(cwd, "same-stat.txt"), contents);
+      yield* fileSystem.utimes(path.join(cwd, "same-stat.txt"), 1_000_000_000, 1_000_000_000);
+    });
+    yield* git(["config", "core.trustctime", "false"]);
+    yield* writeSameStat("mine\n");
+
+    // Later than every file written so far.
+    const capturedAt = 2_000_000_000_000;
+    yield* TestClock.setTime(capturedAt);
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
     const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
     yield* driver.checkpoints.captureCheckpoint({
@@ -2990,6 +3108,10 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     // Line-ending edits keep their blob, so only the files on disk show them.
     yield* fileSystem.writeFileString(path.join(cwd, "endings.txt"), "one\r\ntwo\r\n");
     yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\r\n");
+    for (const file of ["endings.txt", "loose.txt"]) {
+      yield* fileSystem.utimes(path.join(cwd, file), capturedAt / 1000, capturedAt / 1000);
+    }
+    yield* writeSameStat("turn\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "added", "sub"), { recursive: true });
     yield* fileSystem.writeFileString(path.join(cwd, "added", "sub", "new.txt"), "remove me\n");
     yield* fileSystem.makeDirectory(path.join(cwd, "empty-dir", "inner"), { recursive: true });
@@ -3045,6 +3167,8 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
       "one\ntwo\n",
     );
     assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "loose.txt")), "loose\n");
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "same-stat.txt")), "mine\n");
+    yield* assertUntouched;
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added")));
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "empty-dir")));
     assert.strictEqual(
@@ -3080,6 +3204,11 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     const stagedAfter = yield* git(["diff", "--cached", "--name-only"]);
     assert.strictEqual(stagedAfter.stdout, "");
     assert.isFalse(yield* fileSystem.exists(path.join(cwd, "日本語.md")));
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ ...folder, checkpointRef: targetRef }),
+    );
+    yield* assertUntouched;
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
