@@ -5715,6 +5715,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if (localBranch === "wrong-ref") {
           yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
         }
+        if (localBranch === "fork") {
+          yield* runGit(repoDir, ["push", "origin", "main:refs/pull/88/head"]);
+          yield* runGit(repoDir, ["push", "upstream", `${pullHead}:refs/pull/88/head`]);
+          yield* runGit(repoDir, ["push", "upstream", "--delete", "feature/pr-existing"]);
+        }
         const gate = {
           matches: (args: ReadonlyArray<string>) =>
             args[0] === "fetch" &&
