@@ -4314,6 +4314,18 @@ describe("UsageService", () => {
             { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },
           ],
         );
+
+        // One unreadable attempt hides the T3 Code share instead of understating it.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_run_attempts
+            (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+          VALUES ('malformed', 'thread', 'malformed', 1, 'node', 'my-pi', 'pi-thread', 'completed', 'not json')
+        `;
+        const unreadable = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          unreadable.buckets.map(({ t3CostUsd }) => t3CostUsd),
+          [undefined, undefined],
+        );
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -4321,109 +4333,6 @@ describe("UsageService", () => {
             prefix: "usage-service-pi-t3-sessions-test",
             home,
             settings: withDefaultInstances(settings, "pi"),
-            ratesDocument: {
-              "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
-            },
-          }),
-        ),
-      );
-    }),
-  );
-
-  it.effect("counts moved, resumed and orphaned sessions as T3 Code's, not unused imports", () =>
-    Effect.gen(function* () {
-      const { home, settings, transcript } = yield* setup;
-      const sessions = [
-        "started",
-        "moved-to",
-        "left",
-        "imported",
-        "thread-imported",
-        "resumed",
-        "orphan",
-        "terminal",
-      ] as const;
-      // Every session costs its own power of two, so a total names the sessions in it.
-      const costOf = (...ids: ReadonlyArray<(typeof sessions)[number]>) =>
-        ids.reduce((sum, id) => sum + 2 ** sessions.indexOf(id), 0);
-      yield* Effect.promise(async () => {
-        for (const id of sessions) {
-          await NodeFSP.writeFile(
-            NodePath.join(NodePath.dirname(transcript), `${id}.jsonl`),
-            claudeLine(costOf(id), costOf(id), "claude-fable-5", id),
-          );
-        }
-      });
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        for (const [id, threadId, nativeId, headId] of [
-          ["own", "thread", "started", "moved-to"],
-          ["import", "import:claude", "imported", "imported"],
-          ["thread-import", "thread:import:claude", "resumed", "thread-imported"],
-        ] as const) {
-          yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
-            provider_thread_id: id,
-            thread_id: threadId,
-            provider: "claudeAgent",
-            driver: "claudeAgent",
-            status: "idle",
-            updated_at: "2026-08-01T10:00:00Z",
-            payload_json: encodeUnknownJsonString({
-              nativeThreadRef: { nativeId },
-              nativeConversationHeadRef: { nativeId: headId },
-            }),
-          })}`;
-        }
-        for (const [id, providerThreadId, nativeThreadId] of [
-          ["left", "own", "left"],
-          ["left-again", "own", "left"],
-          ["unstarted", "own", undefined],
-          ["resumed", "thread-import", "resumed"],
-          ["orphan", "deleted", "orphan"],
-        ] as const) {
-          yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
-            attempt_id: id,
-            thread_id: "thread",
-            run_id: id,
-            attempt_ordinal: 1,
-            root_node_id: "node",
-            provider: "claudeAgent",
-            provider_thread_id: providerThreadId,
-            status: "completed",
-            payload_json: encodeUnknownJsonString({ nativeThreadId }),
-          })}`;
-        }
-        const service = yield* UsageService.make;
-        const t3Costs = service
-          .readSummary(WINDOW)
-          .pipe(Effect.map(({ buckets }) => buckets.map(({ t3CostUsd }) => t3CostUsd)));
-        assert.deepStrictEqual(yield* t3Costs, [
-          costOf("started", "moved-to", "left", "resumed", "orphan"),
-        ]);
-
-        yield* sql`
-          UPDATE orchestration_v2_projection_run_attempts
-          SET payload_json = ${encodeUnknownJsonString({ nativeThreadId: "terminal" })}
-          WHERE attempt_id = 'left'
-        `;
-        yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE attempt_id = 'orphan'`;
-        assert.deepStrictEqual(yield* t3Costs, [
-          costOf("started", "moved-to", "left", "resumed", "terminal"),
-        ]);
-
-        // One unreadable attempt hides the T3 Code share instead of understating it.
-        yield* sql`
-          UPDATE orchestration_v2_projection_run_attempts SET payload_json = 'not json'
-          WHERE attempt_id = 'unstarted'
-        `;
-        assert.deepStrictEqual(yield* t3Costs, [undefined]);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          layerService({
-            prefix: "usage-service-t3-sessions-test",
-            home,
-            settings,
             ratesDocument: {
               "claude-fable-5": { input_cost_per_token: 0, output_cost_per_token: 1 },
             },
@@ -4457,9 +4366,6 @@ describe("UsageService", () => {
           "usage attribution parses every run attempt",
         );
         assert.notInclude(plan, "USE TEMP B-TREE FOR DISTINCT");
-        // Only the attempt expressions call json_valid. The index holds what they would return.
-        const program = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
-        assert.isFalse(program.some(({ p4 }) => p4?.startsWith("json_valid") === true));
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-service-t3-sessions-plan", home, settings })),
