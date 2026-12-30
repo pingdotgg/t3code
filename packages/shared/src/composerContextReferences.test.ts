@@ -343,6 +343,32 @@ describe("provider projection", () => {
     expect(projected.replaceAll("\u2060", "")).toContain(`starts: ${text}`);
   });
 
+  it("[#69157] keeps skills named in a review comment's quoted lines from reading as invocations", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[run.sh L3](t3-context://v1/review-comment/ctx_c)",
+      records: [
+        {
+          version: 1,
+          kind: "review-comment",
+          contextId: ctx("ctx_c"),
+          label: "run.sh L3",
+          sectionId: "file:run.sh",
+          sectionTitle: "File comment",
+          filePath: "run.sh",
+          startIndex: 2,
+          endIndex: 2,
+          rangeLabel: "L3",
+          text: "$review what does this line do?",
+          diff: "echo $greet",
+          fenceLanguage: "sh",
+        },
+      ],
+    });
+    expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
+      "review",
+    ]);
+  });
+
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
     const projected = projectComposerContextForProvider({
       text: "Compare with [Old title](t3-context://v1/thread/thread_abc)",
