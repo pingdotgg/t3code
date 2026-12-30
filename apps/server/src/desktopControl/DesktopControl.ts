@@ -81,6 +81,7 @@ import * as TandemSession from "./TandemSession.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import { makeReplyVoice } from "./TandemReplyVoice.ts";
 import * as TandemVoice from "./TandemVoice.ts";
+import * as TandemSurface from "./TandemSurface.ts";
 import { makeWindowsVoicePlayer } from "./WindowsVoicePlayer.ts";
 import * as LocalSpeechSynthesis from "../speech/LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "../speech/SpeechModelStore.ts";
@@ -2664,11 +2665,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         : yield* live.resolveHandoff(caller.threadId, text);
     // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
     const liveTalking = call !== null || (yield* live?.isActive ?? Effect.succeed(false));
-    // Windows has no pill: a reply there is only heard, and fails as before when it can't be.
-    const pill = platform === "darwin";
     const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
       const cards = yield* cardsNow;
+      // Windows shows replies only on the live session's cards. Without them a reply there is only
+      // heard, and fails when it can't be.
+      const pill = platform === "darwin" || cards !== undefined;
       // The live session with voice on says things instead of writing them, unless it can't.
       const said =
         cards !== undefined && (yield* tandemVoice.state).enabled
@@ -3271,7 +3273,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
       Effect.flatMap(done),
     );
 
-  return MacHelper.of({
+  const helper = MacHelper.of({
     info,
     capture,
     act,
@@ -3300,6 +3302,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     ack,
     ...(platform === "darwin" ? { cards, sessionPill, call } : {}),
   });
+  const surface = windows ? yield* TandemSurface.attached : undefined;
+  return surface === undefined ? helper : yield* TandemSurface.drawnBy(helper, surface);
 });
 
 export const layerMacHelper = Layer.effect(MacHelper, makeMacHelper());

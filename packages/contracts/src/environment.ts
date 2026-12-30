@@ -282,6 +282,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    */
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /** A Windows server whose desktop app draws Tandem's pill and cards; on a Mac its helper does. */
+  tandemSurface: Schema.optionalKey(Schema.Boolean),
   /** Answers `server.getWrappedHistory`. */
   wrappedHistory: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),

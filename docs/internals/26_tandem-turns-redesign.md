@@ -78,8 +78,18 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
   bubbles and ink, and sharing a single window does not, because they are separate windows. The
   agent's own screenshots leave the pill out on purpose (`excludedWindowIDs`); that is unrelated to
   sharing.
-- **Windows.** The Windows helper draws no ink, pill or cards and has no window or element tools, so
-  nothing, approval bubbles included, has a surface there yet.
+- **Windows.** The Windows helper has no windows of its own and no window or element tools, so the
+  desktop app (Electron) draws the pill and cards there and the server reaches it over its own pair
+  of file descriptors (`TandemSurface.ts`). Every card, approvals included, sits near the cursor:
+  nothing on Windows says where a control, another app's window or the text caret is. The agent's
+  own screenshots do show the pill and cards there: Windows can only leave a window out of every
+  capture, which would hide it from screen shares too. Only the window in front has the keyboard on
+  Windows, and the helper's keys go wherever it is. So for a batch that types, the app gives the
+  keyboard to the user's app and takes it back afterwards; what the user types during that batch
+  lands in their app too, which on the Mac it doesn't. The helper fails a key that would still reach
+  one of Tandem's windows, and reports the app behind them as the front one. It knows them by being
+  on top and titled "Tandem", so keep both. A server without the desktop app (`tandemSurface` in its
+  capabilities) has nothing to draw with, and clients hide the live session there.
 
 **Near the cursor:** a card stays where it appeared and does not chase the cursor. It moves only if
 the cursor or caret comes onto it, or the user moves to another display. After getting out of the
@@ -112,7 +122,7 @@ while something moves or scrolls, and four times a second otherwise. Why it work
   screen counts as closed unless it is minimized, hidden with its app or on another Space.
 - **A crash is known only from the report macOS writes** about half a second later; the exit status
   `NSWorkspace` gives is 0 for a crash too. A force quit writes none, so it counts as closed.
-- **Windows** needs its own source for both and a surface to draw on; it has neither today.
+- **Windows** has no source for either yet, so nothing sticks there.
 
 **When the target goes out of view (decided by Braden):**
 
@@ -315,7 +325,7 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   double tap still never starts push-to-talk recording). A tap-then-hold while already listening
   changes nothing.
 - **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
-  there is no microphone or pill there yet.
+  there is no microphone there yet.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -906,9 +916,9 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
    rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
 2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
-   server's request lane. The cost is Windows: its helper has neither a microphone nor a pill, so
-   The Hub's desktop app would have to capture the audio and hold the connection there. Until it
-   does, Windows never asks for a call.
+   server's request lane. The cost is Windows: its helper has no microphone, so
+   The Hub's desktop app, which already draws the pill there, has to capture the audio and hold the
+   connection too. Until it does, Windows never asks for a call.
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

@@ -21,7 +21,7 @@ on:
         type: string
         default: ""
       desktop-control-smoke:
-        description: "Build Tandem's Windows helper (native/desktop-control-win) and drive it on the runner's desktop instead of running tests."
+        description: "Drive Tandem's Windows helper (native/desktop-control-win) and its pill and cards on the runner's desktop instead of running tests."
         type: boolean
         default: false
 
@@ -131,6 +131,89 @@ jobs:
         with:
           name: desktop-control-win-capture
           path: native/desktop-control-win/capture.jpg
+          if-no-files-found: ignore
+
+  tandem-windows-smoke:
+    name: Tandem pill and cards smoke
+    if: ${{ inputs.desktop-control-smoke }}
+    runs-on: blacksmith-8vcpu-windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+ and install
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter={./apps/desktop}... --filter={./scripts}... --filter=@t3tools/shared... --filter=@t3tools/monorepo
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter "@t3tools/desktop" ensure:electron
+
+      # The runner's display is a virtual one that can be two, big enough for more than one scale.
+      - name: Add a second display
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $settings = 'C:\VirtualDisplayDriver\vdd_settings.xml'
+          $xml = [xml](Get-Content $settings)
+          $xml.vdd_settings.monitors.count = '2'
+          $xml.vdd_settings.resolutions.resolution[0].width = '1920'
+          $xml.vdd_settings.resolutions.resolution[0].height = '1080'
+          $xml.Save($settings)
+          pnputil /restart-device 'ROOT\DISPLAY\0000'
+          Start-Sleep -Seconds 5
+          # Windows offers a small display no other scale than 100%, whatever the first one gets.
+          Add-Type -Namespace Smoke -Name Display -MemberDefinition @'
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          public struct Mode {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+            public ushort SpecVersion, DriverVersion, Size, DriverExtra; public uint Fields;
+            public int X, Y; public uint Orientation, FixedOutput;
+            public short Color, Duplex, YResolution, TTOption, Collate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+            public ushort LogPixels; public uint BitsPerPel, Width, Height, Flags, Frequency;
+            public uint A, B, C, D, E, F, G, H;
+          }
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          static extern bool EnumDisplaySettingsW(string device, int mode, ref Mode found);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          static extern int ChangeDisplaySettingsExW(string device, ref Mode mode, IntPtr window, uint flags, IntPtr extra);
+          public static string Shrink() {
+            var said = "";
+            for (var i = 1; i < 9; i++) {
+              var mode = new Mode(); mode.Size = (ushort)Marshal.SizeOf(typeof(Mode));
+              var name = @"\\.\DISPLAY" + i;
+              if (!EnumDisplaySettingsW(name, -1, ref mode)) continue;
+              said += name + " at " + mode.X + "," + mode.Y + " " + mode.Width + "x" + mode.Height;
+              if (mode.X == 0 && mode.Y == 0) { said += "; "; continue; }
+              mode.Width = 800; mode.Height = 600; mode.Fields = 0x180000;
+              said += " -> " + ChangeDisplaySettingsExW(name, ref mode, IntPtr.Zero, 0, IntPtr.Zero) + "; ";
+            }
+            return said;
+          }
+          '@
+          [Smoke.Display]::Shrink()
+          Start-Sleep -Seconds 2
+
+      - name: Open the windows
+        shell: pwsh
+        timeout-minutes: 5
+        working-directory: apps/desktop
+        run: vp exec node scripts/tandem-windows-smoke.mjs tandem-smoke
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-windows-smoke
+          path: apps/desktop/tandem-smoke
           if-no-files-found: ignore
 
   # The release cross-builds the helper on Linux (scripts/build-desktop-artifact.ts); prove that path.

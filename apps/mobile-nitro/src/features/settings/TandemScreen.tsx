@@ -5,6 +5,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { hasTandemBoard } from "@t3tools/client-runtime/tandem-board";
 import {
   formatTandemModelSelection,
+  hasTandemLiveSession,
   hasTandemPill,
   isTandemEnabled,
   parseTandemModelChoiceId,
@@ -13,6 +14,7 @@ import {
   tandemPlannerModelOptions,
   TANDEM_STREAM_FPS_OPTIONS,
   tandemVoiceModePatch,
+  tandemLiveSessionOnWindows,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -132,6 +134,25 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
     settings.desktopControlClickFinderKey !== "";
 
   const pill = hasTandemPill(config);
+  const liveSessionRow = (
+    <ToggleRow
+      title={m(msg("Live session (experimental)"))}
+      description={
+        managed("tandemLiveSession")
+          ? managedText
+          : pill
+            ? m(
+                msg(
+                  "Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.",
+                ),
+              )
+            : m(tandemLiveSessionOnWindows())
+      }
+      value={settings.tandemLiveSession}
+      disabled={locked("tandemLiveSession")}
+      onChange={(value) => save({ tandemLiveSession: value })}
+    />
+  );
 
   return (
     <>
@@ -171,21 +192,11 @@ function TandemEnvironmentSections(props: { readonly environment: TandemEnvironm
         >
           {voiceRow("desktopControlCarefulVoice", m(msg("Wait for finished sentences")))}
           {voiceRow("desktopControlRealtimeVoice", m(msg("Real-time voice (experimental)")))}
-          <ToggleRow
-            title={m(msg("Live session (experimental)"))}
-            description={
-              managed("tandemLiveSession")
-                ? managedText
-                : m(
-                    msg(
-                      "Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.",
-                    ),
-                  )
-            }
-            value={settings.tandemLiveSession}
-            disabled={locked("tandemLiveSession")}
-            onChange={(value) => save({ tandemLiveSession: value })}
-          />
+          {liveSessionRow}
+        </GroupedSection>
+      ) : hasTandemLiveSession(config) ? (
+        <GroupedSection key="live-session" title={m(msg`Tandem on ${{ machine: label }}`)}>
+          {liveSessionRow}
         </GroupedSection>
       ) : null}
       {hasTandemBoard(config) ? (

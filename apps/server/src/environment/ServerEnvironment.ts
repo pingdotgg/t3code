@@ -298,6 +298,11 @@ export const make = Effect.gen(function* () {
       threadStop: true,
       threadWorkspaceMoves: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
+      ...(hostPlatform === "win32" &&
+      serverConfig.desktopTandemFd !== undefined &&
+      serverConfig.desktopTandemControlFd !== undefined
+        ? { tandemSurface: true }
+        : {}),
       previewTunnelSetting: true,
       environmentIcon: true,
       environmentName: true,
