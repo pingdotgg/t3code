@@ -200,12 +200,13 @@ export interface Preferences {
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
   /** When `threadRowLayout` was last set here or by an agent; only newer agent sets apply. */
   readonly threadRowLayoutSetAt?: string;
-  readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   readonly foldBackgroundUpdates?: boolean;
   /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
+  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
+  readonly hiddenSettingsUnlocked?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -326,11 +327,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadSwipes?: ThreadSwipePreferences;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
     threadRowLayoutSetAt?: string;
-    sidebarThreadGroupTint?: boolean;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
+    hiddenSettingsUnlocked?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -547,9 +548,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.threadRowLayoutSetAt === "string") {
     preferences.threadRowLayoutSetAt = parsed.threadRowLayoutSetAt;
   }
-  if (typeof parsed.sidebarThreadGroupTint === "boolean") {
-    preferences.sidebarThreadGroupTint = parsed.sidebarThreadGroupTint;
-  }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }
@@ -561,6 +559,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;
+  }
+  if (typeof parsed.hiddenSettingsUnlocked === "boolean") {
+    preferences.hiddenSettingsUnlocked = parsed.hiddenSettingsUnlocked;
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
