@@ -1790,7 +1790,9 @@ it.layer(
       );
       yield* started;
       yield* Fiber.interrupt(running);
-      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+      const pty = ptyAdapter.processes[0]!;
+      expect(pty.killSignals).toEqual([]);
+      pty.emitExit({ exitCode: 0, signal: 0 });
       yield* closed;
       expect(yield* manager.listMetadata).toEqual([]);
     }),
