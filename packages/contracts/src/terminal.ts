@@ -242,16 +242,13 @@ export const TERMINAL_MODE_PARAMETERS = String.raw`\?(?:[\d;]*;)?0*(?:${REPLAY_M
 // A control inside the sequence could hide a mode number, so any of those counts.
 const TERMINAL_MODE_CHANGE = new RegExp(
   String.raw`\x1b(?:[=>c\0-\x1a\x1c-\x1f\x7f]|\[(?:!|${TERMINAL_MODE_PARAMETERS}|[\x20-\x3f]*[\0-\x1a\x1c-\x1f\x7f]))`,
+  "g",
 );
 
 /** False only when whole sequences in `text` leave every mode a replay restores as it was. */
 export function mayChangeTerminalModes(text: string): boolean {
-  return TERMINAL_MODE_CHANGE.test(text);
+  return text.search(TERMINAL_MODE_CHANGE) >= 0;
 }
-
-// The starts that can change a mode. A terminal ignores most C0 controls between these bytes.
-const MODE_SEQUENCE_START =
-  /\x1b[\0-\x17\x19\x1c-\x1f\x7f]*(?:[=>c]|\[[\0-\x17\x19\x1c-\x1f\x7f]*[?!])/g;
 
 /** Carry only the state needed before the next character, never discarded terminal text. */
 export function terminalReplayStateAfter(
@@ -266,8 +263,8 @@ export function terminalReplayStateAfter(
     if (sequenceState === TERMINAL_SEQUENCE_GROUND) {
       // ESC restarts the parser from every state, so between mode changes only the last
       // one matters, for a sequence that `text` leaves unfinished.
-      MODE_SEQUENCE_START.lastIndex = index;
-      const next = MODE_SEQUENCE_START.exec(text)?.index ?? text.lastIndexOf("\u001b");
+      TERMINAL_MODE_CHANGE.lastIndex = index;
+      const next = TERMINAL_MODE_CHANGE.exec(text)?.index ?? text.lastIndexOf("\u001b");
       if (next < index) break;
       index = next;
     }
