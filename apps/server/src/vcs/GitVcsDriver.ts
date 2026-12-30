@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import {
   GitCommandError,
@@ -3778,6 +3779,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     hasCheckpointRef: (input) =>
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
+      ),
+
+    listCheckpointRefs: ({ cwd, prefix }) =>
+      execute({
+        operation: "GitVcsDriver.checkpoints.listCheckpointRefs",
+        cwd,
+        args: ["for-each-ref", "--format=%(committerdate:unix) %(refname)", `${prefix}*`],
+        // A cut-off list would pass for one without the ref the caller looks for.
+        outputMode: "error",
+      }).pipe(
+        Effect.map(({ stdout }) =>
+          stdout
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => {
+              const space = line.indexOf(" ");
+              return {
+                checkpointRef: CheckpointRef.make(line.slice(space + 1)),
+                committedAtSeconds: Number(line.slice(0, space)),
+              };
+            }),
+        ),
       ),
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {

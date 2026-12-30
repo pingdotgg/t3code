@@ -859,7 +859,10 @@ function continuationLookup(
 
 type ContinuationLookup = ReturnType<typeof continuationLookup>;
 
-/** Running does not prove prompt acceptance; carry continuation notes until a completed turn proves delivery. */
+/**
+ * Running does not prove prompt acceptance; carry continuation notes until a completed turn, or
+ * `restartNoteRead` on a cut one, proves delivery.
+ */
 export function restartContinuationNote(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -878,6 +881,7 @@ function continuationNote(
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
+    current.restartNoteRead !== true &&
     !completedRuns.has(current.id) &&
     !(current.activeAttemptId !== null && completedAttempts.has(current.activeAttemptId))
   ) {
@@ -972,7 +976,9 @@ export function pendingRestartCancelledBackgroundWork(input: {
       candidate.id !== input.run.id &&
       candidate.activeAttemptId !== null &&
       candidate.status !== "rolled_back" &&
-      (deliveredAttemptIds.has(candidate.activeAttemptId) || deliveredRunIds.has(candidate.id)) &&
+      (candidate.restartNoteRead === true ||
+        deliveredAttemptIds.has(candidate.activeAttemptId) ||
+        deliveredRunIds.has(candidate.id)) &&
       !isCompaction(candidate) &&
       (candidate.restartContinuationOfRunId === undefined ||
         isNoteContinuation(
