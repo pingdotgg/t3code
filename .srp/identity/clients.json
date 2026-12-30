@@ -1,0 +1,5 @@
+{
+  "description": "Superfícies de controle; nunca substituem filesystem, credenciais ou estado da máquina do ambiente. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/clients",
+  "name": "Clientes (web/desktop/mobile)"
+}

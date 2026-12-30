@@ -12,8 +12,9 @@
 > surface (secrets, over-broad permissions, missing approval gates,
 > injection-shaped instructions; warnings with evidence), declared
 > planner/reviewer/security roles, and a visible context budget. Start with
-> [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built, the
-> evidence, and the honest limits.
+> [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built, and
+> [docs/SRP-EXPERIMENT.md](./docs/SRP-EXPERIMENT.md) for the comparative
+> experiment, the evidence, and the honest limits.
 >
 > Not affiliated with or endorsed by T3 Tools. The upstream MIT
 > license is preserved; the upstream README follows unchanged below.

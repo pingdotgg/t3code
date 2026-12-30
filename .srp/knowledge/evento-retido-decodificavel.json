@@ -1,0 +1,24 @@
+{
+  "confidence": {
+    "assessed_at": "2026-12-28T00:00:00Z",
+    "assessor": "urn:srp:srp.example.org:repository:t3code-case-study",
+    "basis": "docs/internals/01_architecture.md (leitura pública 2026-12-28)",
+    "value": 0.95
+  },
+  "created_at": "2026-12-28T00:00:00Z",
+  "definition": {
+    "description": "O event log retém janela limitada e projeções não são reconstruíveis do zero; mudança de schema afeta histórico persistido no startup, não só tráfego RPC ao vivo.",
+    "label": "Histórico retido continua decodificável",
+    "language": "pt-BR"
+  },
+  "id": "urn:srp:srp.example.org:knowledge:t3code/evento-retido-decodificavel",
+  "issuer": "urn:srp:srp.example.org:repository:t3code-case-study",
+  "schema": "urn:srp:srp.example.org:schema:knowledge-object@0.1.0",
+  "type": "business-rule",
+  "version": {
+    "created_at": "2026-12-28T00:00:00Z",
+    "id": "urn:srp:srp.example.org:knowledge:t3code/evento-retido-decodificavel@1",
+    "number": 1,
+    "status": "active"
+  }
+}

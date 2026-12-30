@@ -1,0 +1,15 @@
+{
+  "affects": [
+    "urn:srp:srp.example.org:contract:t3code/eventos-retidos"
+  ],
+  "approval": "pending-human-approval",
+  "compatibility": "compatible",
+  "consumers": [
+    "urn:srp:srp.example.org:component:t3code/client-runtime",
+    "urn:srp:srp.example.org:component:t3code/clients"
+  ],
+  "description": "EXEMPLO HIPOTÉTICO do caso de estudo, não é uma mudança real nem proposta aprovada: adicionar campo opcional a um evento retido. Mostra o que o SRP exigiria declarar antes: afetados, consumidores, compatibilidade com histórico persistido e rollback. Sem esta declaração, a mesma mudança seria só um commit.",
+  "identity": "urn:srp:srp.example.org:system-change:t3code/exemplo-hipotetico-eventos-retidos",
+  "rollback": "Remover o campo opcional; eventos antigos sem o campo continuam decodificáveis porque o campo é opcional.",
+  "title": "Exemplo hipotético: campo opcional em evento retido"
+}

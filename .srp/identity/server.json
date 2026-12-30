@@ -1,0 +1,5 @@
+{
+  "description": "Dono de processos de provider, terminais, Git, checkpoints, estado durável e arquivos do projeto. Execução fica no ambiente dono do workspace. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/server",
+  "name": "Servidor (apps/server)"
+}

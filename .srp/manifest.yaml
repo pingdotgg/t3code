@@ -1,0 +1,44 @@
+# Manifesto SRP — caso de estudo NÃO OFICIAL sobre pingdotgg/t3code.
+# SRP — Smart Repository Protocol, criado por Marcus Frossard Teixeira
+# (especificação CC BY 4.0; schemas/validador Apache-2.0).
+# Autoridade provisória srp.example.org: as identidades são locais a este
+# estudo e devem ser substituídas pela autoridade do dono se o projeto
+# adotar o protocolo. Base: leitura pública em 2026-12-28, sem executar
+# código do repositório. Comandos "unknown" = desconhecido formal, não
+# comando executável verificado.
+srp:
+  specification_version: "0.1.0"
+repository:
+  id: "urn:srp:srp.example.org:repository:t3code-case-study"
+  name: "t3code (fork de caso de estudo SRP, não oficial)"
+  description: >-
+    Control plane open-source para agentes de código (Claude Code, Codex e
+    outros): servidor na máquina do usuário, clientes desktop/web/mobile,
+    threads com worktree Git próprio. Este fork adiciona apenas a camada
+    .srp/ de conhecimento/governança como caso de estudo.
+  source:
+    type: "git"
+    default_branch: "main"
+    url: "https://github.com/pingdotgg/t3code"
+capabilities:
+  knowledge: true
+  semantic_identity: true
+  contracts: true
+  evidence: true
+  governance: true
+commands:
+  build: "unknown"
+  run: null
+  test: "unknown"
+  lint: null
+paths:
+  identity: ".srp/identity"
+  knowledge: ".srp/knowledge"
+  contracts: ".srp/contracts"
+  changes: ".srp/changes"
+policies:
+  reconciliation: "hybrid"
+  evidence_required: true
+agent:
+  ownership_mode: "repository-scoped"
+  contract: ".srp/agent-contract.yaml"

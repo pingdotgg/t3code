@@ -1,0 +1,5 @@
+{
+  "description": "Protocolos e quirks de cada provider atrás de adapter; orquestração lê capabilities declaradas, nunca nomes de provider. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/provider-adapters",
+  "name": "Provider adapters (packages/provider-*)"
+}

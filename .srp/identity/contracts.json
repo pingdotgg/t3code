@@ -1,0 +1,5 @@
+{
+  "description": "Fronteira tipada cliente x servidor entre clientes e servidores versionados independentemente. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/contracts",
+  "name": "Contratos (packages/contracts)"
+}

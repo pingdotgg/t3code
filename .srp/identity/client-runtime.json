@@ -1,0 +1,5 @@
+{
+  "description": "Conexão e estado de domínio compartilhados entre web, desktop e mobile. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/client-runtime",
+  "name": "Client runtime (packages/client-runtime)"
+}

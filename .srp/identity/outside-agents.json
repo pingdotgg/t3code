@@ -1,0 +1,5 @@
+{
+  "description": "Agentes de fora conectados via MCP/OAuth para ler projetos/threads e lançar threads, com teto de permission mode concedido. (Inferido da documentação pública em 2026-12-28; identidade local ao caso de estudo.)",
+  "identity": "urn:srp:srp.example.org:component:t3code/outside-agents",
+  "name": "Agentes externos (MCP)"
+}
