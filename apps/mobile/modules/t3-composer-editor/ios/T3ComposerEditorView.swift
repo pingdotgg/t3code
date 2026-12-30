@@ -1180,10 +1180,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       token.tintsIcon == true ? Self.tinted($0, color: color) : $0
     }
     let attachment = ComposerTextAttachment(token: token, ascender: chipFont.ascender) { width in
-      Self.renderChip(
-        label: token.label, detail: token.detail, icon: icon, color: color,
-        font: chipFont, maximumWidth: width
-      )
+      Self.renderChip(token, icon: icon, color: color, font: chipFont, maximumWidth: width)
     }
     let attributedAttachment = NSMutableAttributedString(attachment: attachment)
     attributedAttachment.addAttributes(
@@ -1194,8 +1191,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   private static func renderChip(
-    label: String,
-    detail: String?,
+    _ token: ComposerTokenPayload,
     icon: UIImage?,
     color: UIColor,
     font: UIFont,
@@ -1205,12 +1201,12 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     paragraph.alignment = .left
     paragraph.lineBreakMode = .byTruncatingMiddle
     let attributedLabel = NSMutableAttributedString(
-      string: label,
+      string: token.label,
       attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
     )
     // The size reads as metadata, not part of the name, so it renders a step down from the
     // label the way the web chip does.
-    if let detail, !detail.isEmpty {
+    if let detail = token.detail, !detail.isEmpty {
       let detailFont = font.withSize(font.pointSize * 0.84)
       attributedLabel.append(
         NSAttributedString(
