@@ -3059,13 +3059,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   Effect.map((exitCode) => Option.isSome(exitCode) && exitCode.value === 0),
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+        // The stamp holds ctime: a mode that was changed and put back leaves no other trace.
         const hookState = (hook: string) =>
-          fileSystem.lstat(hook).pipe(
-            Effect.map(({ ino, mode, mtime }) =>
-              [Option.getOrNull(ino), mode, Option.getOrNull(mtime)?.getTime()].join(),
-            ),
-            Effect.orElseSucceed(() => null),
-          );
+          Effect.tryPromise({
+            try: async () => (await indexFileStamp(hook)).key,
+            catch: () => null,
+          }).pipe(Effect.orElseSucceed(() => null));
         const hookBefore = hook === null ? null : yield* hookState(hook);
         if (hook !== null && hookBefore !== null && (yield* hookStarts(hook))) {
           yield* executeGit(
