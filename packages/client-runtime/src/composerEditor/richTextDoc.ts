@@ -10,6 +10,7 @@ import {
   type MarkType,
   type Node as ProseMirrorNode,
   type ResolvedPos,
+  Slice,
 } from "@tiptap/pm/model";
 import { Bold, starInputRegex as boldStarInputRegex } from "@tiptap/extension-bold";
 import { Code } from "@tiptap/extension-code";
@@ -34,6 +35,7 @@ import { Strike, inputRegex as strikeInputRegex } from "@tiptap/extension-strike
 import { TaskItem } from "@tiptap/extension-task-item";
 import { TaskList } from "@tiptap/extension-task-list";
 import {
+  AllSelection,
   type EditorState,
   Plugin,
   PluginKey,
@@ -1778,6 +1780,32 @@ export function splitOrLiftListItem(editor: Editor, prepare: Command): boolean {
     return true;
   };
   return editor.can().command(move) && editor.chain().command(prepare).command(move).run();
+}
+
+/** Replaces the selection with literal text, one line per block, and leaves the caret after it. */
+export function insertTextLines(tr: Transaction, text: string): void {
+  const { schema } = tr.doc.type;
+  const lines = text.split(/\r\n?|\n/);
+  const { storedMarks } = tr;
+  if (tr.selection instanceof AllSelection) {
+    tr.setSelection(TextSelection.between(tr.selection.$from, tr.selection.$to));
+  }
+  const { $from, $to, empty } = tr.selection;
+  if ($from.parent.type.spec.code) {
+    tr.insertText(lines.join("\n"));
+    return;
+  }
+  const marks = storedMarks ?? (empty ? $from.marks() : $from.marksAcross($to));
+  // As with Enter, a line below the end of a heading is a paragraph.
+  const block =
+    $to.parentOffset < $to.parent.content.size ? $from.parent : schema.nodes.paragraph!.create();
+  const item = listItemTypeAt($from) ? $from.node(-1) : null;
+  const nodes = lines.map((line) => {
+    const node = block.copy(line ? Fragment.from(schema.text(line, marks)) : Fragment.empty);
+    return item ? item.type.create({ ...item.attrs, checked: false }, node) : node;
+  });
+  const open = item ? 2 : 1;
+  tr.replaceSelection(new Slice(Fragment.from(nodes), open, open));
 }
 
 export function convertBulletItemToTask(
