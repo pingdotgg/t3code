@@ -334,6 +334,7 @@ interface OpenAcpOptions {
   readonly instanceId?: ProviderInstanceId;
   readonly threadId?: ThreadId;
   readonly cwd?: string;
+  readonly workspace?: ProviderAdapter.ProviderAdapterRuntimeWorkspace;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
@@ -403,6 +404,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: options.interactionMode ?? "default",
     cwd: options.cwd ?? process.cwd(),
+    ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
   });
   const modelSelection: ModelSelection = options.modelSelection ?? { instanceId, model: "default" };
   const harness = yield* AdapterHarness.open(adapter, {
@@ -412,6 +414,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.workspace === undefined ? {} : { runtimePolicy: { workspace: options.workspace } }),
     initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
@@ -6090,5 +6093,69 @@ describe("AcpAdapter", () => {
         `${threadId}|Bearer paths-token`,
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "forwards vcsRoots to ACP runtime startup while excluding them from client file tools and edit approvals",
+    () =>
+      Effect.gen(function* () {
+        const readRoots: Array<ReadonlyArray<string>> = [];
+        const acp = yield* openAcpHarness({
+          runtimeMode: "auto-accept-edits",
+          cwd: "/work/wt",
+          workspace: {
+            folders: [],
+            extraRoots: ["/work/api"],
+            vcsRoots: ["/work/main/.git"],
+          },
+          flavor: {
+            clientFileSystem: {
+              readTextFile: (_request, _cwd, extraRoots) => {
+                readRoots.push(extraRoots);
+                return Effect.succeed({ content: "ok" });
+              },
+            },
+          },
+          runtime: {
+            onPrompt: () => Effect.never,
+          },
+        });
+
+        assert.deepEqual(acp.runtimeInputs[0]?.extraRoots, ["/work/api", "/work/main/.git"]);
+        yield* acp.controller().readTextFile({ sessionId: SESSION_ID, path: "/work/wt/a.ts" });
+        assert.deepEqual(readRoots, [["/work/api"]]);
+
+        const turn = yield* acp.thread.startTurn("edit");
+        const autoEdit = yield* acp.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "edit-api",
+            title: "Edit /work/api/a.ts",
+            kind: "edit",
+            locations: [{ path: "/work/api/a.ts" }],
+          },
+          options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+        });
+        assert.deepEqual(autoEdit.outcome, { outcome: "selected", optionId: "allow-once" });
+
+        const vcsEdit = yield* acp
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "edit-git-config",
+              title: "Edit /work/main/.git/config",
+              kind: "edit",
+              locations: [{ path: "/work/main/.git/config" }],
+            },
+            options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped);
+        const approval = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: approval.id, decision: "decline" });
+        assert.deepEqual((yield* Fiber.join(vcsEdit)).outcome, { outcome: "cancelled" });
+        yield* turn.interrupt();
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerTest)),
   );
 });

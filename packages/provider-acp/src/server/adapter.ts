@@ -4412,7 +4412,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             runtimePolicy: input.runtimePolicy,
             ...(input.runtimePolicy.workspace === undefined
               ? {}
-              : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
+              : {
+                  extraRoots: [
+                    ...new Set([
+                      ...input.runtimePolicy.workspace.extraRoots,
+                      ...(input.runtimePolicy.workspace.vcsRoots ?? []),
+                    ]),
+                  ],
+                }),
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
