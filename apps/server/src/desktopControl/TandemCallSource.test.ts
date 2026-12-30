@@ -896,6 +896,23 @@ it.effect("an answer nobody can read approves nothing that the user went on abou
   }).pipe(Effect.scoped),
 );
 
+it.effect("an instruction the user went on about is a question again when no model is left", () =>
+  Effect.gen(function* () {
+    const { session, drops, fallback, fallbackSays, step, told } = yield* texting;
+    yield* drops;
+    const say = (text: string, final = false) =>
+      session.hear({ id: "u2", text, final, typed: false });
+    yield* say("send it to Sam");
+    yield* fallback({ actions: clearly() });
+    yield* say("send it to Sam no wait", true);
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    assert.deepStrictEqual(yield* told, []);
+    assert.strictEqual(yield* step(), "refused");
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval !== undefined && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("what the fallback approved is not approved again by the call that takes over", () =>
   Effect.gen(function* () {
     const { session, joins, decides, drops, fallback, launched, step, told } = yield* texting;

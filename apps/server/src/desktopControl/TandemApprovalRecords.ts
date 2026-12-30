@@ -219,13 +219,15 @@ export const settle = (records: Records, { settled, readTo, over = false }: Hear
     if (record.held === undefined) continue;
     const { via, version, words } = record.held;
     // More may belong to an instruction, until the model read on and left it as it was.
-    const whole = via === "spoken-yes" || over || readTo === undefined || readTo > words;
+    const whole = via === "spoken-yes" || readTo === undefined || readTo > words;
     if (settled >= words && whole) {
       const counted = count(next, record, via, version, words);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
     } else if (over) {
-      next = next.flatMap((one) => (one === record ? dropped(record) : [one]));
+      // Nobody will read the rest of an instruction, so it is the user's to confirm.
+      const { held: _, ...asked } = record;
+      next = next.flatMap((one) => (one !== record ? [one] : whole ? dropped(record) : [asked]));
     }
   }
   return { records: next, told: told.length === 0 ? undefined : told.join("\n\n") };
