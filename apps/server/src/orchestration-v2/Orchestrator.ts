@@ -13495,6 +13495,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (captain.archivedAt !== null || thread.archivedAt !== null) {
         return yield* refuse("Unarchive the thread first.");
       }
+      if (captain.handoff?.state === "departing" || captain.handoff?.state === "departed") {
+        return yield* refuse("The captain is moving, or has moved, to another machine.");
+      }
       if (thread.captain != null) return yield* refuse("A captain cannot run another captain.");
       if (!canBeCaptain(thread)) {
         return yield* refuse("A subagent, side chat or workflow step cannot move to a captain.");
@@ -22093,6 +22096,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
+    }
+    // Taking a thread back can reserve a new wake for a sibling whose result shared the old one.
+    if (command.type === "thread.captain.assign" || command.type === "thread.captain.set") {
+      const claimedBy = new Set(
+        committed.storedEvents.flatMap(({ event }) =>
+          event.type === "subagent.updated" && event.payload.completionDelivery?.state === "claimed"
+            ? [event.threadId]
+            : [],
+        ),
+      );
+      for (const threadId of claimedBy) {
+        yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(threadId));
+      }
     }
 
     if (

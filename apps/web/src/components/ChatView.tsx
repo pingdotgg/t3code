@@ -3092,7 +3092,7 @@ export default function ChatView(props: ChatViewProps) {
     if (activeThreadRef === null) return;
     useComposerDraftStore
       .getState()
-      .addThreadContexts(activeThreadRef, [threadContextRecord(threadRef, title)], {
+      .addThreadContexts(composerDraftTarget, [threadContextRecord(threadRef, title)], {
         insertAtCaret: false,
       });
     focusComposerStable();
