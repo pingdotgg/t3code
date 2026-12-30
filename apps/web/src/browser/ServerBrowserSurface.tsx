@@ -511,7 +511,10 @@ export function ServerBrowserSurface(props: {
       if (timer !== null) return;
       timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
     });
-    const stopObservingRatio = observePixelRatio(view, updateCap);
+    const stopObservingRatio = observePixelRatio(view, () => {
+      if (capTimer !== null) clearTimeout(capTimer);
+      updateCap();
+    });
     return () => {
       stopObserving();
       stopObservingRatio();
