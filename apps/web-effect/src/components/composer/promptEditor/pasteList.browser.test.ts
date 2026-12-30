@@ -336,3 +336,21 @@ it("an image pasted mid-composition waits for the input method to finish the wor
     host.remove();
   }
 });
+
+it("leaves the list with Shift+Enter from an empty bullet under a checkbox, as apps/web (#68941)", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("- [ ] task\n  - child\n  - "), draftKey: "shift-enter-empty-bullet" },
+    () => undefined,
+  );
+  try {
+    controller.focusAt(null);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}after");
+    assert.strictEqual(controller.current().value, "- [ ] task\n  - child\n\nafter");
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
