@@ -100,6 +100,7 @@ vi.mock("../../components/ui/NativePresentation", () => ({
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { fetch } from "expo/fetch";
 import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -214,6 +215,45 @@ it("still renders an SVG whose stylesheet the CSS middleware cannot apply", asyn
     );
     await vi.waitFor(() => expect(parse).toHaveBeenLastCalledWith(xml));
     expect(container.textContent).not.toContain("Image unavailable");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("offers the original when a web page is served in an SVG's place", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const page = "<html><body>Sign in</body></html>";
+  vi.mocked(fetch).mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: async () => page,
+  } as Awaited<ReturnType<typeof fetch>>);
+  // What the real parser returns for this page: a tree it draws as nothing.
+  vi.mocked(parse).mockReturnValue({
+    tag: "html",
+    Tag: () => null,
+    props: {},
+    children: [],
+    parent: null,
+  } as unknown as JsxAST);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadMarkdownImageView
+          uri="https://example.test/logo.svg"
+          sourceKey="https://example.test/logo.svg"
+          format="svg"
+          unavailable={false}
+          alt={null}
+          originalUrl="https://example.test/logo.svg"
+          onPressPreview={() => {}}
+        />,
+      ),
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Image unavailable"));
+    expect(container.textContent).toContain("Open original");
   } finally {
     await act(async () => root.unmount());
   }

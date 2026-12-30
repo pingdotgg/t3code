@@ -13,7 +13,7 @@ interface FilePreviewMetadata {
   readonly actionsSource?: MediaActionsSource;
   /** A web link named like a file; a page or HTTP error in its place opens in the browser instead. */
   readonly webLink?: boolean;
-  /** An image's web address when `actionsSource` has none; a viewer page that fails offers it. */
+  /** An image's address as written, when `actionsSource` has none; a viewer page that fails offers a web one. */
   readonly originalUrl?: string;
 }
 

@@ -103,7 +103,8 @@ const svgDocumentAtom = Atom.family((uri: string) =>
           : undefined;
         signal.throwIfAborted();
         const ast = parseSvgXml(xml, applyStylesheet);
-        if (!ast) throw new Error("SVG has no root element");
+        // The parser takes any XML, so a web page served in an SVG's place would draw as a blank image.
+        if (ast?.tag !== "svg") throw new Error("SVG has no svg root element");
         return { ast, size: resolveSvgImageSize(ast.props) };
       },
       catch: (cause) => new SvgLoadError({ cause }),

@@ -1,4 +1,3 @@
-import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -31,12 +30,7 @@ export function pullRequestImageSource(
   url: string,
   location: PullRequestMediaLocation | null,
 ): FilePreviewItem {
-  const originalUrl = mediaWebUrl(url);
-  return {
-    kind: "image",
-    ...pullRequestMediaSource(url, location),
-    ...(originalUrl ? { originalUrl } : {}),
-  };
+  return { kind: "image", originalUrl: url, ...pullRequestMediaSource(url, location) };
 }
 
 /**

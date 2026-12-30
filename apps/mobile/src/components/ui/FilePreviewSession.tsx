@@ -18,6 +18,7 @@ import {
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { translatableError } from "@t3tools/client-runtime/errors";
+import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import { refreshAssetUrl } from "../../state/assets";
 import {
   filePreviewGallery,
@@ -181,7 +182,7 @@ function ResolvedFilePreview(
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
       const uri = uris[index];
-      const originalUrl = item.originalUrl ?? mediaOriginalUrl(item.actionsSource);
+      const originalUrl = mediaWebUrl(item.originalUrl) ?? mediaOriginalUrl(item.actionsSource);
       return {
         ...item,
         name: filePreviewName(item),

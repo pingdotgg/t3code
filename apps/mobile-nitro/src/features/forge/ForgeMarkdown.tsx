@@ -267,9 +267,10 @@ function collectGalleryItems(
     const source = forgeMediaSource(url, location);
     const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
     indexByUrl.set(url, items.length);
-    const page = { title, originalUrl: url };
     items.push(
-      "resource" in source ? { ...page, resource: source.resource } : { ...page, url: source.url },
+      "resource" in source
+        ? { title, originalUrl: url, resource: source.resource }
+        : { title, originalUrl: url, url: source.url },
     );
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
