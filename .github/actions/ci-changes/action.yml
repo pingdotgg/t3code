@@ -17,6 +17,8 @@ outputs:
     value: ${{ steps.detect.outputs.rust }}
   release_smoke:
     value: ${{ steps.detect.outputs.release_smoke }}
+  ghostty:
+    value: ${{ steps.detect.outputs.ghostty }}
   mobile_native:
     value: ${{ steps.detect.outputs.mobile_native }}
 runs:

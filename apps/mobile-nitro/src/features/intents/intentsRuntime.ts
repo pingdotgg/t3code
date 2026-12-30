@@ -1,4 +1,4 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
   ProjectId,
@@ -36,7 +36,8 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   const labels = new Map<EnvironmentId, string>();
   const scheduledTasks: Array<IntentCatalogSource["scheduledTasks"][number]> = [];
-  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+  const presentations = get(environmentPresentations.presentationsAtom);
+  for (const [environmentId, presentation] of presentations) {
     labels.set(environmentId, presentation.entry.target.label);
     if (presentation.connection.phase !== "connected") continue;
     const tasks = get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} }));
@@ -47,7 +48,15 @@ const catalogSourceAtom = Atom.make((get): IntentCatalogSource => {
   }
   return {
     labels,
-    threads: get(environmentThreadShells.threadShellsAtom),
+    // Rows keep a running thread's status while the opened app connects. Siri counts it only on a
+    // connected machine.
+    threads: get(environmentThreadShells.visibleThreadShellsAtom).map((thread) => {
+      const connectionPhase = presentations.get(thread.environmentId)?.connection.phase;
+      // Idle threads have no phase.
+      return thread.connectionPhase === undefined || thread.connectionPhase === connectionPhase
+        ? thread
+        : { ...thread, connectionPhase };
+    }),
     projects: get(environmentProjects.projectsAtom),
     scheduledTasks,
   };
@@ -93,8 +102,13 @@ interface Reply {
   readonly message?: string;
 }
 
+const VALUE_TIMEOUT_MS = 15_000;
+
 /** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
-function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise<A | null> {
+function waitForValue<A>(
+  atom: Atom.Atom<A | null>,
+  timeoutMs = VALUE_TIMEOUT_MS,
+): Promise<A | null> {
   const current = appAtomRegistry.get(atom);
   if (current !== null) return Promise.resolve(current);
   return new Promise((resolve) => {
@@ -111,6 +125,16 @@ function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise
   });
 }
 
+/** Waits while the environment connects. An action can open an app that is still reconnecting. */
+const waitForConnection = (environmentId: EnvironmentId) =>
+  waitForValue(
+    Atom.map(environmentPresentations.connectionPhaseAtom(environmentId), (phase) =>
+      phase === undefined || phase === "connecting" || phase === "reconnecting" ? null : phase,
+    ),
+    // Ends before the request expires, so the reply can name the real failure.
+    10_000,
+  );
+
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
@@ -119,6 +143,11 @@ const threadTitle = (ref: ThreadRef) =>
 const expiredReply = (): Reply => ({
   ok: false,
   message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
+});
+
+const threadMissingReply = (): Reply => ({
+  ok: false,
+  message: m(msg("That thread didn't load. Check that its environment is connected.")),
 });
 
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
@@ -130,12 +159,12 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
     }
     case "sendMessage": {
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
+      const loadBy = Date.now() + VALUE_TIMEOUT_MS;
       openAppLink({ kind: "thread", ...ref });
-      if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
-        return {
-          ok: false,
-          message: m(msg("That thread didn't load. Check that its environment is connected.")),
-        };
+      await waitForConnection(request.environmentId);
+      const threadAtom = environmentThreadDetails.threadAtom(ref);
+      if ((await waitForValue(threadAtom, loadBy - Date.now())) === null) {
+        return threadMissingReply();
       }
       if (expired()) return expiredReply();
       const outcome = await sendMessage({
@@ -143,8 +172,9 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         text: request.text,
         canSteer: readThreadCanSteer(ref),
       });
-      if (outcome?._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+      if (outcome === null) return threadMissingReply();
+      if (outcome._tag === "Failure") {
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }
@@ -209,13 +239,14 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       };
     }
     case "runScheduledTask": {
+      await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
       const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
         environmentId: request.environmentId,
         input: { id: request.taskId },
       });
       if (outcome._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Started ${{ title: outcome.value.task.title }}.`) };
     }

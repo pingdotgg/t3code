@@ -17,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -270,6 +271,8 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
         Effect.gen(function* () {
           const { auth, snapshot } = yield* getAuthInstance(input.instanceId, "start");
           yield* checkSharedBinding(input.instanceId, "start", auth);
+          // Sign-in may need a CLI the user installed after launch, often because it just said so.
+          yield* refreshWindowsPath();
           const before = yield* snapshot.getSnapshot;
           const state = yield* auth.start(
             ownerSessionId,

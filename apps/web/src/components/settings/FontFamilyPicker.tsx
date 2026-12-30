@@ -120,28 +120,18 @@ export function FontFamilyPicker({
   const scrollRef = useLegendListRef(listRef, handleMetricsChange);
   const enumeration = useFontEnumeration();
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (nextOpen) setQuery("");
-  };
-
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
   const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {
-    const trimmedQuery = query.trim().toLowerCase();
+    const needle = foldSearchText(query.trim());
+    const matches = (family: string) =>
+      needle.length === 0 || foldSearchText(family).includes(needle);
     const result: string[] = [];
-    if (
-      defaultFamily.toLowerCase().includes(trimmedQuery) ||
-      foldSearchText(defaultLabel).includes(foldSearchText(trimmedQuery))
-    ) {
+    if (matches(defaultFamily) || matches(defaultLabel)) {
       result.push(DEFAULT_FONT_VALUE);
     }
-    result.push(
-      ...families.filter(
-        (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
-      ),
-    );
+    result.push(...families.filter(matches));
     return result;
   })();
 
@@ -193,7 +183,12 @@ export function FontFamilyPicker({
       autoHighlight
       virtualized
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setOpen}
+      // Clearing on open would leave the selection highlight matched against the stale filtered list;
+      // clearing on close-start would show the full list for a frame before the popup is gone.
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setQuery("");
+      }}
       value={selectedValue}
       onValueChange={(next) => {
         if (typeof next === "string") handlePick(next);
