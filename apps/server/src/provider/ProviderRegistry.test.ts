@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
 import {
   ServerProvider,
   type ServerProviderSlashCommand,
@@ -1914,6 +1915,470 @@ it.layer(
             }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
           ),
         ),
+      );
+    });
+
+    describe("deferred secret and vault-recovered cache hydration", () => {
+      const antigravityDriverKind = ProviderDriverKind.make("antigravity");
+      const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+      const secretRef: SecretReference = {
+        provider: SecretProviderId.make("op-personal"),
+        reference: "op://Private/Antigravity/token",
+      };
+      const cachedCodexSeed = {
+        instanceId: ProviderInstanceId.make("codex-vault"),
+        driver: ProviderDriverKind.make("codex"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-09-04T19:00:00.000Z",
+        version: "1.0.0",
+        models: [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const cachedAntigravity = {
+        instanceId: antigravityInstanceId,
+        driver: antigravityDriverKind,
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: {
+          status: "authenticated",
+          type: "oauth-personal",
+          email: "victor@example.com",
+        },
+        checkedAt: "2026-09-04T19:00:00.000Z",
+        version: "1.6.0",
+        models: [
+          {
+            slug: "gemini-3.1-pro-high",
+            name: "Gemini 3.1 Pro High",
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "gemini-3-flash",
+            name: "Gemini 3 Flash",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const preCheckAntigravity = {
+        ...cachedAntigravity,
+        status: "warning",
+        installed: false,
+        auth: { status: "unknown", type: "oauth-personal" },
+        checkedAt: "2026-09-04T19:05:00.000Z",
+        models: [],
+        message: "Checking Antigravity availability.",
+      } satisfies ServerProvider;
+      const checkedAntigravity = {
+        ...cachedAntigravity,
+        status: "warning",
+        installed: true,
+        auth: { status: "unknown", type: "oauth-personal" },
+        checkedAt: "2026-09-04T19:05:01.000Z",
+        models: [],
+        message: "Antigravity is installed. Google account access is not checked yet.",
+      } satisfies ServerProvider;
+
+      it("drops unavailable placeholder fields in mergeProviderSnapshot", () => {
+        const unavailablePlaceholder = {
+          ...preCheckAntigravity,
+          enabled: false,
+          status: "error" as const,
+          auth: { status: "unknown" as const },
+          availability: "unavailable" as const,
+          unavailableReason: "Reading secrets…",
+          message: "Reading secrets…",
+        };
+        assert.strictEqual(
+          ProviderRegistry.mergeProviderSnapshot(unavailablePlaceholder, checkedAntigravity),
+          checkedAntigravity,
+        );
+      });
+
+      it.effect(
+        "hydrates on-disk Antigravity cache when deferred startup secrets resolve while awaiting first check",
+        () =>
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            const filePath = yield* resolveProviderStatusCachePath({
+              cacheDir: config.providerStatusCacheDir,
+              instanceId: antigravityInstanceId,
+            });
+            yield* writeProviderStatusCache({ filePath, provider: cachedAntigravity });
+
+            const releaseSecrets = yield* Deferred.make<void>();
+            const currentSnapshot = yield* Ref.make<ServerProvider>(preCheckAntigravity);
+            const awaitingFirstCheck = yield* Ref.make(true);
+            const snapshotChanges = yield* PubSub.unbounded<ServerProvider>();
+            const driver: AnyProviderDriver<never> = {
+              driverKind: antigravityDriverKind,
+              metadata: {
+                displayName: "Antigravity",
+                hasDefaultInstance: true,
+              },
+              configSchema: Schema.Struct({}),
+              defaultConfig: () => ({}),
+              create: ({ instanceId }) =>
+                Effect.succeed({
+                  instanceId,
+                  driverKind: antigravityDriverKind,
+                  continuationIdentity: {
+                    driverKind: antigravityDriverKind,
+                    continuationKey: `antigravity:instance:${instanceId}`,
+                  },
+                  displayName: undefined,
+                  enabled: true,
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: antigravityDriverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    getSnapshot: Ref.get(currentSnapshot),
+                    isAwaitingFirstCheck: Ref.get(awaitingFirstCheck),
+                    refresh: Ref.get(currentSnapshot),
+                    streamChanges: Stream.fromPubSub(snapshotChanges),
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                }),
+            };
+
+            const resolverLayer = Layer.succeed(SecretResolver.SecretResolver, {
+              read: (refs) =>
+                Deferred.await(releaseSecrets).pipe(
+                  Effect.as(refs.map(() => "sk-antigravity-secret")),
+                ),
+              invalidate: () => Effect.void,
+              label: () => Effect.succeed("Personal 1Password"),
+            });
+
+            const { registry: instanceRegistry, mutator } =
+              yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+                drivers: [driver],
+                configMap: {
+                  [antigravityInstanceId]: {
+                    driver: antigravityDriverKind,
+                    enabled: true,
+                    environment: [{ name: "EXTRA_TOKEN", value: secretRef, sensitive: true }],
+                    config: {},
+                  },
+                },
+              }).pipe(Effect.provide(resolverLayer));
+
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              const [initial] = yield* registry.getProviders;
+              assert.strictEqual(initial?.availability, "unavailable");
+              assert.strictEqual(initial?.unavailableReason, "Reading secrets…");
+              assert.deepStrictEqual(
+                (yield* readProviderStatusCache(filePath))?.auth,
+                cachedAntigravity.auth,
+              );
+
+              const hydratedPull = yield* Stream.toPull(
+                registry.streamChanges.pipe(
+                  Stream.map((providers) =>
+                    providers.find((provider) => provider.instanceId === antigravityInstanceId),
+                  ),
+                  Stream.filter(
+                    (provider): provider is ServerProvider =>
+                      provider !== undefined && provider.availability !== "unavailable",
+                  ),
+                ),
+              );
+              yield* Deferred.succeed(releaseSecrets, undefined);
+              const [hydrated] = yield* hydratedPull;
+
+              // While awaiting first check, clients see the hydrated cache and disk is untouched.
+              assert.strictEqual(hydrated?.status, "ready");
+              assert.strictEqual(hydrated?.installed, true);
+              assert.deepStrictEqual(hydrated?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(hydrated?.models, cachedAntigravity.models);
+              assert.deepStrictEqual(
+                (yield* readProviderStatusCache(filePath))?.checkedAt,
+                cachedAntigravity.checkedAt,
+              );
+
+              const checkedPull = yield* Stream.toPull(
+                registry.streamChanges.pipe(
+                  Stream.map((providers) =>
+                    providers.find((provider) => provider.instanceId === antigravityInstanceId),
+                  ),
+                  Stream.filter(
+                    (provider): provider is ServerProvider =>
+                      provider?.checkedAt === checkedAntigravity.checkedAt,
+                  ),
+                ),
+              );
+              yield* Ref.set(awaitingFirstCheck, false);
+              yield* Ref.set(currentSnapshot, checkedAntigravity);
+              yield* PubSub.publish(snapshotChanges, checkedAntigravity);
+              const [afterCheck] = yield* checkedPull;
+
+              assert.strictEqual(afterCheck?.status, "ready");
+              assert.strictEqual(afterCheck?.installed, true);
+              assert.strictEqual(afterCheck?.message, undefined);
+              assert.deepStrictEqual(afterCheck?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(afterCheck?.models, cachedAntigravity.models);
+
+              const persisted = yield* readProviderStatusCache(filePath);
+              assert.strictEqual(persisted?.status, "ready");
+              assert.deepStrictEqual(persisted?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(persisted?.models, cachedAntigravity.models);
+              assert.strictEqual(persisted?.checkedAt, checkedAntigravity.checkedAt);
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(
+                        ProviderInstanceRegistry.ProviderInstanceRegistry,
+                        instanceRegistry,
+                      ),
+                      Layer.succeed(
+                        ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                        mutator,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Effect.scoped,
+            );
+          }).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-deferred-secret-antigravity-",
+              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
+      );
+
+      it.effect(
+        "hydrates on-disk cache across locked-vault reloadSecretsAndRefresh and applySecretAndRefresh",
+        () =>
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            const codexDriverKind = ProviderDriverKind.make("codex");
+            const codexInstanceId = ProviderInstanceId.make("codex-vault");
+            const codexSecretRef: SecretReference = {
+              provider: SecretProviderId.make("op-personal"),
+              reference: "op://Private/Codex/key",
+            };
+            const cachedCodex = cachedCodexSeed;
+            const failedCodexCheck = {
+              ...cachedCodex,
+              checkedAt: "2026-09-04T19:06:00.000Z",
+              status: "error",
+              installed: true,
+              auth: { status: "unknown" },
+              models: [],
+              message: "Transient probe failure",
+            } satisfies ServerProvider;
+
+            const agyCachePath = yield* resolveProviderStatusCachePath({
+              cacheDir: config.providerStatusCacheDir,
+              instanceId: antigravityInstanceId,
+            });
+            const codexCachePath = yield* resolveProviderStatusCachePath({
+              cacheDir: config.providerStatusCacheDir,
+              instanceId: codexInstanceId,
+            });
+            yield* writeProviderStatusCache({
+              filePath: agyCachePath,
+              provider: cachedAntigravity,
+            });
+            yield* writeProviderStatusCache({ filePath: codexCachePath, provider: cachedCodex });
+
+            const vault = new Map<string, string | undefined>();
+            const resolverLayer = Layer.succeed(SecretResolver.SecretResolver, {
+              read: (refs) => Effect.sync(() => refs.map((ref) => vault.get(ref.reference))),
+              invalidate: () => Effect.void,
+              label: () => Effect.succeed("Personal 1Password"),
+            });
+
+            const agyDriver: AnyProviderDriver<never> = {
+              driverKind: antigravityDriverKind,
+              metadata: { displayName: "Antigravity", hasDefaultInstance: true },
+              configSchema: Schema.Struct({}),
+              defaultConfig: () => ({}),
+              create: ({ instanceId }) =>
+                Effect.succeed({
+                  instanceId,
+                  driverKind: antigravityDriverKind,
+                  continuationIdentity: {
+                    driverKind: antigravityDriverKind,
+                    continuationKey: `antigravity:instance:${instanceId}`,
+                  },
+                  displayName: undefined,
+                  enabled: true,
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: antigravityDriverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    // First check already completed before syncLiveSources attaches.
+                    getSnapshot: Effect.succeed(checkedAntigravity),
+                    isAwaitingFirstCheck: Effect.succeed(false),
+                    refresh: Effect.succeed(checkedAntigravity),
+                    streamChanges: Stream.empty,
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                }),
+            };
+            const codexDriver: AnyProviderDriver<never> = {
+              driverKind: codexDriverKind,
+              metadata: { displayName: "Codex", hasDefaultInstance: false },
+              configSchema: Schema.Struct({}),
+              defaultConfig: () => ({}),
+              create: ({ instanceId }) =>
+                Effect.succeed({
+                  instanceId,
+                  driverKind: codexDriverKind,
+                  continuationIdentity: {
+                    driverKind: codexDriverKind,
+                    continuationKey: `codex:instance:${instanceId}`,
+                  },
+                  displayName: undefined,
+                  enabled: true,
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: codexDriverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    getSnapshot: Effect.succeed(failedCodexCheck),
+                    isAwaitingFirstCheck: Effect.succeed(false),
+                    refresh: Effect.succeed(failedCodexCheck),
+                    streamChanges: Stream.empty,
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                }),
+            };
+
+            const { registry: instanceRegistry, mutator } =
+              yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+                drivers: [agyDriver, codexDriver],
+                configMap: {
+                  [antigravityInstanceId]: {
+                    driver: antigravityDriverKind,
+                    enabled: true,
+                    environment: [{ name: "EXTRA_TOKEN", value: secretRef, sensitive: true }],
+                    config: {},
+                  },
+                  [codexInstanceId]: {
+                    driver: codexDriverKind,
+                    enabled: true,
+                    environment: [
+                      { name: "OPENAI_API_KEY", value: codexSecretRef, sensitive: true },
+                    ],
+                    config: {},
+                  },
+                },
+              }).pipe(Effect.provide(resolverLayer));
+
+            // Wait for the deferred startup read to finish and park both instances as unreadable.
+            const instanceChanges = yield* instanceRegistry.subscribeChanges;
+            const initialUnavailable = yield* instanceRegistry.listUnavailable;
+            if (initialUnavailable.some((p) => p.unavailableReason === "Reading secrets…")) {
+              yield* PubSub.take(instanceChanges);
+            }
+
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              const lockedProviders = yield* registry.getProviders;
+              assert.strictEqual(
+                lockedProviders.find((p) => p.instanceId === antigravityInstanceId)?.availability,
+                "unavailable",
+              );
+              assert.strictEqual(
+                lockedProviders.find((p) => p.instanceId === codexInstanceId)?.availability,
+                "unavailable",
+              );
+
+              // Unlock Antigravity's secret and recover via reloadSecretsAndRefresh.
+              vault.set(secretRef.reference, "sk-unlocked-agy");
+              const afterReload = yield* registry.reloadSecretsAndRefresh(antigravityInstanceId);
+              const agy = afterReload.find((p) => p.instanceId === antigravityInstanceId);
+              assert.strictEqual(agy?.availability, undefined);
+              assert.strictEqual(agy?.status, "ready");
+              assert.strictEqual(agy?.message, undefined);
+              assert.deepStrictEqual(agy?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(agy?.models, cachedAntigravity.models);
+
+              const persistedAgy = yield* readProviderStatusCache(agyCachePath);
+              assert.strictEqual(persistedAgy?.status, "ready");
+              assert.deepStrictEqual(persistedAgy?.auth, cachedAntigravity.auth);
+              assert.deepStrictEqual(persistedAgy?.models, cachedAntigravity.models);
+
+              // Recover Codex via applySecretAndRefresh while its first probe errors.
+              const afterApply = yield* registry.applySecretAndRefresh(
+                codexSecretRef,
+                "sk-unlocked-codex",
+              );
+              const codex = afterApply.find((p) => p.instanceId === codexInstanceId);
+              assert.strictEqual(codex?.availability, undefined);
+              assert.strictEqual(codex?.status, "error");
+              assert.strictEqual(codex?.modelsRetained, true);
+              assert.deepStrictEqual(codex?.models, cachedCodex.models);
+
+              const persistedCodex = yield* readProviderStatusCache(codexCachePath);
+              assert.strictEqual(persistedCodex?.modelsRetained, true);
+              assert.deepStrictEqual(persistedCodex?.models, cachedCodex.models);
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      Layer.succeed(
+                        ProviderInstanceRegistry.ProviderInstanceRegistry,
+                        instanceRegistry,
+                      ),
+                      Layer.succeed(
+                        ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                        mutator,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Effect.scoped,
+            );
+          }).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-vault-recovered-cache-hydration-",
+              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
       );
     });
 

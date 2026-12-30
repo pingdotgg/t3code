@@ -684,6 +684,8 @@ const makeReconcile = <R>(input: {
 
       yield* Effect.gen(function* () {
         yield* Ref.set(state.entries, builtEntries);
+        yield* Ref.set(state.unavailable, builtUnavailable);
+        yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
         for (const live of catalogChanges.values()) {
@@ -700,8 +702,6 @@ const makeReconcile = <R>(input: {
         }
         for (const scope of closing) yield* Scope.close(scope, Exit.void);
       }).pipe(Effect.uninterruptible);
-      yield* Ref.set(state.unavailable, builtUnavailable);
-      yield* Ref.set(state.secretsUnreadable, builtSecretsUnreadable);
 
       if (entriesChanged || unavailableChanged) {
         yield* PubSub.publish(state.changes, undefined);

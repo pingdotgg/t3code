@@ -446,6 +446,7 @@ export const mergeProviderSnapshot = (
 ): ServerProvider => {
   if (
     !previousProvider ||
+    previousProvider.availability === "unavailable" ||
     previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
   ) {
     return nextProvider;
@@ -588,6 +589,43 @@ export const layer = Layer.effect(
       PubSub.shutdown,
     );
 
+    const readHydratedCacheForInstance = Effect.fn("ProviderRegistry.readHydratedCacheForInstance")(
+      function* (input: {
+        readonly source: ProviderSnapshotSource;
+        readonly fallbackProvider: ServerProvider;
+        readonly awaitingFirstCheck: boolean;
+      }): Effect.fn.Return<ServerProvider | undefined> {
+        const filePath = yield* resolveProviderStatusCachePath({
+          cacheDir: config.providerStatusCacheDir,
+          instanceId: input.source.instanceId,
+        }).pipe(Effect.provideService(Path.Path, path));
+        // A completed check is seeded by the upsert that follows, which persists it.
+        const placeholder = input.awaitingFirstCheck ? input.fallbackProvider : undefined;
+        return yield* readProviderStatusCache(filePath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.flatMap((cachedProvider) => {
+            if (cachedProvider === undefined) {
+              return Effect.succeed(placeholder);
+            }
+            const correlation = {
+              cachedProvider,
+              fallbackProvider: input.fallbackProvider,
+            } as const;
+            if (!isCachedProviderCorrelated(correlation)) {
+              return Effect.logWarning("provider status cache identity mismatch, ignoring", {
+                path: filePath,
+                instanceId: input.source.instanceId,
+                cachedInstanceId: cachedProvider.instanceId ?? null,
+                driver: input.source.driverKind,
+                cachedDriver: cachedProvider.driver ?? null,
+              }).pipe(Effect.as(placeholder));
+            }
+            return Effect.succeed(hydrateCachedProvider(correlation));
+          }),
+        );
+      },
+    );
+
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
     const fallbackProviders = yield* loadProviders(bootSources);
@@ -600,53 +638,28 @@ export const layer = Layer.effect(
       }
       fallbackByInstance.set(source.instanceId, provider);
     }
+    const hydratedInstances = new WeakSet<ProviderInstance>(bootInstances);
     // Read after the snapshots: a snapshot read as awaiting is the pre-check placeholder.
-    const awaitingBootInstances = new Set<ProviderInstance>();
+    const awaitingInitialCheckInstances = new WeakSet<ProviderInstance>();
     for (const instance of bootInstances) {
       if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
-        awaitingBootInstances.add(instance);
+        awaitingInitialCheckInstances.add(instance);
       }
     }
 
     const bootProviders = yield* Effect.forEach(
       bootSources,
-      (source, index) =>
-        Effect.gen(function* () {
-          const filePath = yield* resolveProviderStatusCachePath({
-            cacheDir: config.providerStatusCacheDir,
-            instanceId: source.instanceId,
-          }).pipe(Effect.provideService(Path.Path, path));
-          const fallbackProvider = fallbackByInstance.get(source.instanceId);
-          if (fallbackProvider === undefined) {
-            return undefined;
-          }
-          // A completed check is seeded by the boot upsert instead, which persists it.
-          const placeholder = awaitingBootInstances.has(bootInstances[index]!)
-            ? fallbackProvider
-            : undefined;
-          return yield* readProviderStatusCache(filePath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.flatMap((cachedProvider) => {
-              if (cachedProvider === undefined) {
-                return Effect.succeed(placeholder);
-              }
-              const correlation = {
-                cachedProvider,
-                fallbackProvider,
-              } as const;
-              if (!isCachedProviderCorrelated(correlation)) {
-                return Effect.logWarning("provider status cache identity mismatch, ignoring", {
-                  path: filePath,
-                  instanceId: source.instanceId,
-                  cachedInstanceId: cachedProvider.instanceId ?? null,
-                  driver: source.driverKind,
-                  cachedDriver: cachedProvider.driver ?? null,
-                }).pipe(Effect.as(placeholder));
-              }
-              return Effect.succeed(hydrateCachedProvider(correlation));
-            }),
-          );
-        }),
+      (source, index) => {
+        const fallbackProvider = fallbackByInstance.get(source.instanceId);
+        if (fallbackProvider === undefined) {
+          return Effect.undefined;
+        }
+        return readHydratedCacheForInstance({
+          source,
+          fallbackProvider,
+          awaitingFirstCheck: awaitingInitialCheckInstances.has(bootInstances[index]!),
+        });
+      },
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map((providers) =>
@@ -1204,9 +1217,12 @@ export const layer = Layer.effect(
     const syncLiveSources = syncSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const instances = yield* instanceRegistry.listInstances;
-        const unavailableProviders = yield* instanceRegistry.listUnavailable;
+        const rawUnavailableProviders = yield* instanceRegistry.listUnavailable;
         const nextByInstance = new Map<ProviderInstanceId, ProviderInstance>(
           instances.map((instance) => [instance.instanceId, instance] as const),
+        );
+        const unavailableProviders = rawUnavailableProviders.filter(
+          (provider) => !nextByInstance.has(snapshotInstanceKey(provider)),
         );
         const knownInstanceIds = new Set<ProviderInstanceId>(nextByInstance.keys());
         for (const provider of unavailableProviders) {
@@ -1252,6 +1268,78 @@ export const layer = Layer.effect(
           }
         }
 
+        // Hydrate on-disk cache before subscribing/syncing instances becoming live for the first
+        // time or recovering from an unavailable placeholder (deferred startup secrets, unlocked vaults).
+        const currentByInstance = new Map(
+          (yield* Ref.get(providersRef)).map(
+            (provider) => [snapshotInstanceKey(provider), provider] as const,
+          ),
+        );
+        const unhydratedNewlyAdded = newlyAdded.filter(([instanceId, instance]) => {
+          if (previousSubs.has(instanceId) || hydratedInstances.has(instance)) {
+            return false;
+          }
+          const existing = currentByInstance.get(instanceId);
+          return existing === undefined || existing.availability === "unavailable";
+        });
+        let unpublishedSeededByInstance:
+          | ReadonlyMap<ProviderInstanceId, ServerProvider>
+          | undefined;
+        if (unhydratedNewlyAdded.length > 0) {
+          const hydratedAwaitingSeeds: Array<ServerProvider> = [];
+          const hydratedCompletedSeeds: Array<ServerProvider> = [];
+          yield* Effect.forEach(
+            unhydratedNewlyAdded,
+            ([, instance]) =>
+              Effect.gen(function* () {
+                const source = buildSnapshotSource(instance);
+                const fallbackProvider = yield* source.getSnapshot.pipe(
+                  Effect.flatMap((snapshot) => correlateSnapshotWithSource(source, snapshot)),
+                );
+                // Read after getSnapshot: a snapshot read as awaiting is the pre-check placeholder.
+                const awaitingFirstCheck = yield* (
+                  instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)
+                );
+                const hydrated = yield* readHydratedCacheForInstance({
+                  source,
+                  fallbackProvider,
+                  awaitingFirstCheck,
+                });
+                if (!(yield* isCurrentInstance(instance))) return;
+                hydratedInstances.add(instance);
+                if (awaitingFirstCheck) {
+                  awaitingInitialCheckInstances.add(instance);
+                  if (hydrated !== undefined) {
+                    hydratedAwaitingSeeds.push(hydrated);
+                  }
+                } else if (hydrated !== undefined) {
+                  hydratedCompletedSeeds.push(hydrated);
+                }
+              }).pipe(Effect.ignoreCause({ log: true })),
+            { concurrency: "unbounded", discard: true },
+          );
+          if (hydratedAwaitingSeeds.length > 0) {
+            yield* upsertProviders(hydratedAwaitingSeeds, {
+              persist: false,
+              replace: true,
+              publish: true,
+            });
+          }
+          if (hydratedCompletedSeeds.length > 0) {
+            const seededProviders = yield* upsertProviders(hydratedCompletedSeeds, {
+              persist: false,
+              replace: true,
+              publish: false,
+            });
+            const completedSeedIds = new Set(hydratedCompletedSeeds.map(snapshotInstanceKey));
+            unpublishedSeededByInstance = new Map(
+              seededProviders
+                .filter((provider) => completedSeedIds.has(snapshotInstanceKey(provider)))
+                .map((provider) => [snapshotInstanceKey(provider), provider] as const),
+            );
+          }
+        }
+
         // Subscribe before reading so a probe completing mid-sync is observed by at least one path.
         for (const [, instance] of newlyAdded) {
           const source = buildSnapshotSource(instance);
@@ -1281,20 +1369,32 @@ export const layer = Layer.effect(
           newlyAdded,
           ([, instance]) =>
             Effect.gen(function* () {
-              const { provider, source } = yield* readInstanceSnapshot(instance);
-              // Boot shows the cached status until this instance's first check publishes a result.
+              // Keep hydrated status until this instance's first check publishes a result.
+              // Checked after subscribing so a check finishing now still arrives on streamChanges.
               if (
-                awaitingBootInstances.has(instance) &&
+                awaitingInitialCheckInstances.has(instance) &&
                 (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false))
               ) {
                 return yield* refreshCompatibility;
               }
+              const { provider, source } = yield* readInstanceSnapshot(instance);
+              if (!(yield* isCurrentInstance(instance))) return;
               yield* correlateSnapshotWithSource(buildSnapshotSource(instance), provider).pipe(
                 Effect.flatMap((next) => syncProvider(next, source)),
               );
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
         );
+        if (unpublishedSeededByInstance !== undefined) {
+          const currentProviders = yield* Ref.get(providersRef);
+          const stillUnpublished = currentProviders.some((provider) => {
+            const seeded = unpublishedSeededByInstance.get(snapshotInstanceKey(provider));
+            return seeded !== undefined && Equal.equals(provider, seeded);
+          });
+          if (stillUnpublished) {
+            yield* PubSub.publish(changesPubSub, currentProviders);
+          }
+        }
         // A rename or a usage access answer keeps the instance live, so it only arrives from a fresh read.
         const published = new Map(
           (yield* Ref.get(providersRef)).map((provider) => [provider.instanceId, provider]),
@@ -1369,7 +1469,9 @@ export const layer = Layer.effect(
     );
 
     yield* upsertProviders(
-      fallbackProviders.filter((_, index) => !awaitingBootInstances.has(bootInstances[index]!)),
+      fallbackProviders.filter(
+        (_, index) => !awaitingInitialCheckInstances.has(bootInstances[index]!),
+      ),
       { publish: false },
     );
     const instanceChanges = yield* instanceRegistry.subscribeChanges;
