@@ -221,16 +221,13 @@ const selectModelSelection = (shell: EnvironmentThreadShell | null) =>
 const selectInstanceId = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.modelSelection.instanceId;
 
-/** The provider instance a subagent's thread uses now; see withCurrentSubagentModel. */
+/** The provider instance that works on a task; see isCurrentSubagentTask. */
 export function useCurrentSubagentInstanceId(
   environmentId: EnvironmentId,
-  subagent: Pick<
-    OrchestrationV2Subagent,
-    "origin" | "providerInstanceId" | "childThreadId" | "remoteChild"
-  >,
+  subagent: Pick<OrchestrationV2Subagent, "providerInstanceId" | "childThreadId" | "remoteChild">,
+  isCurrentTask: boolean,
 ): ProviderInstanceId {
-  const childRef =
-    subagent.origin === "app_owned" ? subagentChildThreadRef(environmentId, subagent) : null;
+  const childRef = isCurrentTask ? subagentChildThreadRef(environmentId, subagent) : null;
   return useQuietThreadShellSelector(childRef, selectInstanceId) ?? subagent.providerInstanceId;
 }
 

@@ -20,7 +20,10 @@ import {
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
-import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  isCurrentSubagentTask,
+  subagentThreadTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
 
@@ -28,8 +31,16 @@ import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
-function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item: SubagentItem }) {
-  const providerInstanceId = useCurrentSubagentInstanceId(environmentId, item);
+function AgentMark({
+  environmentId,
+  item,
+  isCurrentTask,
+}: {
+  environmentId: EnvironmentId;
+  item: SubagentItem;
+  isCurrentTask: boolean;
+}) {
+  const providerInstanceId = useCurrentSubagentInstanceId(environmentId, item, isCurrentTask);
   const provider = useSubagentProvider(environmentId, { ...item, providerInstanceId });
   return <SubagentProviderMark provider={provider} size={16} />;
 }
@@ -140,7 +151,11 @@ export function ThreadSubagentGroup(props: {
             }}
           >
             <WorkLogIconSlot>
-              <AgentMark item={agent} environmentId={props.environmentId} />
+              <AgentMark
+                item={agent}
+                environmentId={props.environmentId}
+                isCurrentTask={isCurrentSubagentTask(liveAgents, agent.subagentId)}
+              />
             </WorkLogIconSlot>
             <Text
               numberOfLines={1}

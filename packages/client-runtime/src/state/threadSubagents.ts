@@ -424,6 +424,34 @@ function remoteSubagentRank(status: OrchestrationV2TurnItemStatus): number {
   return status === "pending" ? 1 : 2;
 }
 
+/**
+ * Whether a task is the one its child thread works on now, or worked on last. A message sent after
+ * a task has its result starts another task with its own model, so only this one follows the thread.
+ */
+export function isCurrentSubagentTask(
+  subagents: ReadonlyArray<Subagent> | undefined,
+  taskId: NodeId,
+): boolean {
+  const task = subagents?.find((subagent) => subagent.id === taskId);
+  if (subagents === undefined || task === undefined || task.origin !== "app_owned") return false;
+  // It has not started, so the thread still has the model of the work before it.
+  if (task.status === "pending" || task.status === "idle") return false;
+  const { childThreadId, remoteChild } = task;
+  if (childThreadId !== null) {
+    return selectLatestSubagentsByChildThread(subagents).get(childThreadId)?.id === taskId;
+  }
+  return (
+    remoteChild !== undefined &&
+    subagents.every(
+      (other) =>
+        other.id === taskId ||
+        other.remoteChild?.threadId !== remoteChild.threadId ||
+        other.remoteChild.environmentId !== remoteChild.environmentId ||
+        isPreferredRemoteSubagent(task, other),
+    )
+  );
+}
+
 /** Which of two tasks sent to the same linked-environment thread shows that thread's live state. */
 export function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): boolean {
   const currentRank = remoteSubagentRank(normalizeSubagentStatus(current.status));

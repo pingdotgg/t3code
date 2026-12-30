@@ -38,6 +38,7 @@ import {
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
+  isCurrentSubagentTask,
   subagentChildThreadRef,
   withCurrentSubagentModel,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -551,9 +552,13 @@ function SubagentTimelineLink(props: {
   const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
+  const isCurrentTask = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(props.parentRef),
+    (thread) => isCurrentSubagentTask(thread?.projection.subagents, props.subagentId),
+  );
   const childInstanceId = useQuietThreadShellSelector(
     // A background row has no logo.
-    props.origin === "app_owned" && props.background === undefined
+    isCurrentTask && props.background === undefined
       ? subagentChildThreadRef(props.parentRef.environmentId, {
           childThreadId: threadId,
           remoteChild: remote,
@@ -602,6 +607,7 @@ function SubagentTimelineLink(props: {
       }
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
+      isCurrentTask={isCurrentTask}
       status={liveStatus}
       result={agent?.result ?? props.result}
       progress={agent?.progress ?? props.progress}
@@ -768,6 +774,7 @@ function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
     modelSelection: OrchestrationV2Subagent["modelSelection"];
+    isCurrentTask: boolean;
     elapsed: ReactNode;
   },
 ) {
@@ -782,8 +789,11 @@ function SubagentTimelineTooltip(
     remoteChild: props.remote,
   });
   const child = useThreadShell(childRef)?.source;
-  const { model, modelSelection, ...current } = withCurrentSubagentModel(props, child);
-  const providerInstanceId = modelSelection?.instanceId ?? current.providerInstanceId;
+  const { model, ...shown } = withCurrentSubagentModel(props, props.isCurrentTask ? child : null);
+  const modelSelection =
+    shown.modelSelection ??
+    (props.origin === "app_owned" && !model?.trim() ? child?.modelSelection : undefined);
+  const providerInstanceId = modelSelection?.instanceId ?? shown.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
