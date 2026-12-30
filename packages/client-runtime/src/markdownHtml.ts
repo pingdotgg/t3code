@@ -237,6 +237,8 @@ function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
   return BACKTICK_FENCE_INFO.test(content);
 }
 
+const BLOCK_TAG = /^<\/?(?:p|div|details|summary|h[1-6]|ul|ol|li|tr|td|th)(?=[\s/>])/i;
+
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
@@ -288,10 +290,18 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
   }
   // Both lists ascend and the ranges are disjoint, so one cursor walks them together.
   let rangeIndex = 0;
-  return tags.filter((tag) => {
+  const found = tags.filter((tag) => {
     while (codeRanges[rangeIndex] && codeRanges[rangeIndex]!.end <= tag.index) rangeIndex += 1;
     return !(codeRanges[rangeIndex] && tag.index >= codeRanges[rangeIndex]!.start);
   });
+  // Remark reads no formula inside an HTML block, so block tags become breaks and others letters.
+  const masked = found.map(({ 0: tag, index }) => ({
+    start: index,
+    end: index + tag.length,
+    content: BLOCK_TAG.test(tag) ? "\n\n".padStart(tag.length) : "x".repeat(tag.length),
+  }));
+  const math = markdownMathRanges(applyMarkdownEdits(content, masked));
+  return found.filter(({ index }) => !math.some(({ start, end }) => index >= start && index < end));
 }
 
 /**

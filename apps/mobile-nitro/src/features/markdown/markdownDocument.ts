@@ -1099,7 +1099,12 @@ function holdsImage(node: MarkdownNode): boolean {
 
 /** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
 function markdownForAndroid(markdown: string): string {
-  const [, source] = splitLeadingBom(markdown);
+  // Formulas stand aside, so flattening a link cannot read `$a*b*c$` as emphasis.
+  const formulas = markdownMathRanges(markdown);
+  const source = applyMarkdownEdits(
+    markdown,
+    formulas.map(({ start, end }, index) => ({ start, end, content: `\uE000${index}\uE001` })),
+  );
   const edits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode) => {
     const start = node.position?.start.offset ?? 0;
@@ -1117,8 +1122,11 @@ function markdownForAndroid(markdown: string): string {
       edits.push({ start, end, content });
     } else if ("children" in node) node.children.forEach(visit);
   };
-  visit(parseMarkdownSource(markdown));
-  return applyMarkdownEdits(markdown, edits);
+  visit(parseMarkdownSource(source));
+  return applyMarkdownEdits(source, edits).replace(
+    /\uE000(\d+)\uE001/g,
+    (_, index) => formulas[index]!.source,
+  );
 }
 
 /** Block by block, so a finished block reads the same whatever HTML follows it. */
