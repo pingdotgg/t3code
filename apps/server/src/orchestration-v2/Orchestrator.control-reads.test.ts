@@ -2943,7 +2943,11 @@ it.effect("records a new thread and delegates work without reading the parent's 
         },
       ],
     });
+    const beforeFinish = statements.length;
     yield* orchestrator.recoverDelegatedTasks.pipe(recordStatements);
+    const finishQueries = statements.slice(beforeFinish).map(([query]) => query);
+    assert.isNotEmpty(finishQueries);
+    assert.notMatch(finishQueries.join("\n"), /COUNT\(\*\).*orchestration_v2_projection_messages/);
     const finished = yield* projections.getThreadRecords(parentThreadId, [
       "subagents",
       "nodes",
@@ -2990,8 +2994,8 @@ it.effect("records a new thread and delegates work without reading the parent's 
       [parentRun.id, providerTurnId],
     );
 
-    // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
-    // the task and its wake, which walk one index.
+    // SQLite VM steps must stay flat as parent history grows. Exclude the count that numbers
+    // the task, which walks one index.
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(copyPath);
     yield* sql`VACUUM INTO ${copyPath}`;
