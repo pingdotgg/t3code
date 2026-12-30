@@ -212,9 +212,12 @@ function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): bo
   return phase === "waiting_for_approval" || phase === "waiting_for_input";
 }
 
-// Renaming a thread or project, or picking another model, changes the card but not the wait.
+// The same wait reads the same apart from the project and thread titles, which a rename changes.
 function waitIdentity(state: RelayAgentActivityState, waitRequestId: string | null): string {
-  return JSON.stringify([state.phase, waitRequestId]);
+  return agentAwarenessPublishIdentity(
+    { ...state, projectTitle: "", threadTitle: "" },
+    waitRequestId,
+  );
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -480,8 +483,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
   // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
   // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
-  type Wait = { readonly identity: string; readonly updatedAt: string };
-  const publishedWaitByThread = new Map<ThreadId, Wait & { confirmed?: Wait | undefined }>();
+  const publishedWaitByThread = new Map<
+    ThreadId,
+    { readonly identity: string; readonly updatedAt: string }
+  >();
   // Android keys alerts by phase and time. Keep each child's first alert time
   // even when a sibling's newer request temporarily takes over the parent row.
   const subagentRequests = new Map<ThreadId, WaitingChild>();
@@ -714,19 +719,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         .pipe(
           Effect.timeout("10 seconds"),
           Effect.tapErrorTag("TimeoutError", () => {
-            // Resync uncertain changes, but don't replay a finished run on undoing settlement.
-            if (heartbeatDue) return Effect.void;
-            if (!input.state && !lastWait && !heartbeatDueByWorkingThread.has(threadId))
-              return Effect.void;
-            // Either the last confirmed wait or this one may be on the phone.
-            if (input.state && isWaitingPhase(input.state.phase)) {
-              const { updatedAt } = input.state;
-              const wait = snapshot.subagentWait;
-              if (wait) wait.child.alert = { requestId: wait.requestId, updatedAt };
-              const identity = waitIdentity(input.state, snapshot.waitRequestId);
-              const confirmed = lastWait?.confirmed ?? lastWait;
-              publishedWaitByThread.set(threadId, { identity, updatedAt, confirmed });
+            // The relay may have stored this update. A retry of the same wait keeps its time, and
+            // going back to work has to be published again.
+            if (input.state !== null && isWaitingPhase(input.state.phase)) {
+              publishedWaitByThread.set(threadId, {
+                identity: waitIdentity(input.state, snapshot.waitRequestId),
+                updatedAt: input.state.updatedAt,
+              });
             }
+            if (heartbeatDue || !heartbeatDueByWorkingThread.has(threadId)) return Effect.void;
             return Ref.update(publishedStateByThreadRef, (publishedStates) =>
               new Map(publishedStates).set(threadId, UNCONFIRMED_PUBLISH_IDENTITY),
             );
@@ -784,14 +785,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     ) {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
-    const lastWait = publishedWaitByThread.get(threadId);
-    const previousIdentity = publishedStateByThread.get(threadId);
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
-      (previousIdentity === publishIdentity || previousIdentity === UNCONFIRMED_PUBLISH_IDENTITY);
+      publishedStateByThread.get(threadId) === publishIdentity;
     if (
-      previousIdentity === publishIdentity &&
+      publishedStateByThread.get(threadId) === publishIdentity &&
       !heartbeatDue &&
       // After an earlier clear, a held completion still has to alert and a result the relay may
       // hold still has to clear.
@@ -906,9 +905,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     const childWait = snapshot.subagentWait;
     const childAlert = childWait?.child.alert;
-    const identity =
-      lastWait && snapshot.state && waitIdentity(snapshot.state, snapshot.waitRequestId);
-    const publishedWait = lastWait?.identity === identity ? lastWait : lastWait?.confirmed;
+    const publishedWait = publishedWaitByThread.get(threadId);
     const projectedState =
       snapshot.state !== null &&
       childAlert !== undefined &&
@@ -916,12 +913,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state !== null &&
             publishedWait !== undefined &&
-            publishedWait.identity === identity &&
-            (snapshot.waitRequestId !== null ||
-              !threadShell?.pendingBackgroundTasks?.some(
-                (task) =>
-                  task.needsUserAction && (task.needsUserActionAt ?? "") > publishedWait.updatedAt,
-              ))
+            publishedWait.identity === waitIdentity(snapshot.state, snapshot.waitRequestId)
           ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
           : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.

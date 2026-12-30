@@ -38,7 +38,6 @@ export interface DeliveryAttemptInput {
   readonly kind: string;
   readonly sourceJobId?: string | null;
   readonly token: string | null;
-  readonly claimedAt?: string;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
   readonly apnsId?: string | null;
@@ -47,7 +46,6 @@ export interface DeliveryAttemptInput {
 
 export interface DeliveryAttemptCompletionInput {
   readonly sourceJobId: string;
-  readonly claimedAt?: string;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
   readonly apnsId?: string | null;
@@ -131,7 +129,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const id = yield* random.uuidV4();
         const now = yield* DateTime.now;
-        const createdAt = input.claimedAt ?? DateTime.formatIso(now);
+        const createdAt = DateTime.formatIso(now);
         const inserted = yield* db
           .insert(relayDeliveryAttempts)
           .values(insertValues(input, id, createdAt))
@@ -203,43 +201,31 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      const claimed = and(
-        eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
-        input.claimedAt ? eq(relayDeliveryAttempts.createdAt, input.claimedAt) : undefined,
-      );
-      const delivered =
-        input.apnsStatus !== undefined && input.apnsStatus >= 200 && input.apnsStatus < 300;
-      // A skipped or failed push must not consume a later attempt for the same wait.
-      const complete =
-        input.sourceJobId.startsWith("wait:") && !delivered
-          ? Effect.asVoid(db.delete(relayDeliveryAttempts).where(claimed))
-          : // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
-            Effect.asVoid(
-              db
-                .update(relayDeliveryAttempts)
-                .set({
-                  apnsStatus: input.apnsStatus ?? null,
-                  apnsReason: input.apnsReason ?? null,
-                  apnsId: input.apnsId ?? null,
-                  transportError: input.transportError ?? null,
-                })
-                .where(claimed),
-            );
-      yield* complete.pipe(
-        Effect.mapError(
-          (cause) =>
-            new DeliveryAttemptRecordPersistenceError({
-              operation: "complete-source-job",
-              sourceJobId: input.sourceJobId,
-              userId: null,
-              environmentId: null,
-              threadId: null,
-              deviceId: null,
-              kind: null,
-              cause,
-            }),
-        ),
-      );
+      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      yield* db
+        .update(relayDeliveryAttempts)
+        .set({
+          apnsStatus: input.apnsStatus ?? null,
+          apnsReason: input.apnsReason ?? null,
+          apnsId: input.apnsId ?? null,
+          transportError: input.transportError ?? null,
+        })
+        .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeliveryAttemptRecordPersistenceError({
+                operation: "complete-source-job",
+                sourceJobId: input.sourceJobId,
+                userId: null,
+                environmentId: null,
+                threadId: null,
+                deviceId: null,
+                kind: null,
+                cause,
+              }),
+          ),
+        );
     }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(

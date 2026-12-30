@@ -1,4 +1,3 @@
-import { sha256 } from "@noble/hashes/sha2";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -11,13 +10,11 @@ import {
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
-import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -214,7 +211,6 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly activeStates?: ReadonlyArray<AgentActivityRows.ActivityRow> | null;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -267,7 +263,6 @@ function chooseLiveActivityDelivery(input: {
         alert: input.replay
           ? null
           : (alertForAttentionTransition({
-              activeStates: preferences?.notificationsEnabled ? input.activeStates : null,
               previousAggregate,
               nextAggregate,
               preferences,
@@ -295,7 +290,6 @@ function chooseLiveActivityDelivery(input: {
 function chooseDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly activeStates?: ReadonlyArray<AgentActivityRows.ActivityRow> | null;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -502,7 +496,6 @@ export class ApnsDeliveries extends Context.Service<
     readonly sendForTarget: (input: {
       readonly target: LiveActivities.TargetRow;
       readonly aggregate: RelayAgentActivityAggregateState | null;
-      readonly activeStates?: ReadonlyArray<AgentActivityRows.ActivityRow> | null;
       readonly state?: RelayAgentActivityState | null;
       readonly nowMs: number;
       readonly replay?: boolean;
@@ -586,12 +579,10 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const currentAggregateStates = Effect.fnUntraced(function* (input: {
+  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
-    readonly aggregate: RelayAgentActivityAggregateState | null;
+    readonly aggregate: RelayAgentActivityAggregateState;
   }) {
-    if (!input.aggregate) return [];
-    const { aggregate } = input;
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
         const currentByThread = new Map(
@@ -600,7 +591,7 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        const valid = aggregate.activities.every((row) => {
+        return input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -608,13 +599,12 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
-        return valid ? currentStates : null;
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(null)),
+        }).pipe(Effect.as(false)),
       ),
     );
   });
@@ -719,7 +709,6 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    const activeStates = yield* currentAggregateStates({ userId: input.target.user_id, aggregate });
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
@@ -728,7 +717,6 @@ const make = Effect.gen(function* () {
         !preferences?.notificationsEnabled || !aggregate
           ? null
           : (alertForAttentionTransition({
-              activeStates,
               previousAggregate,
               nextAggregate: aggregate,
               preferences,
@@ -755,7 +743,13 @@ const make = Effect.gen(function* () {
                 })
               : null));
     }
-    if (activeStates === null) {
+    if (
+      aggregate !== null &&
+      !(yield* aggregateRowsAreCurrent({
+        userId: input.target.user_id,
+        aggregate,
+      }))
+    ) {
       yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
@@ -854,14 +848,13 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
-    const claimKey = { sourceJobId: input.sourceJobId, claimedAt: DateTime.formatIso(now) };
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
       threadId: notification.threadId,
       deviceId: input.target.device_id,
       kind: "push_notification",
-      ...claimKey,
+      sourceJobId: input.sourceJobId,
       token: input.token,
     });
     if (claim === "completed") {
@@ -877,13 +870,7 @@ const make = Effect.gen(function* () {
       target: input.target,
       kind: "push_notification",
       token: input.token,
-    }).pipe(
-      Effect.tapError(() =>
-        input.sourceJobId.startsWith("wait:")
-          ? attempts.completeSourceJob(claimKey).pipe(Effect.ignore)
-          : Effect.void,
-      ),
-    );
+    });
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -1026,7 +1013,7 @@ const make = Effect.gen(function* () {
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
           });
-        case "push_notification": {
+        case "push_notification":
           if (payload.notification === null) {
             return Effect.fail(
               new ApnsDeliveryJobPushNotificationMissing({
@@ -1036,15 +1023,6 @@ const make = Effect.gen(function* () {
               }),
             );
           }
-          // A timed-out publish can restore a sibling wait under a new queue job.
-          const { userId, deviceId } = payload.target;
-          const { environmentId, threadId, phase, updatedAt } = payload.notification;
-          let sourceJobId = payload.jobId;
-          if (updatedAt && (phase === "waiting_for_approval" || phase === "waiting_for_input")) {
-            const wait = [userId, deviceId, environmentId, threadId, phase, updatedAt];
-            const key = stableStringify(wait);
-            sourceJobId = "wait:" + Base64Url.encode(sha256(new TextEncoder().encode(key)));
-          }
           return sendPushNotification({
             target: {
               user_id: payload.target.userId,
@@ -1053,10 +1031,9 @@ const make = Effect.gen(function* () {
               aps_environment: payload.target.apsEnvironment ?? null,
             },
             token: payload.target.token,
-            sourceJobId,
+            sourceJobId: payload.jobId,
             notification: payload.notification,
           });
-        }
       }
     }).pipe(withSpanAttributes({ "user.id": payload.target.userId }));
   });

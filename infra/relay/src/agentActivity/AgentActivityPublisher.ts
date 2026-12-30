@@ -96,15 +96,11 @@ const make = Effect.gen(function* () {
     const { targets } = input;
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
-    const activeStates =
+    const liveActivityAggregate =
       input.deliveryUser.liveActivitiesEnabled &&
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
-        ? yield* rows.listForUser({ userId: input.deliveryUser.userId })
-        : null;
-    const liveActivityAggregate =
-      activeStates !== null
         ? makeAggregateState({
-            activeStates,
+            activeStates: yield* rows.listForUser({ userId: input.deliveryUser.userId }),
             terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
             nowMs: input.nowMs,
           })
@@ -118,7 +114,6 @@ const make = Effect.gen(function* () {
         return yield* apnsDeliveries.sendForTarget({
           target,
           aggregate: liveActivityAggregate,
-          activeStates,
           state: input.deliveryUser.notificationsEnabled ? input.state : null,
           nowMs: input.nowMs,
         });

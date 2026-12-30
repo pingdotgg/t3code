@@ -6,8 +6,6 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
-import type { ActivityRow } from "./AgentActivityRows.ts";
-
 export interface AgentActivityAlert {
   readonly title: string;
   readonly body: string;
@@ -23,13 +21,12 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
 }
 
 type TransitionInput = {
-  readonly activeStates?: ReadonlyArray<ActivityRow> | null | undefined;
   readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
 
-function rowKey(row: Pick<RelayAgentActivityAggregateRow, "environmentId" | "threadId">): string {
+function rowKey(row: RelayAgentActivityAggregateRow): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
@@ -70,13 +67,8 @@ function alertAllowedForPhase(
 // A missing baseline is a replay, not a transition that should buzz the phone.
 export function attentionTransitionRows(input: TransitionInput) {
   if (input.previousAggregate === null) return [];
-  const cutoffs = new Map(input.activeStates?.map((row) => [rowKey(row), row.waitBeforeRunning]));
   const previouslyAttention = new Set(
-    input.previousAggregate.activities
-      .filter(
-        (row) => isAttentionPhase(row.phase) && row.updatedAt > (cutoffs.get(rowKey(row)) ?? ""),
-      )
-      .map(rowKey),
+    input.previousAggregate.activities.filter((row) => isAttentionPhase(row.phase)).map(rowKey),
   );
   return input.nextAggregate.activities.filter(
     (row) =>
