@@ -578,18 +578,25 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
         ? window
         : yield* (yield* DesktopWindow.DesktopWindow).threadPopout(threadPopoutName);
     const focused = Electron.webContents.getFocusedWebContents();
-    if (!focused || focused.isDestroyed() || Option.isNone(target)) {
+    if (!focused || focused.isDestroyed() || Option.isNone(target) || target.value.isDestroyed()) {
       return;
     }
-    // Webview guests have no BrowserWindow of their own, and a mounted guest can report focus
-    // while the host still owns the focused frame.
-    const host = focused.hostWebContents;
-    const owner = host ?? focused;
+    // Webview guests have no BrowserWindow of their own, and every mounted guest of a focused
+    // window reports focus, so getFocusedWebContents() can return an unfocused guest.
+    const owner = focused.hostWebContents ?? focused;
     if (owner.isDestroyed() || Electron.BrowserWindow.fromWebContents(owner) !== target.value) {
       return;
     }
-    if (host && focused.focusedFrame) {
-      focused.pasteAndMatchStyle();
+    const focusedGuest = Electron.webContents
+      .getAllWebContents()
+      .find(
+        (contents) =>
+          !contents.isDestroyed() &&
+          contents.hostWebContents === owner &&
+          contents.focusedFrame !== null,
+      );
+    if (focusedGuest) {
+      focusedGuest.pasteAndMatchStyle();
     } else {
       owner.paste();
     }
