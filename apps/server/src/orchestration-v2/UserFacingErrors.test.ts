@@ -8,11 +8,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import { ScratchFolderError } from "../project/ManagedProjectFolders.ts";
-import {
-  OrchestratorCommandRejectedError,
-  OrchestratorDispatchError,
-  OrchestratorThreadAlreadyExistsError,
-} from "./Orchestrator.ts";
+import { OrchestratorCommandRejectedError, OrchestratorDispatchError } from "./Orchestrator.ts";
 import { ProjectionStoreReadError } from "./ProjectionStore.ts";
 import { ThreadLaunchError } from "./ThreadLaunchService.ts";
 import {
@@ -76,10 +72,7 @@ describe("userFacingLaunchErrorMessage", () => {
     ],
     [
       "nothing for a reason that names a caller's own id",
-      new OrchestratorThreadAlreadyExistsError({
-        commandId: command.commandId,
-        threadId: ThreadId.make("thread-1"),
-      }),
+      new OrchestratorCommandRejectedError({ ...command, cause: "Thread thread-1 is archived." }),
       undefined,
     ],
     [
