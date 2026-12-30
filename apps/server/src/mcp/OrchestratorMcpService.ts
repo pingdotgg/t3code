@@ -1218,6 +1218,7 @@ function threadBackgroundWork(
         ? {}
         : { description: backgroundTaskDescription(task.description) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
+      ...(task.needsUserAction === undefined ? {} : { needsUserAction: task.needsUserAction }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
         ? { childThreadId: task.childThreadId }
         : {}),
