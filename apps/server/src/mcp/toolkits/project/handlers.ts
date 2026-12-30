@@ -691,9 +691,9 @@ const launchesThread = McpToolAccess.startsThreads(
               return;
             const joined = yield* context.threads.getThreadShell(threadId).pipe(
               Effect.map((shell) => shell?.group?.id === scope.launchGroup?.id),
-              Effect.catch(() => context.threads.hasAcceptedReceipt(commandId)),
+              Effect.orElseSucceed(() => "unknown" as const),
             );
-            if (joined) membership.joined = true;
+            if (joined) membership.joined = joined;
           }),
         ),
         Effect.mapError((error) => {

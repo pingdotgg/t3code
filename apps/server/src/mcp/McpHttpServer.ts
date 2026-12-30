@@ -1659,7 +1659,7 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
-          const membership: { joined?: boolean } | undefined =
+          const membership: McpInvocationContext.LaunchGroupResult | undefined =
             options.tool.name === "t3_thread_launch" ? {} : undefined;
           const exit = yield* options
             .handle(payload)

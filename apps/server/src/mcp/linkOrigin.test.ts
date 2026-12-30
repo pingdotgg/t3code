@@ -51,7 +51,6 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
@@ -125,46 +124,6 @@ const makeTestLayer = () => {
     Layer.provide(FetchHttpClient.layer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  /** Launches dispatch the real thread.create, and nothing more: no workspace, no run. */
-  const layerLaunches = Layer.effect(
-    ThreadLaunch.ThreadLaunchService,
-    Effect.gen(function* () {
-      const real = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      return ThreadLaunch.ThreadLaunchService.of({
-        ...real,
-        launch: (input: ThreadLaunch.ThreadLaunchInput) =>
-          threads
-            .dispatch({
-              type: "thread.create",
-              commandId: input.commandId,
-              threadId: input.threadId!,
-              projectId: input.projectId,
-              title: input.title,
-              modelSelection: input.modelSelection,
-              runtimeMode: input.runtimeMode,
-              interactionMode: input.interactionMode,
-              branch: null,
-              worktreePath: null,
-              ...(input.group === undefined ? {} : { group: input.group }),
-              ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
-              ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
-              ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-              createdBy: input.createdBy,
-              creationSource: input.creationSource,
-            })
-            .pipe(
-              Effect.flatMap(() => threads.getThreadProjection(input.threadId!)),
-              Effect.map((projection) => ({
-                threadId: input.threadId!,
-                projection,
-                resumed: false,
-              })),
-              Effect.orDie,
-            ),
-      });
-    }),
-  );
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -199,7 +158,6 @@ const makeTestLayer = () => {
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerSeed),
-    Layer.provide(layerLaunches),
     Layer.provideMerge(layerSupport),
   );
 };
@@ -471,18 +429,27 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.equal(replayed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], false);
       assert.deepEqual((replayed.structuredContent as { threadId: ThreadId }).threadId, whileOff);
       assert.isNull((yield* threads.getThreadShell(whileOff))?.group ?? null);
-      const missing = threads.getThreadProjection(ThreadId.make("missing-projection"));
-      using _read = vi.spyOn(threads, "getThreadProjection").mockReturnValueOnce(missing);
-      const failed = yield* call({ ...peer, launchGroup: original }, "t3_thread_launch", {
-        projectId,
-        title: "Fail projection",
-        clientRequestId: "post-commit",
-        modelSelection: { instanceId, model: "gpt-5" },
-      });
-      assert.isTrue(failed.isError, JSON.stringify(failed.content));
-      assert.equal(failed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], true);
-      const committed = yield* start("post-commit", claimed);
-      assert.deepEqual((yield* threads.getThreadShell(committed))?.group, original);
+      // Fail the real launch's projection read after thread.create has committed.
+      for (const outcome of [true, "unknown"] as const) {
+        const clientRequestId = `post-commit-${outcome}`;
+        using shell = vi.spyOn(threads, "getThreadShell");
+        using read = vi.spyOn(threads, "getThreadProjection").mockImplementationOnce((threadId) => {
+          const failure = Effect.fail(new Orchestrator.OrchestratorProjectionError({ threadId }));
+          if (outcome === "unknown") shell.mockReturnValueOnce(failure);
+          return failure;
+        });
+        const failed = yield* call({ ...peer, launchGroup: original }, "t3_thread_launch", {
+          projectId,
+          title: "Fail projection",
+          clientRequestId,
+          modelSelection: { instanceId, model: "gpt-5" },
+        });
+        assert.isTrue(failed.isError);
+        assert.equal(failed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], outcome);
+        const committed = read.mock.calls[0]![0];
+        assert.deepEqual((yield* threads.getThreadShell(committed))?.group, original);
+        assert.equal(yield* start(clientRequestId, claimed), committed);
+      }
       const worker = yield* start("group-lost-reply", original);
       assert.equal(yield* start("group-lost-reply", claimed), worker);
       assert.deepEqual((yield* threads.getThreadShell(worker))?.group, original);

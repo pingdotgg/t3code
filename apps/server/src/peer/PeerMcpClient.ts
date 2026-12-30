@@ -410,8 +410,8 @@ const make = Effect.gen(function* () {
       const text = body.result.content.map((part) => part.text ?? "").join("");
       const meta = body.result._meta;
       const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
-      if (meta && typeof meta === "object" && key in meta && typeof meta[key] === "boolean")
-        input.onLaunchGroupResult?.(meta[key]);
+      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
+      if (typeof joined === "boolean" || joined === "unknown") input.onLaunchGroupResult?.(joined);
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);

@@ -87,7 +87,10 @@ export const LAUNCH_GROUP_HEADER = "t3-launch-group";
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
 /** Only a linked launch reports membership, in MCP result metadata outside the tool schema. */
-export const LaunchGroupResult = Context.Reference<{ joined?: boolean } | undefined>(
+export interface LaunchGroupResult {
+  joined?: boolean | "unknown";
+}
+export const LaunchGroupResult = Context.Reference<LaunchGroupResult | undefined>(
   "t3/mcp/LaunchGroupResult",
   { defaultValue: () => undefined },
 );
