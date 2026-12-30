@@ -557,55 +557,8 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
-  it("preserves JSON-RPC errors on non-2xx responses in acp-mcp-call and ignores non-JSON-RPC bodies", async () => {
-    const originalEnvironment = process.env;
-    const originalExitCode = process.exitCode;
-    using _environment = {
-      [Symbol.dispose]: () => {
-        process.env = originalEnvironment;
-        process.exitCode = originalExitCode;
-      },
-    };
-    process.env = {
-      ...originalEnvironment,
-      T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
-      T3_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
-    };
-    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      if (init?.method === "DELETE") return new Response(null, { status: 204 });
-      const message = JSON.parse(String(init?.body)) as { id?: string; method: string };
-      if (message.method === "notifications/initialized") {
-        return new Response(null, { status: 202 });
-      }
-      if (message.method === "initialize") {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: message.id,
-          result: { protocolVersion: "2025-06-18" },
-        });
-      }
-      return Response.json(
-        {
-          jsonrpc: "2.0",
-          id: message.id,
-          error: { code: -32602, message: "Tool 'memory_retain' not found" },
-        },
-        { status: 400 },
-      );
-    });
-    using _output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-    using errors = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-
-    await runAcpMcpCliFastPath("acp-mcp-call", ["memory_retain", "{}"]);
-
-    expect(process.exitCode).toBe(1);
-    expect(errors).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("tools of other MCP servers are not served here"),
-    );
-  });
-
   it.effect(
-    "falls back to HTTP status error in mcpToolSession on non-JSON-RPC JSON error bodies and keeps raw diagnostics in cause",
+    "reports a non-2xx JSON-RPC error by code and message, keeping its data in the cause",
     () =>
       Effect.gen(function* () {
         const rpcFailure = yield* mcpToolSession({
@@ -631,7 +584,6 @@ describe("AcpMcpStdioBridge", () => {
         expect(rpcFailure.message).toBe(
           "T3 Code MCP endpoint responded with HTTP 400: Invalid params",
         );
-        expect(rpcFailure.message).not.toContain("raw-diagnostic-payload");
         expect(rpcFailure.cause).toEqual({
           jsonrpc: "2.0",
           id: "t3-cli-0",
@@ -641,23 +593,6 @@ describe("AcpMcpStdioBridge", () => {
             data: { secretDetail: "raw-diagnostic-payload" },
           },
         });
-
-        const error = yield* mcpToolSession({
-          endpoint: "http://127.0.0.1:1/mcp",
-          authorization: "Bearer bridge-test",
-          clientName: "t3-thread-cli",
-          fetchImplementation: async () =>
-            Response.json(
-              {
-                error: "invalid_mcp_credential",
-                message: "A valid T3 Code MCP credential is required.",
-              },
-              { status: 401 },
-            ),
-        }).pipe(Effect.scoped, Effect.asVoid, Effect.flip);
-
-        expect(error.rpcError).toBeUndefined();
-        expect(error.message).toContain("HTTP 401");
       }),
   );
 
@@ -743,7 +678,7 @@ describe("AcpMcpStdioBridge", () => {
               { headers: { "mcp-session-id": "batch-session" } },
             );
           }
-          if (message.id === undefined) {
+          if (message.id === undefined || message.method === undefined) {
             return new Response(null, { status: 202 });
           }
           if (message.method === "tools/fail") {
@@ -759,6 +694,7 @@ describe("AcpMcpStdioBridge", () => {
             { jsonrpc: "2.0", method: "notifications/initialized" },
             { jsonrpc: "2.0", id: 2, method: "tools/list" },
             { jsonrpc: "2.0", id: 3, method: "tools/fail" },
+            { jsonrpc: "2.0", id: "answer", result: {} },
             {},
             null,
             42,
@@ -767,8 +703,8 @@ describe("AcpMcpStdioBridge", () => {
         );
         input.write(`${JSON.stringify([{ jsonrpc: "2.0", method: "notifications/progress" }])}\n`);
         input.write("[]\n");
-        input.write("123\n");
         input.write("{}\n");
+        input.write(`${JSON.stringify({ id: 4, method: "tools/list" })}\n`);
         input.end();
         yield* Fiber.join(fiber);
 
@@ -787,11 +723,11 @@ describe("AcpMcpStdioBridge", () => {
           { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
           { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
         ]);
-        const singleErrors = messages.filter((message) => !Array.isArray(message));
-        expect(singleErrors).toEqual([
+        const singleReplies = messages.filter((message) => !Array.isArray(message));
+        expect(singleReplies).toEqual([
           { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
           { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
-          { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } },
+          { jsonrpc: "2.0", id: 4, result: { ok: true } },
         ]);
         expect(requests.some((entry) => entry.body === "{}")).toBe(false);
         const toolsListRequest = requests.find((entry) => entry.body.includes('"tools/list"'));

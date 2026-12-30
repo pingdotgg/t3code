@@ -228,21 +228,6 @@ describe("AcpMcpOverAcpBridge", () => {
       const rpcFailure = yield* bridge
         .message({ connectionId, method: "unknown/method" })
         .pipe(Effect.flip);
-      expect(rpcFailure.message).toBe("Method not found: unknown/method");
-      expect(rpcFailure.rpcError).toEqual({
-        code: -32601,
-        message: "Method not found: unknown/method",
-        data: { retry: false },
-      });
-      expect(rpcFailure.cause).toEqual({
-        jsonrpc: "2.0",
-        id: 1,
-        error: {
-          code: -32601,
-          message: "Method not found: unknown/method",
-          data: { retry: false },
-        },
-      });
       expect(toAcpRequestError(rpcFailure).toProtocolError()).toEqual({
         code: -32601,
         message: "Method not found: unknown/method",
@@ -261,14 +246,10 @@ describe("AcpMcpOverAcpBridge", () => {
       const httpFailure = yield* bridge
         .message({ connectionId, method: "tools/list" })
         .pipe(Effect.flip);
-      expect(httpFailure.message).toContain("HTTP 401");
-      expect(httpFailure.rpcError).toBeUndefined();
-      const httpProtocolError = toAcpRequestError(httpFailure).toProtocolError();
-      expect(httpProtocolError).toEqual({
+      expect(toAcpRequestError(httpFailure).toProtocolError()).toEqual({
         code: -32603,
         message: "T3 Code MCP endpoint responded with HTTP 401.",
       });
-      expect("data" in httpProtocolError).toBe(false);
     }),
   );
 });

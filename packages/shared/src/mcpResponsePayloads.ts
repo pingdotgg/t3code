@@ -71,21 +71,22 @@ const scopedReader = (body: ReadableStream<Uint8Array>) =>
       ),
   );
 
+export const responseMediaType = (response: Response): string =>
+  (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+
 export const discardResponseBody = (response: Response): Effect.Effect<void> =>
   Effect.promise(() => response.body?.cancel().catch(() => undefined) ?? Promise.resolve());
 
-export interface JsonRpcErrorEnvelope {
+interface JsonRpcErrorEnvelope {
   readonly jsonrpc: "2.0";
-  readonly id?: string | number | null;
+  readonly id?: unknown;
   readonly error: { readonly code: number; readonly message: string; readonly data?: unknown };
 }
 
 function isJsonRpcErrorEnvelope(value: unknown): value is JsonRpcErrorEnvelope {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { jsonrpc, id, error } = value as Record<string, unknown>;
+  const { jsonrpc, error } = value as Record<string, unknown>;
   if (jsonrpc !== "2.0" || "result" in value) return false;
-  if (id !== undefined && id !== null && typeof id !== "string" && typeof id !== "number")
-    return false;
   if (typeof error !== "object" || error === null || Array.isArray(error)) return false;
   const { code, message } = error as Record<string, unknown>;
   return typeof code === "number" && Number.isFinite(code) && typeof message === "string";
@@ -94,8 +95,7 @@ function isJsonRpcErrorEnvelope(value: unknown): value is JsonRpcErrorEnvelope {
 export function readJsonRpcErrorResponse(
   response: Response,
 ): Effect.Effect<JsonRpcErrorEnvelope | null> {
-  const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
-  if (response.body === null || mediaType.toLowerCase() !== "application/json") {
+  if (response.body === null || responseMediaType(response) !== "application/json") {
     return discardResponseBody(response).pipe(Effect.as(null));
   }
   return Stream.runHead(responsePayloads(response, () => null)).pipe(
@@ -120,8 +120,7 @@ export function responsePayloads<E>(
   }
   const body = response.body;
   if (body === null) return Stream.empty;
-  const mediaType = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim();
-  if (mediaType.toLowerCase() === "text/event-stream") {
+  if (responseMediaType(response) === "text/event-stream") {
     return Stream.unwrap(
       scopedReader(body).pipe(
         Effect.map((reader) => Stream.fromAsyncIterable(sseDataLines(reader), onError)),
