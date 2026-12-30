@@ -4240,6 +4240,47 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a pool's grant is not held back by a signal kept for its queue step under its id", () =>
+  Effect.gen(function* () {
+    entered.length = 0;
+    lockFailures.left = 0;
+    const made = yield* Deferred.make<WorkflowStore.WorkflowStore["Service"]>();
+    // The sweep hands out no place again, so only the grant itself lets the run in.
+    const { boot } = yield* harness(
+      Layer.effect(
+        WorkflowStore.WorkflowStore,
+        Effect.gen(function* () {
+          const real = yield* WorkflowStore.make;
+          yield* Deferred.succeed(made, real);
+          return WorkflowStore.WorkflowStore.of({ ...real, placesUnwoken: Effect.succeed([]) });
+        }),
+      ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* Deferred.await(made);
+        const first = yield* workflows.start("locked", { id: "a" }, { idempotencyKey: "a" });
+        yield* workflows.waitFor(first.runId, (run) => run.detail === "done");
+        const second = yield* workflows.start("locked", { id: "b" }, { idempotencyKey: "b" });
+        yield* workflows.waitFor(second.runId, (run) => run.detail === "queue q");
+        // What a sender leaves by signalling the queue step, under the grant's id, before the
+        // step is there to refuse it.
+        yield* store.mailPut({
+          signalId: `place:${second.runId}/${PLACE}q`,
+          address: { runId: second.runId, wait: `${PLACE}q` },
+          valueJson: "null",
+          expiresAt: "9999-12-31T23:59:59.999Z",
+          sender: { answeredAt: "1970-01-01T00:00:00.000Z" },
+        });
+        yield* workflows.signal({ runId: first.runId, wait: "done" }, null, { id: "done-a" });
+        yield* workflows.waitFor(second.runId, (run) => run.detail === "done");
+        assert.deepStrictEqual(entered, ["a", "b"]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a workflow with a concurrency runs that many at once and queues the rest", () =>
   Effect.gen(function* () {
     entered.length = 0;

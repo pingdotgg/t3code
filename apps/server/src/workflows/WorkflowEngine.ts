@@ -1309,14 +1309,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     };
     // A retry of a signal that is still kept is that signal: it goes where its first arrival
     // said, with the value and the sender that came then. An id the engine makes names its own
-    // signal, though, whatever a sender kept elsewhere under the same id.
-    const keptCopy = Effect.map(store.mailKept(options.id), (copy) =>
-      copy !== undefined &&
-      (source === "signal" || WorkflowStore.sameAddress(copy.address, address))
-        ? copy
-        : undefined,
-    );
+    // signal, though, whatever a sender kept under the same id.
+    const keptCopy = source === "signal" ? store.mailKept(options.id) : Effect.undefined;
     let kept = yield* keptCopy;
+    let own = false;
     while (true) {
       // One signal per wait: a wait another signal took first sends this one to the next.
       while (kept === undefined) {
@@ -1364,7 +1360,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
         const mine = { signalId: options.id, address, valueJson, expiresAt, sender };
         // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
-        kept = (yield* store.mailPut(mine)) ? mine : yield* keptCopy;
+        own = yield* store.mailPut(mine);
+        kept = own ? mine : yield* keptCopy;
       }
       if (kept !== undefined) break;
       // The id is held by a copy that is not this signal, or that went in the meantime. Sent
@@ -1374,7 +1371,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       }
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     }
-    const keptValue = WorkflowStore.jsonValue(kept.valueJson);
+    // Only a copy an earlier send kept is read back: this call's own says what it was given.
+    const keptValue = own ? value : WorkflowStore.jsonValue(kept.valueJson);
     // The wait may have opened and looked for mail between the look above and the write.
     while (true) {
       const late = yield* store.waitAt(kept.address);
