@@ -162,7 +162,7 @@ function HiddenSettingsSection(props: { readonly environments: ReadonlyArray<Lab
       </GroupedSection>
       {captainMode.length === 0 ? null : (
         <GroupedSection
-          title={m(msg`Beta: ${{ feature: m(msg("Captain mode")) }}`)}
+          title={`${m(hiddenSettingsTitle)}: ${m(msg("Captain mode"))}`}
           footer={m(msg("Let one thread run your other threads for you."))}
         >
           {captainMode.map((entry) => (
