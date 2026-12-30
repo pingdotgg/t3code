@@ -6,7 +6,6 @@ import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
-import { POPUP_MOTION_CLASS } from "./motion";
 import {
   OpenPopupRegistration,
   PopupActionsProvider,
@@ -148,7 +147,7 @@ function SelectPopup({
       >
         <SelectPrimitive.Popup
           // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-          className={`rounded-lg text-foreground outline-none ${POPUP_MOTION_CLASS} [-webkit-app-region:no-drag]`}
+          className="origin-(--transform-origin) rounded-lg text-foreground outline-none [-webkit-app-region:no-drag]"
           data-slot="select-popup"
           {...props}
         >

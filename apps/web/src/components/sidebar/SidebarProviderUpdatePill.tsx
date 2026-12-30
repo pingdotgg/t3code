@@ -16,8 +16,8 @@ import {
 } from "../ProviderUpdateLaunchNotification.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-// Matches the pill's `--motion-duration-fast` duration.
-const PROVIDER_UPDATE_PILL_EXIT_MS = 150;
+// Matches the pill's `duration-180` class.
+const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
 
 const PROVIDER_UPDATE_PILL_STYLES = {
   loading:
@@ -157,7 +157,7 @@ export function SidebarProviderUpdatePill() {
 
   return (
     <div
-      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-[translate,opacity,background-color,color] duration-(--motion-duration-fast) ease-out will-change-transform ${
+      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
         PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]
       } ${
         exitingKey === displayedView.key

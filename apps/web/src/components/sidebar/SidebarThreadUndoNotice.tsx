@@ -8,7 +8,6 @@ import {
   undoLatestThreadAction,
   useThreadUndoNotice,
 } from "../../hooks/showThreadUndoNotice";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
@@ -62,15 +61,12 @@ export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const m = useMessages();
-  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // Short enough to fit beside the utility icons; screen readers hear the full summary.
   const summary = notice ? m(SHORT_SUMMARY[notice.action]({ count: notice.count })) : null;
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);
   if (summary && summary !== shownSummary) setShownSummary(summary);
-  // Reduced motion skips the transition (and its transitionend), so drop the stale text at once.
-  if (!summary && prefersReducedMotion && shownSummary !== null) setShownSummary(null);
   const text = summary ?? shownSummary;
   if (!text) return null;
 
@@ -88,7 +84,7 @@ export function SidebarThreadUndoNotice() {
         // second line that overflow hides, instead of truncating mid-word. Browse mode
         // reads the button first; the live announcement carries the full sentence.
         className={cn(
-          "flex h-6 min-w-0 flex-1 flex-row-reverse flex-wrap gap-x-1 overflow-hidden text-2xs leading-6 whitespace-nowrap text-sidebar-muted-foreground transition-opacity duration-(--motion-duration-base) ease-out starting:opacity-0 motion-reduce:transition-none",
+          "flex h-6 min-w-0 flex-1 flex-row-reverse flex-wrap gap-x-1 overflow-hidden text-2xs leading-6 whitespace-nowrap text-sidebar-muted-foreground transition-opacity duration-200 ease-out starting:opacity-0",
           !summary && "opacity-0",
         )}
       >

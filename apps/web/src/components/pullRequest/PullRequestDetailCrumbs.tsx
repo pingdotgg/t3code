@@ -145,8 +145,8 @@ export function PullRequestDetailCrumbs({
         className={cn(
           ROW_CLASS_NAME,
           condensed
-            ? "pointer-events-none -translate-y-1 opacity-0 duration-(--motion-duration-fast)"
-            : "translate-y-0 opacity-100 delay-50 duration-(--motion-duration-fast)",
+            ? "pointer-events-none -translate-y-1 opacity-0 duration-100"
+            : "translate-y-0 opacity-100 delay-50 duration-150",
         )}
       >
         {ready ? (
@@ -197,8 +197,8 @@ export function PullRequestDetailCrumbs({
         className={cn(
           ROW_CLASS_NAME,
           condensed
-            ? "translate-y-0 opacity-100 delay-50 duration-(--motion-duration-fast)"
-            : "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)",
+            ? "translate-y-0 opacity-100 delay-50 duration-150"
+            : "pointer-events-none translate-y-1 opacity-0 duration-100",
         )}
       >
         {ready ? (

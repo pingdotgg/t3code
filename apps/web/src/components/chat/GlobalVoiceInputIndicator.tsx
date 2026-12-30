@@ -47,7 +47,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           VOICE_LEVEL_PILL_SURFACE,
           "pointer-events-auto flex max-w-full items-center gap-1 rounded-full p-0.5 [-webkit-app-region:no-drag]",
           // Drops into place from the top of the window, as the composer's capsule rises.
-          "origin-top transition-[opacity,translate,scale] duration-(--motion-duration-base) ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+          "origin-top transition-[opacity,translate,scale] duration-260 ease-out starting:-translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
         )}
       >
         {state.phase === "error" ? (

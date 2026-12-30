@@ -1,7 +1,6 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
-import { POPUP_ENTER_MOTION_CLASS } from "./components/ui/motion";
 import { watchBack } from "./components/ui/open-popups";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
 import { windowControlsOverlayHeight } from "./lib/windowControlsOverlay";
@@ -227,15 +226,13 @@ function clampMenuPosition(
   preferredTop: number,
   view: Window,
 ) {
-  // Layout dimensions stay unscaled while the entrance animation runs.
-  const width = menu.offsetWidth;
-  const height = menu.offsetHeight;
-  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, view.innerWidth - width - 4));
+  const rect = menu.getBoundingClientRect();
+  const left = Math.min(Math.max(4, preferredLeft), Math.max(4, view.innerWidth - rect.width - 4));
   // Windows and Linux draw the window buttons over the page, whatever the menu's z-index.
   const minTop = windowControlsOverlayHeight(view) + 4;
   const top = Math.min(
     Math.max(minTop, preferredTop),
-    Math.max(minTop, view.innerHeight - height - 4),
+    Math.max(minTop, view.innerHeight - rect.height - 4),
   );
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
@@ -475,7 +472,8 @@ export function showContextMenuFallback<T extends string>(
       closeMenusFromLevel(level);
 
       const menu = document.createElement("div");
-      menu.className = `dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag] ${POPUP_ENTER_MOTION_CLASS}`;
+      menu.className =
+        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:min(24rem, calc(100vw - 0.5rem));overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       if (level === 0 && minWidth !== undefined) {
@@ -789,7 +787,7 @@ export function showContextMenuFallback<T extends string>(
         }
         // A fixed menu near the right edge shrinks to the space left; measure its real width.
         menu.style.width = "max-content";
-        const width = menu.offsetWidth;
+        const { width } = menu.getBoundingClientRect();
         const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
         const roomRight = view.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;

@@ -1,7 +1,6 @@
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 
 import { cn } from "~/lib/utils";
-import { POPUP_MOTION_CLASS } from "./motion";
 import { usePortalContainer } from "./portal-container";
 
 const PreviewCard = PreviewCardPrimitive.Root;
@@ -32,7 +31,7 @@ function PreviewCardPopup({
       >
         <PreviewCardPrimitive.Popup
           className={cn(
-            `rounded-lg border bg-popover text-popover-foreground shadow-lg outline-none ${POPUP_MOTION_CLASS}`,
+            "origin-(--transform-origin) rounded-lg border bg-popover text-popover-foreground shadow-lg outline-none transition-[scale,opacity] motion-reduce:transition-none data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0",
             className,
           )}
           data-slot="preview-card-popup"

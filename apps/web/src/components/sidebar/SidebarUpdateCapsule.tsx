@@ -125,7 +125,7 @@ export function SidebarUpdateCapsule({
     <Popover>
       <div
         className={cn(
-          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-(--motion-duration-base) ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-full",
+          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-full",
           view.tone === "slow" && "ring-1 ring-warning/40 ring-inset",
           view.tone === "failed" && "ring-1 ring-destructive/40 ring-inset",
         )}
@@ -141,7 +141,7 @@ export function SidebarUpdateCapsule({
             />
           }
         />
-        <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs transition-opacity duration-(--motion-duration-base) ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block">
+        <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block">
           {compactCountdown !== null ? (
             // The seconds start at zero width. If the label wraps to the clipped second line,
             // the seconds fill the first line.
@@ -162,7 +162,7 @@ export function SidebarUpdateCapsule({
           <button
             type="button"
             className={cn(
-              "relative hidden shrink-0 cursor-pointer pr-3 pl-1.5 text-xs underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current transition-opacity duration-(--motion-duration-base) ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block",
+              "relative hidden shrink-0 cursor-pointer pr-3 pl-1.5 text-xs underline decoration-muted-foreground/60 underline-offset-3 hover:decoration-current transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block",
               // Reserve 2.25rem for the seconds and their padding.
               restartSeconds !== null &&
                 "max-w-[calc(100%-2.25rem)] truncate @max-[6rem]/sidebar-update:pr-2 @max-[6rem]/sidebar-update:pl-1",

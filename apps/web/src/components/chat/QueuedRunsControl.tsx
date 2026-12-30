@@ -547,7 +547,7 @@ export function QueuedRunsControl({
             <ChevronDownIcon
               aria-hidden
               className={cn(
-                "size-3.5 transition-transform duration-(--motion-duration-fast) motion-reduce:transition-none",
+                "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
                 showAll && "rotate-180",
               )}
             />

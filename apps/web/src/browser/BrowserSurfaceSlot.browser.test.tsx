@@ -1,7 +1,7 @@
 import "~/index.css";
 
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { cdp, page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
@@ -39,4 +39,30 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
   await find.click();
   expect(onFind).toHaveBeenCalledOnce();
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("presents a webview at the sheet's resting place when reduced motion skips the slide", async () => {
+  const emulateMotion = async (value: string) => {
+    await cdp().send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value }],
+    });
+  };
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => emulateMotion(""));
+  await emulateMotion("reduce");
+  const panel = (open: boolean) => (
+    <RightPanelSheet open={open} animationDurationMs={200} onClose={() => {}}>
+      {open ? <BrowserSurfaceSlot tabId="reduced-tab" visible className="h-40 w-40" /> : null}
+    </RightPanelSheet>
+  );
+  await using screen = await render(panel(false));
+  await screen.rerender(panel(true));
+
+  const popup = page.getByRole("dialog", { name: "Workspace panel" });
+  await expect.element(popup).toHaveAttribute("data-open");
+  await expect.element(popup).not.toHaveAttribute("data-starting-style");
+  const slot = popup.element().querySelector('[data-browser-surface-slot="reduced-tab"]');
+  expect(useBrowserSurfaceStore.getState().byTabId["reduced-tab"]?.rect?.x).toBe(
+    Math.round(slot!.getBoundingClientRect().x),
+  );
 });
