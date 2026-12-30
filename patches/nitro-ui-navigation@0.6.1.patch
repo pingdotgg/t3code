@@ -1263,7 +1263,7 @@ index 0000000000000000000000000000000000000000..0fb4651c1a3ce7a2d2239d5f7622f564
 +  var bottomChromeLinePx: Int = -1
 +    internal set
 +
-+  /** The tab bar and compose FAB, so a snackbar can sit on the bar and push the FAB up, like Gmail's. */
++  /** The tab bar and compose FAB, so a snackbar can sit on the bar and clear of the FAB. */
 +  var bottomBar: java.lang.ref.WeakReference<View>? = null
 +    internal set
 +  var composeFab: java.lang.ref.WeakReference<View>? = null
