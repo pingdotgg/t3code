@@ -17,9 +17,22 @@ function unwrapPreviewCaptureResult<A>(result: A | PreviewCaptureFailureEncoded)
 const nativePreviewBridge =
   typeof window === "undefined" ? null : (window.desktopBridge?.preview ?? null);
 
+/** Per tab: replaces a lost guest and returns true. Only loading an address or reloading asks. */
+export const guestRequests = new Map<string, (url?: string) => boolean>();
+
 export const previewBridge = nativePreviewBridge
   ? {
       ...nativePreviewBridge,
+      navigate: async (tabId: string, url: string) => {
+        await nativePreviewBridge.navigate(tabId, url);
+        guestRequests.get(tabId)?.(url);
+      },
+      refresh: async (tabId: string) => {
+        if (!guestRequests.get(tabId)?.()) await nativePreviewBridge.refresh(tabId);
+      },
+      hardReload: async (tabId: string) => {
+        if (!guestRequests.get(tabId)?.()) await nativePreviewBridge.hardReload(tabId);
+      },
       captureScreenshot: async (tabId: string) =>
         unwrapPreviewCaptureResult(await nativePreviewBridge.captureScreenshot(tabId)),
       recording: {
