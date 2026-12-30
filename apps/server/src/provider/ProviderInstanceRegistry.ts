@@ -31,6 +31,7 @@ import * as Stream from "effect/Stream";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
+import { makeOmniRouteSnapshotFilter } from "./OmniRouteModels.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -109,6 +110,7 @@ const withLivePresentation = (
   instance: ProviderInstance,
   created: ProviderInstanceConfig,
   defaultSnapshotDisplayName: string | undefined,
+  routeModels: ((snapshot: ServerProvider) => Effect.Effect<ServerProvider>) | undefined,
 ) => {
   let current = created;
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
@@ -125,6 +127,10 @@ const withLivePresentation = (
     }
     return next;
   };
+  const present = <E, R>(effect: Effect.Effect<ServerProvider, E, R>) => {
+    const restamped = effect.pipe(Effect.map(restamp));
+    return routeModels ? restamped.pipe(Effect.flatMap(routeModels)) : restamped;
+  };
   const { snapshot, snapshotForCwd } = instance;
   const wrapped: ProviderInstance = {
     ...instance,
@@ -136,13 +142,14 @@ const withLivePresentation = (
     },
     snapshot: {
       ...snapshot,
-      getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(restamp)),
-      refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(restamp)),
-      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
+      getSnapshot: present(Effect.suspend(() => snapshot.getSnapshot)),
+      refresh: present(Effect.suspend(() => snapshot.refresh)),
+      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(
+        Stream.mapEffect((next) => present(Effect.succeed(next))),
+      ),
     },
-    ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(restamp)) }
-      : {}),
+    ...(snapshotForCwd ? { snapshotForCwd: (cwd: string) => present(snapshotForCwd(cwd)) } : {}),
+    ...(routeModels ? { usesLiveModelCatalog: () => true } : {}),
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
     current = entry;
@@ -461,6 +468,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         return Scope.close(childScope, Exit.void);
       }),
   );
+  const routeModels = yield* makeOmniRouteSnapshotFilter(entry.driver, secrets.environment);
   const { instance, setPresentation } = withLivePresentation(
     {
       ...created,
@@ -484,6 +492,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     },
     entry,
     driver.metadata.snapshotOmitsDisplayName ? undefined : driver.metadata.displayName,
+    routeModels,
   );
   const setLiveEntry = (next: ProviderInstanceConfig) => {
     setPresentation(next);

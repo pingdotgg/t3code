@@ -2176,10 +2176,18 @@ it.layer(
               ),
               orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
               textGeneration: {} as ProviderInstance["textGeneration"],
+              usesLiveModelCatalog: () => name === "codex_second",
             } satisfies ProviderInstance;
             const takeMaintenanceReads = Ref.getAndSet(maintenanceReads, []);
             const takeUsageReads = Ref.getAndSet(usageReads, []);
-            return { instance, invalidations, probes, takeMaintenanceReads, takeUsageReads };
+            return {
+              instance,
+              snapshotRef,
+              invalidations,
+              probes,
+              takeMaintenanceReads,
+              takeUsageReads,
+            };
           });
         const first = yield* makeInstance("codex_first");
         const second = yield* makeInstance("codex_second");
@@ -2256,8 +2264,19 @@ it.layer(
 
           // An opened model picker probes only when the manifest differs from what the last pass saw.
           const probesBefore = yield* Ref.get(second.probes);
+          // A live catalog is still re-read, without probing the agent.
+          yield* Ref.update(second.snapshotRef, (current) => ({
+            ...current,
+            models: [{ slug: "live", name: "Live", isCustom: false, capabilities: null }],
+          }));
           yield* registry.refreshModelCatalog;
           assert.strictEqual(yield* Ref.get(second.probes), probesBefore);
+          assert.deepStrictEqual(
+            (yield* registry.getProviders)
+              .find((entry) => entry.instanceId === second.instance.instanceId)
+              ?.models.map((model) => model.slug),
+            ["live"],
+          );
           assert.strictEqual(yield* readCachedVersion("codex_second-package", "3.0.0"), "2.0.0");
           yield* Ref.set(manifest, {
             ...ModelManifest.BUNDLED_MODEL_MANIFEST,
