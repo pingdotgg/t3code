@@ -13624,13 +13624,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         });
 
-        // Once a post-rollback turn begins generating, writes to the transcript, or compacts,
-        // the pinned head is obsolete. Persist the cleared head immediately so a mid-turn server
-        // restart cannot leave the thread pinned to a pre-turn or pre-compaction message.
+        // Persisted before the turn ends: after a mid-turn server restart, a stale pin would drop
+        // this turn's work or name a message a compaction made unreachable. Untraced because it
+        // runs per message.
         const clearPinnedConversationHead = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
         ) {
-          if (context.input.providerThread.nativeConversationHeadRef === null) return false;
+          if (context.input.providerThread.nativeConversationHeadRef === null) return;
           context.input = {
             ...context.input,
             providerThread: {
@@ -13639,7 +13639,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             },
           };
           yield* emitRosterUpdate(context.nativeThreadId, context);
-          return true;
         });
 
         const findWorkflowMemberToolCall = Effect.fnUntraced(function* (toolUseId: string) {
@@ -14725,7 +14724,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // keeps the summary and the messages Claude preserved.
             context.nativeMessageCursor = message.uuid;
             context.resumableEntryUuid = message.uuid;
-            yield* clearPinnedConversationHead(context);
           }
 
           if (message.type === "assistant" && input.replayed !== true) {
@@ -14911,14 +14909,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 budget.committed.bytes -= compacted.bytes;
               }
               budget.compacting = null;
+              yield* persistAttachmentBudget(context.nativeThreadId);
             }
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
-            const clearedHead =
-              input.replayed !== true && (yield* clearPinnedConversationHead(context));
-            if (budget !== undefined && !clearedHead) {
-              yield* persistAttachmentBudget(context.nativeThreadId);
-            }
+            if (input.replayed !== true) yield* clearPinnedConversationHead(context);
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             const postTokens = message.compact_metadata.post_tokens;
             const afterTokenCount =
