@@ -1,6 +1,10 @@
 const SWITCH = /^--(no-)?(wait|json|fresh|local|generate-title)$/;
 // The words Effect's CLI parser accepts as a Boolean flag's value.
 const BOOLEAN_WORD = /^(?:true|yes|on|1|y|false|no|off|0|n)$/;
+// As in Effect's lexer: "-", "- item", "--two words" and negative numbers are words, not flags.
+const FLAG = /^(?:--|-(?!-))[^\s=]+(?:=|$)/;
+const NEGATIVE_NUMBER = /^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const isFlag = (arg: string) => FLAG.test(arg) && !NEGATIVE_NUMBER.test(arg);
 
 /**
  * Effect reads a word like "yes" or "no" after a bare switch as the switch's value, so
@@ -20,7 +24,7 @@ export function threadMessageArgs(args: ReadonlyArray<string>): ReadonlyArray<st
       operands += args.length - index - 1;
       break;
     }
-    if (arg === "-" || !arg.startsWith("-")) {
+    if (!isFlag(arg)) {
       operands += 1;
       continue;
     }
@@ -28,7 +32,7 @@ export function threadMessageArgs(args: ReadonlyArray<string>): ReadonlyArray<st
     if (!arg.startsWith("--") || arg.includes("=") || next === undefined) continue;
     if (!SWITCH.test(arg)) {
       // Any other flag takes the next word as its value.
-      if (!next.startsWith("-")) index += 1;
+      if (!isFlag(next)) index += 1;
     } else if (BOOLEAN_WORD.test(next)) {
       taken.push(index);
       index += 1;

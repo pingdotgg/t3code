@@ -475,6 +475,8 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       { args: ["--no-wait", "yes"], message: "yes" },
       { args: ["continue", "--wait", "false"], message: "continue" },
       { args: ["--fresh", "false", "continue"], message: "continue" },
+      { args: ["-1", "--wait", "false"], message: "-1" },
+      { args: ["- item", "--wait", "false"], message: "- item" },
     ]) {
       yield* send(...args);
       assert.deepStrictEqual(calls.at(-1), {
