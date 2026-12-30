@@ -174,6 +174,8 @@ export type ClaudeAgentSdkQueryOptions = Omit<
   readonly model: string;
   readonly tools: NonNullable<ClaudeQueryOptions["tools"]>;
   readonly permissionMode: NonNullable<ClaudeQueryOptions["permissionMode"]>;
+  /** The SDK honors this, though its typings omit it: the host attests the folder is trusted. */
+  readonly workspaceTrust?: { readonly accepted: true; readonly directory: string };
 } & ClaudeAgentSdkThreadIdentity;
 
 export interface ClaudeAgentSdkQueryOpenInput {

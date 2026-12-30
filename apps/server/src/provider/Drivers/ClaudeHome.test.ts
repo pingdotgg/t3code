@@ -6,7 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import {
+  claudeServerHomeTrustsWorkspace,
   makeClaudeCapabilitiesCacheKey,
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
@@ -60,6 +63,45 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       );
       expect(environment.CLAUDE_CODE_MCP_APPS_HOST).toBe("1");
     }),
+  );
+
+  it.effect(
+    "reads the server's folder trust where Claude Code would: relative config dir from cwd, backslashes literal off Windows",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-trust-" });
+        const serverHome = path.join(root, "server");
+        const cwd = path.join(root, "work", "app");
+        const writeConfig = (dir: string, folder: string) =>
+          Effect.gen(function* () {
+            yield* fileSystem.makeDirectory(dir, { recursive: true });
+            yield* fileSystem.writeFileString(
+              path.join(dir, ".claude.json"),
+              JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }),
+            );
+          });
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        const trusts = (folder: string, serverEnvironment: NodeJS.ProcessEnv = {}) =>
+          claudeServerHomeTrustsWorkspace({
+            cwd: folder,
+            serverEnvironment,
+            serverHomeDirectory: serverHome,
+            serverPlatform: "linux",
+          }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+
+        yield* writeConfig(path.join(cwd, "profiles"), path.join(root, "elsewhere"));
+        const relative = { CLAUDE_CONFIG_DIR: "profiles" };
+        expect(yield* trusts(cwd, relative)).toBe(false);
+        yield* writeConfig(path.join(cwd, "profiles"), cwd);
+        expect(yield* trusts(cwd, relative)).toBe(true);
+
+        const slashed = path.join(root, "team", "app");
+        yield* writeConfig(serverHome, slashed);
+        expect(yield* trusts(slashed)).toBe(true);
+        expect(yield* trusts(path.join(root, "team\\app"))).toBe(false);
+      }),
   );
 
   it.effect(
