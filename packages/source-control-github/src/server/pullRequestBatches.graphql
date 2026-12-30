@@ -24,14 +24,9 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
       name
     }
   }
-  latestReviews(first: 20) {
-    nodes {
-      state
-      author {
-        login
-      }
-    }
-  }
+}
+
+fragment PullRequestCommitRollup on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -43,10 +38,22 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
   }
 }
 
+# GitHub charges for a connection once per place that selects it, so the reviews are written out
+# whole here and in the legacy variant, which has no `isMinimized`, and not split over fragments.
 fragment PullRequestSummaryFields on PullRequest {
   ...PullRequestSummaryFieldsBase
   latestReviews(first: 20) {
     nodes {
+      state
+      isMinimized
+      author {
+        login
+      }
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
       isMinimized
     }
   }
@@ -56,6 +63,7 @@ query PullRequestSummary($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      ...PullRequestCommitRollup
     }
   }
 }
@@ -64,15 +72,66 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFieldsBase
+      ...PullRequestCommitRollup
+      latestReviews(first: 20) {
+        nodes {
+          state
+          author {
+            login
+          }
+        }
+      }
+      latestOpinionatedReviews(first: 20) {
+        nodes {
+          state
+        }
+      }
+    }
+  }
+}
+
+fragment SummaryChecks on StatusCheckRollup {
+  state
+  contexts(first: 100) @include(if: $detailedChecks) {
+    nodes {
+      ... on CheckRun {
+        name
+      }
+      ... on StatusContext {
+        context
+      }
+    }
+    pageInfo {
+      hasNextPage
     }
   }
 }
 
 # github.com only: Enterprise Server has no pull request stacks.
-query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int!) {
+query PullRequestSummaryWithStacks(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $detailedChecks: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      headRefOid
+      baseRef {
+        ...PullRequestRefUpdateRule
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+      }
+      statusCheckRollup {
+        ...SummaryChecks
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          ...SummaryChecks
+        }
+      }
       stack {
         number
         size
@@ -132,6 +191,7 @@ query PullRequestWatchFingerprint(
   $name: String!
   $number: Int!
   $mergeQueue: Boolean!
+  $checkIds: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -145,7 +205,12 @@ query PullRequestWatchFingerprint(
   }
 }
 
-query PullRequestWatchFingerprintLegacy($owner: String!, $name: String!, $number: Int!) {
+query PullRequestWatchFingerprintLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $checkIds: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...WatchFields
@@ -176,7 +241,15 @@ fragment WatchFields on PullRequest {
     nodes {
       commit {
         statusCheckRollup {
-          contexts {
+          contexts(first: 100) {
+            nodes @include(if: $checkIds) {
+              ... on CheckRun {
+                id
+              }
+            }
+            pageInfo @include(if: $checkIds) {
+              hasNextPage
+            }
             checkRunCountsByState {
               state
               count
@@ -184,6 +257,26 @@ fragment WatchFields on PullRequest {
             statusContextCountsByState {
               state
               count
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# The REST files list omits modes and cannot distinguish binary files from empty ones.
+query DiffFileEntry($owner: String!, $name: String!, $revision: GitObjectID!, $path: String!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $revision) {
+      ... on Commit {
+        file(path: $path) {
+          mode
+          oid
+          object {
+            ... on Blob {
+              byteSize
+              isBinary
             }
           }
         }

@@ -12,17 +12,19 @@ import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PullRequestOperationError,
   type PullRequestDetail,
   type PullRequestRef,
-  type PullRequestReviewGuide,
-  type PullRequestReviewGuideResult,
-  type PullRequestReviewGuideRun,
   type PullRequestStack,
-  type RepositoryIdentity,
-  type ThreadPullRequestKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideResult,
+  PullRequestReviewGuideRun,
+} from "@t3tools/contracts/pullRequestReviewGuide";
+import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import type { ReviewGuideStackLayer } from "@t3tools/provider-core/server/textGeneration";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -416,11 +418,13 @@ const make = Effect.gen(function* () {
         .execute({
           operation: "PullRequestReviewGuideService.readChange",
           cwd,
-          // Override user diff prefixes so the parser can find headers.
+          // Override user diff settings that hide submodule updates or change the headers the parser reads.
           args: [
             "-c",
             "core.quotePath=false",
             "diff",
+            "--ignore-submodules=none",
+            "--submodule=short",
             ...PATCH_RENDER_PREFIX_ARGS,
             ...args,
             `${baseCommit}...HEAD`,
@@ -432,7 +436,13 @@ const make = Effect.gen(function* () {
     const [nameOnly, patch] = yield* Effect.all(
       [
         diff(["--name-only", "-z"]),
-        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
+        diff([
+          "--unified=0",
+          "--inter-hunk-context=0",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+        ]),
       ],
       { concurrency: "unbounded" },
     );

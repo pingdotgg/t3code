@@ -1,4 +1,4 @@
-import { EnvironmentId, type ClientConnectionMethod } from "@t3tools/contracts";
+import { EnvironmentId, type ClientConnectionMethod } from "@t3tools/contracts/baseSchemas";
 import { expect } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -454,7 +454,7 @@ export const Auth = {
       | { readonly kind: "dpop-http" }
       | {
           readonly kind: "dpop";
-          readonly directEndpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
+          readonly directEndpoint?: { readonly httpBaseUrl: string; readonly wsBaseUrl: string };
         }
     ),
   ): StoryStep {
@@ -473,7 +473,9 @@ export const Auth = {
             : options.kind === "dpop"
               ? state.auth().authorizeDpop({
                   expectedEnvironmentId: ref.environmentId,
-                  directEndpoint: options.directEndpoint,
+                  ...(options.directEndpoint === undefined
+                    ? {}
+                    : { directEndpoint: options.directEndpoint }),
                 })
               : state.auth().authorizeDpopHttp({ expectedEnvironmentId: ref.environmentId });
         const fibers = yield* Effect.forEach(Array.from({ length: options.count ?? 1 }), () =>

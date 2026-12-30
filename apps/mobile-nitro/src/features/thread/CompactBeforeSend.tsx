@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
-import type { ModelSelection, ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { Text } from "nitro-ui-renderer";
 
 import { keepFullHistoryAtom, setKeepFullHistory } from "../../state/composerDrafts.ts";
@@ -58,11 +60,11 @@ export function useCompactBeforeSend(
   inputs: CompactionInputs & { readonly enabled: boolean },
 ) {
   const nowMs = useNowMinuteMs();
-  // A selector, so a streaming thread re-renders the composer only when the count changes.
+  const active = inputs.enabled && inputs.idle;
+  // Only a send into an idle thread can compact first, so the rows are read only then.
   const tokens = useAtomValue(
-    inputs.enabled ? environmentThreadDetails.threadAtom(threadRef) : NO_THREAD,
-    (thread) =>
-      inputs.enabled ? tokensFor(thread, inputs, "", new Date(nowMs).toISOString()) : null,
+    active ? environmentThreadDetails.threadAtom(threadRef) : NO_THREAD,
+    (thread) => (active ? tokensFor(thread, inputs, "", new Date(nowMs).toISOString()) : null),
   );
   const keepFullHistory = useAtomValue(keepFullHistoryAtom(composerKey));
   return {
