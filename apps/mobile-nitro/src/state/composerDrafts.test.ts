@@ -19,6 +19,7 @@ const {
   disk,
   writeDocumentFile,
   removeCacheFiles,
+  keepCacheFiles,
   environmentClears,
   unreadableDraft,
   savedEditInput,
@@ -26,8 +27,27 @@ const {
   selectThreadModel,
 } = vi.hoisted(() => ({
   disk: { failing: false },
-  unreadableDraft: { text: "Saved by another build", context: { version: 999 } },
+  unreadableDraft: {
+    text: "Saved by another build",
+    context: { version: 999 },
+    newChatPicks: {
+      attachments: [
+        {
+          id: "unread",
+          kind: "file",
+          path: "composer-attachments/unread.txt",
+          name: "unread.txt",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+          width: 0,
+          height: 0,
+          thumbnailPath: "",
+        },
+      ],
+    },
+  },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
+  keepCacheFiles: vi.fn(async (_paths: ReadonlyArray<string>) => {}),
   writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
   savedEditInput: { current: undefined as unknown },
@@ -68,8 +88,10 @@ vi.mock("../platform/native.ts", () => ({
     },
     writeDocumentFile,
     removeCacheFiles,
+    keepCacheFiles,
   }),
 }));
+vi.mock("../platform/startupTrace.ts", () => ({ whenLaunchSettled: async () => {} }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const savedNewChat = (text: string, id: string) => ({
@@ -109,7 +131,7 @@ const {
 } = await import("./composerDrafts.ts");
 const { appAtomRegistry } = await import("./registry.ts");
 
-it("never overwrites saved drafts it could not read, and reads them on the next try", async () => {
+it("never overwrites saved drafts it could not read, and reads them and keeps their files on the next try", async () => {
   disk.failing = true;
   setComposerDraftText("env:early", "Typed early");
   await flushComposerDrafts();
@@ -134,7 +156,38 @@ it("never overwrites saved drafts it could not read, and reads them on the next 
   expect(written).toContain("Typed early");
   expect(written).not.toContain("From a removed environment");
   expect(written).not.toContain("gone:unread");
+  // An earlier build left these files in the cache, one of them in a draft this build cannot read.
+  await vi.waitFor(() =>
+    expect(keepCacheFiles.mock.calls.flatMap(([paths]) => paths).sort()).toEqual([
+      "composer-attachments/new.txt",
+      "composer-attachments/old.txt",
+      "composer-attachments/unread.txt",
+    ]),
+  );
   setComposerDraftText("env:typing", "Unsent draft");
+});
+
+it("tries again after a failed copy of a draft's files out of the cache", async () => {
+  const target = {
+    threadId: ThreadId.make("kept"),
+    environmentId: EnvironmentId.make("env"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  keepCacheFiles.mockClear();
+  keepCacheFiles.mockRejectedValueOnce(new Error("disk full"));
+  const { attachments } = savedNewChat("", "picked").newChatPicks;
+  for (const _attempt of ["fails", "works", "is done"]) {
+    setNewChatTarget(target, { attachments: [{ ...attachments[0]!, kind: "file" }] });
+    await flushComposerDrafts();
+  }
+  expect(keepCacheFiles.mock.calls).toEqual([
+    [["composer-attachments/picked.txt"]],
+    [["composer-attachments/picked.txt"]],
+  ]);
 });
 
 it("sends the renamed thread's record for a chip written before the rename", () => {

@@ -29,7 +29,11 @@ import * as Schema from "effect/Schema";
 
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  SavedDraftAttachment,
+} from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -55,7 +59,7 @@ const NewChat = Schema.Struct({
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
-// whose copies live in the cache directory.
+// whose copies leave the cache directory once the draft is saved.
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
@@ -131,14 +135,18 @@ let saveFailed = false;
 /** Environments removed while the saved drafts could not be read; the next read drops theirs. */
 const removedUnread = new Set<string>();
 
+function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
+  const files = decodeUnreadableFiles(draft);
+  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+}
+
 function dropUnreadableDrafts(
   drafts: ReadonlyArray<UnreadableSavedDraft>,
   matches: (key: string) => boolean,
 ): ReadonlyArray<UnreadableSavedDraft> {
   return drafts.filter(({ key, draft }) => {
     if (!matches(key)) return true;
-    const files = decodeUnreadableFiles(draft);
-    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
+    discardAttachmentFiles(unreadableFiles(draft));
     return false;
   });
 }
@@ -153,6 +161,10 @@ function mergeNewChatPicks(
     ...existing,
     attachments: mergeSavedDraftAttachments(existing.attachments, recovered.attachments),
   };
+}
+
+function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "newChatPicks">>) {
+  void keepAttachmentFiles(drafts.flatMap((draft) => draft.newChatPicks?.attachments ?? []));
 }
 
 /** A failed read rejects and the next load retries, so the saved file is never overwritten unread. */
@@ -208,6 +220,9 @@ function load() {
       }
       removedUnread.clear();
       appAtomRegistry.set(state, { drafts, ready: true });
+      // Earlier builds left these files in the cache.
+      keepDraftFiles(Object.values(drafts));
+      void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
     });
   return loading;
 }
@@ -247,14 +262,16 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeDocumentFile(
-        DRAFTS_FILE,
-        encodeDocument({
-          version: 1,
-          drafts,
-          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-        }),
-      );
+      return t3Platform()
+        .writeDocumentFile(
+          DRAFTS_FILE,
+          encodeDocument({
+            version: 1,
+            drafts,
+            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          }),
+        )
+        .then(() => keepDraftFiles(Object.values(drafts)));
     })
     // A failed read or write leaves the draft in memory; the next edit or flush writes again.
     .then(
