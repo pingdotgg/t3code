@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
@@ -41,6 +42,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 
+import * as ToolFailures from "../mcp/ToolFailures.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { type ProjectListRow, ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
@@ -209,13 +211,13 @@ const make = Effect.gen(function* () {
     );
     // The project's own identity is a one-minute cache that reads blank when
     // cold, so resolve it here, as the other side's t3_project_list does.
-    const key =
+    const identity =
       here === undefined
-        ? undefined
-        : (yield* repositoryIdentities
+        ? null
+        : yield* repositoryIdentities
             .resolve(here.workspaceRoot)
-            .pipe(Effect.orElseSucceed(() => null)))?.canonicalKey;
-    if (key === undefined) {
+            .pipe(Effect.orElseSucceed(() => null));
+    if (identity === null) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
@@ -232,13 +234,13 @@ const make = Effect.gen(function* () {
       rows.push(...listed.projects);
       cursor = listed.nextCursor;
     }
-    const matches = projectsWithRepository(rows, key);
+    const matches = projectsWithRepository(rows, identity);
     if (matches.length === 1) return matches[0]!.id;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
         matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
+          ? `No project there has this repository (${repositoryGroupingKeyOf(identity)}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
@@ -549,15 +551,13 @@ const make = Effect.gen(function* () {
               cause,
             }),
           ),
-          Effect.mapError(
-            () =>
-              new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message:
-                  request.clientRequestId === undefined
-                    ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
-                    : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
-              }),
+          Effect.mapError(() =>
+            ToolFailures.orchestrationFailure(
+              "follow_up",
+              request.clientRequestId === undefined
+                ? "The message was sent, but its task was not recorded; read the thread for its answer instead of sending it again."
+                : "The message was sent, but its task was not recorded; send it again with the same clientRequestId to record it.",
+            ),
           ),
         );
       const taskEvent = recorded.storedEvents.find(

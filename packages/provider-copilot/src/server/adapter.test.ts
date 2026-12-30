@@ -433,7 +433,7 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("keeps track of a finished agent that is given more work", () =>
+    it.effect("keeps a finished agent's thread when a later turn gives it more work", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
@@ -450,9 +450,40 @@ describe("CopilotAdapter", () => {
           asAgent("subagent.completed");
           yield* awaitAgent(() => harness.subagents().at(-1)?.status === "completed");
 
+          const childThreadId = harness.subagents().at(-1)?.childThreadId;
+          assert.isDefined(childThreadId);
+          copilot.onSend = (active, message) => active.readPrompt(message);
+          const next = yield* thread.startTurn("Ask the same agent to check another file");
           session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          const beforeReopen = harness.events().length;
           asAgent("user.message");
           yield* awaitAgent(() => harness.subagents().at(-1)?.status === "running");
+          assert.include(harness.subagents().at(-1), { childThreadId, runId: next.runId });
+          // The new run must adopt the child before it can receive its status or prompt.
+          const isPrompt = ({ message }: { readonly message: { readonly text: string } }) =>
+            message.text === "More";
+          yield* harness.awaitEventOf("message.updated", isPrompt);
+          const events = harness.events().slice(beforeReopen);
+          const adopted = events.findIndex(
+            (event) => event.type === "subagent.updated" && event.subagent.runId === next.runId,
+          );
+          assert.isAtLeast(adopted, 0);
+          assert.isAbove(
+            events.findIndex(
+              (event) =>
+                event.type === "node.updated" &&
+                event.node.threadId === childThreadId &&
+                event.node.kind === "root_turn" &&
+                event.node.status === "running",
+            ),
+            adopted,
+          );
+          assert.isAbove(
+            events.findIndex((event) => event.type === "message.updated" && isPrompt(event)),
+            adopted,
+          );
+          session.idle();
+          yield* next.awaitTerminal();
           assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
 
           asAgent("assistant.message");
@@ -914,6 +945,38 @@ describe("CopilotAdapter", () => {
             copilot.session.calls.filter((call) => call.startsWith("send")),
             1,
           );
+        }),
+      ),
+    );
+
+    it.effect("keeps the time of a context reading through a /compact that reports none", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("session.usage_info", {
+                currentTokens: 195_000,
+                tokenLimit: 200_000,
+                messagesLength: 2,
+              });
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const reading = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "provider_turn.updated" ? [event.providerTurn.tokenUsage] : [],
+              )
+              .at(-1);
+          yield* thread.turn("Fill the context");
+          const measured = reading();
+          assert.equal(measured?.usedTokens, 195_000);
+          yield* TestClock.adjust("1 minute");
+          yield* thread.turn("/compact");
+          assert.deepEqual(reading(), measured);
         }),
       ),
     );
