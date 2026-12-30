@@ -369,6 +369,7 @@ describe("provider projection", () => {
     expect(Array.from(projected.matchAll(SKILL_MENTION_PATTERN), (match) => match[2])).toEqual([
       "review",
     ]);
+    expect(projected).toContain("sh (T3 Code added the invisible U+2060");
   });
 
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
