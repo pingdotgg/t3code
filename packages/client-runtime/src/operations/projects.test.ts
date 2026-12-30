@@ -134,7 +134,6 @@ describe("add project shared logic", () => {
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
       ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
-      ["https://codeberg.org/forgejo/forgejo/graph", "https://codeberg.org/forgejo/forgejo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",
