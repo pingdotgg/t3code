@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -260,6 +261,7 @@ describe("headlessServeOutput", () => {
       Layer.succeed(
         DirectEndpoints.DirectEndpoints,
         DirectEndpoints.DirectEndpoints.of({
+          subscribeChanges: Effect.succeed(Stream.empty),
           resolve: resolveEndpoints,
           resolveAvailable: resolveEndpoints,
         }),

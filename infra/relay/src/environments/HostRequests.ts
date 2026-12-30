@@ -21,6 +21,7 @@ import {
 } from "@t3tools/shared/relayJwt";
 import { and, eq, gt, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -31,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as IpNetwork from "effect/net/IpNetwork";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -41,6 +43,7 @@ import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { relayHostRequestAddresses, relayHostRequests } from "../persistence/schema.ts";
+import * as SharedCache from "../SharedCache.ts";
 import * as EnvironmentLinker from "./EnvironmentLinker.ts";
 
 /** Pending requests and unclaimed approvals expire after this; proofs stay at five minutes. */
@@ -165,11 +168,12 @@ export class HostRequestStore extends Context.Service<
     readonly get: (
       requestId: string,
     ) => Effect.Effect<HostRequestRow | null, HostRequestPersistenceError>;
-    /** Live pending and approved requests for these addresses, newest first. */
-    readonly listActive: (
-      addressDigests: ReadonlyArray<string>,
-      now: string,
-    ) => Effect.Effect<ReadonlyArray<HostRequestRow>, HostRequestPersistenceError>;
+    /** Live requests waiting at these addresses, and those this account approved, newest first. */
+    readonly listActive: (input: {
+      readonly userId: string;
+      readonly addressDigests: ReadonlyArray<string>;
+      readonly now: string;
+    }) => Effect.Effect<ReadonlyArray<HostRequestRow>, HostRequestPersistenceError>;
     /** Moves a row in `from`, unexpired at `now` and matching `match`. `null` when nothing moved. */
     readonly transition: (input: {
       readonly requestId: string;
@@ -190,6 +194,37 @@ export class HostRequestStore extends Context.Service<
   }
 >()("t3code-relay/environments/HostRequests/HostRequestStore") {}
 
+// Every open desktop window polls its list, and almost none has a request to show. Each isolate
+// remembers which addresses and approvers do, so the other polls skip Postgres. A request made or
+// approved through another isolate stays hidden for up to this long, or until the poll after that.
+const ACTIVE_REQUESTS_TTL_MS = 15_000;
+// Anyone can file requests, so the read is bounded. Above it, polls read their own rows instead.
+const ACTIVE_REQUESTS_LIMIT = 2_000;
+// Frees the next refresh if a Worker stops one before it can end. Longer than a poll can run, so a
+// slow database doesn't get a second read on top of the first.
+const ACTIVE_REQUESTS_REFRESH_LEASE_MS = 15_000;
+interface ActiveRequests {
+  /** `unknown` above the limit: each poll then reads its own rows. */
+  readonly holders:
+    | { readonly digests: ReadonlySet<string>; readonly approvers: ReadonlySet<string> }
+    | "unknown";
+  readonly expiresAt: number;
+}
+let isolateActiveRequests: ActiveRequests | undefined;
+/** The shared read in flight. It is `stale` once it may have missed a new request or approval. */
+let isolateRefresh: { readonly leaseUntil: number; stale: boolean } | undefined;
+
+/** A refresh already in flight keeps its lease, so frequent changes cannot start a second one. */
+function forgetActiveRequests(): void {
+  isolateActiveRequests = undefined;
+  if (isolateRefresh !== undefined) isolateRefresh.stale = true;
+}
+
+export function __resetActiveRequestsForTest(): void {
+  isolateActiveRequests = undefined;
+  isolateRefresh = undefined;
+}
+
 const persistence =
   (operation: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -200,6 +235,56 @@ export const layerStore = Layer.effect(
   Effect.gen(function* () {
     const db = yield* RelayDb.RelayDb;
     const t = relayHostRequests;
+    const readActiveHolders = (now: string) =>
+      db
+        .select({ digest: t.addressDigest, approver: t.approverUserId })
+        .from(t)
+        .where(and(inArray(t.status, [...ACTIVE]), gt(t.expiresAt, now)))
+        .limit(ACTIVE_REQUESTS_LIMIT + 1)
+        .pipe(
+          persistence("list-active-holders"),
+          Effect.map((rows): ActiveRequests["holders"] =>
+            rows.length > ACTIVE_REQUESTS_LIMIT
+              ? "unknown"
+              : {
+                  digests: new Set(
+                    rows.flatMap((row) => (row.approver === null ? [row.digest] : [])),
+                  ),
+                  approvers: new Set(rows.flatMap((row) => row.approver ?? [])),
+                },
+          ),
+        );
+    const activeHolders = Effect.fnUntraced(function* (now: string) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      // Jitter keeps isolates started by one deploy from all refreshing together.
+      const ttl = ACTIVE_REQUESTS_TTL_MS * (1 - (yield* Random.next) / 3);
+      return yield* Effect.uninterruptibleMask((restore) => {
+        if (isolateActiveRequests !== undefined && isolateActiveRequests.expiresAt > nowMs) {
+          return Effect.succeed(isolateActiveRequests.holders);
+        }
+        // One poll refreshes. The others don't wait for it: a Worker request that ends early takes
+        // its query with it, and would leave them hanging.
+        if (isolateRefresh !== undefined && isolateRefresh.leaseUntil > nowMs) {
+          return Effect.succeed("unknown" as const);
+        }
+        const refresh = { leaseUntil: nowMs + ACTIVE_REQUESTS_REFRESH_LEASE_MS, stale: false };
+        isolateRefresh = refresh;
+        return restore(readActiveHolders(now)).pipe(
+          Effect.tap((holders) =>
+            Effect.sync(() => {
+              if (isolateRefresh === refresh && !refresh.stale) {
+                isolateActiveRequests = { holders, expiresAt: nowMs + ttl };
+              }
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (isolateRefresh === refresh) isolateRefresh = undefined;
+            }),
+          ),
+        );
+      });
+    });
     return HostRequestStore.of({
       create: Effect.fn("HostRequestStore.create")(function* ({ row, windowStart }) {
         const now = row.createdAt;
@@ -291,7 +376,10 @@ export const layerStore = Layer.effect(
               return { _tag: "created", row: created! } satisfies HostRequestCreateResult;
             }),
           )
-          .pipe(persistence("create"));
+          .pipe(
+            Effect.tap(() => Effect.sync(forgetActiveRequests)),
+            persistence("create"),
+          );
       }),
       get: Effect.fn("HostRequestStore.get")(function* (requestId) {
         const [row] = yield* db
@@ -302,21 +390,57 @@ export const layerStore = Layer.effect(
           .pipe(persistence("get"));
         return row ?? null;
       }),
-      listActive: Effect.fn("HostRequestStore.listActive")(function* (addressDigests, now) {
-        if (addressDigests.length === 0) return [];
-        return yield* db
-          .select()
-          .from(t)
-          .where(
-            and(
-              inArray(t.addressDigest, [...addressDigests]),
-              inArray(t.status, [...ACTIVE]),
-              gt(t.expiresAt, now),
-            ),
-          )
-          .orderBy(sql`${t.createdAt} desc`)
-          .limit(100)
-          .pipe(persistence("list-active"));
+      listActive: Effect.fn("HostRequestStore.listActive")(function* ({
+        userId,
+        addressDigests,
+        now,
+      }) {
+        const holders = yield* activeHolders(now);
+        const digests =
+          holders === "unknown"
+            ? addressDigests
+            : addressDigests.filter((digest) => holders.digests.has(digest));
+        // Two reads, because Postgres scans every live request when one query asks for either.
+        const waiting =
+          digests.length === 0
+            ? []
+            : yield* db
+                .select()
+                .from(t)
+                .where(
+                  and(
+                    inArray(t.addressDigest, [...digests]),
+                    eq(t.status, "pending"),
+                    gt(t.expiresAt, now),
+                  ),
+                )
+                .orderBy(sql`${t.createdAt} desc`)
+                .limit(100)
+                .pipe(persistence("list-active"));
+        const approved =
+          holders !== "unknown" && !holders.approvers.has(userId)
+            ? []
+            : yield* (
+                db
+                  .select()
+                  .from(t)
+                  // A literal status, so the partial index always applies.
+                  .where(
+                    and(
+                      eq(t.approverUserId, userId),
+                      sql`${t.status} = 'approved'`,
+                      gt(t.expiresAt, now),
+                    ),
+                  )
+                  .orderBy(sql`${t.createdAt} desc`)
+                  .limit(100)
+                  .pipe(persistence("list-approved"))
+              );
+        // A request approved between the two reads is in both.
+        const approvedIds = new Set(approved.map((row) => row.requestId));
+        return [...approved, ...waiting.filter((row) => !approvedIds.has(row.requestId))].toSorted(
+          (a, b) => (a.createdAt < b.createdAt ? 1 : -1),
+        );
       }),
       transition: Effect.fn("HostRequestStore.transition")(function* (input) {
         const match = input.match ?? {};
@@ -341,6 +465,7 @@ export const layerStore = Layer.effect(
           )
           .returning()
           .pipe(persistence("transition"));
+        if (input.to === "approved") forgetActiveRequests();
         return row ?? null;
       }),
       touch: Effect.fn("HostRequestStore.touch")(function* (input) {
@@ -369,11 +494,23 @@ export const layerStore = Layer.effect(
   }),
 );
 
+const DigestsJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodeDigests = Schema.decodeUnknownOption(DigestsJson);
+const encodeDigests = Schema.encodeSync(DigestsJson);
+
 /** The caller's Clerk-verified addresses, as digests. */
 export class AccountAddresses extends Context.Service<
   AccountAddresses,
   {
+    /** Possibly out of date, so only good for deciding whether to look further. */
     readonly listDigests: (
+      userId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<string>,
+      HostRequestDirectoryError | HostRequestPersistenceError
+    >;
+    /** From Postgres, or Clerk once that is 10 minutes old. Account deletion clears it. */
+    readonly storedDigests: (
       userId: string,
     ) => Effect.Effect<
       ReadonlyArray<string>,
@@ -390,6 +527,7 @@ export const layerAccountAddresses = Layer.effect(
   Effect.gen(function* () {
     const identityProvider = yield* IdentityProvider.IdentityProvider;
     const db = yield* RelayDb.RelayDb;
+    const sharedCache = yield* SharedCache.SharedCache;
     const cache = relayHostRequestAddresses;
     const verifiedDigests = Effect.fn("AccountAddresses.verifiedDigests")(function* (
       userId: string,
@@ -401,24 +539,42 @@ export const layerAccountAddresses = Layer.effect(
         Effect.mapError((error) => new HostRequestDirectoryError({ cause: error.cause })),
       );
     });
+    const stored = Effect.fn("AccountAddresses.stored")(function* (userId: string) {
+      const now = yield* DateTime.now;
+      const [cached] = yield* db
+        .select()
+        .from(cache)
+        .where(and(eq(cache.userId, userId), gt(cache.expiresAt, DateTime.formatIso(now))))
+        .pipe(persistence("read-addresses"));
+      if (cached) return cached;
+
+      const digests = yield* verifiedDigests(userId);
+      const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      yield* db
+        .insert(cache)
+        .values({ userId, digests, expiresAt })
+        .onConflictDoUpdate({ target: cache.userId, set: { digests, expiresAt } })
+        .pipe(persistence("cache-addresses"));
+      return { digests, expiresAt };
+    });
     return AccountAddresses.of({
       verifiedDigests,
+      storedDigests: Effect.fnUntraced(function* (userId) {
+        return (yield* stored(userId)).digests;
+      }),
       listDigests: Effect.fn("AccountAddresses.listDigests")(function* (userId) {
-        const now = yield* DateTime.now;
-        const [cached] = yield* db
-          .select()
-          .from(cache)
-          .where(and(eq(cache.userId, userId), gt(cache.expiresAt, DateTime.formatIso(now))))
-          .pipe(persistence("read-addresses"));
-        if (cached) return cached.digests;
+        const key = `host-request-addresses:${userId}`;
+        const shared = decodeDigests(yield* sharedCache.get(key));
+        yield* Effect.annotateCurrentSpan({
+          "relay.host_requests.addresses_shared_cache_hit": Option.isSome(shared),
+        });
+        if (Option.isSome(shared)) return shared.value;
 
-        const digests = yield* verifiedDigests(userId);
-        const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-        yield* db
-          .insert(cache)
-          .values({ userId, digests, expiresAt })
-          .onConflictDoUpdate({ target: cache.userId, set: { digests, expiresAt } })
-          .pipe(persistence("cache-addresses"));
+        const { digests, expiresAt } = yield* stored(userId);
+        const ttlMs = Date.parse(expiresAt) - (yield* Clock.currentTimeMillis);
+        if (ttlMs >= 1_000) {
+          yield* sharedCache.put(key, encodeDigests(digests), Math.floor(ttlMs / 1_000));
+        }
         return digests;
       }),
     });
@@ -522,10 +678,9 @@ const make = Effect.gen(function* () {
     new HostRequestInvalid({ reason: "invalid_proof", cause });
 
   /** Reports where a row is now after a conditional update did not apply. */
-  const conflict = Effect.fnUntraced(function* (requestId: string) {
-    const current = yield* store.get(requestId);
-    if (current === null) return yield* new HostRequestNotFound({});
-    return yield* new HostRequestConflict({ status: effectiveStatus(current, yield* nowIso) });
+  const conflict = Effect.fnUntraced(function* (row: HostRequestRow | null) {
+    if (row === null) return yield* new HostRequestNotFound({});
+    return yield* new HostRequestConflict({ status: effectiveStatus(row, yield* nowIso) });
   });
 
   /** Verifies a host proof signed by `publicKey` for `environmentId` and spends its `jti` once. */
@@ -591,10 +746,15 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orDie);
   });
 
-  /** Rows addressed to one of the caller's verified addresses. Everything else is not found. */
+  /**
+   * Once approved, a request belongs to the approving account, whoever holds its address now. Until
+   * then it belongs to whoever holds the address. Everything else is not found.
+   */
   const getOwned = Effect.fnUntraced(function* (userId: string, requestId: string) {
     const row = yield* store.get(requestId);
     if (row === null) return yield* new HostRequestNotFound({});
+    if (row.approverUserId === userId) return row;
+    if (row.approverUserId !== null) return yield* new HostRequestNotFound({});
     const owned = yield* addresses.verifiedDigests(userId);
     if (!owned.includes(row.addressDigest)) return yield* new HostRequestNotFound({});
     return row;
@@ -751,7 +911,7 @@ const make = Effect.gen(function* () {
           hostKeyThumbprint: row.hostKeyThumbprint,
         },
       });
-      if (spent === null) return yield* conflict(row.requestId);
+      if (spent === null) return yield* conflict(yield* store.get(row.requestId));
 
       const result = yield* linker.link({
         userId: approverUserId,
@@ -770,8 +930,18 @@ const make = Effect.gen(function* () {
   const list: HostRequests["Service"]["list"] = Effect.fn("relay.host_requests.list")(
     function* (userId) {
       const now = yield* nowIso;
-      const rows = yield* store.listActive(yield* addresses.listDigests(userId), now);
-      return rows.map((row) => toClientRecord(row, now));
+      const rows = yield* store.listActive({
+        userId,
+        addressDigests: yield* addresses.listDigests(userId),
+        now,
+      });
+      // The shared cache can outlive a deleted account, and a request shows someone's machine.
+      const stored = rows.some((row) => row.approverUserId === null)
+        ? yield* addresses.storedDigests(userId)
+        : [];
+      return rows
+        .filter((row) => row.approverUserId === userId || stored.includes(row.addressDigest))
+        .map((row) => toClientRecord(row, now));
     },
   );
 
@@ -796,7 +966,7 @@ const make = Effect.gen(function* () {
           expiresAt: DateTime.formatIso(DateTime.add(now, REQUEST_LIFETIME)),
         },
       });
-      if (approved === null) return yield* conflict(row.requestId);
+      if (approved === null) return yield* conflict(yield* getOwned(input.userId, row.requestId));
       return toClientRecord(approved, nowText);
     },
   );
@@ -808,12 +978,12 @@ const make = Effect.gen(function* () {
       // Rejecting an approval that has not been claimed yet takes it back.
       const rejected = yield* store.transition({
         requestId: row.requestId,
-        from: ACTIVE,
+        from: row.approverUserId === input.userId ? ACTIVE : ["pending"],
         to: "rejected",
         now,
         set: { decidedAt: now },
       });
-      if (rejected === null) return yield* conflict(row.requestId);
+      if (rejected === null) return yield* conflict(yield* getOwned(input.userId, row.requestId));
       return toClientRecord(rejected, now);
     },
   );

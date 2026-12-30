@@ -4,29 +4,43 @@ import * as Effect from "effect/Effect";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
-const INVALID_PAGE_ERRORS = new Set([
-  "HtmlRenderFileError",
-  "HtmlRenderFileNotFoundError",
-  "HtmlRenderFileTooLargeError",
-  "HtmlRenderImagesNotFoundError",
-  "HtmlRenderImageTooLargeError",
-  "HtmlRenderPageTooLargeError",
-  "HtmlRenderViewportHeightError",
-]);
+type HtmlError = Effect.Error<ReturnType<HtmlRender.HtmlRender["Service"]["preview" | "publish"]>>;
 
-const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
-  new OrchestratorMcpFailure({
-    code:
-      error._tag === "HtmlRenderLocalImagesDeniedError"
-        ? "capability_denied"
-        : INVALID_PAGE_ERRORS.has(error._tag)
-          ? "invalid_request"
-          : "orchestration_error",
-    message: error.message,
-  });
+const toFailure = (error: HtmlError) => {
+  const { message } = error;
+  switch (error._tag) {
+    case "HtmlRenderLocalImagesDeniedError":
+      return new OrchestratorMcpFailure({ code: "capability_denied", message });
+    case "HtmlRenderFileError":
+    case "HtmlRenderFileNotFoundError":
+    case "HtmlRenderFileTooLargeError":
+    case "HtmlRenderImagesNotFoundError":
+    case "HtmlRenderImageTooLargeError":
+    case "HtmlRenderPageTooLargeError":
+    case "HtmlRenderViewportHeightError":
+      return new OrchestratorMcpFailure({ code: "invalid_request", message });
+    case "HtmlRenderStoreError":
+      return new OrchestratorMcpFailure({ code: "orchestration_error", message });
+    case "PreviewBrowserInstallingError":
+      return ToolFailures.orchestrationFailure("browser_install_pending", message);
+    case "PreviewBrowserInstallError":
+      return ToolFailures.orchestrationFailure("browser_install_failed", message);
+    case "PreviewBrowserUnsupportedError":
+      return ToolFailures.orchestrationFailure("browser_unsupported", message);
+    case "PreviewBrowserRootError":
+      return ToolFailures.orchestrationFailure("browser_root", message);
+    case "PreviewBrowserSandboxError":
+      return ToolFailures.orchestrationFailure("browser_sandbox", message);
+    case "PreviewBrowserLibrariesError":
+      return ToolFailures.orchestrationFailure("browser_libraries", message);
+    case "HtmlRenderBrowserError":
+      return ToolFailures.orchestrationFailure(error.stage, message);
+  }
+};
 
 // The server reads the file, and each local image the page names, for the caller, so only a thread
 // that reads files without asking may pass a path or name a local image; a supervised thread
@@ -37,10 +51,12 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
 }) {
   const { limits } = yield* loadCaller();
   const localImages = limits.runtimeMode === "full-access";
-  if (input.html !== undefined && input.path === undefined) {
-    return { html: input.html, localImages };
+  // Some models fill the unused html with a space and repeat the call when it is refused.
+  const html = input.path !== undefined && input.html?.trim() === "" ? undefined : input.html;
+  if (html !== undefined && input.path === undefined) {
+    return { html, localImages };
   }
-  if (input.path === undefined || input.html !== undefined) {
+  if (input.path === undefined || html !== undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",
