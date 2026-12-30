@@ -17,7 +17,6 @@ function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
 }));
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 it("ignores composing keys in the search", async () => {
   setup();

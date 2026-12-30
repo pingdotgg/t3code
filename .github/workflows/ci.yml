@@ -59,9 +59,11 @@ jobs:
       - name: Install Chromium
         if: matrix.dir == 'apps/server' || matrix.dir == 'apps/web'
         run: node ${{ matrix.dir == 'apps/web' && 'apps/web/node_modules/playwright' || 'apps/server/node_modules/playwright-core' }}/cli.js install --with-deps --only-shell chromium
-      - name: Install Electron
+      - name: Install Electron and build libraries
         if: matrix.dir == 'apps/desktop'
-        run: vp run --filter @t3tools/desktop ensure:electron
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config
+          vp run --filter @t3tools/desktop ensure:electron
       - name: Test
         env:
           DIR: ${{ matrix.dir }}

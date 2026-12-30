@@ -96,8 +96,6 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-
 import { AppRouteModal } from "../AppRouteModal";
 import { StorageCleanupSections } from "./StorageSettings";
 
