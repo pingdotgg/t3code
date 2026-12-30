@@ -821,6 +821,7 @@ do {
     "about 120 ms of loud talk counts as talking over a reply, once, and a click does not")
 }
 checkTandemCall()
+checkTandemDrops()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

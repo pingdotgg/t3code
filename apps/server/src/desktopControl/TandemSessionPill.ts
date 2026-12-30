@@ -13,10 +13,9 @@ import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 import type { PillThread } from "./TandemThreadPath.ts";
 
-/** What only the server knows about the pill; what is left out stays as it is. */
+/** What only the server knows about the pill. */
 export interface PillMood {
-  readonly sleeping?: boolean;
-  readonly asking?: boolean;
+  readonly asking: boolean;
 }
 
 interface Pill {
@@ -24,9 +23,13 @@ interface Pill {
   readonly show: (working: boolean, text: string) => Effect.Effect<void>;
   /** `subjectChanged` clears what was said about the subject before. */
   readonly reply: (text: string, subjectChanged: boolean) => Effect.Effect<void>;
-  /** Undefined when the pill can't be seen, which keeps the microphone off. */
+  /**
+   * What the microphone does then. Undefined when the pill can't be seen, which keeps it off. A held
+   * key's goes off instead of to sleep.
+   */
   readonly listen: (
     on: boolean,
+    sleeping: boolean,
   ) => Effect.Effect<boolean | undefined, DesktopControlUnavailableError>;
   readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
@@ -89,9 +92,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
       yield* pill.call.send({ microphone: state });
       return false;
     }
-    // First, so no word is taken between the microphone going on and the pill falling asleep.
-    if (state !== "off") yield* pill.mood({ sleeping: state === "sleeping" });
-    const listening = yield* pill.listen(state !== "off");
+    const listening = yield* pill.listen(state !== "off", state === "sleeping");
     if (listening === undefined) yield* session.listens("off");
     return listening;
   });

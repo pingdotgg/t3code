@@ -54,6 +54,7 @@ const setup = (options: {
   readonly enabled?: boolean;
   /** False while the pill can't be seen, as in Mission Control. */
   readonly pillShows?: boolean;
+  readonly keyHeld?: boolean;
   /** The pill's saved thread; share it between two layers to stand for a server restart. */
   readonly saved?: { threadId: ThreadId | undefined };
   readonly carefulVoice?: boolean;
@@ -248,9 +249,10 @@ const setup = (options: {
       Effect.sync(() => void liveResults.push({ callId, summary })).pipe(
         Effect.andThen(call("live-result")),
       ),
-    listening: (on) =>
+    listening: (on, sleeping) =>
       Effect.sync(() => {
         if (on && options.pillShows === false) return undefined;
+        if (on && sleeping === true && options.keyHeld === true) return (mic.on = false);
         return (mic.on = on);
       }),
     ...(options.sessionCards === undefined
@@ -2126,6 +2128,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           sleeping: true,
         });
       }).pipe(Effect.provide(session.layer));
+      // A held key's microphone goes off instead.
+      yield* Effect.gen(function* () {
+        const held = yield* DesktopControl.DesktopControl;
+        expect(yield* held.setListening(true, thread, true)).toEqual({
+          listening: false,
+          sleeping: false,
+        });
+      }).pipe(Effect.provide(setup({ sessionCards, keyHeld: true }).layer));
     }).pipe(Effect.provide(layer));
   });
 

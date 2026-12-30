@@ -800,7 +800,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// The call and the utterance that were another account's when that changed.
   var othersCall = ""
   var othersUtterance = ""
-  var catchingUp: (words: Int, until: TimeInterval)?
+  /// The Mac hears again what a call that ended left.
+  var isCatchingUp = false {
+    didSet {
+      guard !isCatchingUp else { return }
+      listener.forgetReplay()
+      if oldValue { matchEcho() }
+    }
+  }
   private(set) var lastLoud: TimeInterval = 0
   let sessionMark = SessionPillMark()
   private var hearingGate = HearingGate()
@@ -1655,8 +1662,19 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Replies are read aloud in the live session, so its microphone has to leave them out.
   var cancelsEcho = false {
     didSet {
-      if cancelsEcho != oldValue, !liveListening, listening || talk == .armed { openMicrophone() }
+      matchEcho()
     }
+  }
+  /// How the microphone was last opened.
+  private var cancelledEcho = false
+
+  /// Opened anew, the recognizer forgets what it was still to hear of what a call left, so that comes
+  /// first.
+  private func matchEcho() {
+    guard cancelsEcho != cancelledEcho, !isCatchingUp, !closing, !liveListening,
+      listening || talk == .armed
+    else { return }
+    openMicrophone()
   }
 
   /// Stops a reply being read aloud, in Apple's voice or Kokoro's.
@@ -1710,13 +1728,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
     openMicrophone()
   }
 
-  private func resetHeard() {
+  func resetHeard() {
     realtimeActive = realtimeVoice
     endpointer = VoiceEndpointer(careful: carefulVoice)
     realtimeEndpointer = RealtimeVoiceEndpointer()
     sentTranscript = ""
     heardText = ""
-    catchingUp = nil
+    isCatchingUp = false
   }
 
   private func showListening() {
@@ -1732,6 +1750,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   private func openMicrophone() {
     microphoneTurn += 1
+    cancelledEcho = cancelsEcho
     let turn = microphoneTurn
     listener.start(
       fast: realtimeActive || endpointer.careful,
@@ -1768,6 +1787,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
           let armed = self?.talk == .armed
           self?.talk = .none
           if armed { return }
+          let now = ProcessInfo.processInfo.systemUptime
+          if let action = self?.realtimeEndpointer.callStands(at: now) { self?.performRealtime(action) }
           self?.closing = false
           self?.listening = false
           self?.sessionMood.sleeping = false
@@ -1833,17 +1854,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
       listener.stop()
       call.audio.forget()
     case .holding:
-      // Told to sleep during the hold, it stays asleep.
-      if asleep { return }
       closing = true
       if call.joined {
         listener.closeMicrophone()
         return call.letGo(pushToTalk: pushToTalk)
       }
-      listener.finish { [weak self] in
-        guard let self, self.closing else { return }
-        self.stopListening()
-      }
+      finishListening()
     }
   }
 
@@ -1951,7 +1967,15 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Turns listening on or off for an agent, as the microphone button does, chimes included. Returns
   /// whether it is listening now, or nil when the pill can't show it.
-  func setListening(_ on: Bool) -> Bool? {
+  func setListening(_ on: Bool, sleeping: Bool = false) -> Bool? {
+    if sleeping, talk == .holding || closing {
+      // A held key opened it, so it goes back to off and not to waiting for its name.
+      resetHeard()
+      stopListening()
+      return false
+    }
+    // First, so that no word is taken before it sleeps.
+    if on { sessionMood.sleeping = sleeping }
     switch ListeningChange.from(
       listening: listening, to: on, pillCanShow: !hiddenForMissionControl)
     {
@@ -2047,7 +2071,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     reply(event)
   }
 
-  private func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
+  func performRealtime(_ action: RealtimeVoiceEndpointer.Action) {
     switch action {
     case .finalize:
       listener.finalize()
@@ -2313,6 +2337,20 @@ final class Listener {
   private var fedSamples: Int64 = 0
   private var sampleRate: Double = 0
   private var otherAccount = OtherAccountAudio()
+  /// Where the audio that a call left ends in what was fed.
+  private var replayEnd: Int64?
+  /// How far in that the words go. For the main thread, set after those words.
+  private var heard: TimeInterval = 0
+  private var final: TimeInterval = 0
+  /// Nil until the recognizer was given what a call left.
+  var catchUp: TandemCatchUp? {
+    stateLock.withLock {
+      guard let replayEnd, sampleRate > 0 else { return nil }
+      return TandemCatchUp(
+        replayEnd: Double(replayEnd) / sampleRate, given: Double(fedSamples) / sampleRate,
+        heard: heard, final: final)
+    }
+  }
 
   /// `divert` offers every buffer to the cluster call before it is heard here. `onTalkOver` asks for
   /// echo cancellation, and hears the user speak up in what is left.
@@ -2321,11 +2359,14 @@ final class Listener {
     onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
   ) {
     stop()
+    heard = 0
+    final = 0
     let currentSession: Int = stateLock.withLock {
       sessionID += 1
       fedSamples = 0
       sampleRate = 0
       otherAccount = OtherAccountAudio()
+      replayEnd = nil
       return sessionID
     }
     task = Task { [weak self] in
@@ -2375,6 +2416,11 @@ final class Listener {
         for try await result in transcriber.results {
           guard self.isActive(currentSession) else { break }
           onText(String(result.text.characters), result.isFinal, self.isOthers(result.range.start))
+          DispatchQueue.main.async {
+            guard self.isActive(currentSession) else { return }
+            self.heard = result.range.end.seconds
+            if result.isFinal { self.final = self.heard }
+          }
         }
       } catch is CancellationError {
       } catch let failure as ListenFailure {
@@ -2510,6 +2556,10 @@ final class Listener {
     continuation.yield(AnalyzerInput(buffer: audio, bufferStartTime: startTime))
   }
 
+  func forgetReplay() {
+    stateLock.withLock { replayEnd = nil }
+  }
+
   func accountChanged() {
     stateLock.withLock { otherAccount.changed(at: fedSamples) }
   }
@@ -2522,7 +2572,7 @@ final class Listener {
     stateLock.withLock { otherAccount.holds(start.convertScale(CMTimeScale(sampleRate), method: .default).value) }
   }
 
-  /// Hears 16 kHz audio the cluster call was sent but had not settled, before any that follows.
+  /// Hears 16 kHz audio that a call left, before any that follows.
   func hear(_ pcm: Data) {
     let (format, continuation) = audioQueue.sync { (targetFormat, self.continuation) }
     if let format, let continuation { hear(pcm, as: format, on: continuation) }
@@ -2537,6 +2587,7 @@ final class Listener {
     else { return }
     feed(out, to: continuation)
     stateLock.withLock { otherAccount.replayed(through: fedSamples) }
+    stateLock.withLock { replayEnd = fedSamples }
   }
 
   private func scheduleRebuildOnAudioQueue(for session: Int, delay: TimeInterval, attempt: Int) {

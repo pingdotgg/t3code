@@ -13,7 +13,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
     /// The microphone closed, and every word it heard is out.
     case heardOut
     case frame([String: Any])
-    case ended(reason: String, rest: TandemCallWords.Rest)
+    /// `again`: what was being said, which the Mac hears again from its start.
+    case ended(reason: String, again: TandemCallWords.Utterance?)
   }
 
   enum Listening: String { case listening, sleeping, off }
@@ -53,6 +54,8 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
   private var session: URLSession?
   private var task: URLSessionWebSocketTask?
   private var words = TandemCallWords(callId: "")
+  /// The newest transcript.
+  private var newest = (rev: 0, audioMs: 0)
   private var hello = false
   private enum Reply { case ready, lastWords }
   /// The reply the pill waits for, and since when.
@@ -78,6 +81,7 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       over = false
       guard let url = URL(string: endpoint) else { return finish("offline") }
       words = TandemCallWords(callId: callId)
+      newest = (0, 0)
       var request = URLRequest(url: url)
       request.timeoutInterval = 15
       request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -204,15 +208,13 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       if owed?.reply == .ready { owed = nil }
       tell(.live)
     case "transcript":
-      let audioMs = frame["audioMs"] as? Int ?? 0
+      newest = (frame["rev"] as? Int ?? 0, frame["audioMs"] as? Int ?? 0)
       let changed = words.take(
         keep: frame["keep"] as? Int ?? 0, settled: frame["settled"] as? [String] ?? [],
-        tail: frame["tail"] as? [String] ?? [], audioMs: audioMs)
-      audio.settled(throughMs: words.rest.fromMs)
-      tell(
-        .words(
-          changed, rev: frame["rev"] as? Int ?? 0, audioMs: audioMs,
-          quietMs: audio.quietMs(after: audioMs)))
+        tail: frame["tail"] as? [String] ?? [], audioMs: newest.audioMs,
+        starts: frame["starts"] as? [Double] ?? [], ends: frame["ends"] as? [Double] ?? [])
+      audio.settled(throughMs: words.finishedMs)
+      tell(changed)
       if frame["final"] as? Bool == true {
         owed = nil
         tell(.heardOut)
@@ -223,6 +225,13 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
       tell(.frame(frame))
     default: break
     }
+  }
+
+  private func tell(_ changed: [TandemCallWords.Utterance]) {
+    tell(
+      .words(
+        changed, rev: newest.rev, audioMs: newest.audioMs,
+        quietMs: audio.quietMs(after: newest.audioMs)))
   }
 
   private func tell(_ event: Event) {
@@ -248,13 +257,21 @@ final class TandemCall: NSObject, URLSessionWebSocketDelegate {
   private func finish(_ reason: String) {
     guard !over else { return }
     over = true
-    var rest = TandemCallWords.Rest(id: nil, stands: "", pending: 0, fromMs: 0)
-    if hello, !audio.isHeld {
-      if listening == .listening { rest = words.rest } else { audio.forget() }
+    var again: TandemCallWords.Utterance?
+    if hello {
+      let rest = words.rest(keptMs: audio.keptFromMs)
+      if rest.isHeardAgain, listening == .listening {
+        again = rest.unfinished
+      } else if let stands = rest.unfinished {
+        // Before the end, so that whoever decides next has every word.
+        tell([stands])
+      }
+      if !audio.isHeld, listening != .listening { audio.forget() }
+      audio.settled(throughMs: rest.fromMs)
     }
     audio.toLocal()
     hangUp()
-    tell(.ended(reason: reason, rest: rest))
+    tell(.ended(reason: reason, again: again))
   }
 
   private func finish(closed code: URLSessionWebSocketTask.CloseCode) {

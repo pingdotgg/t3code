@@ -91,7 +91,8 @@ export class TandemMicrophone {
     else this.start();
   }
 
-  listen(on: boolean) {
+  listen(on: boolean, sleeping = false) {
+    if (on) this.sleep(sleeping);
     if (on === this.on) return;
     if (on) this.start();
     else this.stop();

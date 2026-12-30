@@ -314,7 +314,10 @@ struct RealtimeVoiceEndpointer {
   private var lastDraftAt: TimeInterval?
   private var lastSentText = ""
   private var finalizingSince: TimeInterval?
-  private var again: (from: TimeInterval, until: TimeInterval)?
+  /// Since when the audio of a call that ended is heard again, and the words that were in it.
+  private var again: (from: TimeInterval, words: String?)?
+  /// What the call had shown of this utterance.
+  private var stands: String?
   private var nextId: () -> String
 
   init(nextId: @escaping () -> String = { "u-\(UUID().uuidString.prefix(8).lowercased())" }) {
@@ -327,16 +330,36 @@ struct RealtimeVoiceEndpointer {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// It shows words that can still change, or none yet in place of those the call had shown.
+  var isOpen: Bool { !volatileRaw.isEmpty || (stands != nil && shown.isEmpty) }
+
   /// How long ago the microphone last heard a voice in this utterance, or first heard what is
   /// being heard again.
   func quiet(at now: TimeInterval) -> TimeInterval? {
-    if let again, now < again.until || lastLoud == nil { return now - again.from }
+    if let again, lastLoud == nil || again.words.map({ $0 == Self.normalize(shown) }) ?? true {
+      return now - again.from
+    }
     return lastLoud.map { max(0, now - $0) }
   }
 
-  /// Until then, new words can be from audio the call left, which begins at `start`.
-  mutating func hearsAgain(from start: TimeInterval, until: TimeInterval) {
-    again = (max(start, firstVoice ?? start), until)
+  /// Until `heardAgain`, words are from audio the call left, which begins at `start`.
+  mutating func hearsAgain(from start: TimeInterval) {
+    again = (max(start, firstVoice ?? start), nil)
+  }
+
+  /// All of that audio was heard. What was in it replaces all the call had shown.
+  mutating func heardAgain(at now: TimeInterval) -> Action? {
+    let words = Self.normalize(shown)
+    if words.isEmpty, let action = callStands(at: now) { return action }
+    stands = nil
+    again = words.isEmpty ? nil : again.map { ($0.from, words) }
+    return nil
+  }
+
+  /// What the call had shown is all there will be of what is still to be heard again.
+  mutating func callStands(at now: TimeInterval) -> Action? {
+    guard let stands else { return nil }
+    return emit(text: stands, final: true, at: now)
   }
 
   /// Names the utterance being said now, as the drafts and final that follow will.
@@ -358,13 +381,14 @@ struct RealtimeVoiceEndpointer {
     lastDraftAt = nil
     lastSentText = ""
     finalizingSince = nil
+    stands = nil
   }
 
-  /// Goes on with an utterance that was heard elsewhere up to and including `words`.
-  mutating func resume(_ id: String, after words: String, at now: TimeInterval) {
+  /// Hears an utterance again that the call had shown as `words`.
+  mutating func resume(_ id: String, shown words: String, at now: TimeInterval) {
     reset()
     utteranceId = id
-    if !words.isEmpty { finals = [words] }
+    stands = words
     firstVoice = again?.from ?? now
     lastVoice = now
   }
@@ -465,6 +489,7 @@ struct RealtimeVoiceEndpointer {
   }
 
   mutating func flush(at now: TimeInterval) -> Action? {
+    if let action = callStands(at: now) { return action }
     let current = shown
     guard isMeaningfulUtterance(current) else {
       reset()

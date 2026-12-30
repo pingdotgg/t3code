@@ -640,10 +640,7 @@ func handle(_ line: RequestLines.Line) async {
     answer([:])
   case "session-pill":
     onMain {
-      let mood = launcher.sessionMood
-      launcher.sessionMood = (
-        request["sleeping"] as? Bool ?? mood.sleeping, request["asking"] as? Bool ?? mood.asking
-      )
+      launcher.sessionMood.asking = request["asking"] as? Bool ?? false
     }
     answer([:])
   case "live-session":
@@ -663,7 +660,8 @@ func handle(_ line: RequestLines.Line) async {
     answer([:])
   case "listening":
     let on = request["on"] as? Bool ?? false
-    if let listening = onMain({ launcher.setListening(on) }) {
+    let sleeping = request["sleeping"] as? Bool ?? false
+    if let listening = onMain({ launcher.setListening(on, sleeping: sleeping) }) {
       answer(["listening": listening])
     } else {
       answer([:])
