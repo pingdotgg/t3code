@@ -142,6 +142,27 @@ describe("collectServerUpdateTargets", () => {
     );
   });
 
+  it("keeps other servers on this app's version when the server it is served from refuses the release", () => {
+    const { targets, skipped, hasRefusal } = collectServerUpdateTargets(
+      [
+        {
+          ...refusing(machine("primary", "1.1.0", "boot-service"), "1.2.0"),
+          servesThisApp: true,
+        },
+        machine("peer-behind", "1.0.0", "boot-service"),
+        machine("peer-current", "1.1.0", "boot-service"),
+      ],
+      "1.2.0",
+      undefined,
+      "1.1.0",
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["peer-behind", "1.1.0"],
+    ]);
+    expect(skipped.map(({ label }) => label)).toEqual(["primary"]);
+    expect(hasRefusal).toBe(true);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [

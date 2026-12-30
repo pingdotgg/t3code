@@ -37,6 +37,8 @@ export interface UpdateEverythingMachine extends UpdatableMachine {
     readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
   } | null;
   readonly hostedByThisApp: boolean;
+  /** The browser loaded this app from this server, so the app moves only when it does. */
+  readonly servesThisApp?: boolean;
 }
 
 export interface RestartingMachine {
@@ -92,15 +94,15 @@ export function fleetCanFollowRegistry(machines: ReadonlyArray<UpdateEverythingM
   return machines.every((machine) => machine.serverConfig?.managedPolicy === undefined);
 }
 
-/** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
- * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
- * release before it restarts, so no registry precheck runs here. Managed servers move only to
- * `managedTargetVersion`, since their update mirror can trail the registry. */
+/** Skip current servers and app-hosted ones, which update with the app and would relaunch mid-run.
+ * Desktop-managed servers use their own feed. A managed server's update mirror can trail the
+ * registry, so it moves only to `appVersion`. Every other server does the same when the one serving
+ * this app refuses `targetVersion`, so none moves ahead of the app. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
   resolve: MessageResolver = mSource,
-  managedTargetVersion: string = targetVersion,
+  appVersion: string = targetVersion,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
@@ -110,11 +112,17 @@ export function collectServerUpdateTargets(
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
   let hasRefusal = false;
+  const appCannotFollow = machines.some(
+    (machine) =>
+      machine.servesThisApp === true &&
+      refusedUpdateReason(machine.serverConfig, targetVersion) !== null,
+  );
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
-    const machineTarget =
-      config?.managedPolicy === undefined ? targetVersion : managedTargetVersion;
+    const staysOnAppVersion =
+      config?.managedPolicy !== undefined || (appCannotFollow && machine.servesThisApp !== true);
+    const machineTarget = staysOnAppVersion ? appVersion : targetVersion;
     if (
       config !== null &&
       resolveVersionMismatch(config.environment.serverVersion, machineTarget) === null

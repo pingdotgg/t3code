@@ -86,6 +86,7 @@ export function useUpdateEverything(
     connectionError: connectionErrorText(environment.connection, resolve),
     turnedOff: !environment.entry.enabled,
     hostedByThisApp: isHostedByThisApp(environment),
+    servesThisApp: !isElectron && environment.entry.target._tag === "PrimaryConnectionTarget",
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
@@ -102,11 +103,9 @@ export function useUpdateEverything(
   );
   // A browser's app updates with the primary server, so others follow only when that one can move.
   const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
-  const primaryCanMove = environments.some(
-    ({ entry }, index) =>
-      entry.target._tag === "PrimaryConnectionTarget" &&
-      machines[index]!.connected &&
-      machines[index]!.updateState.status !== "running",
+  const primaryCanMove = machines.some(
+    (machine) =>
+      machine.servesThisApp && machine.connected && machine.updateState.status !== "running",
   );
   const targetVersion = resolveFleetTargetVersion(
     localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? appVersion,
