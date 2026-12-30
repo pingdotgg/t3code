@@ -630,6 +630,28 @@ let picker: T3UIKit | undefined;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
+/** Opens the document picker for one file and reads it as text; null when cancelled. */
+export async function pickTextFile(
+  maxBytes: number,
+  tooLarge: string,
+): Promise<{ readonly name: string; readonly text: string } | null> {
+  picker ??= new T3UIKit();
+  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1));
+  try {
+    const [file] = attachments;
+    if (file === undefined) {
+      if (failedNames.length === 0) return null;
+      throw new Error(mNow(msg`Could not read '${{ name: failedNames[0] ?? "" }}'.`));
+    }
+    if (file.sizeBytes > maxBytes) throw new Error(tooLarge);
+    // Not readCacheFile: it unpacks compressed files, which can be far larger than `maxBytes`.
+    const bytes = await t3Platform().readCacheFileBytes(file.path);
+    return { name: file.name, text: new TextDecoder().decode(new Uint8Array(bytes)) };
+  } finally {
+    discardAttachmentFiles(attachments);
+  }
+}
+
 function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   const includeVideos = maxVideoBytes > 0;
   return {

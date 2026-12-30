@@ -1175,15 +1175,16 @@ describe("document preview contents", () => {
   });
 
   it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
+    // T1 is how Writer turns the lines off; T2 is how Word does, by type alone.
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties style:text-line-through-style="none" style:text-line-through-type="none" style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Underlined <text:span text:style-name="T1">plain</text:span> end</text:p><text:p text:style-name="P1">Outer <text:span><text:span text:style-name="T1">nested</text:span></text:span></text:p><text:p text:style-name="P1">word<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties style:text-line-through-style="none" style:text-line-through-type="none" style:text-underline-style="none"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-line-through-type="none" style:text-underline-type="none"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Underlined <text:span text:style-name="T1">plain</text:span> end<text:span text:style-name="T2">Word</text:span></text:p><text:p text:style-name="P1">Outer <text:span><text:span text:style-name="T1">nested</text:span></text:span></text:p><text:p text:style-name="P1">word<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     // Text decorations reach every descendant in CSS, so plain spans must sit outside <u> and <s> at any depth.
     expect(result.pages[0]!.html).toBe(
-      "<p><u><s>Underlined </s></u><span>plain</span><u><s> end</s></u></p><p><u><s>Outer </s></u><span><span>nested</span></span></p><p><u><s>word</s></u><u><s><sup>1</sup></s></u></p><hr><p><sup>1</sup>note</p>",
+      "<p><u><s>Underlined </s></u><span>plain</span><u><s> end</s></u><span>Word</span></p><p><u><s>Outer </s></u><span><span>nested</span></span></p><p><u><s>word</s></u><u><s><sup>1</sup></s></u></p><hr><p><sup>1</sup>note</p>",
     );
   });
 
@@ -1263,6 +1264,26 @@ describe("document preview contents", () => {
         `<ol start="8">${continuedSublist(2)}</ol>` +
         `<ol start="3">${sublist}${continuedSublist(5)}</ol>` +
         `<ol start="8">${continuedSublist(3)}<li><p>Eight</p>${sublist}</li></ol>`,
+    );
+  });
+
+  it("starts an ODT sub-list again under a new item when Word marks it as continued", async () => {
+    // Word saves text:continue-numbering="true" on every sub-list, also on the first one of an item.
+    // The list in the text box shares the style and must not reset the count of the item around it.
+    const sublist = (...names: string[]) =>
+      `<text:list text:continue-numbering="true">${names.map((name) => `<text:list-item><text:p>${name}</text:p></text:list-item>`).join("")}</text:list>`;
+    const box =
+      '<draw:frame><draw:text-box><text:list text:style-name="LFO2" text:continue-numbering="true"><text:list-item><text:p>Boxed</text:p></text:list-item></text:list></draw:text-box></draw:frame>';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><text:list-style style:name="LFO2"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="i"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="LFO2"><text:list-item><text:p>One</text:p>${sublist("a", "b")}<text:p>Note${box}</text:p>${sublist("c")}</text:list-item><text:list-item><text:p>Two</text:p>${sublist("d")}</text:list-item></text:list><text:p>Break</text:p><text:list text:style-name="LFO2" text:continue-numbering="true"><text:list-item>${sublist("e")}</text:list-item><text:list-item><text:p>Three</text:p>${sublist("f")}</text:list-item></text:list></office:text></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html.replace("<ol><li><p>Boxed</p></li></ol>", "")).toBe(
+      '<ol><li><p>One</p><ol type="i"><li><p>a</p></li><li><p>b</p></li></ol><p>Note</p><ol start="3" type="i"><li><p>c</p></li></ol></li>' +
+        '<li><p>Two</p><ol type="i"><li><p>d</p></li></ol></li></ol><p>Break</p>' +
+        '<ol start="3"><ol start="2" type="i"><li><p>e</p></li></ol><li><p>Three</p><ol type="i"><li><p>f</p></li></ol></li></ol>',
     );
   });
 
