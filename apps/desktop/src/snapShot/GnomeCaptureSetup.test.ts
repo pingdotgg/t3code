@@ -95,58 +95,55 @@ it("requires login for local installs and updates until the new version is loade
   setup.close();
 });
 
-async function damage(file: string, content: string | undefined) {
+async function damage(content: string) {
   await installGnomeCaptureBundle({ bundle, dataHome });
-  const path = NodePath.join(installedPath(), file);
-  if (content === undefined) await NodeFSP.rm(path);
-  else await NodeFSP.writeFile(path, content);
+  const path = NodePath.join(installedPath(), "metadata.json");
+  await NodeFSP.writeFile(path, content);
   return path;
 }
 
 it.each([
-  ["malformed metadata", "metadata.json", "{broken", {}],
+  ["malformed metadata", "{broken", {}],
   [
     "metadata missing a field GNOME requires",
-    "metadata.json",
     JSON.stringify({ uuid: GNOME_CAPTURE_UUID, version: 3, "shell-version": ["50"] }),
     {},
   ],
-  ["missing payload GNOME failed to load", "extension.js", undefined, { state: 3, version: 3 }],
-] as const)(
-  "backs up and reinstalls a damaged extension (%s)",
-  async (_label, file, content, options) => {
-    const damaged = await damage(file, content);
-    await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
-    const { setup } = fixture(options);
-    expect((await setup.state()).status).toBe("update-required");
+  ["metadata with an empty field GNOME requires", { name: "" }, {}],
+] as const)("backs up and reinstalls a damaged extension (%s)", async (_label, change, options) => {
+  const file = "metadata.json";
+  const content =
+    typeof change === "string"
+      ? change
+      : JSON.stringify({
+          ...JSON.parse(await NodeFSP.readFile(NodePath.join(bundle, file), "utf8")),
+          ...change,
+        });
+  const damaged = await damage(content);
+  await NodeFSP.writeFile(NodePath.join(installedPath(), "keep.txt"), "keep");
+  const { setup } = fixture(options);
+  expect((await setup.state()).status).toBe("update-required");
 
-    await setup.perform("install-extension");
+  await setup.perform("install-extension");
 
-    expect(await NodeFSP.readFile(damaged)).toEqual(
-      await NodeFSP.readFile(NodePath.join(bundle, file)),
-    );
-    const backups = NodePath.join(dataHome, "t3code/extension-backups");
-    const [backup] = await NodeFSP.readdir(backups);
-    expect(
-      await NodeFSP.readFile(
-        NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "keep.txt"),
-        "utf8",
-      ),
-    ).toBe("keep");
-    setup.close();
-  },
-);
+  expect(await NodeFSP.readFile(damaged)).toEqual(
+    await NodeFSP.readFile(NodePath.join(bundle, file)),
+  );
+  const backups = NodePath.join(dataHome, "t3code/extension-backups");
+  const [backup] = await NodeFSP.readdir(backups);
+  expect(
+    await NodeFSP.readFile(NodePath.join(backups, backup!, GNOME_CAPTURE_UUID, "keep.txt"), "utf8"),
+  ).toBe("keep");
+  setup.close();
+});
 
-it("keeps a running extension enabled and an intact failed one as GNOME's error", async () => {
-  await damage("metadata.json", "{broken");
-  const running = fixture({ state: 1, version: 3 });
-  expect((await running.setup.state()).status).toBe("enabled");
-  running.setup.close();
-
-  await installGnomeCaptureBundle({ bundle, dataHome });
-  const failed = fixture({ state: 3, version: 3, error: "boom" });
-  expect(await failed.setup.state()).toEqual({ status: "error", message: "boom" });
-  failed.setup.close();
+it("keeps a running damaged extension enabled and never replaces it", async () => {
+  const damaged = await damage(JSON.stringify({ version: 2 }));
+  const { setup } = fixture({ state: 1, version: 4 });
+  expect((await setup.state()).status).toBe("enabled");
+  await expect(setup.perform("install-extension")).rejects.toThrow("is running");
+  expect(await NodeFSP.readFile(damaged, "utf8")).toBe(JSON.stringify({ version: 2 }));
+  setup.close();
 });
 
 it.each([
@@ -157,7 +154,7 @@ it.each([
     {},
   ],
 ] as const)("does not downgrade a damaged extension (%s)", async (_label, content, options) => {
-  const damaged = await damage("metadata.json", content);
+  const damaged = await damage(content);
   const { setup } = fixture(options);
   await expect(setup.perform("install-extension")).rejects.toThrow("A newer extension");
   expect(await NodeFSP.readFile(damaged, "utf8")).toBe(content);
