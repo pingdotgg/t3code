@@ -90,6 +90,7 @@ export function BrowserDeviceToolbar({
     customWidth * customHeight <= PREVIEW_VIEWPORT_MAX_AREA;
 
   const apply = (next: PreviewViewportSetting, nextAspectRatio = aspectRatio) => {
+    if (pending) return;
     setPending(true);
     void commitViewportAndAspectRatio(next, nextAspectRatio, onChange, onAspectRatioChange).then(
       () => {
@@ -101,8 +102,6 @@ export function BrowserDeviceToolbar({
   };
 
   const applyCustomSize = () => {
-    // Disabling the focused input mid-commit blurs it; a second commit would undo the first's lock.
-    if (pending) return;
     if (!customValid || (customWidth === setting.width && customHeight === setting.height)) {
       setCustomSize(null);
       return;
@@ -172,6 +171,7 @@ export function BrowserDeviceToolbar({
   };
 
   const toggleAspectRatio = () => {
+    if (pending) return;
     if (aspectRatio === null && hasCustomSize) {
       apply(
         { _tag: "freeform", width: customWidth, height: customHeight },
@@ -214,7 +214,7 @@ export function BrowserDeviceToolbar({
         value={selectedValue}
         onValueChange={selectViewport}
         items={SELECT_ITEMS.map((item) => ({ ...item, label: m(item.label) }))}
-        disabled={pending}
+        readOnly={pending}
       >
         <SelectTrigger
           variant="ghost"
@@ -261,7 +261,7 @@ export function BrowserDeviceToolbar({
           min={PREVIEW_VIEWPORT_MIN_DIMENSION}
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
-          disabled={pending}
+          readOnly={pending}
           onChange={(event) => updateCustomDimension("width", event.target.value)}
           aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
@@ -277,7 +277,7 @@ export function BrowserDeviceToolbar({
           min={PREVIEW_VIEWPORT_MIN_DIMENSION}
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
-          disabled={pending}
+          readOnly={pending}
           onChange={(event) => updateCustomDimension("height", event.target.value)}
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}
@@ -298,7 +298,8 @@ export function BrowserDeviceToolbar({
                 : gt`Unlock viewport aspect ratio`
             }
             aria-pressed={aspectRatio !== null}
-            disabled={pending || !customValid}
+            disabled={!customValid}
+            aria-disabled={pending || undefined}
             onPointerDown={(event) => event.preventDefault()}
             onClick={toggleAspectRatio}
           />
@@ -316,7 +317,7 @@ export function BrowserDeviceToolbar({
         size="icon-xs"
         type="button"
         aria-label={gt`Rotate viewport`}
-        disabled={pending}
+        aria-disabled={pending || undefined}
         onClick={rotate}
       >
         <ScreenRotationIcon />
@@ -327,7 +328,7 @@ export function BrowserDeviceToolbar({
           size="icon-xs"
           type="button"
           aria-label={gt`Close device toolbar`}
-          disabled={pending}
+          aria-disabled={pending || undefined}
           onClick={() => {
             apply({ _tag: "fill" }, null);
           }}
