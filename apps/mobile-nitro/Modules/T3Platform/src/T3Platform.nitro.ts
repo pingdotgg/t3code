@@ -123,6 +123,13 @@ export declare class T3Platform extends HybridObject {
   /** Writes the documents file `name` atomically. Off the main thread. */
   writeDocumentFile(name: string, contents: string): Promise<void>;
 
+  /**
+   * Copies the cache files at `paths`, all directly under `composer-attachments/`, to the app's
+   * documents directory, which the OS never purges. Every call given such a path then uses that
+   * copy. Skips missing files and those already copied. Off the main thread.
+   */
+  keepCacheFiles(paths: string[]): Promise<void>;
+
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 
@@ -150,7 +157,10 @@ export declare class T3Platform extends HybridObject {
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;
 
-  /** Removes the cache file or directory at `path`; absent paths are fine. Off the main thread. */
+  /**
+   * Removes the cache file or directory at `path`, and its {@linkcode keepCacheFiles} copy; absent
+   * paths are fine. Off the main thread.
+   */
   removeCacheFiles(path: string): Promise<void>;
 
   /** The app's state: `active`, `inactive` or `background`. */
