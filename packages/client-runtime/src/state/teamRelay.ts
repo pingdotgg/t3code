@@ -3,9 +3,12 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   teamRelayConversationKey,
+  type TeamRelayChatAction,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
+  type TeamRelayChatOverview,
   type TeamRelayPresenceStatus,
+  type TeamRelayReadCursor,
   type TeamRelayReadReceipt,
   type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts/teamRelayChat";
@@ -14,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -269,6 +273,56 @@ export const overviewChangeSignals = <E, R>(stream: Stream.Stream<TeamRelayChatE
     Stream.map(() => (overviewRevision += 1)),
   );
 
+// The relay batches read notifications. Clear counts immediately against this snapshot only,
+// so a newly received mention or another account always has its own counts.
+export function withLocalReads<E>(
+  source: Atom.Atom<AsyncResult.AsyncResult<TeamRelayChatOverview, E>>,
+) {
+  const views = new WeakMap<TeamRelayChatOverview, Atom.Writable<TeamRelayChatOverview>>();
+  const view = (snapshot: TeamRelayChatOverview) => {
+    let current = views.get(snapshot);
+    if (!current) {
+      current = Atom.make(snapshot);
+      views.set(snapshot, current);
+    }
+    return current;
+  };
+  return Atom.writable(
+    (get) => AsyncResult.map(get(source), (snapshot) => get(view(snapshot))),
+    (ctx, change: { groupId: string; cursor: TeamRelayReadCursor | null; failed?: boolean }) => {
+      const snapshot = AsyncResult.getOrElse(ctx.get(source), () => null);
+      if (!snapshot) return;
+      const index = snapshot.channels.findIndex((channel) => channel.groupId === change.groupId);
+      const original = snapshot.channels[index];
+      if (!original || !original.member || original.archived || original.kind === "t3_thread")
+        return;
+      const atom = view(snapshot);
+      const current = ctx.get(atom);
+      const row = current.channels[index];
+      if (!row || (change.failed && row.readCursor !== change.cursor)) return;
+      const { cursor } = change;
+      const next =
+        !change.failed &&
+        cursor &&
+        cursor.at >= original.lastActivityAt &&
+        (!original.readCursor || cursor.at >= original.readCursor.at)
+          ? {
+              ...original,
+              readCursor: cursor,
+              lastActivityAt: cursor.at,
+              unreadCount: 0,
+              mentionCount: 0,
+            }
+          : original;
+      if (row === next) return;
+      const channels = current.channels.slice();
+      channels[index] = next;
+      ctx.set(atom, { ...current, channels });
+    },
+    (refresh) => refresh(source),
+  );
+}
+
 function createTeamRelayChatAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
   commandScheduler: ReturnType<typeof createAtomCommandScheduler>,
@@ -278,12 +332,29 @@ function createTeamRelayChatAtoms<R, E>(
     tag: WS_METHODS.teamRelayChatSubscribe,
     transform: overviewChangeSignals,
   });
-  const chatOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
+  const serverOverview = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:team-relay:chat-overview",
     tag: WS_METHODS.teamRelayChatOverview,
     refreshTrigger: ({ environmentId }) =>
       overviewChanges({ environmentId, input: { conversation: null } }),
   });
+  const overlay = Atom.family((source: ReturnType<typeof serverOverview>) =>
+    withLocalReads(source),
+  );
+  const chatOverview = (...args: Parameters<typeof serverOverview>) =>
+    overlay(serverOverview(...args));
+  const updateRead = (
+    { environmentId, input }: { environmentId: EnvironmentId; input: TeamRelayChatAction },
+    registry: AtomRegistry.AtomRegistry,
+    failed = false,
+  ) => {
+    if (input._tag !== "setReadCursor" || input.conversation._tag !== "group") return;
+    registry.set(chatOverview({ environmentId, input: {} }), {
+      groupId: input.conversation.groupId,
+      cursor: input.cursor,
+      failed,
+    });
+  };
   const refreshOverview = (environmentId: EnvironmentId, registry: AtomRegistry.AtomRegistry) =>
     Effect.sync(() => registry.refresh(chatOverview({ environmentId, input: {} })));
   const threadSharing = createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -339,6 +410,11 @@ function createTeamRelayChatAtoms<R, E>(
       label: "environment-data:team-relay:chat-action",
       tag: WS_METHODS.teamRelayChatAction,
       scheduler: commandScheduler,
+      onStart: (target, registry) => updateRead(target, registry),
+      onSettled: (target, registry, exit) =>
+        exit._tag === "Failure"
+          ? Effect.sync(() => updateRead(target, registry, true))
+          : Effect.void,
       onSuccess: ({ environmentId, input }, registry) =>
         [
           "createChannel",
