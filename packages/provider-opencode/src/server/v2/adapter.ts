@@ -7620,9 +7620,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const source = forkInput.sourceProviderThread;
           const sourceId = yield* sessionIdOf(source);
           const quiet = yield* Effect.cached(ensureQuiet(sourceId, "fork", forkInput.sourceBusy));
+          // Recovering a lost Stop clears the active turn, whose start may be newer than T3's copy.
+          const active = threads.get(sourceId)?.active;
           // Recover a lost Stop even when lookup fails. Only an unbounded fork requires quiet.
-          if (threads.get(sourceId)?.active?.interrupted) yield* quiet.pipe(Effect.ignore);
-          const activeTurn = threads.get(sourceId)?.active?.providerTurn;
+          if (active?.interrupted) yield* quiet.pipe(Effect.ignore);
+          const activeTurn = active?.providerTurn;
           const baseTurns = forkInput.sourceProviderTurns ?? [];
           const sourceTurns =
             activeTurn !== undefined && activeTurn.providerThreadId === source.id
