@@ -67,14 +67,19 @@ describe("resolveTimelineMinimapPreview", () => {
       "Plan for model:codex/o1 Ask gpt_5_4_mini and claude-opus-5-5, not model:codex/gpt-5.4 or model:missing/custom-model, about model:codex/notes.mdo1 then gpt-5.5 Model o4 model:codex/o3",
     );
     expect(preview?.assistantText).toBe(`Ran o4. ${"a".repeat(1_465)} model:codex/o1-extra`);
-    // The limit falls between the closing backtick and the period.
-    const code = `${"[Details](https://example.org/".padEnd(1_482, "a")}) \`model:codex/o1\`.`;
+    // The limit falls after the closing backtick, then inside the code span.
+    const link = (length: number) => `${"[Details](https://example.org/".padEnd(length, "a")})`;
     const cut = resolveTimelineMinimapPreview(
-      { id: "turn-2", rowIndex: 1, userText: code, assistantText: code },
+      {
+        id: "turn-2",
+        rowIndex: 1,
+        userText: `${link(1_482)} \`model:codex/o1\`.`,
+        assistantText: `${link(1_464)} model:codex/o4 \`use model:codex/o1 --help\``,
+      },
       knowsModel,
     );
     expect(cut?.userText).toBe("Details model:codex/o1.");
-    expect(cut?.assistantText).toBe("Details model:codex/o1.");
+    expect(cut?.assistantText).toBe("Details o4 `use model:codex/o1");
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({

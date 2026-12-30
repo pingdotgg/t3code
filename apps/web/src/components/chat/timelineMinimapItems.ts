@@ -211,21 +211,35 @@ function markdownNodeText(node: Nodes): string {
     : text;
 }
 
+interface ChipBlock {
+  /** The text was cut, so a literal backtick, `[` or `<` may open code or a link that ends past it. */
+  readonly cut: boolean;
+  opened: boolean;
+}
+
 // Like the message: a known model in a paragraph, list item or table cell, outside code and links, reads as its slug.
-function modelMentionsAsModels(node: Nodes, knowsModel: KnowsModel, chipped = false): void {
+function modelMentionsAsModels(
+  node: Nodes,
+  knowsModel: KnowsModel,
+  cut: boolean,
+  block?: ChipBlock,
+): void {
   if (node.type === "text") {
-    if (!chipped) return;
+    if (!block) return;
+    const opener = block.cut ? node.value.search(/[`[<]/) : -1;
+    const literalFrom = block.opened ? 0 : opener < 0 ? Infinity : opener;
     // The message scans the text on each side of a quote or context chip by itself.
-    node.value = node.value.replace(/[^\uE000-\uF8FF]+/g, (run) =>
-      composerModelMentionsToPlainText(run, (_source, { instanceId, model }) =>
-        knowsModel(instanceId, model) ? model : undefined,
+    node.value = node.value.replace(/[^\uE000-\uF8FF]+/g, (run, offset: number) =>
+      composerModelMentionsToPlainText(run, (_source, { instanceId, model, start }) =>
+        offset + start < literalFrom && knowsModel(instanceId, model) ? model : undefined,
       ),
     );
+    if (opener >= 0) block.opened = true;
   } else if (node.type === "root") {
-    for (const child of node.children) modelMentionsAsModels(child, knowsModel);
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cut);
   } else if (node.type === "element" && node.tagName !== "code" && node.tagName !== "a") {
-    const inside = chipped || CHIP_PARENTS.has(node.tagName);
-    for (const child of node.children) modelMentionsAsModels(child, knowsModel, inside);
+    const inside = CHIP_PARENTS.has(node.tagName) ? { cut, opened: false } : block;
+    for (const child of node.children) modelMentionsAsModels(child, knowsModel, cut, inside);
   }
 }
 
@@ -233,13 +247,15 @@ interface MarkdownPlainTextOptions {
   readonly escapeHtml?: boolean;
   readonly singleTilde?: boolean;
   readonly knowsModel?: KnowsModel;
+  /** The Markdown is the start of a longer text. */
+  readonly cut?: boolean;
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(markdown: string, options?: MarkdownPlainTextOptions): string {
   const tree = markdownTree(renderCodexDirectivesForCopy(markdown), options);
   if (options?.knowsModel && markdown.includes("model:"))
-    modelMentionsAsModels(tree, options.knowsModel);
+    modelMentionsAsModels(tree, options.knowsModel, options.cut === true);
   return markdownNodeText(tree).replace(/\s+/g, " ").trim();
 }
 
@@ -254,7 +270,8 @@ function cutPreview(text: string, whole: RegExp): string {
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
-  const compact = markdownPlainText(cutPreview(markdown, /model:[^\s,"']*$/), options);
+  const text = cutPreview(markdown, /model:[^\s,"']*$/);
+  const compact = markdownPlainText(text, { ...options, cut: text.length < markdown.length });
   return compact.length > 0 ? compact : null;
 }
 
