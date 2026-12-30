@@ -1,164 +1,194 @@
-// oxlint-disable effecttsgo/node-builtin-import -- randomUUID only makes ids unique; nothing replays or seeds them
+// oxlint-disable effecttsgo/node-builtin-import -- randomUUID only makes dispatch command ids unique; nothing replays or seeds them
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ThreadShell, ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import * as Cause from "effect/Cause";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Schema from "effect/Schema";
 
-import {
-  canShareGroup,
-  type LaunchBatch,
-  launchBatches,
-  newGroupFor,
-} from "../orchestration-v2/threadGroups.ts";
+import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { isPeerTransportFailure } from "../peer/PeerMcpClient.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];
 
-const inBatch = <A, E, R>(
-  parentId: ThreadId,
-  launch: (batch: LaunchBatch) => Effect.Effect<A, E, R>,
-) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      const batch = launchBatches.get(parentId) ?? {
-        launches: 0,
-        groupId: NodeCrypto.randomUUID(),
-        used: new Set<string>(),
-      };
-      launchBatches.set(parentId, batch);
-      batch.launches += 1;
-      return batch;
-    }),
-    launch,
-    (batch) =>
-      Effect.sync(() => {
-        batch.launches -= 1;
-        if (batch.launches === 0) launchBatches.delete(parentId);
-      }),
-  );
-
-/** The parent has been in this group, so a launch that starts after the user takes it out needs a new one. */
-const retireGroupId = (batch: LaunchBatch, groupId: string) => {
-  batch.used.add(groupId);
-  if (batch.groupId === groupId) batch.groupId = NodeCrypto.randomUUID();
+/**
+ * The launches in flight for one parent. A launch enters before it reads the parent, so one that
+ * still waits on its claim counts. The parent leaves a group made here only when the last launch
+ * ends and no thread joined that group. A launch that succeeds beside one that fails keeps the
+ * parent with its thread. A cancelled join may have landed, so it counts as one that did.
+ */
+type Batch = {
+  launches: number;
+  made: ThreadGroup[];
+  readonly joined: Set<string>;
+  /** Set while the parent leaves an empty group. A launch that starts meanwhile waits for it. */
+  undoing: Deferred.Deferred<void> | undefined;
 };
+const batches = new Map<ThreadId, Batch>();
+
+const enterBatch = (parentId: ThreadId) =>
+  Effect.sync(() => {
+    const batch: Batch = batches.get(parentId) ?? {
+      launches: 0,
+      made: [],
+      joined: new Set<string>(),
+      undoing: undefined,
+    };
+    batches.set(parentId, batch);
+    batch.launches += 1;
+    return batch;
+  });
+
+const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
+  Effect.suspend(() => {
+    batch.launches -= 1;
+    if (batch.launches > 0 || batch.undoing !== undefined) return Effect.void;
+    const empty = batch.made.filter((group) => !batch.joined.has(group.id));
+    batch.made = [];
+    batch.joined.clear();
+    if (empty.length === 0) {
+      batches.delete(parentId);
+      return Effect.void;
+    }
+    const undoing = Deferred.makeUnsafe<void>();
+    batch.undoing = undoing;
+    // `expectedGroup` refuses the undo when the user or a later launch moved the parent.
+    return Effect.forEach(
+      empty,
+      (group) =>
+        // A launch here can save its thread and still fail, so `joined` may miss one.
+        threads.getShellSnapshot({ groupId: group.id }).pipe(
+          Effect.flatMap(({ threads: members }) =>
+            members.some((member) => member.id !== parentId)
+              ? Effect.void
+              : threads.dispatch({
+                  type: "thread.group.set",
+                  commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
+                  threadId: parentId,
+                  group: null,
+                  expectedGroup: group,
+                }),
+          ),
+          Effect.ignore,
+        ),
+      { discard: true },
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          batch.undoing = undefined;
+          if (batch.launches === 0) batches.delete(parentId);
+          Deferred.doneUnsafe(undoing, Effect.void);
+        }),
+      ),
+    );
+  });
 
 /**
- * Runs a launch on this machine, whose `thread.create` groups the thread. Linked launches in
- * flight beside it share the group that it makes for an ungrouped parent.
+ * Runs a launch on this machine, whose `thread.create` groups the thread. It counts as in flight,
+ * so a linked launch that fails meanwhile cannot take the parent out of the group this one joins.
  */
 export const besideLinkedLaunches = <A, E, R>(
+  threads: Threads,
   parentId: ThreadId,
   launch: Effect.Effect<A, E, R>,
   joinedGroup: (result: A) => ThreadGroup | null | undefined,
 ) =>
-  inBatch(parentId, (batch) =>
-    launch.pipe(
-      Effect.tap((result) =>
-        Effect.sync(() => {
-          const group = joinedGroup(result);
-          if (group) retireGroupId(batch, group.id);
-        }),
+  Effect.acquireUseRelease(
+    enterBatch(parentId),
+    (batch) =>
+      (batch.undoing === undefined
+        ? launch
+        : Deferred.await(batch.undoing).pipe(Effect.andThen(launch))
+      ).pipe(
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            const group = joinedGroup(result);
+            if (group) batch.joined.add(group.id);
+          }),
+        ),
       ),
-    ),
+    (batch) => leaveBatch(threads, parentId, batch),
   );
 
-const isLaunch = Schema.is(Schema.Struct({ threadId: ThreadId }));
-const mayHaveLanded = (exit: Exit.Exit<unknown, unknown>) => {
-  if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) return true;
-  const error = Cause.squash(exit.cause);
-  return (
-    isPeerTransportFailure(error) &&
-    (error.loss.kind === "replyLost" ||
-      (error.loss.kind === "gateway" && error.loss.toolRequestSent))
-  );
-};
-
-/** The launches in flight beside a linked one, and the group id reserved when it entered. */
-export type Reservation = { readonly batch: LaunchBatch; readonly groupId: string };
-
 /**
- * Reserves the group id that a linked launch uses for an ungrouped parent. Read the parent inside
- * it: a launch here that groups the parent after that read then used this same id.
+ * Groups a thread launched on a linked machine. An ungrouped parent joins a new group first, so
+ * racing launches share it. A retry looks like a first launch, so `once` is one key per thread.
  */
-export const withReservedGroup = <A, E, R>(
-  parentId: ThreadId,
-  launch: (reservation: Reservation) => Effect.Effect<A, E, R>,
-) => inBatch(parentId, (batch) => launch({ batch, groupId: batch.groupId }));
-
-/**
- * Sends a launch to a linked machine with the parent's group. An ungrouped parent joins its new
- * group only once a worker is, or may be, in it, so a refused launch changes nothing here. An
- * older peer ignores the group and reports no membership, so its worker joins in a second call.
- */
-export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E, R, E2, R2>(
+export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
   threads: Threads,
-  parent: Pick<
-    OrchestrationV2ThreadShell,
-    "id" | "title" | "group" | "lineage" | "delegatedFrom" | "workflowRun"
-  >,
-  { batch, groupId }: Reservation,
-  environmentId: EnvironmentId,
-  forward: (
-    group?: ThreadGroup,
-    report?: (joined: boolean | "unknown") => void,
-  ) => Effect.Effect<A, E, R>,
-  legacyJoin: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
+  parentId: ThreadId,
+  joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
+  once?: string,
 ) {
-  if (!scope.threadGroups || !canShareGroup(parent)) return yield* forward();
-  const made = newGroupFor(parent);
-  const group = parent.group ?? (made && { ...made, id: groupId });
-  if (!group) return yield* forward();
-  // `expectedGroup` refuses the write when the user or another launch moved the parent.
-  const groupParent = (to: ThreadGroup, from: ThreadGroup | null, commandId: string) =>
-    threads
+  if (scope.threadGroups !== true) return;
+  yield* Effect.acquireUseRelease(
+    enterBatch(parentId),
+    (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
+    (batch) => leaveBatch(threads, parentId, batch),
+  );
+});
+
+const groupInBatch = Effect.fnUntraced(function* <E, R>(
+  batch: Batch,
+  threads: Threads,
+  parentId: ThreadId,
+  joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
+  once: string | undefined,
+) {
+  if (batch.undoing !== undefined) yield* Deferred.await(batch.undoing);
+  const groupOfParent = threads.getThreadShell(parentId).pipe(
+    Effect.map((parent) => parent?.group ?? undefined),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
+  // A subagent made before subagents stopped inheriting groups still carries its parent's.
+  if (parent === null || !canShareGroup(parent)) return;
+  const made = parent.group ? undefined : newGroupFor(parent);
+  let group = parent.group ?? made;
+  if (group === undefined) return;
+  if (made !== undefined || once !== undefined) {
+    // Not interruptible, so a cancelled launch still records the group that it made.
+    const claim = yield* threads
       .dispatch({
         type: "thread.group.set",
-        commandId: CommandId.make(commandId),
-        threadId: parent.id,
-        group: to,
-        expectedGroup: from,
+        commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
+        threadId: parentId,
+        group,
+        expectedGroup: parent.group ?? null,
       })
-      .pipe(Effect.ensuring(Effect.sync(() => retireGroupId(batch, to.id))), Effect.ignore);
-
-  let membership: boolean | "unknown" | undefined;
-  const result = yield* forward(group, (joined) => {
-    membership ??= joined;
-  }).pipe(
+      .pipe(
+        Effect.match({
+          onSuccess: (result) => (result.replayed ? "seen" : "claimed"),
+          onFailure: (error) =>
+            error._tag === "OrchestratorCommandPreviouslyRejectedError" ? "seen" : "lost",
+        }),
+        Effect.tap((claim) =>
+          Effect.sync(() => {
+            if (claim === "claimed" && made !== undefined) batch.made.push(made);
+          }),
+        ),
+        Effect.uninterruptible,
+      );
+    if (claim === "seen") return;
+    if (claim === "lost") {
+      // Another launch or the user changed the parent's group first. The new thread follows it.
+      // An unchanged group was refused for another reason, such as Thread groups turned off.
+      const current = yield* groupOfParent;
+      if (sameThreadGroup(current, parent.group)) return;
+      group = current;
+    }
+    if (group === undefined) return;
+  }
+  const used = group;
+  yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
-      !parent.group &&
-      !batch.used.has(group.id) &&
-      (membership === undefined ? Exit.isFailure(exit) && mayHaveLanded(exit) : membership)
-        ? groupParent(group, null, `spawn-group:launch:${NodeCrypto.randomUUID()}`)
-        : Effect.void,
-    ),
-  );
-  if (membership !== undefined || !isLaunch(result)) return result;
-
-  // A retry looks like a first launch, so the key is one per thread.
-  const once = `spawn-group:launch:${environmentId}:${result.threadId}`;
-  if (yield* threads.hasReceipt(CommandId.make(once))) return result;
-  const wasGrouped = parent.group || batch.used.has(group.id);
-  const current = yield* threads.getThreadShell(parent.id).pipe(
-    Effect.map((shell) => shell?.group ?? null),
-    Effect.orElseSucceed(() => parent.group ?? null),
-  );
-  // The user took the parent out of the group while the launch ran.
-  if (!current && wasGrouped) return result;
-  const joined = current ?? group;
-  yield* legacyJoin(result.threadId, joined).pipe(
-    Effect.timeoutOption("3 seconds"),
-    Effect.onExit((exit) =>
-      mayHaveLanded(exit) ? groupParent(joined, current, once) : Effect.void,
+      Effect.sync(() => {
+        if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
+      }),
     ),
     Effect.ignore,
   );
-  return result;
 });

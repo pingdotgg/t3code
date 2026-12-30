@@ -88,7 +88,6 @@ const layerFixedPeerLink = (
 const probeThrough = Effect.fn(function* (
   http: HttpClient.HttpClient,
   links: Partial<PeerLinks.PeerLinks["Service"]> = {},
-  report?: (joined: boolean | "unknown") => void,
 ) {
   const box = descriptorOf("environment-box", "Box");
   const context = yield* Layer.build(
@@ -104,7 +103,6 @@ const probeThrough = Effect.fn(function* (
   );
   return Context.get(context, PeerMcpClient.PeerMcpClient).call({
     environmentId: box.environmentId,
-    ...(report ? { launchGroup: { id: "group", name: "Group" }, onLaunchGroupResult: report } : {}),
     tool: "probe",
     arguments: {},
     limits: { runtimeMode: "approval-required", interactionMode: "plan" },
@@ -227,7 +225,7 @@ it.effect("keeps the expiry the peer answers with, so a used link outlives its f
 it.effect("renews a missing peer session once and reuses its replacement", () =>
   Effect.gen(function* () {
     const sessionHeaders: Array<string | undefined> = [];
-    const statuses = [200, 202, 404, 200, 202, 200, 200, 200, 200];
+    const statuses = [200, 202, 404, 200, 202, 200, 200, 200];
     const outcomes: Array<string | null> = [];
     const expiries: Array<string> = [];
     const http = HttpClient.make((request) =>
@@ -239,17 +237,15 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         return HttpClientResponse.fromWeb(
           request,
           new Response(
-            index === 8
-              ? JSON.stringify({ result: { content: [{ type: "text", text: "{}" }] } })
-              : index === 7
-                ? "{}"
-                : index >= 5
-                  ? JSON.stringify({
-                      result: {
-                        content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }],
-                      },
-                    })
-                  : "",
+            index === 7
+              ? "{}"
+              : index >= 5
+                ? JSON.stringify({
+                    result: {
+                      content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }],
+                    },
+                  })
+                : "",
             {
               status,
               headers:
@@ -266,26 +262,17 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
         );
       }),
     );
-    const membership: Array<boolean | "unknown"> = [];
-    const probe = yield* probeThrough(
-      http,
-      {
-        recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
-        recordExpiry: (_, expiresAt) =>
-          Effect.sync(() => expiries.push(DateTime.formatIso(expiresAt))),
-      },
-      (value) => membership.push(value),
-    );
+    const probe = yield* probeThrough(http, {
+      recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
+      recordExpiry: (_, expiresAt) =>
+        Effect.sync(() => expiries.push(DateTime.formatIso(expiresAt))),
+    });
     for (let call = 0; call < 2; call++) {
       expect(yield* probe).toEqual({ modes: "approval-required/plan" });
     }
     // An answer with neither a result nor an error is the link's problem, not the call's.
     const empty = yield* probe.pipe(Effect.flip);
-    const mismatch = yield* probe.pipe(Effect.flip);
-    expect(mismatch.message).toContain("Update both environments");
-    expect(membership).toEqual(["unknown", "unknown"]);
-    expect(outcomes).toEqual([null, null, empty.message, mismatch.message]);
-    expect(outcomes.join(" ")).not.toContain("Retry a read once");
+    expect(outcomes).toEqual([null, null, empty.message]);
     // Only the handshake answered with an expiry, and it is kept.
     expect(expiries).toEqual(["1970-01-02T00:00:00.000Z"]);
     expect(sessionHeaders).toEqual([
@@ -293,7 +280,6 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
       "old",
       "old",
       undefined,
-      "renewed",
       "renewed",
       "renewed",
       "renewed",

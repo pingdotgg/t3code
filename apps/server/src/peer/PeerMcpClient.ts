@@ -47,7 +47,7 @@ export class PeerMcpClient extends Context.Service<
       readonly arguments: Record<string, unknown>;
       readonly limits: PeerCallLimits;
       readonly launchGroup?: ThreadGroup | undefined;
-      readonly onLaunchGroupResult?: ((joined: boolean | "unknown") => void) | undefined;
+      readonly onGroupHandled?: (() => void) | undefined;
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
@@ -63,7 +63,6 @@ const ToolCallResponse = Schema.Struct({
         Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
-      _meta: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
     }),
   ),
@@ -343,13 +342,13 @@ const make = Effect.gen(function* () {
           {
             ...limitHeader,
             ...senderHeader,
-            ...(input.launchGroup === undefined
-              ? {}
-              : {
+            ...(input.launchGroup
+              ? {
                   [McpInvocationContext.LAUNCH_GROUP_HEADER]: encodeURIComponent(
                     JSON.stringify(input.launchGroup),
                   ),
-                }),
+                }
+              : {}),
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
@@ -387,17 +386,17 @@ const make = Effect.gen(function* () {
           `The linked environment answered HTTP ${response.status}.`,
         );
       }
+      if (input.launchGroup && response.headers[McpInvocationContext.LAUNCH_GROUP_HEADER] === "1")
+        input.onGroupHandled?.();
       yield* recordLinkExpiry(resolved.link, response.headers);
-      // A malformed 200 can follow a committed launch. Preserve the original diagnostic.
-      const unreadable = (message: string) => {
-        input.onLaunchGroupResult?.("unknown");
-        return ToolFailures.orchestrationFailure("peer_response", message);
-      };
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
         Effect.mapError(() =>
-          unreadable("The linked environment answered in an unexpected shape."),
+          ToolFailures.orchestrationFailure(
+            "peer_response",
+            "The linked environment answered in an unexpected shape.",
+          ),
         ),
       );
       if (body.error !== undefined) {
@@ -405,13 +404,13 @@ const make = Effect.gen(function* () {
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
-      if (body.result === undefined)
-        return yield* unreadable("The linked environment returned no result.");
+      if (body.result === undefined) {
+        return yield* ToolFailures.orchestrationFailure(
+          "peer_response",
+          "The linked environment returned no result.",
+        );
+      }
       const text = body.result.content.map((part) => part.text ?? "").join("");
-      const meta = body.result._meta;
-      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
-      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
-      if (typeof joined === "boolean" || joined === "unknown") input.onLaunchGroupResult?.(joined);
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
@@ -434,7 +433,8 @@ const make = Effect.gen(function* () {
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(() =>
-          unreadable(
+          ToolFailures.orchestrationFailure(
+            "peer_response",
             "The linked environment's answer did not match this version. Update both environments.",
           ),
         ),
