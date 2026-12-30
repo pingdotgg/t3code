@@ -122,8 +122,9 @@ export function deriveProviderExtensionStatuses(
     : (session.extensionStatuses ?? EMPTY_EXTENSION_STATUSES);
 }
 
-function latestMatchingRun(
-  projection: ThreadStructure,
+/** By ordinal, not array position: a late update for a run outside the loaded window is appended. */
+export function latestMatchingRun(
+  projection: Pick<ThreadStructure, "runs">,
   predicate: (run: OrchestrationV2ThreadProjection["runs"][number]) => boolean,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
   return projection.runs.reduce<OrchestrationV2ThreadProjection["runs"][number] | null>(

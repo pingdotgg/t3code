@@ -48,6 +48,24 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
   });
 
+  it("follows run order when an older run's update arrives last", () => {
+    const selection = { instanceId: to, model: "first" };
+    const newer = {
+      ...run("newer", 2, to, "first"),
+      status: "completed",
+      contextHandoffId: null,
+      startedAt: "2026-10-11T00:01:00Z",
+    };
+    const fresh = { ...newer, status: "starting", startedAt: null, freshContext: true };
+    for (const latest of [newer, fresh]) {
+      const appended = {
+        ...projection,
+        runs: [latest, ...projection.runs],
+      } as unknown as typeof projection;
+      expect(resolvePendingHandoff(appended, selection, [])).toBeNull();
+    }
+  });
+
   it("is none for a fresh session until its run starts", () => {
     const selection = { instanceId: to, model: "first" };
     // Armed by /clear, before the send.

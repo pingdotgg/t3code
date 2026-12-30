@@ -11,6 +11,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
+  latestMatchingRun,
   type ProviderDrivers,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -88,7 +89,7 @@ export const selectThreadStartCheckpointInPagedHistory = (structure: ThreadStruc
  */
 export const selectPendingHandoffSource = (structure: ThreadStructure | null) => {
   if (structure === null) return null;
-  const latest = structure.runs.findLast((run) => run.status !== "rolled_back");
+  const latest = latestMatchingRun(structure, (run) => run.status !== "rolled_back");
   const scheduled =
     latest?.freshContext === true && latest.startedAt === null
       ? structure.visibleTurnItems.filter(
