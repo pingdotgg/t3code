@@ -12046,7 +12046,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           "fetch",
           "--quiet",
-          "--no-recurse-submodules",
           "--no-tags",
           "--no-write-fetch-head",
           "--",

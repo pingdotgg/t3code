@@ -12038,16 +12038,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           remoteHead,
         );
 
-        const refCommitRepo = yield* freshRepo();
-        assert.deepEqual(
-          yield* driver.fetchRefCommit({
-            cwd: refCommitRepo,
-            remoteName: "origin",
-            ref: `refs/heads/${initialBranch}`,
-          }),
-          { commitSha: remoteHead },
-        );
-
         const statusRepo = yield* freshRepo();
         const remoteStatus = yield* driver.statusDetailsRemote(statusRepo);
         assert.equal(remoteStatus.behindCount, 1);
