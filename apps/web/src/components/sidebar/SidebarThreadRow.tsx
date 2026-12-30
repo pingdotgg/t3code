@@ -1303,7 +1303,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   // Defer each menu root until the first interaction with its row. Keep it
   // mounted from then on so the menu owns the original press and key events.
-  const [snoozePrepared, setSnoozePrepared] = useState(false);
+  const [snoozePrepared, setSnoozePrepared] = useState(!props.deferGroupMenus);
+  // Growing the group must not replace a mounted trigger under keyboard focus.
+  if (!props.deferGroupMenus && !snoozePrepared) setSnoozePrepared(true);
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the
@@ -1339,7 +1341,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
   const prepareSnooze =
-    props.deferGroupMenus && showSnoozeButton && !snoozePrepared
+    showSnoozeButton && !snoozePrepared
       ? (event: ReactPointerEvent | ReactFocusEvent) => {
           if (!("pointerType" in event) || event.pointerType !== "touch") setSnoozePrepared(true);
         }
@@ -2189,7 +2191,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
-                        prepare={!props.deferGroupMenus || snoozePrepared}
+                        prepare={snoozePrepared}
                         open={snoozeMenuOpen}
                         onOpenChange={handleSnoozeOpenChange}
                         onSnooze={handleSnoozePreset}

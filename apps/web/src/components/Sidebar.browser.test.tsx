@@ -19,7 +19,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/ba
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -1769,59 +1769,61 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
-  it("keeps large group titles visible on a jump and preserves direct Snooze focus", async () => {
+  it("snoozes the focused member after a group grows past the deferred menu threshold", async () => {
     using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent =
-      appCss + ' [data-slot="scroll-area-viewport"] { max-height: 320px !important; }';
-    document.head.append(style);
-    stack.defer(() => style.remove());
     const proj = project("active");
+    const members = Array.from({ length: 41 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        projectId: proj.id,
+        id: ThreadId.make("member-" + index),
+        title: "Member " + index,
+        group: { id: "large-group", name: "Large group" },
+      }),
+    );
+    const snooze = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
-    vi.mocked(useQuietThreadShells).mockReturnValue(
-      Array.from({ length: 64 }, (_, index) =>
-        makeThreadFixture({
-          environmentId: proj.environmentId,
-          projectId: proj.id,
-          id: ThreadId.make("member-" + index),
-          title: "Member " + index,
-          group: { id: "large-group", name: "Large group" },
-        }),
-      ),
-    );
-    await using screen = await render(
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useQuietThreadShells).mockReturnValue(members);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(snooze);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+    const ui = () => (
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
+      </SidebarProvider>
     );
-    const rows = screen.container.querySelectorAll<HTMLElement>(
-      '[data-testid="sidebar-row-outline"]',
-    );
-    expect(rows).toHaveLength(64);
-    const first = rows[0]!;
-    const last = rows[63]!;
-    const action = () =>
-      last.querySelector<HTMLButtonElement>('button[aria-label="Snooze thread"]');
-    expect(last.textContent).toContain("Member ");
-    const button = action()!;
-    last.scrollIntoView();
-    expect(last.firstElementChild!.checkVisibility({ contentVisibilityAuto: true })).toBe(true);
-    expect(action()).toBe(button);
+    await using screen = await render(ui());
+    vi.mocked(useQuietThreadShells).mockReturnValue(members.slice(0, 40));
+    await screen.rerender(ui());
+    const rows = () =>
+      screen.container.querySelectorAll<HTMLElement>('[data-testid="sidebar-row-outline"]');
+    expect(rows()).toHaveLength(40);
+    const row = rows()[0]!;
+    const key = (thread: (typeof members)[number]) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const member = members.find((thread) => key(thread) === row.dataset.sidebarRow)!;
+    stack.defer(() => ThreadUndo.invalidate("snooze", key(member)));
+    const button = row.querySelector<HTMLButtonElement>('button[aria-label="Snooze thread"]')!;
     button.focus();
-    await vi.waitFor(() => {
-      expect(action()).not.toBeNull();
-      expect(document.activeElement).toBe(action());
-    });
-    const focused = action();
-    first.scrollIntoView();
-    await vi.waitFor(() => {
-      expect(first.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
-      expect(document.activeElement).toBe(focused);
-    });
-    first.focus();
-    await vi.waitFor(() => expect(document.activeElement).toBe(first));
-    expect(action()).toBe(focused);
+    vi.mocked(useQuietThreadShells).mockReturnValue(members);
+    await screen.rerender(ui());
+    expect(rows()).toHaveLength(41);
+    expect(document.activeElement).toBe(button);
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(page.getByText("Indefinitely", { exact: true }));
+    await vi.waitFor(() =>
+      expect(snooze).toHaveBeenCalledExactlyOnceWith({
+        environmentId: proj.environmentId,
+        input: { threadId: member.id, snoozedUntil: INDEFINITE_SNOOZE_UNTIL },
+      }),
+    );
   });
 
   // regression: #62559 grouped rows drew the project icon after the layout hid it
