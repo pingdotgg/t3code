@@ -66,56 +66,69 @@ export function EpubFilePreview(props: {
       className="flex-1 bg-sheet"
       style={{ flex: 1, paddingTop: header, paddingBottom: bottom }}
     >
-      <WebView
-        source={{ uri: url }}
-        originWhitelist={["*"]}
-        accessibilityLabel={props.name}
-        allowsInlineMediaPlayback
-        mediaPlaybackRequiresUserAction
-        allowFileAccess={false}
-        mixedContentMode="never"
-        textZoom={100}
-        injectedJavaScript={
-          'window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable"); true;'
-        }
-        onMessage={(event) => {
-          if (event.nativeEvent.data === "unavailable") setFailed(true);
-        }}
-        onShouldStartLoadWithRequest={(request) =>
-          request.url === "about:srcdoc" ||
-          request.url === "about:blank" ||
-          request.url.split("#", 1)[0] === page
-        }
-        onOpenWindow={(event) => {
-          void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
-        }}
-        onLoadStart={(event) => {
-          cutLoad.handleLoadStart();
-          if (errored.current) return;
-          if (loadWatchdog.current?.noteCommit(event.nativeEvent.url)) setSettled(true);
-        }}
-        onLoadProgress={(event) => {
-          cutLoad.handleLoadProgress(event);
-          if (errored.current) return;
-          loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
-        }}
-        onLoad={(event) => {
-          if (errored.current) return;
-          if (!event.nativeEvent.loading) props.onLoad?.();
-        }}
-        onLoadEnd={() => {
-          loadWatchdog.current?.stop();
-          setSettled(true);
-          cutLoad.handleLoadEnd();
-        }}
-        onError={handleLoadError}
-        onHttpError={(event) => {
-          if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();
-        }}
-        startInLoadingState
-        renderLoading={() => <FilePreviewLoading message={gt`Loading file...`} />}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-      />
+      <View className="relative flex-1">
+        <WebView
+          source={{ uri: url }}
+          originWhitelist={["*"]}
+          accessibilityLabel={props.name}
+          allowsInlineMediaPlayback
+          mediaPlaybackRequiresUserAction
+          allowFileAccess={false}
+          mixedContentMode="never"
+          textZoom={100}
+          injectedJavaScript={
+            'window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable"); true;'
+          }
+          onMessage={(event) => {
+            if (event.nativeEvent.data === "unavailable") {
+              loadWatchdog.current?.stop();
+              setSettled(true);
+              setFailed(true);
+            } else if (event.nativeEvent.data === "ready") {
+              loadWatchdog.current?.stop();
+              setSettled(true);
+            }
+          }}
+          onShouldStartLoadWithRequest={(request) =>
+            request.url === "about:srcdoc" ||
+            request.url === "about:blank" ||
+            request.url.split("#", 1)[0] === page
+          }
+          onOpenWindow={(event) => {
+            void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
+          }}
+          onLoadStart={(event) => {
+            cutLoad.handleLoadStart();
+            if (errored.current) return;
+            // On Android, react-native-webview emits onLoadStart from doUpdateVisitedHistory after commit.
+            if (loadWatchdog.current?.noteCommit(event.nativeEvent.url)) setSettled(true);
+          }}
+          onLoadProgress={(event) => {
+            cutLoad.handleLoadProgress(event);
+            if (errored.current) return;
+            loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
+          }}
+          onLoad={(event) => {
+            if (errored.current) return;
+            if (!event.nativeEvent.loading) props.onLoad?.();
+          }}
+          onLoadEnd={() => {
+            loadWatchdog.current?.stop();
+            setSettled(true);
+            cutLoad.handleLoadEnd();
+          }}
+          onError={handleLoadError}
+          onHttpError={(event) => {
+            if (event.nativeEvent.url.split("#", 1)[0] === page) handleLoadError();
+          }}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+        />
+        {settled ? null : (
+          <View pointerEvents="none" className="absolute inset-0">
+            <FilePreviewLoading message={gt`Loading file...`} />
+          </View>
+        )}
+      </View>
     </View>
   );
 }

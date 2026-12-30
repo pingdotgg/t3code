@@ -16,6 +16,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewLoading } from "./FilePreviewFeedback";
 import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { PdfPreview } from "../../components/PdfPreview";
@@ -30,7 +31,10 @@ import { useContentTopInset, useUnadjustedBottomInset } from "../../components/u
 interface LoadHandlers {
   readonly onLoad?: (() => void) | undefined;
   readonly onLoadError?: (() => void) | undefined;
+  readonly onRetry?: (() => void) | undefined;
 }
+
+const normalizeUrl = (url: string) => (url.split("#", 1)[0] ?? "").replace(/\/+$/, "");
 
 /** Null when the web view can load the file by its URL. */
 const localHtmlAtom = Atom.family((uri: string) =>
@@ -77,33 +81,77 @@ function DocumentWebPreview(
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [mainLoadFailed, setMainLoadFailed] = useState(false);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
   const [loadSettled, setLoadSettled] = useState(false);
-  // Android ends a load that failed as well.
-  const failed = useRef(false);
+  const [generation, setGeneration] = useState(0);
+  const retried = useRef(false);
+  const erroredGeneration = useRef(-1);
+  const failedSubUrl = useRef<string | null>(null);
   const loadWatchdog = useRef<AndroidWebViewLoadWatchdog | null>(null);
+  const documentUrl = normalizeUrl(props.uri);
   const handleLoadError = (url: string, description?: string) => {
-    if (failed.current) return;
-    failed.current = true;
+    const isMainDocument = !url || normalizeUrl(url) === documentUrl;
+    if (isMainDocument) {
+      if (erroredGeneration.current === generation) return;
+      erroredGeneration.current = generation;
+      loadWatchdog.current?.stop();
+      if (props.onRetry && !retried.current) {
+        retried.current = true;
+        props.onLoadError?.();
+        setLoadSettled(false);
+        setLoadProgress(0);
+        setLoadError(null);
+        setGeneration((value) => value + 1);
+        return;
+      }
+      setLoadSettled(true);
+      setLoadProgress(0);
+      setLoadError(description || gt`The file could not be rendered.`);
+      setMainLoadFailed(true);
+      props.onLoadError?.();
+      return;
+    }
+    // A page linked from the file can fail too, and must not reload the file.
+    const normalized = normalizeUrl(url);
+    if (failedSubUrl.current === normalized) return;
+    failedSubUrl.current = normalized;
     loadWatchdog.current?.stop();
     setLoadSettled(true);
     setLoadProgress(0);
     setLoadError(description || gt`The file could not be rendered.`);
-    // A page linked from the file can fail too, and must not reload the file.
-    if (!url || url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
+  };
+  const handleRetry = () => {
+    retried.current = false;
+    if (props.onRetry) {
+      props.onRetry();
+      return;
+    }
+    failedSubUrl.current = null;
+    setMainLoadFailed(false);
+    setLoadError(null);
+    setLoadSettled(false);
+    setLoadProgress(0);
+    setGeneration((value) => value + 1);
   };
   const onLoadTimeout = useEffectEvent(() => handleLoadError(props.uri));
-  const watchdogUri =
-    loadSettled || props.html != null || isPdfPreviewUri(props.uri) ? null : props.uri;
+  const loadKey =
+    loadSettled || mainLoadFailed || props.html != null || isPdfPreviewUri(props.uri)
+      ? null
+      : `${props.uri}:${generation}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds a silent Android WebView load until the document commits or makes progress
   useEffect(() => {
-    const watchdog = createAndroidWebViewLoadWatchdog(Platform.OS, watchdogUri, onLoadTimeout);
+    const watchdog = createAndroidWebViewLoadWatchdog(
+      Platform.OS,
+      loadKey === null ? null : props.uri,
+      onLoadTimeout,
+    );
     loadWatchdog.current = watchdog;
     return () => {
       watchdog?.stop();
       if (loadWatchdog.current === watchdog) loadWatchdog.current = null;
     };
-  }, [watchdogUri]);
+  }, [loadKey, props.uri]);
   const cutLoad = useCutWebViewLoad(handleLoadError);
 
   useHardwareBack(linkedPdf !== null, () => {
@@ -117,6 +165,22 @@ function DocumentWebPreview(
         <View className="flex-1 bg-card" style={{ paddingBottom: bottomInset }}>
           <PdfPreview uri={props.uri} />
         </View>
+      </View>
+    );
+  }
+
+  if (mainLoadFailed) {
+    return (
+      <View
+        className="flex-1 items-center justify-center bg-card px-6"
+        style={{ paddingTop: headerInset, paddingBottom: bottomInset }}
+      >
+        <EmptyState
+          title={gt`No preview for this file`}
+          detail={loadError ?? gt`The file could not be rendered.`}
+          actionLabel={gt`Try again`}
+          onAction={handleRetry}
+        />
       </View>
     );
   }
@@ -136,10 +200,11 @@ function DocumentWebPreview(
         </View>
       ) : null}
       <View
-        className="flex-1"
+        className="relative flex-1"
         style={linkedPdf ? { display: "none" } : { paddingBottom: bottomInset }}
       >
         <WebView
+          key={generation}
           source={
             props.html == null ? { uri: props.uri } : { html: props.html, baseUrl: props.uri }
           }
@@ -162,24 +227,38 @@ function DocumentWebPreview(
             }
             return true;
           }}
-          startInLoadingState
           onLoadProgress={(event) => {
+            if (erroredGeneration.current === generation) return;
             cutLoad.handleLoadProgress(event);
-            if (!failed.current) loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
+            if (failedSubUrl.current === null) {
+              loadWatchdog.current?.noteProgress(event.nativeEvent.progress);
+            }
             setLoadProgress(event.nativeEvent.progress);
           }}
           onLoadStart={(event) => {
+            if (erroredGeneration.current === generation) return;
+            const eventUrl = event?.nativeEvent?.url;
+            // Android emits onLoadStart (from doUpdateVisitedHistory) after onHttpError for the
+            // same URL; ignore it so the failure banner stays visible until another load starts.
+            if (
+              failedSubUrl.current !== null &&
+              (!eventUrl || normalizeUrl(eventUrl) === failedSubUrl.current)
+            ) {
+              return;
+            }
             cutLoad.handleLoadStart();
-            const committed = loadWatchdog.current?.noteCommit(event?.nativeEvent?.url);
-            if (committed) setLoadSettled(true);
-            failed.current = false;
+            // On Android, react-native-webview emits onLoadStart from doUpdateVisitedHistory after commit.
+            if (loadWatchdog.current?.noteCommit(eventUrl)) setLoadSettled(true);
+            failedSubUrl.current = null;
             setLoadProgress(0.05);
             setLoadError(null);
           }}
           onLoad={(event) => {
-            if (!event.nativeEvent.loading && !failed.current) props.onLoad?.();
+            if (erroredGeneration.current === generation) return;
+            if (!event.nativeEvent.loading && failedSubUrl.current === null) props.onLoad?.();
           }}
           onLoadEnd={() => {
+            if (erroredGeneration.current === generation) return;
             loadWatchdog.current?.stop();
             setLoadSettled(true);
             cutLoad.handleLoadEnd();
@@ -187,13 +266,16 @@ function DocumentWebPreview(
           }}
           onError={(event) => handleLoadError(event.nativeEvent.url, event.nativeEvent.description)}
           onHttpError={(event) => handleLoadError(event.nativeEvent.url)}
-          renderLoading={() => (
-            <View className="absolute inset-0 items-center justify-center bg-card">
-              <AppActivityIndicator />
-            </View>
-          )}
           style={{ flex: 1, backgroundColor: "transparent" }}
         />
+        {loadSettled || loadError !== null ? null : (
+          <View
+            pointerEvents="none"
+            className="absolute inset-0 items-center justify-center bg-card"
+          >
+            <AppActivityIndicator />
+          </View>
+        )}
         <View pointerEvents="box-none" className="absolute inset-x-0" style={{ top: headerInset }}>
           {loadProgress > 0 && loadProgress < 1 ? <LoadingStrip progress={loadProgress} /> : null}
           {loadError ? (

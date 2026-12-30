@@ -234,6 +234,7 @@ export function HtmlRenderWebView(props: {
         onLoadStart={(event) => {
           cutLoad.handleLoadStart();
           if (erroredGeneration.current === generation) return;
+          // On Android, react-native-webview emits onLoadStart from doUpdateVisitedHistory after commit.
           if (loadWatchdog.current?.noteCommit(event.nativeEvent.url)) setCommitted(true);
         }}
         onLoadProgress={(event) => {

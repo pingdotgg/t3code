@@ -41,7 +41,7 @@ export declare class WebView extends View {
    */
   runScript(source: string): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
-  /** The top frame committed `url` visually after its response arrived from the host. */
+  /** The top frame committed `url` after its response arrived from the host. */
   setOnLoadCommit(listener: ((url: string) => void) | undefined): void;
   /** Load progress in `[0, 1]` while the top frame loads. */
   setOnLoadProgress(listener: ((progress: number) => void) | undefined): void;

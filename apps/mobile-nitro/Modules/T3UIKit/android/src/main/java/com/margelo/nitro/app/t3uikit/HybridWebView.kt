@@ -30,7 +30,7 @@ private constructor(
 ) : HybridWebViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
-  private var loadFailed = false
+  private var failedUrl: String? = null
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
   private var onLoadCommitListener: Callback<(url: String) -> Unit>? = null
   private var onLoadProgressListener: Callback<(progress: Double) -> Unit>? = null
@@ -78,7 +78,7 @@ private constructor(
     if (!dirtySource) return
     dirtySource = false
     val src = source ?: return
-    loadFailed = false
+    failedUrl = null
     val html = src.html
     val url = src.url
     when {
@@ -86,6 +86,14 @@ private constructor(
       url != null -> webView.loadUrl(url)
       else -> webView.loadUrl("about:blank")
     }
+  }
+
+  private fun normalizeUrl(url: String): String = url.substringBefore('#').trimEnd('/')
+
+  private fun isFailedUrl(url: String?): Boolean {
+    val failed = failedUrl ?: return false
+    if (failed.isEmpty() || url.isNullOrEmpty()) return true
+    return normalizeUrl(url) == failed
   }
 
   override fun postToPage(json: String) {
@@ -152,14 +160,23 @@ private constructor(
     }
     webView.webViewClient = object : WebViewClient() {
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-        loadFailed = false
+        // Chromium invokes onReceivedHttpError before onPageStarted for main-frame HTTP errors;
+        // keep failedUrl intact until a different navigation starts.
+        if (
+          url != null &&
+          url != "about:blank" &&
+          !url.startsWith("chrome-error://") &&
+          !isFailedUrl(url)
+        ) {
+          failedUrl = null
+        }
       }
 
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url?.toString() ?: return false
         if (target == "about:blank") return false
-        val normalized = target.substringBefore('#').trimEnd('/')
-        if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
+        val normalized = normalizeUrl(target)
+        if (allowedURLs.isNotEmpty() && allowedURLs.none { normalizeUrl(it) == normalized }) {
           if (opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
@@ -170,17 +187,21 @@ private constructor(
           }
           return true
         }
+        if (request.isForMainFrame) {
+          failedUrl = null
+        }
         return false
       }
 
-      override fun onPageCommitVisible(view: WebView, url: String?) {
-        if (!loadFailed) {
-          onLoadCommitListener?.callAndForget(url ?: "")
-        }
+      override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        // Posted at navigation commit, unlike onPageCommitVisible which waits on render-blocking
+        // subresources.
+        if (isFailedUrl(url) || url?.startsWith("chrome-error://") == true) return
+        onLoadCommitListener?.callAndForget(url ?: "")
       }
 
       override fun onPageFinished(view: WebView, url: String?) {
-        if (loadFailed) return
+        if (isFailedUrl(url) || url?.startsWith("chrome-error://") == true) return
         if (injectedScript.isNotEmpty()) {
           view.evaluateJavascript(injectedScript, null)
         }
@@ -193,7 +214,7 @@ private constructor(
         error: WebResourceError,
       ) {
         if (request.isForMainFrame) {
-          loadFailed = true
+          failedUrl = request.url?.toString()?.let(::normalizeUrl) ?: ""
           onLoadErrorListener?.callAndForget(0.0, error.description?.toString() ?: "Load failed")
         }
       }
@@ -204,7 +225,7 @@ private constructor(
         errorResponse: WebResourceResponse,
       ) {
         if (request.isForMainFrame) {
-          loadFailed = true
+          failedUrl = request.url?.toString()?.let(::normalizeUrl) ?: ""
           onLoadErrorListener?.callAndForget(
             errorResponse.statusCode.toDouble(),
             errorResponse.reasonPhrase ?: "HTTP ${errorResponse.statusCode}",
