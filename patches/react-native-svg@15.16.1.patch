@@ -1309,20 +1309,76 @@ index 6fa971878af4cba2d925e5c2d8f567eff0049895..717b5d18821b4d24443e2cdabbefefaa
      const RNSVGSvgViewModule =
      // eslint-disable-next-line @typescript-eslint/no-var-requires
      require('../fabric/NativeSvgViewModule').default;
+diff --git a/lib/commonjs/elements/filters/Filter.js b/lib/commonjs/elements/filters/Filter.js
+index ad1d66ea49c07b626754071d1d6405e1f60bbb1f..f1f2947971fe6c4e983097e0c9565d6a05f9b170 100644
+--- a/lib/commonjs/elements/filters/Filter.js
++++ b/lib/commonjs/elements/filters/Filter.js
+@@ -9,6 +9,16 @@ var _FilterNativeComponent = _interopRequireDefault(require("../../fabric/Filter
+ var _Shape = _interopRequireDefault(require("../Shape"));
+ function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
+ function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
++const FILTER_UNITS = new Set(['userSpaceOnUse', 'objectBoundingBox']);
++function normalizeFilterUnits(value, fallback) {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (FILTER_UNITS.has(trimmed)) {
++      return trimmed;
++    }
++  }
++  return fallback;
++}
+ class Filter extends _Shape.default {
+   static displayName = 'Filter';
+   static defaultProps = {
+@@ -35,8 +45,8 @@ class Filter extends _Shape.default {
+       y,
+       width,
+       height,
+-      filterUnits,
+-      primitiveUnits
++      filterUnits: normalizeFilterUnits(filterUnits, 'objectBoundingBox'),
++      primitiveUnits: normalizeFilterUnits(primitiveUnits, 'userSpaceOnUse')
+     };
+     return /*#__PURE__*/_react.default.createElement(_FilterNativeComponent.default, _extends({
+       ref: ref => this.refMethod(ref)
 diff --git a/lib/commonjs/lib/extract/extractFilter.js b/lib/commonjs/lib/extract/extractFilter.js
-index 4a429be723faaa3e7e9029b27ebb5d5ae69d5be0..55718de28dabe25e031216fbe38cd6fe716a716a 100644
+index 4a429be723faaa3e7e9029b27ebb5d5ae69d5be0..06b6ce6a3087170fcaa0757fc7d53fcfa742d2ee 100644
 --- a/lib/commonjs/lib/extract/extractFilter.js
 +++ b/lib/commonjs/lib/extract/extractFilter.js
-@@ -10,7 +10,7 @@ var _reactNative = require("react-native");
+@@ -10,7 +10,20 @@ var _reactNative = require("react-native");
  var _extractBrush = _interopRequireDefault(require("./extractBrush"));
  var _extractOpacity = _interopRequireDefault(require("./extractOpacity"));
  function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
 -const spaceReg = /\s+/;
 +const separatorReg = /[\s,]+/;
++const BLEND_MODES = new Set(['unknown', 'normal', 'multiply', 'screen', 'darken', 'lighten']);
++const COLOR_MATRIX_TYPES = new Set(['matrix', 'saturate', 'hueRotate', 'luminanceToAlpha']);
++const COMPOSITE_OPERATORS = new Set(['over', 'in', 'out', 'atop', 'xor', 'arithmetic']);
++const EDGE_MODES = new Set(['duplicate', 'wrap', 'none']);
++function normalizeEnum(value, allowed, fallback) {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (allowed.has(trimmed)) {
++      return trimmed;
++    }
++  }
++  return fallback;
++}
  const extractFilter = props => {
    const {
      x,
-@@ -57,7 +57,7 @@ const extractFeColorMatrix = props => {
+@@ -43,8 +56,8 @@ const extractFeBlend = props => {
+   if (props.in2) {
+     extracted.in2 = props.in2;
+   }
+-  if (props.mode) {
+-    extracted.mode = props.mode;
++  if (props.mode !== undefined) {
++    extracted.mode = normalizeEnum(props.mode, BLEND_MODES, 'normal');
+   }
+   return extracted;
+ };
+@@ -57,13 +70,13 @@ const extractFeColorMatrix = props => {
      } else if (typeof props.values === 'number') {
        extracted.values = [props.values];
      } else if (typeof props.values === 'string') {
@@ -1331,7 +1387,24 @@ index 4a429be723faaa3e7e9029b27ebb5d5ae69d5be0..55718de28dabe25e031216fbe38cd6fe
      } else {
        console.warn('Invalid value for FeColorMatrix `values` prop');
      }
-@@ -108,11 +108,11 @@ const extractFeGaussianBlur = props => {
+   }
+-  if (props.type) {
+-    extracted.type = props.type;
++  if (props.type !== undefined) {
++    extracted.type = normalizeEnum(props.type, COLOR_MATRIX_TYPES, 'matrix');
+   }
+   return extracted;
+ };
+@@ -72,7 +85,7 @@ const extractFeComposite = props => {
+   const extracted = {
+     in1: props.in || '',
+     in2: props.in2 || '',
+-    operator1: props.operator || 'over'
++    operator1: normalizeEnum(props.operator, COMPOSITE_OPERATORS, 'over')
+   };
+   ['k1', 'k2', 'k3', 'k4'].forEach(key => {
+     if (props[key] !== undefined) {
+@@ -108,16 +121,16 @@ const extractFeGaussianBlur = props => {
    if (Array.isArray(props.stdDeviation)) {
      extracted.stdDeviationX = Number(props.stdDeviation[0]) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation[1]) || 0;
@@ -1347,6 +1420,13 @@ index 4a429be723faaa3e7e9029b27ebb5d5ae69d5be0..55718de28dabe25e031216fbe38cd6fe
      extracted.stdDeviationX = Number(props.stdDeviation) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation) || 0;
    }
+-  if (props.edgeMode) {
+-    extracted.edgeMode = props.edgeMode;
++  if (props.edgeMode !== undefined) {
++    extracted.edgeMode = normalizeEnum(props.edgeMode, EDGE_MODES, 'none');
+   }
+   return extracted;
+ };
 diff --git a/lib/module/elements/Svg.js b/lib/module/elements/Svg.js
 index 004acd3e7676b136caa4ef8fa10f8750d86cd0e5..cc29303abba9477a115ba005d1b271efbaadc915 100644
 --- a/lib/module/elements/Svg.js
@@ -1361,20 +1441,76 @@ index 004acd3e7676b136caa4ef8fa10f8750d86cd0e5..cc29303abba9477a115ba005d1b271ef
      const RNSVGSvgViewModule =
      // eslint-disable-next-line @typescript-eslint/no-var-requires
      require('../fabric/NativeSvgViewModule').default;
+diff --git a/lib/module/elements/filters/Filter.js b/lib/module/elements/filters/Filter.js
+index c764f9eca31aee38962f3498f561c5837a85405a..c44d6b046a79e6f573a024cd97a6dcb624bd3a92 100644
+--- a/lib/module/elements/filters/Filter.js
++++ b/lib/module/elements/filters/Filter.js
+@@ -2,6 +2,16 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
+ import React from 'react';
+ import RNSVGFilter from '../../fabric/FilterNativeComponent';
+ import Shape from '../Shape';
++const FILTER_UNITS = new Set(['userSpaceOnUse', 'objectBoundingBox']);
++function normalizeFilterUnits(value, fallback) {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (FILTER_UNITS.has(trimmed)) {
++      return trimmed;
++    }
++  }
++  return fallback;
++}
+ export default class Filter extends Shape {
+   static displayName = 'Filter';
+   static defaultProps = {
+@@ -28,8 +38,8 @@ export default class Filter extends Shape {
+       y,
+       width,
+       height,
+-      filterUnits,
+-      primitiveUnits
++      filterUnits: normalizeFilterUnits(filterUnits, 'objectBoundingBox'),
++      primitiveUnits: normalizeFilterUnits(primitiveUnits, 'userSpaceOnUse')
+     };
+     return /*#__PURE__*/React.createElement(RNSVGFilter, _extends({
+       ref: ref => this.refMethod(ref)
 diff --git a/lib/module/lib/extract/extractFilter.js b/lib/module/lib/extract/extractFilter.js
-index c152a736f2d7daae1ad169240158cc8c396e279e..c7a683ec80d6751aae6cf5cc6d3b8fc752594d25 100644
+index c152a736f2d7daae1ad169240158cc8c396e279e..5b90b97b4d8efc47ad3d6547b444c099af92da80 100644
 --- a/lib/module/lib/extract/extractFilter.js
 +++ b/lib/module/lib/extract/extractFilter.js
-@@ -2,7 +2,7 @@ import React from 'react';
+@@ -2,7 +2,20 @@ import React from 'react';
  import { processColor } from 'react-native';
  import extractBrush from './extractBrush';
  import extractOpacity from './extractOpacity';
 -const spaceReg = /\s+/;
 +const separatorReg = /[\s,]+/;
++const BLEND_MODES = new Set(['unknown', 'normal', 'multiply', 'screen', 'darken', 'lighten']);
++const COLOR_MATRIX_TYPES = new Set(['matrix', 'saturate', 'hueRotate', 'luminanceToAlpha']);
++const COMPOSITE_OPERATORS = new Set(['over', 'in', 'out', 'atop', 'xor', 'arithmetic']);
++const EDGE_MODES = new Set(['duplicate', 'wrap', 'none']);
++function normalizeEnum(value, allowed, fallback) {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (allowed.has(trimmed)) {
++      return trimmed;
++    }
++  }
++  return fallback;
++}
  export const extractFilter = props => {
    const {
      x,
-@@ -46,7 +46,7 @@ export const extractFeColorMatrix = props => {
+@@ -33,8 +46,8 @@ export const extractFeBlend = props => {
+   if (props.in2) {
+     extracted.in2 = props.in2;
+   }
+-  if (props.mode) {
+-    extracted.mode = props.mode;
++  if (props.mode !== undefined) {
++    extracted.mode = normalizeEnum(props.mode, BLEND_MODES, 'normal');
+   }
+   return extracted;
+ };
+@@ -46,13 +59,13 @@ export const extractFeColorMatrix = props => {
      } else if (typeof props.values === 'number') {
        extracted.values = [props.values];
      } else if (typeof props.values === 'string') {
@@ -1383,7 +1519,24 @@ index c152a736f2d7daae1ad169240158cc8c396e279e..c7a683ec80d6751aae6cf5cc6d3b8fc7
      } else {
        console.warn('Invalid value for FeColorMatrix `values` prop');
      }
-@@ -95,11 +95,11 @@ export const extractFeGaussianBlur = props => {
+   }
+-  if (props.type) {
+-    extracted.type = props.type;
++  if (props.type !== undefined) {
++    extracted.type = normalizeEnum(props.type, COLOR_MATRIX_TYPES, 'matrix');
+   }
+   return extracted;
+ };
+@@ -60,7 +73,7 @@ export const extractFeComposite = props => {
+   const extracted = {
+     in1: props.in || '',
+     in2: props.in2 || '',
+-    operator1: props.operator || 'over'
++    operator1: normalizeEnum(props.operator, COMPOSITE_OPERATORS, 'over')
+   };
+   ['k1', 'k2', 'k3', 'k4'].forEach(key => {
+     if (props[key] !== undefined) {
+@@ -95,16 +108,16 @@ export const extractFeGaussianBlur = props => {
    if (Array.isArray(props.stdDeviation)) {
      extracted.stdDeviationX = Number(props.stdDeviation[0]) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation[1]) || 0;
@@ -1399,6 +1552,13 @@ index c152a736f2d7daae1ad169240158cc8c396e279e..c7a683ec80d6751aae6cf5cc6d3b8fc7
      extracted.stdDeviationX = Number(props.stdDeviation) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation) || 0;
    }
+-  if (props.edgeMode) {
+-    extracted.edgeMode = props.edgeMode;
++  if (props.edgeMode !== undefined) {
++    extracted.edgeMode = normalizeEnum(props.edgeMode, EDGE_MODES, 'none');
+   }
+   return extracted;
+ };
 diff --git a/src/elements/Svg.tsx b/src/elements/Svg.tsx
 index 7ec207c0ef22323d190e5bd92938db690c93cf7f..6081ec4149b8a9580dbb1c919b32f34d4227def0 100644
 --- a/src/elements/Svg.tsx
@@ -1413,20 +1573,105 @@ index 7ec207c0ef22323d190e5bd92938db690c93cf7f..6081ec4149b8a9580dbb1c919b32f34d
      const RNSVGSvgViewModule: Spec =
        // eslint-disable-next-line @typescript-eslint/no-var-requires
        require('../fabric/NativeSvgViewModule').default;
+diff --git a/src/elements/filters/Filter.tsx b/src/elements/filters/Filter.tsx
+index b40f6aa963c33b8abebd71ba582c5fa6842036c6..552673d938c3cdb7f6ac455044b644495d15b6a5 100644
+--- a/src/elements/filters/Filter.tsx
++++ b/src/elements/filters/Filter.tsx
+@@ -4,6 +4,21 @@ import RNSVGFilter from '../../fabric/FilterNativeComponent';
+ import { NumberProp, Units } from '../../lib/extract/types';
+ import Shape from '../Shape';
+ 
++const FILTER_UNITS: ReadonlySet<string> = new Set([
++  'userSpaceOnUse',
++  'objectBoundingBox',
++]);
++
++function normalizeFilterUnits(value: unknown, fallback: Units): Units {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (FILTER_UNITS.has(trimmed)) {
++      return trimmed as Units;
++    }
++  }
++  return fallback;
++}
++
+ export interface FilterProps {
+   children?: React.ReactNode;
+   id?: string;
+@@ -36,8 +51,8 @@ export default class Filter extends Shape<FilterProps> {
+       y,
+       width,
+       height,
+-      filterUnits,
+-      primitiveUnits,
++      filterUnits: normalizeFilterUnits(filterUnits, 'objectBoundingBox'),
++      primitiveUnits: normalizeFilterUnits(primitiveUnits, 'userSpaceOnUse'),
+     };
+     return (
+       <RNSVGFilter
 diff --git a/src/lib/extract/extractFilter.ts b/src/lib/extract/extractFilter.ts
-index 4fe6663891abbb8d7c4a2ed12d30256085f77490..abcfdfbfa29b4ed606cda1ba2da50ae6a81b38b8 100644
+index 4fe6663891abbb8d7c4a2ed12d30256085f77490..f48c8b6a58d68926b97206ac543a29d00239220c 100644
 --- a/src/lib/extract/extractFilter.ts
 +++ b/src/lib/extract/extractFilter.ts
-@@ -17,7 +17,7 @@ import extractBrush from './extractBrush';
+@@ -17,7 +17,44 @@ import extractBrush from './extractBrush';
  import extractOpacity from './extractOpacity';
  import { NumberProp } from './types';
  
 -const spaceReg = /\s+/;
 +const separatorReg = /[\s,]+/;
++const BLEND_MODES = new Set([
++  'unknown',
++  'normal',
++  'multiply',
++  'screen',
++  'darken',
++  'lighten',
++]);
++const COLOR_MATRIX_TYPES = new Set([
++  'matrix',
++  'saturate',
++  'hueRotate',
++  'luminanceToAlpha',
++]);
++const COMPOSITE_OPERATORS = new Set([
++  'over',
++  'in',
++  'out',
++  'atop',
++  'xor',
++  'arithmetic',
++]);
++const EDGE_MODES = new Set(['duplicate', 'wrap', 'none']);
++
++function normalizeEnum<T extends string>(
++  value: unknown,
++  allowed: ReadonlySet<string>,
++  fallback: T
++): T {
++  if (typeof value === 'string') {
++    const trimmed = value.trim();
++    if (allowed.has(trimmed)) {
++      return trimmed as T;
++    }
++  }
++  return fallback;
++}
  
  interface FilterPrimitiveCommonProps {
    x?: NumberProp;
-@@ -78,7 +78,8 @@ export const extractFeColorMatrix = (
+@@ -57,8 +94,8 @@ export const extractFeBlend = (
+   if (props.in2) {
+     extracted.in2 = props.in2;
+   }
+-  if (props.mode) {
+-    extracted.mode = props.mode;
++  if (props.mode !== undefined) {
++    extracted.mode = normalizeEnum(props.mode, BLEND_MODES, 'normal');
+   }
+ 
+   return extracted;
+@@ -78,15 +115,16 @@ export const extractFeColorMatrix = (
        extracted.values = [props.values];
      } else if (typeof props.values === 'string') {
        extracted.values = props.values
@@ -1436,7 +1681,26 @@ index 4fe6663891abbb8d7c4a2ed12d30256085f77490..abcfdfbfa29b4ed606cda1ba2da50ae6
          .map(parseFloat)
          .filter((el: number) => !isNaN(el));
      } else {
-@@ -140,18 +141,15 @@ export const extractFeGaussianBlur = (
+       console.warn('Invalid value for FeColorMatrix `values` prop');
+     }
+   }
+-  if (props.type) {
+-    extracted.type = props.type;
++  if (props.type !== undefined) {
++    extracted.type = normalizeEnum(props.type, COLOR_MATRIX_TYPES, 'matrix');
+   }
+ 
+   return extracted;
+@@ -98,7 +136,7 @@ export const extractFeComposite = (
+   const extracted: FeCompositeNativeProps = {
+     in1: props.in || '',
+     in2: props.in2 || '',
+-    operator1: props.operator || 'over',
++    operator1: normalizeEnum(props.operator, COMPOSITE_OPERATORS, 'over'),
+   };
+ 
+   (['k1', 'k2', 'k3', 'k4'] as const).forEach((key) => {
+@@ -140,23 +178,20 @@ export const extractFeGaussianBlur = (
    if (Array.isArray(props.stdDeviation)) {
      extracted.stdDeviationX = Number(props.stdDeviation[0]) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation[1]) || 0;
@@ -1463,3 +1727,10 @@ index 4fe6663891abbb8d7c4a2ed12d30256085f77490..abcfdfbfa29b4ed606cda1ba2da50ae6
      extracted.stdDeviationX = Number(props.stdDeviation) || 0;
      extracted.stdDeviationY = Number(props.stdDeviation) || 0;
    }
+-  if (props.edgeMode) {
+-    extracted.edgeMode = props.edgeMode;
++  if (props.edgeMode !== undefined) {
++    extracted.edgeMode = normalizeEnum(props.edgeMode, EDGE_MODES, 'none');
+   }
+   return extracted;
+ };

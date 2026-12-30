@@ -182,12 +182,7 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       {props.tile.content.kind === "svg" ? (
         <SvgAst
           ast={props.tile.content.ast}
-          override={{
-            ref: capture,
-            width: TILE_SIZE,
-            height: TILE_SIZE,
-            style: { width: TILE_SIZE, height: TILE_SIZE },
-          }}
+          override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
         />
       ) : (
         <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
