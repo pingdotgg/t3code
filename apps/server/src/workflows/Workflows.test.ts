@@ -2310,6 +2310,14 @@ it.effect("two agents run side by side, and one past its time limit is stopped",
           ["left", "completed"],
           ["right", "failed"],
         ]);
+        // Resuming after a timeout preserves the resumed attempt's automatic retry on transient failure.
+        yield* workflows.resume(run.runId);
+        yield* agents.started(run.runId, "right/2");
+        yield* agents.end(run.runId, "right/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(run.runId, "right/3");
+        yield* agents.end(run.runId, "right/3", { reply: "ok" });
+        const done = yield* workflows.waitFor(run.runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "done ok"]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -2408,6 +2416,7 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();
+    let stoppedRunId = "";
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2425,13 +2434,53 @@ it.effect("cancelling a run stops its agent, and a turn a person stopped is not 
         ]);
 
         const stopped = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x2" });
+        stoppedRunId = stopped.runId;
         yield* agents.started(stopped.runId, "write/0");
         yield* agents.end(stopped.runId, "write/0", { ending: "stopped", detail: "interrupted" });
         const paused = yield* workflows.waitFor(stopped.runId, status("paused"));
         assert.include(paused.detail ?? "", "stopped");
-        // Resuming is the person saying go on: the next round starts.
+        // Resuming is the person saying go on: the resumed attempt keeps its own automatic retry.
         yield* workflows.resume(stopped.runId);
-        yield* agents.started(stopped.runId, "write/1");
+        yield* agents.started(stopped.runId, "write/2");
+        yield* agents.end(stopped.runId, "write/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(stopped.runId, "write/3");
+        yield* agents.end(stopped.runId, "write/3", { output: { branch: "fix/3" } });
+        yield* workflows.waitFor(stopped.runId, (run) => run.detail === "merge");
+
+        // Missing or invalid structured output on round 0 also pauses and preserves retry on resume.
+        const invalid = yield* workflows.start("fix", { project: "p1" }, { idempotencyKey: "x3" });
+        yield* agents.started(invalid.runId, "write/0");
+        yield* agents.end(invalid.runId, "write/0", {});
+        yield* agents.started(invalid.runId, "write/0/correct/0");
+        yield* agents.end(invalid.runId, "write/0/correct/0", {});
+        yield* agents.started(invalid.runId, "write/0/correct/1");
+        yield* agents.end(invalid.runId, "write/0/correct/1", {
+          output: { branch: "fix/bad", commits: 0 },
+        });
+        const invalidPaused = yield* workflows.waitFor(invalid.runId, status("paused"));
+        assert.include(invalidPaused.detail ?? "", "did not fit");
+        yield* workflows.resume(invalid.runId);
+        yield* agents.started(invalid.runId, "write/2");
+        yield* agents.end(invalid.runId, "write/2", { ending: "failed", detail: "provider error" });
+        yield* agents.started(invalid.runId, "write/3");
+        yield* agents.end(invalid.runId, "write/3", { output: { branch: "fix/invalid" } });
+        yield* workflows.waitFor(invalid.runId, (run) => run.detail === "merge");
+      }),
+    );
+
+    // After a restart, the resumed even-round jump replays cleanly without re-running `write`.
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.signal(
+          { runId: stoppedRunId, wait: "merge" },
+          { choice: "Leave" },
+          {
+            id: "x2-leave",
+          },
+        );
+        const ended = yield* workflows.waitFor(stoppedRunId, status("stopped"));
+        assert.equal(ended.detail, "left");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
