@@ -282,7 +282,7 @@ export function selectSupersededWakeAnswerIds(
       if (entry.phase === "partial_answer" || entry.interrupted) continue;
       if (awaitingReplacement !== null) superseded.add(awaitingReplacement);
       awaitingReplacement = null;
-      answersUser = false;
+      if (entry.phase === "final_answer") answersUser = false;
     }
   }
   return superseded;

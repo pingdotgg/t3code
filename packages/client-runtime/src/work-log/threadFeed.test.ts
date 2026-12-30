@@ -557,6 +557,13 @@ it.each([undefined, "final_answer"] as const)("folds settled wakes, phase=%s", (
   expect(settledRows([steer("wake-a", 12, 8), reply("steered", "wake-a", 13, 9)])).toContain(
     "steered",
   );
+  const narration = {
+    ...reply("narration", "wake-a", 13, 9),
+    phase: undefined,
+  } as OrchestrationV2TurnItem;
+  expect(
+    settledRows([steer("wake-a", 12, 8), narration, reply("steered", "wake-a", 14, 9)]),
+  ).toContain("steered");
   expect(settledRows([], undefined, [steer("run-1", 1, 0)])).toContain("launched");
   for (const cutOffState of [{ phase: "partial_answer" }, { status: "interrupted" }] as const) {
     const cutOff = {
