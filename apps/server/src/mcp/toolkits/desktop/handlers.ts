@@ -57,10 +57,10 @@ export const layerAct = McpToolAccess.toLayer(DesktopActToolkit, {
       return yield* (yield* DesktopControl.DesktopControl).speakReply(input, from);
     }),
   ),
-  tandem_listening: McpToolAccess.actsAsCaller(({ on }) =>
+  tandem_listening: McpToolAccess.actsAsCaller(({ on, sleeping }) =>
     Effect.gen(function* () {
       const from = yield* caller;
-      return yield* (yield* DesktopControl.DesktopControl).setListening(on, from);
+      return yield* (yield* DesktopControl.DesktopControl).setListening(on, from, sleeping);
     }),
   ),
   tandem_voice: McpToolAccess.actsAsCaller((input) =>

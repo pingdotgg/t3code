@@ -237,7 +237,7 @@ function TandemMacSettings({
             <SettingsSwitchRow
               icon="mic"
               label={gt`Live session (experimental)`}
-              subtitle={gt`Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to.`}
+              subtitle={gt`Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.`}
               value={settings.tandemLiveSession}
               disabled={locked("tandemLiveSession")}
               onValueChange={(value) => void save({ tandemLiveSession: value })}

@@ -15,6 +15,7 @@ import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
+import * as TandemSessionPill from "./TandemSessionPill.ts";
 
 const THREAD = ThreadId.make("thread:bubble");
 
@@ -134,6 +135,61 @@ it.effect("asks once more when an utterance ends on words the model saw as tenta
     yield* session.hear(said("never mind", true));
     assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|never mind", "never mind|"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect("takes no words while asleep, until the source hears the user call it back", () =>
+  Effect.gen(function* () {
+    const { session, decide, events, reads } = yield* makeSession();
+    const outputs = yield* session.outputs.pipe(
+      Stream.filter(({ kind }) => kind === "listen"),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+    assert.isTrue(yield* session.hear(said("tell mom I'll call later", true)));
+    yield* Queue.offer(events, { kind: "wake" });
+    assert.deepStrictEqual(yield* Fiber.join(outputs), [
+      { kind: "listen", state: "sleeping" },
+      { kind: "listen", state: "listening" },
+    ]);
+    yield* session.hear({ ...said("open the dashboard"), id: "u2" });
+    assert.deepStrictEqual(yield* Queue.takeAll(reads), ["|open the dashboard"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "puts the pill to sleep before its microphone goes on, and follows the user's presses",
+  () =>
+    Effect.gen(function* () {
+      const { session, decide } = yield* makeSession();
+      const told = yield* Queue.unbounded<string>();
+      const tell = (line: string) => Queue.offer(told, line).pipe(Effect.asVoid);
+      const pill = yield* TandemSessionPill.make({
+        show: () => Effect.void,
+        reply: () => Effect.void,
+        listen: (on) => tell(`microphone ${on}`).pipe(Effect.as(on)),
+        mood: (mood) => tell(JSON.stringify(mood)),
+        screen: Effect.undefined,
+        reached: () => Effect.void,
+        toThread: () => Effect.void,
+      }).pipe(Effect.provideService(TandemSession.TandemSession, session));
+      assert.strictEqual(yield* Queue.take(told), '{"asking":false}');
+
+      assert.isTrue(yield* pill!.take({ kind: "listening", state: "off" }));
+      assert.strictEqual((yield* session.board).listening, "off");
+      // Decided on words from before the user closed the microphone.
+      yield* decide({ actions: [{ kind: "listen", state: "listening" }] });
+      assert.strictEqual((yield* session.board).listening, "off");
+      yield* pill!.take({ kind: "listening", state: "listening" });
+      yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+      assert.strictEqual(yield* Queue.take(told), '{"sleeping":true}');
+      assert.strictEqual(yield* Queue.take(told), "microphone true");
+      yield* pill!.take({ kind: "listening", state: "listening" });
+      assert.strictEqual((yield* session.board).listening, "listening");
+      yield* pill!.listen("off");
+      assert.strictEqual(yield* Queue.take(told), "microphone false");
+    }).pipe(Effect.scoped),
 );
 
 it("keeps a corrected bubble at work while its next run waits to start", () => {

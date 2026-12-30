@@ -85,6 +85,9 @@ const withBoard = (state: SessionState, change: Partial<TandemBoard>): SessionSt
   board: { ...state.board, ...change, revision: state.board.revision + 1 },
 });
 
+export const withListening = (state: SessionState, listening: TandemListeningState): SessionState =>
+  state.board.listening === listening ? state : withBoard(state, { listening });
+
 const withBubble = (
   state: SessionState,
   id: string,
@@ -311,11 +314,12 @@ const applyAction = (
         ],
       };
     case "listen":
+      // Off stays off until the user presses something; words from before can still be decided on.
+      if (state.board.listening === "off" || state.board.listening === action.state) {
+        return unchanged;
+      }
       return {
-        state:
-          state.board.listening === action.state
-            ? state
-            : withBoard(state, { listening: action.state }),
+        state: withListening(state, action.state),
         effects: [{ kind: "listen", state: action.state }],
       };
     // The approval bubble and its check are built with the control queue.

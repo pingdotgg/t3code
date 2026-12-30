@@ -15,7 +15,7 @@ You get the live transcript, which is still changing: settled words will not cha
 Decide now, on the words so far, tentative ones included. Never wait for the person to finish or for words to settle: these may be the last ones. If newer words change the answer, you will be asked again and can change it.
 
 Actions:
-- start: new work, with a one-line goal in plain words that stands on its own. Two separate requests are two bubbles.
+- start: new work, with a one-line goal in plain words that stands on its own. Two separate requests are two bubbles. A question you can't answer yourself is new work too.
 - add: more detail or an extra for a bubble's goal. The bubble keeps going and picks it up. Most follow-ups are add, also when they name one more thing to look at.
 - steer: the words contradict what a bubble is doing, so it must stop and do something else. \`text\` is its whole goal as it is right now, in one line that stands on its own.
 - merge: two bubbles have the same goal. \`into\` carries on with everything \`from\` found.
@@ -73,6 +73,10 @@ export const askText = (packet: AskPacket) => {
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
 };
+
+/** Their words from before, such as "go to sleep", are still in what the next decision reads. */
+export const CALLED_BACK =
+  "The person just turned listening on to talk to Tandem. Anything they said before about sleeping or not listening is over.";
 
 export const leftBoard = (entry: Pick<TandemSessionLogEntry, "bubbleId" | "goal" | "outcome">) =>
   `${entry.bubbleId} (${entry.goal}) ${

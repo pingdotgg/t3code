@@ -278,6 +278,18 @@ Decided by Braden:
   and off, so "go to sleep" and "stop listening altogether" are both things the user can tell
   Tandem.
 
+**Who owns the state.** The helper owns the microphone, so it is the truth about listening, sleeping
+and off, and reports every change as a `listening` event, whoever made it; the session's board
+follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
+A decision never opens a microphone that is off, because a late one can still rest on words from
+before the user closed it.
+Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
+starts a new recognizer, because the old one's text still holds what was said while it slept.
+
+**Waking.** The cluster call's `wake` event reaches the session as a decision source's `wake`. The
+fallback has nothing that hears it: until question 27 is answered, the pill's microphone button, a
+double press or a tap-then-hold wakes it.
+
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
 differs, so there is no mode to choose.
 
@@ -917,8 +929,12 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
     matching)? And a single-window screen share does not show Tandem's bubbles today, while approval
     bubbles must show during sharing.
 22. _Closed:_ words said during the first second of push-to-talk count.
-23. **Who owns the listening switch:** the session cuts the audio, or the orchestrator ignores it?
+23. **Who owns the listening switch:** built as: the session cuts the words off while it sleeps, so
+    the orchestrator never sees them. Confirm?
 24. _Closed:_ from off, click the pill or double-press Control.
 25. _Closed:_ "stop" means stop for a minute; the models work out the rest from context.
 26. _Later:_ how he sees the other running tasks, and what the pill shows when the newest one
     finishes.
+27. **Waking by voice on the fallback:** with no cluster call nothing listens for it. Ask the
+    subscription model about each thing said while asleep, use a small model on the Mac, or keep
+    the button and the Control key as the only ways?
