@@ -194,7 +194,6 @@ import {
   type OrchestrationV2WorkflowRunHandles,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
-  isBubbleThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -2288,7 +2287,7 @@ export const makeClaudeQueryRunner = (
         !Object.hasOwn(options.extraArgs ?? {}, "sdk-url") &&
         !options.executableArgs?.some((arg) => arg.startsWith("--sdk-url"))
           ? Object.entries(mcpServers ?? {}).filter(
-              ([name]) => !CLAUDE_T3_MCP_SERVERS.has(name) && input.retryMcpInBackground?.(name),
+              ([name]) => name !== CLAUDE_T3_MCP_SERVER && input.retryMcpInBackground?.(name),
             )
           : [];
       const closeStdio = Effect.sync(() => stdio?.close());
@@ -2882,7 +2881,7 @@ export const makeClaudeQueryRunner = (
           return yield* openQuery({ ...retry, options: { ...options, sessionId } });
         });
         const servers = input.options.mcpServers ?? {};
-        const userServers = Object.keys(servers).filter((name) => !CLAUDE_T3_MCP_SERVERS.has(name));
+        const userServers = Object.keys(servers).filter((name) => name !== CLAUDE_T3_MCP_SERVER);
         // Claude answers no request while it retries one server's connect, so which server
         // held registration twice is unknown; the last reopen keeps only T3's own server.
         const withoutUserServers = reopen({
@@ -2891,7 +2890,7 @@ export const makeClaudeQueryRunner = (
           options: {
             ...input.options,
             mcpServers: Object.fromEntries(
-              Object.entries(servers).filter(([name]) => CLAUDE_T3_MCP_SERVERS.has(name)),
+              Object.entries(servers).filter(([name]) => name === CLAUDE_T3_MCP_SERVER),
             ),
           },
         }).pipe(
@@ -3557,12 +3556,6 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
 const CLAUDE_T3_MCP_SERVER = "t3-code";
-// Holds the T3 tools a Tandem bubble has loaded from its first turn. The others stay behind ToolSearch.
-const CLAUDE_T3_DIRECT_MCP_SERVER = "t3-code-direct";
-const CLAUDE_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
-  CLAUDE_T3_MCP_SERVER,
-  CLAUDE_T3_DIRECT_MCP_SERVER,
-]);
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
@@ -3576,8 +3569,6 @@ export function claudeMcpQueryOverrides(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   /** A bot's policy: its T3 writes are never pre-approved, so each one waits for its asker. */
   readonly bot?: BotToolPolicy;
-  /** A Tandem bubble starts with the tools it nearly always uses. */
-  readonly bubble?: boolean;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3611,20 +3602,7 @@ export function claudeMcpQueryOverrides(input: {
         ]
       : input.readOnlySandbox
         ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
-        : [
-            CLAUDE_T3_MCP_TOOL_WILDCARD,
-            ...(input.bubble === true ? [`mcp__${CLAUDE_T3_DIRECT_MCP_SERVER}__*`] : []),
-          ];
-  const t3Server = (header?: "bubble" | "not-bubble") => ({
-    type: "http" as const,
-    url: session.endpoint,
-    headers: {
-      Authorization: session.authorizationHeader,
-      ...(header === undefined ? {} : { [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: header }),
-    },
-    timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
-  });
-  const split = input.bubble === true && bot === undefined && !input.readOnlySandbox;
+        : [CLAUDE_T3_MCP_TOOL_WILDCARD];
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
@@ -3632,10 +3610,14 @@ export function claudeMcpQueryOverrides(input: {
     ...withDisallowed,
     mcpServers: {
       ...claudeUserMcpServers(tools.servers),
-      [CLAUDE_T3_MCP_SERVER]: t3Server(split ? "not-bubble" : undefined),
-      ...(split
-        ? { [CLAUDE_T3_DIRECT_MCP_SERVER]: { ...t3Server("bubble"), alwaysLoad: true } }
-        : {}),
+      [CLAUDE_T3_MCP_SERVER]: {
+        type: "http",
+        url: session.endpoint,
+        headers: {
+          Authorization: session.authorizationHeader,
+        },
+        timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+      },
     },
     ...claudeToolSwitchSettings(tools),
   };
@@ -11635,7 +11617,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
             for (const status of statuses) {
-              if (status.scope === "claudeai" || CLAUDE_T3_MCP_SERVERS.has(status.name)) continue;
+              if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               if (liveQuery.options.mcpServers?.[status.name]) {
                 const key = startupKey(liveQuery.options, liveQuery.program, status.name);
                 const version = liveQuery.claudeCodeVersion;
@@ -11734,7 +11716,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               !toolCall.toolName.startsWith("mcp__") ||
               toolCall.toolName.startsWith("mcp__t3-code__") ||
-              toolCall.toolName.startsWith("mcp__t3-code-direct__") ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;
@@ -17165,9 +17146,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const { context } = asker;
           // T3's own tools leave what they ask with the thread's MCP session while they wait.
           // A request is T3's when it is one of those, whatever a server calls itself.
-          const ownRequest = CLAUDE_T3_MCP_SERVERS.has(request.serverName)
-            ? yield* mcpSessions.claimApprovalRequest(context.input.threadId, request.message)
-            : undefined;
+          const ownRequest =
+            request.serverName === CLAUDE_T3_MCP_SERVER
+              ? yield* mcpSessions.claimApprovalRequest(context.input.threadId, request.message)
+              : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
           const sessionGrantOffered =
             ownRequest === undefined &&
@@ -17611,7 +17593,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
             ...(queryPolicy.bot === undefined ? {} : { bot: queryPolicy.bot.toolPolicy }),
-            bubble: isBubbleThread(turnInput.appThread),
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),

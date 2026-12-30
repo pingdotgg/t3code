@@ -934,29 +934,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
   });
 
-  it("gives a Tandem bubble its usual tools without a search, and other threads one server", () => {
-    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-bubble"));
-    const server = T3_MCP_SERVERS["t3-code"];
-    const headers = (tools: string) => ({ ...server.headers, "t3-direct-tools": tools });
-    assert.deepEqual(
-      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false, bubble: true }),
-      {
-        allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD, "mcp__t3-code-direct__*"],
-        mcpServers: {
-          "t3-code": { ...server, headers: headers("not-bubble") },
-          "t3-code-direct": { ...server, headers: headers("bubble"), alwaysLoad: true },
-        },
-      },
-    );
-    assert.deepEqual(
-      ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: false, bubble: false }),
-      {
-        allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],
-        mcpServers: T3_MCP_SERVERS,
-      },
-    );
-  });
-
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = makeMcpSession(threadId);

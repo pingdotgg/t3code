@@ -44,7 +44,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import { isBubbleThread, OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -111,7 +111,7 @@ import {
 import { resolveT3McpToolId, type T3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
-  isListedForDirectTools,
+  CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
@@ -223,6 +223,7 @@ import {
   SLACK_SEND_MESSAGE_TOOL,
 } from "./toolkits/personalSlack/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import { withBubbleTools } from "./BubbleTools.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { BOT_ROUTINES_TOOL, BotRoutinesToolkit } from "./toolkits/botRoutines/tools.ts";
@@ -504,6 +505,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const isBubble = (threadId: ThreadId) =>
+    Option.isNone(projections)
+      ? Effect.succeed(false)
+      : projections.value.getThreadShell(threadId).pipe(
+          Effect.map((thread) => thread !== null && isBubbleThread(thread)),
+          Effect.orElseSucceed(() => false),
+        );
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
   // The descriptor reads files, and every forwarded call passes here.
@@ -712,6 +720,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
+    const { thread, tandemLiveSession } = admitted;
+    const markTools =
+      tandemLiveSession && thread !== undefined
+        ? withBubbleTools(isBubble(thread.threadId))
+        : Effect.succeed<HttpServerResponse.HttpServerResponse>;
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     const requestScope = yield* Effect.scope;
     const pending = new Set<McpSchema.RequestId>();
@@ -742,6 +755,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             });
           }),
       }),
+      Effect.flatMap(markTools),
       Effect.map((response) => trackToolReplies(response, pending)),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
@@ -2592,7 +2606,8 @@ const layerDeferredListing = McpServer.visibility(
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
         providerSessionId !== undefined &&
-        !isListedForDirectTools(headers[MCP_DIRECT_TOOLS_HEADER], target)
+        headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&
+        !CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target)
       ) {
         return false;
       }
