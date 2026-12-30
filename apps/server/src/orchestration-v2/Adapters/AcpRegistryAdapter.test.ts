@@ -3014,6 +3014,25 @@ describe("AcpRegistryAdapter", () => {
           usageStatus: "unavailable",
           hasSubagents: false,
         });
+
+        yield* emit(
+          reg.controller(),
+          u.chunk("wake reply"),
+          u.idle("end_turn", { usage: secondUsage }),
+        );
+        yield* Queue.take(reg.offered);
+        const wake = yield* reg.thread.turn("v2 continuation", {
+          ...reg.continuation,
+          runOrdinal: 4,
+          providerTurnOrdinal: 4,
+        });
+        assert.deepEqual(readTurnUsage(yield* wake.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 500,
+          outputTokens: 30,
+        });
       }).pipe(Effect.provide(layerTest)),
   );
 });

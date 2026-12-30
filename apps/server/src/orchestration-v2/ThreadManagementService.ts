@@ -1660,10 +1660,12 @@ const make = Effect.gen(function* () {
           (input.untilStarted === true && run.status !== "queued"),
       };
     });
-    const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const delegatedWorkResult = Effect.fnUntraced(function* (
+      run: OrchestrationV2Run,
+      all: Effect.Success<ReturnType<typeof readDelegatedWork>>,
+    ) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-      const all = yield* readDelegatedWork(input);
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source
@@ -1860,31 +1862,26 @@ const make = Effect.gen(function* () {
         runs: records.runs,
       };
     });
-    const blockingQuestions = Effect.fnUntraced(function* (
+    // A live question holds its run, so it counts while that run works. A message question's answer
+    // can start a run of its own, so it also counts after the run that asked it ended.
+    const openQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
+      runtimeRequests: Effect.Success<ReturnType<typeof readDelegatedWork>>["runtimeRequests"],
     ) {
       const active = runs.filter(
         (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
       );
-      if (active.length === 0) return [];
-      const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
-        runtimeRequestStatuses: ["pending"],
-      });
-      const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
-      );
+      const questions = runtimeRequests.filter((request) => request.kind === "user_input");
       const ids: RuntimeRequestId[] = [];
       if (questions.length > 0) {
         const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
           nodeIds: questions.map((question) => question.nodeId),
         });
-        const activeNodes = new Set(
-          nodes
-            .filter((node) => active.some((run) => run.id === node.runId))
-            .map((node) => node.id),
-        );
-        for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
+        for (const { id, nodeId, responseCapability } of questions) {
+          const { type } = responseCapability;
+          const asking = type === "message" ? runs : type === "live" ? active : [];
+          const node = nodes.find((candidate) => candidate.id === nodeId);
+          if (asking.some((run) => run.id === node?.runId)) ids.push(id);
         }
       }
       return ids.toSorted();
@@ -1893,17 +1890,28 @@ const make = Effect.gen(function* () {
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
       const current = yield* outcome(runs);
+      const work =
+        current.settled && untilDelegatedWorkSettled ? yield* readDelegatedWork(input) : undefined;
       // Only the runs whose work holds this wait open can ask its caller a question.
       const delegated =
-        current.settled && untilDelegatedWorkSettled
-          ? yield* delegatedWorkResult(current.run)
-          : undefined;
+        work === undefined ? undefined : yield* delegatedWorkResult(current.run, work);
       if (input.questionCursor !== undefined && !current.held) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(
-          delegated?.runs ?? [current.run],
-        );
+        // A question answered after the result was read still counts as open. Otherwise no task
+        // would follow the run its answer started.
+        const requests =
+          current.run.status === "queued"
+            ? []
+            : (
+                work ??
+                (yield* getProjectThreadRecords(input, ["runtimeRequests"], {
+                  runtimeRequestStatuses: ["pending"],
+                }))
+              ).runtimeRequests;
+        const asking = delegated?.runs ?? [current.run];
+        const pendingQuestionRequestIds = yield* openQuestions(asking, requests);
+        const resultRun = delegated?.resultRun;
         if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
-          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+          return { ...current, settled: true, resultRun, pendingQuestionRequestIds };
         }
       }
       if (!delegated) return { ...current, resultRun: undefined };

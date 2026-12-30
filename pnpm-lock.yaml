@@ -364,6 +364,7 @@ overrides:
   '@react-native-menu/menu': 2.0.0
   '@react-navigation/native-stack': 7.21.0
   dbus-next: 0.10.2
+  playwright-core: 1.64.1
   node-pty: 1.2.0-beta.15
   prosemirror-view: 1.42.3
   '@e2e-dev/core': 0.24.0
@@ -497,9 +498,10 @@ patchedDependencies:
   nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
   nitro-ui-dev@0.6.1: 3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de
   nitro-ui-navigation@0.6.1: 48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5
-  nitro-ui-renderer@0.6.1: c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868
+  nitro-ui-renderer@0.6.1: 1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4
   nitro-ui-runtime@0.6.1: 8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718
   node-pty@1.2.0-beta.15: baeeeb71bb6889010408bed607ca71f8699497fc26ca4cc7e0eefd006a806eff
+  playwright-core@1.64.1: caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794
   prosemirror-view@1.42.3: 44e8c5e64c27d3912e6b85f9781737c7bfebaaaac51a16dd5aee3e394892c6f8
   react-native-gesture-handler@3.5.0: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
   react-native-image-viewing@0.2.2: b70ddce65547daead76b04b418af905d20e0e6da79696052db8063feb43a114c
@@ -595,7 +597,7 @@ importers:
         version: 3.3.6
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       react-grab:
         specifier: ^0.1.32
         version: 0.1.44(react@19.3.0)
@@ -1069,7 +1071,7 @@ importers:
         version: 0.6.1(patch_hash=48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5)(@types/react@19.3.0)
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       nitro-ui-runtime:
         specifier: 0.6.1
         version: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
@@ -1097,7 +1099,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Highlights:
     dependencies:
@@ -1112,7 +1114,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Platform:
     dependencies:
@@ -1127,7 +1129,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Terminal:
     dependencies:
@@ -1136,7 +1138,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3UIKit:
     dependencies:
@@ -1145,7 +1147,7 @@ importers:
         version: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-ui-renderer:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+        version: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
 
   apps/mobile-nitro/Modules/T3Voice:
     dependencies:
@@ -1286,7 +1288,7 @@ importers:
         version: 1.31.1
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -2613,9 +2615,6 @@ importers:
       hast-util-sanitize:
         specifier: ^5.0.2
         version: 5.0.2
-      jsonc-parser:
-        specifier: 'catalog:'
-        version: 3.3.1
       jszip:
         specifier: 'catalog:'
         version: 3.10.1
@@ -3181,7 +3180,7 @@ importers:
         version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
       playwright-core:
         specifier: 1.64.1
-        version: 1.64.1
+        version: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
       plist:
         specifier: 'catalog:'
         version: 3.1.1
@@ -17756,7 +17755,7 @@ snapshots:
   '@e2e-dev/web@0.15.5(e2e@0.24.0(ai@7.0.187(zod@4.6.7)))':
     dependencies:
       e2e: 0.24.0(ai@7.0.187(zod@4.6.7))
-      playwright-core: 1.64.1
+      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
 
   '@earendil-works/pi-agent-core@1.10.0(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1(supports-color@8.1.1))(supports-color@8.1.1)(undici@8.12.4)(ws@8.22.0(patch_hash=c1ddad6de7506c770c85729ff92c6953ec01d0cfb5a25b4b64dc6272f154663f))(zod@4.6.7)':
     dependencies:
@@ -27202,7 +27201,7 @@ snapshots:
       nitro-networking: 0.6.1
       nitro-ui-core: 0.6.1
       nitro-ui-dev: 0.6.1(patch_hash=3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de)
-      nitro-ui-renderer: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       oxc-transform-react: 0.156.0
       oxc-walker: 1.1.1(@oxc-project/types@0.161.0)(oxc-parser@0.161.0)(rolldown@1.3.4)
@@ -27227,7 +27226,7 @@ snapshots:
       nitro-ui-layout: 0.6.1
       nitro-ui-layout-starlight: 0.6.1
       nitro-ui-navigation: 0.6.1(patch_hash=48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5)(@types/react@19.3.0)
-      nitro-ui-renderer: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       nitrogen: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       zod: 4.6.7
@@ -27247,7 +27246,7 @@ snapshots:
   nitro-ui-glass@0.6.1(@types/react@19.3.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       react: 19.3.0
     transitivePeerDependencies:
       - '@types/react'
@@ -27258,7 +27257,7 @@ snapshots:
       nitro-ui-bundler: 0.6.1(patch_hash=a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
       nitro-ui-core: 0.6.1
       nitro-ui-dev: 0.6.1(patch_hash=3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de)
-      nitro-ui-renderer: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       nitro-ui-runtime: 0.6.1(patch_hash=8f0ab04c397f5a8b094bef519276c1231e21aacb16057b3cde9d571aa1a34718)
       react: 19.3.0
       rolldown: 1.3.4
@@ -27279,13 +27278,13 @@ snapshots:
       '@react-navigation/core': 7.24.0(react@19.3.0)
       '@react-navigation/routers': 7.6.5
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
-      nitro-ui-renderer: 0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0)
+      nitro-ui-renderer: 0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0)
       react: 19.3.0
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
 
-  nitro-ui-renderer@0.6.1(patch_hash=c86328d56c63f6f4829b9f1cfa4f9dabe21019556f775b176a2295dca4749868)(@types/react@19.3.0):
+  nitro-ui-renderer@0.6.1(patch_hash=1bd4e09be17813684ddcdfb85c4869ffe2fa01a97e28c5e4ab50a9e3c226e9e4)(@types/react@19.3.0):
     dependencies:
       '@types/react-reconciler': 0.34.1(@types/react@19.3.0)
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
@@ -28073,11 +28072,11 @@ snapshots:
       pvutils: 1.1.5
       tslib: 2.8.1
 
-  playwright-core@1.64.1: {}
+  playwright-core@1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794): {}
 
   playwright@1.64.1:
     dependencies:
-      playwright-core: 1.64.1
+      playwright-core: 1.64.1(patch_hash=caa93a48268da2e11e05f869f87a882f08bc73c53f5129db95cd02510c659794)
 
   plist@3.1.0:
     dependencies:
