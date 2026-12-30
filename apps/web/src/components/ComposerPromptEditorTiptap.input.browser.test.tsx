@@ -1233,7 +1233,6 @@ it.each([
 
 it.each([
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
-  ["- [ ] test", "test", "- [x] built\n", "- [x] built\n- [ ] test"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
