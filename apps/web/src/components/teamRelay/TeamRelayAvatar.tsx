@@ -1,5 +1,5 @@
 import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { BotAvatar } from "../bots/botPresentation";
@@ -35,6 +35,11 @@ const PRESENCE_CLASSES: Record<TeamRelayPresence, string> = {
   dnd: "bg-destructive",
   offline: "border border-muted-foreground/70",
 };
+
+/** Org-directory (TruSphere) photos by person, from the people provider; none outside it. */
+export const TeamRelayPhotosContext = createContext<
+  ((pubkey: string) => string | undefined) | null
+>(null);
 
 /** URLs that failed once; every later avatar for them shows initials without asking again. */
 const failedPictures = new Set<string>();
@@ -72,7 +77,8 @@ export function TeamRelayAvatar({
         ? "ring-messaging-elevated"
         : "ring-background";
   const person = personOf(pubkey, people);
-  const picture = pictureOverride ?? personPicture(pubkey, people);
+  const photoOf = useContext(TeamRelayPhotosContext);
+  const picture = pictureOverride ?? photoOf?.(pubkey) ?? personPicture(pubkey, people);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const showPicture =
     picture !== undefined && failedUrl !== picture && !failedPictures.has(picture);

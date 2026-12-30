@@ -1,4 +1,5 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { startsMessageRun } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon } from "lucide-react";
@@ -14,9 +15,6 @@ import {
 } from "./TeamRelayMessageRow";
 import { cn } from "~/lib/utils";
 import { createdAt, type TeamRelayMessageItem } from "./teamRelayChat.logic";
-
-/** Follow-ups from one author within this many seconds share one avatar and name. */
-const GROUP_SECONDS = 300;
 
 /** Further than this from the end, the newest message is out of view and Jump to latest shows. */
 const AWAY_FROM_END_PX = 64;
@@ -172,8 +170,7 @@ export function TeamRelayTimeline({
               previous !== undefined &&
               !previous.removed &&
               !item.removed &&
-              previous.message.author === item.message.author &&
-              item.message.createdAt - previous.message.createdAt <= GROUP_SECONDS;
+              !startsMessageRun(previous.message, item.message, overview.people);
             const responses = replies.get(item.id);
             return (
               <div className="messages-timeline-row-frame" data-timeline-row-kind="message">

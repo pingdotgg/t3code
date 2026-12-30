@@ -10,6 +10,7 @@ import {
   type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts/teamRelayChat";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayPersonCard } from "@t3tools/contracts/teamRelayPeople";
 import {
   type TruSpherePushDevice,
   type TruSpherePushPlatform,
@@ -169,15 +170,61 @@ export function initialsFor(name: string) {
   return `${[...words[0]!][0] ?? ""}${[...words.at(-1)!][0] ?? ""}`.toUpperCase();
 }
 
+/**
+ * Avatars by message author: the TruSphere photo first (cards are signed links the server
+ * refreshes), then the relay profile's, then initials. Device keys resolve to the person's main
+ * key, so one person has one photo and colour everywhere. Builds its lookups once per call.
+ */
+export function messageAvatars(
+  people: ReadonlyArray<TeamRelayChatPerson>,
+  cards: ReadonlyArray<TeamRelayPersonCard> | undefined,
+) {
+  const byKey = new Map(people.map((person) => [person.pubkey, person]));
+  const main = (pubkey: string) => byKey.get(pubkey)?.sameAs ?? pubkey;
+  const pictures = new Map<string, string>();
+  for (const person of people)
+    if (person.picture && (person.sameAs === undefined || !pictures.has(person.sameAs)))
+      pictures.set(main(person.pubkey), person.picture);
+  for (const card of cards ?? [])
+    if (card.avatarUrl) pictures.set(main(card.pubkey), card.avatarUrl);
+  return (author: string) => {
+    const key = main(author);
+    const person = byKey.get(key) ?? byKey.get(author);
+    return {
+      initials: initialsFor(person?.displayName ?? author.slice(0, 8)),
+      color: avatarColorIndex(key),
+      picture: pictures.get(key),
+      bot: person?.bot === true,
+    };
+  };
+}
+
+/** Messages from one person this close together share one avatar and name, Slack-style. */
+const MESSAGE_RUN_SECONDS = 300;
+
+/** Whether `message` opens a new run (shows avatar and name) after `previous`. */
+export function startsMessageRun(
+  previous: TeamRelayChatMessage | undefined,
+  message: TeamRelayChatMessage,
+  people: ReadonlyArray<TeamRelayChatPerson>,
+) {
+  if (!previous) return true;
+  const main = (pubkey: string) =>
+    people.find((person) => person.pubkey === pubkey)?.sameAs ?? pubkey;
+  const gap = message.createdAt - previous.createdAt;
+  return main(previous.author) !== main(message.author) || gap < 0 || gap > MESSAGE_RUN_SECONDS;
+}
+
 function pingAvatar(
   title: string,
   person: TeamRelayChatPerson | undefined,
   statuses: ReturnType<typeof presenceByPerson>,
+  avatars: ReturnType<typeof messageAvatars>,
 ) {
   return {
     initials: initialsFor(title),
     color: avatarColorIndex(person?.pubkey ?? title),
-    picture: person?.picture,
+    picture: person ? avatars(person.pubkey).picture : undefined,
     bot: person?.bot === true,
     online: !!person && !person.bot && statuses.get(person.pubkey) === "online",
   };
@@ -188,8 +235,10 @@ export function pingRecipients(
   live: TeamRelayLiveState | null,
   now: number,
   query: string,
+  cards?: ReadonlyArray<TeamRelayPersonCard>,
 ) {
   const statuses = presenceByPerson(overview.people, live?.presence, now);
+  const avatars = messageAvatars(overview.people, cards);
   const recent = new Map<string, number>();
   for (const channel of overview.channels) {
     if (channel.kind !== "dm" || channel.archived || !channel.member) continue;
@@ -199,7 +248,7 @@ export function pingRecipients(
   const people = otherPeople(overview).map((person) => ({
     key: person.pubkey,
     title: person.displayName,
-    avatar: pingAvatar(person.displayName, person, statuses),
+    avatar: pingAvatar(person.displayName, person, statuses, avatars),
     kind: "person" as const,
     botLabel: !person.bot
       ? null
@@ -218,7 +267,7 @@ export function pingRecipients(
     .map((c) => ({
       key: "g:" + c.groupId,
       title: c.name,
-      avatar: pingAvatar(c.name, undefined, statuses),
+      avatar: pingAvatar(c.name, undefined, statuses, avatars),
       kind: "channel" as const,
       botLabel: null,
     }))
@@ -251,7 +300,9 @@ export function pingInbox(
   query: string,
   you: string,
   attachment: string,
+  cards?: ReadonlyArray<TeamRelayPersonCard>,
 ) {
+  const avatars = messageAvatars(overview.people, cards);
   const needle = query.trim().toLowerCase();
   const sections = messagingSections(overview, live?.pings);
   const statuses = presenceByPerson(overview.people, live?.presence, now);
@@ -274,7 +325,7 @@ export function pingInbox(
           section: section.id,
           muted,
           preview,
-          avatar: pingAvatar(row.title, row.person, statuses),
+          avatar: pingAvatar(row.title, row.person, statuses, avatars),
           badge: row.mentionCount
             ? "@" + row.mentionCount
             : row.unreadCount

@@ -6,15 +6,14 @@ import {
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { AppBar } from "../../components/ui/AppBar";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import { usePresenceClock, PRESENCE_DOT_CLASS } from "./MessagingConversationHeader";
+import { usePresenceClock } from "./MessagingConversationHeader";
 import { usePlacesButton } from "../layout/workspace/PlacesButton";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
-import { Image, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
@@ -31,7 +30,13 @@ import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { openAccount } from "../layout/account-presentation";
 import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore";
-import { chatFailure, teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState";
+import {
+  chatFailure,
+  teamRelayEnvironment,
+  useMessagingEnvironmentId,
+  useTruSphereCards,
+} from "./messagingState";
+import { PingAvatar } from "./PingAvatar";
 
 const SECTION_TITLES: Record<MessagingSectionId | "pinned", string | Msg> = {
   pinned: msg("Pinned"),
@@ -93,6 +98,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } }),
   );
+  const cards = useTruSphereCards(environmentId, overview.data?.people);
   const open = (conversationKey: string) =>
     navigation.navigate("MessagingConversation", { environmentId, conversationKey });
 
@@ -107,7 +113,7 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
     );
   }
   const data = overview.data;
-  const sections = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`);
+  const sections = pingInbox(data, live.data, now, prefs, query, gt`You`, gt`Attachment`, cards);
   return (
     <>
       <AppBar
@@ -187,61 +193,6 @@ function ConversationList(props: { readonly environmentId: EnvironmentId }) {
   );
 }
 
-const COLORS = [
-  "bg-primary",
-  "bg-teal-700",
-  "bg-violet-700",
-  "bg-orange-700",
-  "bg-indigo-600",
-  "bg-cyan-700",
-];
-
-function PingAvatar({
-  avatar,
-  channel,
-}: {
-  readonly avatar: PingRow["avatar"];
-  readonly channel: boolean;
-}) {
-  const [failed, setFailed] = useState<string>();
-  return (
-    <View
-      className={cn(
-        "size-11 items-center justify-center rounded-full",
-        channel ? "bg-grouped-card" : COLORS[avatar.color % COLORS.length],
-      )}
-    >
-      {channel ? (
-        <Text className="text-xl text-foreground-secondary">#</Text>
-      ) : avatar.bot ? (
-        <SymbolView name="robot" size={23} tintColorClassName="accent-primary-foreground" />
-      ) : avatar.picture && avatar.picture !== failed ? (
-        <Image
-          source={{ uri: avatar.picture }}
-          className="size-11 rounded-full"
-          onError={() => setFailed(avatar.picture)}
-        />
-      ) : (
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.3}
-          className="font-t3-bold text-sm text-primary-foreground"
-        >
-          {avatar.initials}
-        </Text>
-      )}
-      {avatar.online ? (
-        <View
-          className={cn(
-            "absolute bottom-0 right-0 size-3 rounded-full border-2 border-screen",
-            PRESENCE_DOT_CLASS.online,
-          )}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOpen: () => void }) {
   const gt = useGT();
   return (
@@ -253,7 +204,7 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
       )}
       onPress={onOpen}
     >
-      <PingAvatar avatar={row.avatar} channel={row.section === "channels"} />
+      <PingAvatar avatar={row.avatar} channel={row.section === "channels"} size="list" />
       <View className="min-w-0 flex-1 flex-row items-center gap-2 border-b border-border-subtle py-3">
         <View className="min-w-0 flex-1 gap-0.5">
           <Text
@@ -327,7 +278,8 @@ export function NewMessageScreen({
     label: "Messaging",
     reportFailure: false,
   });
-  const groups = overview.data ? pingRecipients(overview.data, live.data, now, query) : [];
+  const cards = useTruSphereCards(environmentId, overview.data?.people);
+  const groups = overview.data ? pingRecipients(overview.data, live.data, now, query, cards) : [];
   const titles = {
     frequent: gt`Frequent`,
     people: gt`People`,
@@ -395,7 +347,7 @@ export function NewMessageScreen({
                 onPress={() => void choose(row)}
                 className="flex-row items-center gap-3 px-4 py-2 active:bg-row-hover"
               >
-                <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} />
+                <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} size="list" />
                 <Text className="flex-1 font-t3-medium text-base">
                   {row.title}
                   {row.botLabel ? (

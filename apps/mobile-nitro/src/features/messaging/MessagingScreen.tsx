@@ -9,9 +9,7 @@ import {
   type MessagingSectionId,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
@@ -34,7 +32,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { FieldRow } from "../settings/controls.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { flipSavedMessage, useMessagingPrefs } from "./messagingPrefsStore.ts";
-import { teamRelayEnvironment, useMessagingEnvironmentId } from "./messagingState.ts";
+import {
+  teamRelayEnvironment,
+  useMessagingEnvironmentId,
+  useTruSphereCards,
+} from "./messagingState.ts";
+import { PingAvatar } from "./PingAvatar.tsx";
 
 const SECTION_TITLES: Record<MessagingSectionId | "pinned", string | Msg> = {
   pinned: msg("Pinned"),
@@ -110,6 +113,7 @@ function ConversationList(props: {
 
   const overview = AsyncResult.getOrElse(overviewResult, () => null);
   const live = AsyncResult.getOrElse(liveResult, () => null);
+  const cards = useTruSphereCards(environmentId, overview?.people);
   const open = (conversationKey: string) =>
     navigation.navigate("MessagingConversation", { environmentId, conversationKey });
 
@@ -134,6 +138,7 @@ function ConversationList(props: {
     query,
     m(msg("You")),
     m(msg("Attachment")),
+    cards,
   );
   return (
     <ScrollPage gap={20} paddingTop={12} paddingBottom={16} paddingHorizontal={16}>
@@ -183,46 +188,6 @@ function ConversationList(props: {
   );
 }
 
-function PingAvatar({
-  avatar,
-  channel,
-}: {
-  readonly avatar: PingRow["avatar"];
-  readonly channel: boolean;
-}) {
-  const theme = useTheme();
-  const colors = [theme.primary, "#0f766e", "#6d28d9", "#c2410c"];
-  return (
-    <View
-      layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
-      style={{
-        background: channel ? theme.subtle : colors[avatar.color % colors.length]!,
-        cornerRadius: 20,
-      }}
-    >
-      {channel ? (
-        <Text fontSize={19} color={theme.muted}>
-          #
-        </Text>
-      ) : avatar.bot ? (
-        <Icon name="cpu" size={20} color={theme.primaryForeground} />
-      ) : avatar.picture ? (
-        <RemoteImage url={avatar.picture} size={40} />
-      ) : (
-        <Text fontSize={14} color={theme.primaryForeground}>
-          {avatar.initials}
-        </Text>
-      )}
-      {avatar.online ? (
-        <View
-          layout={{ position: "absolute", right: 0, bottom: 0, width: 10, height: 10 }}
-          style={{ background: "#10b981", cornerRadius: 5 }}
-        />
-      ) : null}
-    </View>
-  );
-}
-
 function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOpen: () => void }) {
   const theme = useTheme();
   const m = useMessages();
@@ -232,7 +197,7 @@ function ConversationRow({ row, onOpen }: { readonly row: PingRow; readonly onOp
       layout={{ flexDirection: "row", alignItems: "center", padding: 12, gap: 10 }}
       style={{ opacity: row.muted || row.archived ? 0.6 : 1 }}
     >
-      <PingAvatar avatar={row.avatar} channel={row.section === "channels"} />
+      <PingAvatar avatar={row.avatar} channel={row.section === "channels"} size={40} />
       <View layout={{ flex: 1, gap: 3 }}>
         <Text
           fontSize={16}
@@ -292,7 +257,8 @@ export function NewMessageScreen() {
     useAtomValue(teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } })),
     () => null,
   );
-  const groups = overview ? pingRecipients(overview, live, now, query) : [];
+  const cards = useTruSphereCards(environmentId, overview?.people);
+  const groups = overview ? pingRecipients(overview, live, now, query, cards) : [];
   const titles = {
     frequent: m(msg("Frequent")),
     people: m(msg("People")),
@@ -355,7 +321,7 @@ export function NewMessageScreen() {
               onPress={() => void choose(row)}
               layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}
             >
-              <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} />
+              <PingAvatar avatar={row.avatar} channel={row.kind === "channel"} size={40} />
               <Text layout={{ flex: 1 }} fontSize={16} color={theme.foreground} numberOfLines={0}>
                 {row.title + (row.botLabel ? " · " + labels[row.botLabel] : "")}
               </Text>

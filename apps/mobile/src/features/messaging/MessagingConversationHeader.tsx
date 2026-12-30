@@ -8,7 +8,7 @@ import type {
 import { useNavigation } from "@react-navigation/native";
 import { part, plural, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Image, Platform, Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -46,9 +46,11 @@ function initialsOf(name: string): string {
 function ConversationHeaderTitle(props: {
   readonly name: string;
   readonly presence: TeamRelayPresenceStatus | null;
+  readonly picture: string | undefined;
   readonly onPress: () => void;
 }) {
   const gt = useGT();
+  const [failed, setFailed] = useState<string>();
   const dotClass = props.presence === null ? null : PRESENCE_DOT_CLASS[props.presence];
   return (
     <Pressable
@@ -60,6 +62,13 @@ function ConversationHeaderTitle(props: {
       {props.presence === null ? null : (
         <View className="relative h-7 w-7 items-center justify-center rounded-full bg-subtle">
           <Text className="font-t3-semibold text-xs text-foreground">{initialsOf(props.name)}</Text>
+          {props.picture && props.picture !== failed ? (
+            <Image
+              source={{ uri: props.picture }}
+              className="absolute h-7 w-7 rounded-full"
+              onError={() => setFailed(props.picture)}
+            />
+          ) : null}
           {dotClass === null ? null : (
             <View
               className={cn(
@@ -88,6 +97,8 @@ const titleRenderer = (props: Parameters<typeof ConversationHeaderTitle>[0]) => 
 export function MessagingConversationBar(props: {
   readonly title: string;
   readonly presence: TeamRelayPresenceStatus | null;
+  /** The other person's photo in a 1:1 DM. */
+  readonly picture?: string | undefined;
   readonly inThread: boolean;
   readonly onOpenSettings: () => void;
 }) {
@@ -102,6 +113,7 @@ export function MessagingConversationBar(props: {
   const titleProps = {
     name: props.title,
     presence: props.presence,
+    picture: props.picture,
     onPress: props.onOpenSettings,
   };
   return (
@@ -121,7 +133,7 @@ export function MessagingConversationBar(props: {
       {Platform.OS === "ios" ? (
         <NativeStackScreenOptions
           options={{ headerTitle: titleRenderer(titleProps) }}
-          optionsVersion={[props.title, props.presence]}
+          optionsVersion={[props.title, props.presence, props.picture]}
         />
       ) : null}
     </>

@@ -1,3 +1,4 @@
+import type { TeamRelayPersonCard } from "@t3tools/contracts/teamRelayPeople";
 import type {
   TeamRelayChatChannel,
   TeamRelayChatMessage,
@@ -11,6 +12,7 @@ import {
   draftMentions,
   markUnreadAction,
   mentionQuery,
+  messageAvatars,
   mergeConversation,
   messagingConversationLevel,
   messagingNotificationPreview,
@@ -23,6 +25,7 @@ import {
   pushDeviceRegistration,
   reactionToggleAction,
   readCursorAction,
+  startsMessageRun,
   threadTimeline,
 } from "./teamRelayMessaging.ts";
 
@@ -463,5 +466,75 @@ describe("messagingNotificationPreview", () => {
       _tag: "attachment",
       summary: "files",
     });
+  });
+});
+
+function card(pubkey: string, avatarUrl: string | null): TeamRelayPersonCard {
+  return {
+    pubkey,
+    name: "",
+    preferredName: null,
+    pronouns: null,
+    pronunciation: null,
+    title: null,
+    department: null,
+    manager: null,
+    timeZone: null,
+    avatarUrl,
+    email: null,
+    workPhone: null,
+    mobilePhone: null,
+    hireDate: null,
+    location: null,
+    aboutMe: null,
+    links: [],
+    directReportsCount: 0,
+    status: null,
+  };
+}
+
+describe("message avatars", () => {
+  const PHONE = key("e");
+  const BEA = key("d");
+  const people = [
+    ...overview.people,
+    { pubkey: PHONE, displayName: "Ann phone", sameAs: ANN, picture: "https://relay/ann.png" },
+    { pubkey: BEA, displayName: "Bea Cruz", picture: "https://relay/bea.png" },
+  ];
+
+  it("shows the TruSphere photo first, on every device key, then the relay photo, then initials", () => {
+    const avatar = messageAvatars(people, [card(ANN, "https://trusphere/ann.jpg"), card(ME, null)]);
+    expect(avatar(PHONE)).toMatchObject({ picture: "https://trusphere/ann.jpg", initials: "AL" });
+    expect(avatar(PHONE).color).toBe(avatar(ANN).color);
+    expect(avatar(BEA)).toMatchObject({ picture: "https://relay/bea.png", initials: "BC" });
+    expect(avatar(ME)).toMatchObject({ picture: undefined, initials: "ME", bot: false });
+    expect(avatar(BOT)).toMatchObject({ bot: true });
+    expect(messageAvatars(people, undefined)(ANN).picture).toBe("https://relay/ann.png");
+  });
+
+  it("puts TruSphere photos on DM rows and recipients", () => {
+    const cards = [card(ANN, "https://trusphere/ann.jpg")];
+    const prefs = { pinnedConversations: [], notifyOverrides: {} };
+    const dm = pingInbox(overview, null, 0, prefs, "", "You", "Attachment", cards).find(
+      (section) => section.id === "dms",
+    )?.rows[0];
+    expect(dm?.avatar.picture).toBe("https://trusphere/ann.jpg");
+    const ann = pingRecipients(overview, null, 0, "ann lee", cards)[0]?.rows[0];
+    expect(ann?.avatar.picture).toBe("https://trusphere/ann.jpg");
+  });
+});
+
+describe("startsMessageRun", () => {
+  const people = [...overview.people, { pubkey: key("e"), displayName: "Ann phone", sameAs: ANN }];
+  it("starts a run on the first message, a new author or a five-minute gap", () => {
+    expect(startsMessageRun(undefined, message("1", 100), people)).toBe(true);
+    expect(startsMessageRun(message("1", 100), message("2", 400), people)).toBe(false);
+    expect(
+      startsMessageRun(message("1", 100), message("2", 200, { author: key("e") }), people),
+    ).toBe(false);
+    expect(startsMessageRun(message("1", 100), message("2", 401), people)).toBe(true);
+    expect(startsMessageRun(message("1", 100), message("2", 200, { author: ME }), people)).toBe(
+      true,
+    );
   });
 });

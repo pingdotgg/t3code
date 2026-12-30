@@ -7,11 +7,14 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { cardKeys } from "@t3tools/client-runtime/state/team-relay-people";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
+import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom } from "../../state/server";
 
 export const teamRelayEnvironment = createTeamRelayEnvironmentAtoms(connectionAtomRuntime);
@@ -50,4 +53,18 @@ export function chatFailure(result: AtomCommandResult<unknown, unknown>, fallbac
   return result._tag === "Failure"
     ? (teamRelayFailure(squashAtomCommandFailure(result)) ?? fallback)
     : null;
+}
+
+/** TruSphere cards (photos) for these people; none when the server has no TruSphere data. */
+export function useTruSphereCards(
+  environmentId: EnvironmentId,
+  people: ReadonlyArray<TeamRelayChatPerson> | undefined,
+) {
+  const pubkeys = cardKeys(people ?? []);
+  const cards = useEnvironmentQuery(
+    pubkeys.length === 0
+      ? null
+      : teamRelayEnvironment.personCards({ environmentId, input: { pubkeys } }),
+  );
+  return cards.data?.source === "trusphere" ? cards.data.cards : undefined;
 }

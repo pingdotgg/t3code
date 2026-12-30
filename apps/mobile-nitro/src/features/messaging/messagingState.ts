@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createBotDirectory, createBotsEnvironmentAtoms } from "@t3tools/client-runtime/state/bots";
 import { createTeamRelayEnvironmentAtoms } from "@t3tools/client-runtime/state/team-relay";
+import { cardKeys } from "@t3tools/client-runtime/state/team-relay-people";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamRelayChatPerson } from "@t3tools/contracts/teamRelayChat";
+import type { TeamRelayPersonCards } from "@t3tools/contracts/teamRelayPeople";
 
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
@@ -53,4 +57,21 @@ export function useMessagingEnvironmentId(): EnvironmentId | null {
     (environments) =>
       environments.find((environment) => environment.messaging)?.environmentId ?? null,
   );
+}
+
+const NO_CARDS = Atom.make(AsyncResult.initial<TeamRelayPersonCards, never>(false));
+
+/** TruSphere cards (photos) for these people; none when the server has no TruSphere data. */
+export function useTruSphereCards(
+  environmentId: EnvironmentId,
+  people: ReadonlyArray<TeamRelayChatPerson> | undefined,
+) {
+  const pubkeys = cardKeys(people ?? []);
+  const result = useAtomValue(
+    pubkeys.length === 0
+      ? NO_CARDS
+      : teamRelayEnvironment.personCards({ environmentId, input: { pubkeys } }),
+  );
+  const cards = AsyncResult.getOrElse(result, () => null);
+  return cards?.source === "trusphere" ? cards.cards : undefined;
 }

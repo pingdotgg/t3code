@@ -9,6 +9,7 @@ import {
   markUnreadAction,
   mentionQuery,
   mergeConversation,
+  messageAvatars,
   messagingConversationLevel,
   newClientOperationId,
   otherPeople,
@@ -18,6 +19,7 @@ import {
   threadReplyCount,
   threadTimeline,
   type MessagingTimelineItem,
+  startsMessageRun,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import {
   formatQuoteReply,
@@ -72,7 +74,8 @@ import {
   updateConversationNotifyLevel,
   useMessagingPrefs,
 } from "./messagingPrefsStore.ts";
-import { teamRelayEnvironment } from "./messagingState.ts";
+import { teamRelayEnvironment, useTruSphereCards } from "./messagingState.ts";
+import { PingAvatar, type PingAvatarFace } from "./PingAvatar.tsx";
 
 /** Other people write these links, so only web, mail and phone ones open. */
 function openMessageLink(url: string) {
@@ -144,6 +147,8 @@ function Conversation(props: {
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const prefs = useMessagingPrefs();
+  const cards = useTruSphereCards(environmentId, overview.people);
+  const avatarOf = messageAvatars(overview.people, cards);
   const historyInput = {
     conversation,
     ...(rootId !== null ? { threadRootId: rootId } : {}),
@@ -711,7 +716,7 @@ function Conversation(props: {
             {m(msg("End-to-end encrypted. Only you and this person can read it."))}
           </Text>
         ) : null}
-        {shown.flatMap((item) =>
+        {shown.flatMap((item, index) =>
           item.kind === "activity"
             ? []
             : [
@@ -719,6 +724,12 @@ function Conversation(props: {
                   key={item.id}
                   message={item.message}
                   overview={overview}
+                  avatar={avatarOf(item.message.author)}
+                  startsRun={startsMessageRun(
+                    previousMessage(shown[index - 1]),
+                    item.message,
+                    overview.people,
+                  )}
                   replies={
                     rootId === null && groupId !== null ? threadReplyCount(items, item.message) : 0
                   }
@@ -806,9 +817,16 @@ function Conversation(props: {
   );
 }
 
+function previousMessage(item: MessagingTimelineItem | undefined) {
+  return item?.kind === "message" ? item.message : undefined;
+}
+
 function MessageBlock(props: {
   readonly message: TeamRelayChatMessage;
   readonly overview: TeamRelayChatOverview;
+  readonly avatar: PingAvatarFace;
+  /** First of a run from one person: shows the avatar and name. */
+  readonly startsRun: boolean;
   readonly replies: number;
   readonly saved: boolean;
   readonly canReact: boolean;
@@ -834,6 +852,20 @@ function MessageBlock(props: {
   const mentionsMe = message.mentions?.includes(overview.me) === true;
   const quoted = parseQuotedReply(message.content);
   const body = quoted === null ? message.content : quoted.body;
+  const tags = [
+    ...(message.edited ? [m(msg({ context: "label on a message that was changed" })`edited`)] : []),
+    ...(message.sentByAgent
+      ? [
+          m(
+            msg({
+              context: "label on a chat message an AI agent sent for a person",
+            })`sent by agent`,
+          ),
+        ]
+      : []),
+    ...(message.pinned ? [m(msg("Pinned"))] : []),
+    ...(props.saved ? [m(msg("Saved"))] : []),
+  ];
   const reactions = (message.reactions ?? [])
     .map((reaction) => `${reaction.emoji} ${reaction.count}`)
     .join("  ");
@@ -879,92 +911,95 @@ function MessageBlock(props: {
   return (
     <ContextMenu items={menuItems} onSelect={handleMenu}>
       <View
-        layout={{ gap: 4, paddingTop: 8, paddingBottom: 8, paddingLeft: 8, paddingRight: 8 }}
+        layout={{
+          flexDirection: "row",
+          gap: 10,
+          paddingTop: props.startsRun ? 8 : 2,
+          paddingBottom: 2,
+          paddingLeft: 8,
+          paddingRight: 8,
+        }}
         style={mentionsMe ? { background: theme.subtle, cornerRadius: 12 } : undefined}
       >
-        <View layout={{ gap: 2 }}>
-          <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
-            {[
-              displayName(message.author, overview.people),
-              ...(message.edited
-                ? [m(msg({ context: "label on a message that was changed" })`edited`)]
-                : []),
-              ...(message.sentByAgent
-                ? [
-                    m(
-                      msg({
-                        context: "label on a chat message an AI agent sent for a person",
-                      })`sent by agent`,
-                    ),
-                  ]
-                : []),
-              ...(message.pinned ? [m(msg("Pinned"))] : []),
-              ...(props.saved ? [m(msg("Saved"))] : []),
-            ].join(" · ")}
-          </Text>
-          {quoted === null ? null : (
-            <View
-              layout={{
-                gap: 2,
-                paddingLeft: 10,
-                paddingRight: 10,
-                paddingTop: 6,
-                paddingBottom: 6,
-              }}
-              style={{ background: theme.subtle, cornerRadius: 8 }}
-            >
-              <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
-                {quoted.author}
+        <View layout={{ width: 36 }}>
+          {props.startsRun ? <PingAvatar avatar={props.avatar} size={36} /> : null}
+        </View>
+        <View layout={{ flex: 1, gap: 4 }}>
+          <View layout={{ gap: 2 }}>
+            {props.startsRun ? (
+              <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
+                {[displayName(message.author, overview.people), ...tags].join(" · ")}
               </Text>
-              <Text fontSize={12} color={theme.muted} numberOfLines={2}>
-                {quoted.excerpt}
+            ) : null}
+            {quoted === null ? null : (
+              <View
+                layout={{
+                  gap: 2,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 8 }}
+              >
+                <Text fontSize={12} fontWeight="semibold" color={theme.secondary}>
+                  {quoted.author}
+                </Text>
+                <Text fontSize={12} color={theme.muted} numberOfLines={2}>
+                  {quoted.excerpt}
+                </Text>
+              </View>
+            )}
+            {body.length > 0 ? (
+              <Markdown
+                variant="chatMessage"
+                text={messageMarkdown(body)}
+                onLinkPress={openMessageLink}
+              />
+            ) : null}
+            {message.attachments.map((attachment) => (
+              <Text key={attachment.sha256} fontSize={14} color={theme.secondary}>
+                {`📎 ${attachment.name}`}
               </Text>
+            ))}
+            {reactions.length > 0 ? (
+              <Text fontSize={13} color={theme.secondary}>
+                {reactions}
+              </Text>
+            ) : null}
+            {!props.startsRun && tags.length > 0 ? (
+              <Text fontSize={12} color={theme.muted}>
+                {tags.join(" · ")}
+              </Text>
+            ) : null}
+          </View>
+          {message.approval?.askers.includes(overview.me) === true ? (
+            <View layout={{ flexDirection: "row", gap: 8 }}>
+              <Button
+                compact
+                tone="primary"
+                label={m(msg("Approve"))}
+                onPress={() => props.onAnswer("accept")}
+              />
+              <Button compact label={m(msg("Decline"))} onPress={() => props.onAnswer("decline")} />
             </View>
-          )}
-          {body.length > 0 ? (
-            <Markdown
-              variant="chatMessage"
-              text={messageMarkdown(body)}
-              onLinkPress={openMessageLink}
-            />
           ) : null}
-          {message.attachments.map((attachment) => (
-            <Text key={attachment.sha256} fontSize={14} color={theme.secondary}>
-              {`📎 ${attachment.name}`}
-            </Text>
-          ))}
-          {reactions.length > 0 ? (
-            <Text fontSize={13} color={theme.secondary}>
-              {reactions}
-            </Text>
+          {props.replies > 0 ? (
+            <Pressable onPress={props.onOpenThread}>
+              <Text fontSize={14} color={theme.primary}>
+                {m(
+                  msg`${plural(
+                    { count: props.replies },
+                    {
+                      one: part`${{ count: props.replies }} reply`,
+                      other: part`${{ count: props.replies }} replies`,
+                    },
+                  )}`,
+                )}
+              </Text>
+            </Pressable>
           ) : null}
         </View>
-        {message.approval?.askers.includes(overview.me) === true ? (
-          <View layout={{ flexDirection: "row", gap: 8 }}>
-            <Button
-              compact
-              tone="primary"
-              label={m(msg("Approve"))}
-              onPress={() => props.onAnswer("accept")}
-            />
-            <Button compact label={m(msg("Decline"))} onPress={() => props.onAnswer("decline")} />
-          </View>
-        ) : null}
-        {props.replies > 0 ? (
-          <Pressable onPress={props.onOpenThread}>
-            <Text fontSize={14} color={theme.primary}>
-              {m(
-                msg`${plural(
-                  { count: props.replies },
-                  {
-                    one: part`${{ count: props.replies }} reply`,
-                    other: part`${{ count: props.replies }} replies`,
-                  },
-                )}`,
-              )}
-            </Text>
-          </Pressable>
-        ) : null}
       </View>
     </ContextMenu>
   );
