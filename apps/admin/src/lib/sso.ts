@@ -1,3 +1,5 @@
+import type { CabriCodeSsoProviderSummary } from "@t3tools/contracts/cabricodeCloud";
+
 import { authClient, authProblem } from "./auth";
 
 /**
@@ -13,19 +15,24 @@ const toBase64Url = (bytes: Uint8Array) =>
     .replaceAll("=", "");
 
 /** Leaves for the provider by way of `authOrigin`, the only address it returns people to. */
-export const startSso = async (authOrigin: string, providerId: string): Promise<void> => {
+export const startSso = async (
+  authOrigin: string,
+  { providerId, protocol }: Pick<CabriCodeSsoProviderSummary, "providerId" | "protocol">,
+): Promise<void> => {
   const codeVerifier = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
   window.sessionStorage.setItem(
     STARTED_KEY,
     JSON.stringify({ codeVerifier, page: window.location.href }),
   );
-  const start = new URL("/api/auth/admin-sso/start", authOrigin);
-  start.search = new URLSearchParams({
-    providerId,
-    returnOrigin: window.location.origin,
-    codeChallenge: toBase64Url(new Uint8Array(digest)),
-  }).toString();
+  const returnOrigin = window.location.origin;
+  const codeChallenge = toBase64Url(new Uint8Array(digest));
+  const [path, query] =
+    protocol === "saml"
+      ? [`/v1/auth/saml/${providerId}/login`, { adminReturnOrigin: returnOrigin, codeChallenge }]
+      : ["/api/auth/admin-sso/start", { providerId, returnOrigin, codeChallenge }];
+  const start = new URL(path, authOrigin);
+  start.search = new URLSearchParams(query).toString();
   window.location.assign(start);
 };
 

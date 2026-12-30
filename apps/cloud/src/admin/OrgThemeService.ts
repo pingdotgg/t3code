@@ -87,7 +87,7 @@ export class OrgThemeService extends Context.Service<
     readonly read: (
       principal: Parameters<IssueAccess.IssueAccess["Service"]["requireOrg"]>[0],
       orgId: CabriCodeOrgId,
-    ) => Effect.Effect<CabriCodeOrgWorkspaceDefaults, ReadError>;
+    ) => Effect.Effect<CabriCodeOrgWorkspaceDefaults, IssueAccess.AccessError>;
   }
 >()("@cabricode/cloud/admin/OrgThemeService") {}
 

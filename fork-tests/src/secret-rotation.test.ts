@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- makes the secrets and reads the cookies of browsers outside the server.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, t3code/no-wall-clock-in-tests -- makes the secrets, reads the cookies of browsers, and plays an authenticator app, which has only the clock.
 /**
  * Changing `BETTER_AUTH_SECRET` and the key that machines trust, while people and machines go on.
  * The last part needs a PostgreSQL of its own, as TRD.md says under "Lock order", and is skipped
@@ -29,6 +29,7 @@ import {
   decryptSecretWithFallback,
   encryptSecret,
 } from "../../apps/cloud/src/auth/secretCrypto.ts";
+import { totpCode, totpStepAt } from "../../apps/cloud/src/auth/totp.ts";
 import * as CloudConfig from "../../apps/cloud/src/config.ts";
 import * as CloudDb from "../../apps/cloud/src/db.ts";
 import { reencryptSecrets } from "../../apps/cloud/src/reencryptSecrets.ts";
@@ -39,7 +40,7 @@ import {
   startHost,
   startSecureCloud,
 } from "../../apps/server/testkit/CabriCodeHost.ts";
-import { done, type Instance, startInstance } from "./instance.ts";
+import { done, type Instance, PASSWORD, startInstance } from "./instance.ts";
 
 const SERVER = process.env.CABRICODE_TEST_POSTGRES_URL ?? "";
 const SLOW = 90_000;
@@ -121,10 +122,13 @@ describe("BETTER_AUTH_SECRET", () => {
   let provisioner: Awaited<ReturnType<typeof startWebhookReceiver>>;
   let template: { readonly id: string; readonly secret: string };
   let chatOps: { readonly url: string; readonly secret: string };
+  let tess: CloudUser;
+  let totpSecret: string;
   let ssoCookie: string;
   let keyId: string;
   const others: Array<Cloud> = [];
 
+  const codeNow = () => totpCode(totpSecret, totpStepAt(Date.now()));
   const cookiesOf = (headers: NodeHttp.IncomingHttpHeaders) =>
     (headers["set-cookie"] ?? []).map((cookie) => cookie.split(";")[0]).join("; ");
   const ssoSignIn = async (cloud: Cloud) => {
@@ -180,6 +184,7 @@ describe("BETTER_AUTH_SECRET", () => {
       union all select 'chatops', id::text, secret_encrypted from cabricode_chatops_endpoints
       union all select 'jwks', id, private_key from jwks
       union all select 'mint', key_id, private_key_encrypted from cabricode_mint_keys
+      union all select 'mfa', user_id, secret_encrypted from cabricode_user_mfa
       union all select 'policy', id::text, private_key_encrypted from cabricode_org_policy_keys
       union all select 'sandbox', id, secret_encrypted from cabricode_sandbox_templates
       union all select 'webhook', id::text, secret_encrypted from cabricode_webhooks
@@ -254,6 +259,10 @@ describe("BETTER_AUTH_SECRET", () => {
       url: `/v1/integrations/chatops/${endpoint.json.endpoint.id}`,
       secret: endpoint.json.secret,
     };
+    tess = await cloud.signUp("Tess");
+    const setup = tess.api("POST", "/v1/account/mfa/setup", { currentPassword: PASSWORD });
+    totpSecret = (await done(setup)).json.secret;
+    await done(tess.api("POST", "/v1/account/mfa/verify", { code: codeNow() }));
     ssoCookie = await ssoSignIn(cloud);
     // What the releases before this one stored: the same, without the version of the secret.
     const bare = (column: string) => `regexp_replace(${column}, '\\$ba\\$[0-9]+\\$', '')`;
@@ -325,6 +334,17 @@ describe("BETTER_AUTH_SECRET", () => {
       "x-cabricode-signature-256": signWebhook(chatOps.secret, at, JSON.stringify(alert)),
     })("POST", chatOps.url, alert);
     expect(filed.status, filed.text).toBe(201);
+    // The secret of an authenticator app. The clock has not moved on to its next code.
+    await instance.rows("update cabricode_user_mfa set last_used_step = null");
+    const visitor = cloud.client({ origin: "http://app.test" });
+    const { challengeToken } = (
+      await done(
+        visitor("POST", "/api/auth/sign-in/email", { email: tess.email, password: PASSWORD }),
+      )
+    ).json;
+    const entered = { challengeToken, code: codeNow() };
+    const inside = await visitor("POST", "/v1/auth/mfa/complete", entered);
+    expect(inside.status, inside.text).toBe(200);
     // The key that machines trust.
     expect(await signerOf(cloud)).toBe(keyId);
   };
@@ -351,6 +371,7 @@ describe("BETTER_AUTH_SECRET", () => {
           "access",
           "chatops",
           "jwks",
+          "mfa",
           "mint",
           "policy",
           "sandbox",
@@ -371,6 +392,7 @@ describe("BETTER_AUTH_SECRET", () => {
       const counts = await reencryptWith(B, [A]);
       expect(counts).toMatchObject({
         cabricode_sso_providers: { total: 1, reencrypted: 1 },
+        cabricode_user_mfa: { total: 1, reencrypted: 1 },
         jwks: { total: 1, reencrypted: 1 },
         cabricode_mint_keys: { total: 1, reencrypted: 1 },
         cabricode_org_policy_keys: { total: 1, reencrypted: 1 },

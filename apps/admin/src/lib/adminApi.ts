@@ -1,4 +1,5 @@
 import { CabriCodeAdminApi } from "@t3tools/contracts/cabricodeAdmin";
+import { CabriCodeSignInApi } from "@t3tools/contracts/cabricodeSignIn";
 import {
   CabriCodeAuthError,
   CabriCodeCloudApi,
@@ -76,12 +77,15 @@ const forgetToken = Effect.sync(() => {
   session = undefined;
 });
 
-const makeClient = (token: string) =>
-  HttpApiClient.make(CabriCodeAdminApi, {
-    baseUrl: window.location.origin,
-    transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-  });
+const withToken = (token: string) => ({
+  baseUrl: window.location.origin,
+  transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+});
+const makeClient = (token: string) => HttpApiClient.make(CabriCodeAdminApi, withToken(token));
+const makeSignInClient = (token: string) =>
+  HttpApiClient.make(CabriCodeSignInApi, withToken(token));
 type AdminClient = Effect.Success<ReturnType<typeof makeClient>>;
+type SignInClient = Effect.Success<ReturnType<typeof makeSignInClient>>;
 
 /** Needs no session: the sign-in page asks for it. */
 export const listSignInProviders = (signal: AbortSignal) =>
@@ -91,12 +95,11 @@ export const listSignInProviders = (signal: AbortSignal) =>
     (effect) => Effect.runPromise(effect, { signal }),
   );
 
-/** Runs one admin call as a query or mutation function; it rejects with the API's typed error. */
-export const callAdmin = <A, E>(
-  call: (client: AdminClient) => Effect.Effect<A, E>,
-  signal?: AbortSignal,
+const run = <A, E>(
+  call: (token: string) => Effect.Effect<A, E, HttpClient.HttpClient>,
+  signal: AbortSignal | undefined,
 ): Promise<A> => {
-  const attempt = sessionToken.pipe(Effect.flatMap(makeClient), Effect.flatMap(call));
+  const attempt = sessionToken.pipe(Effect.flatMap(call));
   return attempt.pipe(
     // A token can stop working before it expires; a new one tells that from an ended session.
     Effect.catchIf(isAuthError, () => forgetToken.pipe(Effect.andThen(attempt))),
@@ -105,3 +108,15 @@ export const callAdmin = <A, E>(
     (effect) => Effect.runPromise(effect, signal && { signal }),
   );
 };
+
+/** Runs one admin call as a query or mutation function; it rejects with the API's typed error. */
+export const callAdmin = <A, E>(
+  call: (client: AdminClient) => Effect.Effect<A, E>,
+  signal?: AbortSignal,
+): Promise<A> => run((token) => Effect.flatMap(makeClient(token), call), signal);
+
+/** The same for what decides how people sign in. */
+export const callSignInAdmin = <A, E>(
+  call: (client: SignInClient) => Effect.Effect<A, E>,
+  signal?: AbortSignal,
+): Promise<A> => run((token) => Effect.flatMap(makeSignInClient(token), call), signal);

@@ -31,7 +31,11 @@ const GUEST_PERMISSIONS = [
 ] as const;
 
 /** Settings that are a number, or nothing for no maximum. */
-type LimitName = "defaultGrantMaxHours" | "maxGuestLinksPerEnv" | "maxGuestLinkHours";
+type LimitName =
+  | "defaultGrantMaxHours"
+  | "sessionMaxAgeDays"
+  | "maxGuestLinksPerEnv"
+  | "maxGuestLinkHours";
 
 export const updateOrgSettings = (
   orgId: CabriCodeOrgId,
@@ -161,6 +165,22 @@ function SettingsForm({
             onChange={(event) => change({ allowMemberApiKeys: event.target.checked })}
             disabled={disabled}
           />
+        </Setting>
+        <Setting
+          indent
+          hint="People who sign in with a password cannot use this organization until they set up an authenticator app in their account settings. That includes you. Single sign-on users are not affected: their provider decides. Superadmins can always open this dashboard."
+        >
+          <Checkbox
+            label="Require 2FA for password users"
+            checked={shown.requireMfaForPasswordUsers}
+            onChange={(event) => change({ requireMfaForPasswordUsers: event.target.checked })}
+            disabled={disabled}
+          />
+        </Setting>
+        <Setting hint="Counted from the sign-in, however active someone is. After that, this organization asks them to sign in again; other organizations are not affected. Leave it empty for no limit. API keys do not expire with it.">
+          <Field label="Max session lifetime (days, 1–90)" className="max-w-sm">
+            <Input {...limit("sessionMaxAgeDays", 90)} disabled={disabled} />
+          </Field>
         </Setting>
         <Setting
           indent

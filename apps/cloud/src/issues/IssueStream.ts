@@ -1,4 +1,5 @@
 import type {
+  CabriCodeAuthError,
   CabriCodeForbiddenError,
   CabriCodeIssueStreamEvent,
   CabriCodeNotFoundError,
@@ -46,7 +47,7 @@ export class IssueStream extends Context.Service<
       credentialHolds: Effect.Effect<boolean, CloudDb.CloudDbError>,
     ) => Effect.Effect<
       Stream.Stream<CabriCodeIssueStreamEvent>,
-      CabriCodeForbiddenError | CabriCodeNotFoundError | CloudDb.CloudDbError
+      CabriCodeForbiddenError | CabriCodeAuthError | CabriCodeNotFoundError | CloudDb.CloudDbError
     >;
   }
 >()("@cabricode/cloud/issues/IssueStream") {}
@@ -81,6 +82,7 @@ export const layer = Layer.effect(
           Effect.catchTags({
             CabriCodeNotFoundError: () => Effect.succeed(true),
             CabriCodeForbiddenError: () => Effect.succeed(true),
+            CabriCodeAuthError: () => Effect.succeed(true),
             // A database blip must not disconnect everyone.
             CloudDbError: () => Effect.succeed(false),
           }),

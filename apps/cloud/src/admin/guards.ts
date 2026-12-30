@@ -1,4 +1,5 @@
 import {
+  CabriCodeAuthError,
   CabriCodeConflictError,
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
@@ -28,6 +29,7 @@ export interface AdminCaller {
 }
 
 const Refusal = Schema.Union([
+  CabriCodeAuthError,
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
   CabriCodeConflictError,
@@ -109,9 +111,9 @@ export const lockCaller = async (
   caller: AdminCaller,
   may: (principal: AdminPrincipal) => boolean,
 ) => {
-  const { userId } = caller.principal;
+  const { userId, signIn } = caller.principal;
   await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("share");
-  const principal = await loadAdminPrincipal(tx, userId);
+  const principal = await loadAdminPrincipal(tx, userId, signIn);
   return principal !== null && may(principal)
     ? { ...caller, principal }
     : new CabriCodeForbiddenError({ detail: "Your own access just changed." });

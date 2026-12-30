@@ -4,7 +4,7 @@
  * provider only sends browsers back to the public origin. The sign-in therefore runs there, and the
  * dashboard trades a one-time code, bound to its PKCE challenge, for a session on its own hostname.
  */
-import type { BetterAuthPlugin } from "better-auth";
+import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import {
   addOAuthServerContext,
   APIError,
@@ -24,11 +24,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as CloudConfig from "../config.ts";
+import { sameSignIn } from "./orgAccessPolicy.ts";
 
 export const ADMIN_SSO_START_PATH = "/admin-sso/start";
 const CODE_LIFETIME_SECONDS = 60;
 
-const Handoff = Schema.Struct({
+/** Where the sign-in goes on, and who may take it from there. */
+export const Handoff = Schema.Struct({
   returnOrigin: Schema.String,
   codeChallenge: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/)),
 });
@@ -47,6 +49,28 @@ const decodeHandoff = Schema.decodeUnknownOption(Handoff);
 const decodeCode = Schema.decodeUnknownOption(Schema.fromJsonString(Code));
 const encodeCode = Schema.encodeSync(Schema.fromJsonString(Code));
 
+/** Better Auth and ours both add an `error` to it. */
+export const adminErrorUrl = (returnOrigin: string) => `${returnOrigin}/?sso_error=sign_in_failed`;
+
+/** Throws the redirect that brings the dashboard a code for the session just opened. */
+export const handOff = async (
+  ctx: GenericEndpointContext,
+  handoff: typeof Handoff.Type,
+  signedIn: { readonly user: { readonly id: string }; readonly session: { readonly id: string } },
+): Promise<never> => {
+  const code = generateRandomString(32, "a-z", "A-Z", "0-9");
+  await ctx.context.internalAdapter.createVerificationValue({
+    identifier: `admin-sso:${code}`,
+    value: encodeCode({
+      ...handoff,
+      userId: signedIn.user.id,
+      sessionId: signedIn.session.id,
+    }),
+    expiresAt: new Date(Date.now() + CODE_LIFETIME_SECONDS * 1_000),
+  });
+  throw ctx.redirect(`${handoff.returnOrigin}/?sso_code=${code}`);
+};
+
 export const adminSso = ({ webOrigins }: Pick<CloudConfig.CloudConfig["Service"], "webOrigins">) =>
   ({
     id: "cabricode-admin-sso",
@@ -63,8 +87,7 @@ export const adminSso = ({ webOrigins }: Pick<CloudConfig.CloudConfig["Service"]
               message: "This address may not receive a sign-in.",
             });
           }
-          // Better Auth adds its own `error` to this one.
-          const errorCallbackURL = `${returnOrigin}/?sso_error=sign_in_failed`;
+          const errorCallbackURL = adminErrorUrl(returnOrigin);
           // `sso` put it there, if it is enabled and usable.
           const provider = ctx.context.socialProviders.find(({ id }) => id === providerId);
           if (!provider) throw ctx.redirect(`${errorCallbackURL}&error=oauth_provider_not_found`);
@@ -108,13 +131,17 @@ export const adminSso = ({ webOrigins }: Pick<CloudConfig.CloudConfig["Service"]
           }
           // Whatever ended the session that the provider's sign-in opened cancels the code too.
           const sessions = await internalAdapter.listSessions(code.userId);
-          const isOpen = sessions.some(
+          const source = sessions.find(
             ({ id, expiresAt }) => id === code.sessionId && expiresAt.getTime() > Date.now(),
           );
           const user = await internalAdapter.findUserById(code.userId);
-          if (!isOpen || !user) throw invalid();
+          if (!source || !user) throw invalid();
           // Refuses someone who is banned.
-          const session = await internalAdapter.createSession(user.id);
+          const session = await internalAdapter.createSession(
+            user.id,
+            undefined,
+            sameSignIn(source),
+          );
           await setSessionCookie(ctx, { session, user });
           return ctx.json({ success: true });
         },
@@ -125,22 +152,12 @@ export const adminSso = ({ webOrigins }: Pick<CloudConfig.CloudConfig["Service"]
         {
           matcher: ({ path }) => path === "/callback/:id",
           handler: createAuthMiddleware(async (ctx) => {
-            const { newSession, internalAdapter } = ctx.context;
+            const { newSession } = ctx.context;
             // Not from the browser: only `adminSsoStart` puts it into a state.
             const handoff = decodeHandoff((await getOAuthState())?.serverContext?.adminSso);
             // A refused sign-in is already on its way to `errorCallbackURL`.
             if (!newSession || Option.isNone(handoff)) return;
-            const code = generateRandomString(32, "a-z", "A-Z", "0-9");
-            await internalAdapter.createVerificationValue({
-              identifier: `admin-sso:${code}`,
-              value: encodeCode({
-                ...handoff.value,
-                userId: newSession.user.id,
-                sessionId: newSession.session.id,
-              }),
-              expiresAt: new Date(Date.now() + CODE_LIFETIME_SECONDS * 1_000),
-            });
-            throw ctx.redirect(`${handoff.value.returnOrigin}/?sso_code=${code}`);
+            await handOff(ctx, handoff.value, newSession);
           }),
         },
       ],

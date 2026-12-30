@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./testkit/cloudServer": "./src/testkit/cloudServer.ts",
     "./testkit/oidcProvider": "./src/testkit/oidcProvider.ts",
+    "./testkit/samlProvider": "./src/testkit/samlProvider.ts",
     "./testkit/webhookReceiver": "./src/testkit/webhookReceiver.ts"
   },
   "scripts": {

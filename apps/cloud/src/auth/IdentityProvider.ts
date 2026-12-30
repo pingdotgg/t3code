@@ -1,3 +1,4 @@
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import { and, eq, gt, isNull, type SQL } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -8,10 +9,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as CloudDb from "../db.ts";
-import { oauthAccessToken, session, user } from "../persistence/auth-schema.ts";
+import { oauthAccessToken, oauthRefreshToken, session, user } from "../persistence/auth-schema.ts";
 import { CLI_OAUTH_CLIENT_ID } from "./auth.ts";
 import * as AuthService from "./AuthService.ts";
 import { isActiveUser } from "./organizations.ts";
+import { signInOf } from "./orgAccessPolicy.ts";
 
 export interface Identity {
   readonly userId: string;
@@ -21,6 +23,8 @@ export interface Identity {
     /** As stored: the user may have left this org since. */
     readonly activeOrganizationId: string | null;
   } | null;
+  /** What the sign-in rules of an org are held against. */
+  readonly signIn: CabriCodeSignInFacts;
 }
 
 type Verified = Effect.Effect<Option.Option<Identity>, CloudDb.CloudDbError>;
@@ -57,11 +61,6 @@ export const layer = Layer.effect(
     const auth = yield* AuthService.AuthService;
     const digest = yield* Digest.Digest;
 
-    const firstUser = (rows: ReadonlyArray<{ readonly userId: string | null }>) =>
-      Option.fromNullishOr(rows[0]?.userId).pipe(
-        Option.map((userId): Identity => ({ userId, session: null })),
-      );
-
     const querySession = (match: SQL) =>
       db
         .run("find-session", (tx) =>
@@ -72,13 +71,20 @@ export const layer = Layer.effect(
                 id: session.id,
                 activeOrganizationId: session.activeOrganizationId,
               },
+              signIn: { createdAt: session.createdAt, authMethod: session.authMethod },
             })
             .from(session)
             .innerJoin(user, eq(user.id, session.userId))
             .where(and(match, gt(session.expiresAt, CloudDb.utcNow), isActiveUser))
             .limit(1),
         )
-        .pipe(Effect.map((rows) => Option.fromNullishOr<Identity | undefined>(rows[0])));
+        .pipe(
+          Effect.map((rows) =>
+            Option.fromNullishOr(rows[0]).pipe(
+              Option.map((row): Identity => ({ ...row, signIn: signInOf(row.signIn) })),
+            ),
+          ),
+        );
     const findSession = Effect.fn("IdentityProvider.findSession")(
       (input: { readonly sessionId: string; readonly userId: string }) =>
         querySession(and(eq(session.id, input.sessionId), eq(session.userId, input.userId))!),
@@ -114,7 +120,13 @@ export const layer = Layer.effect(
           .where(and(eq(user.id, userId), isActiveUser))
           .limit(1),
       );
-      return firstUser(rows);
+      return Option.fromNullishOr(rows[0]).pipe(
+        Option.map((row): Identity => ({
+          userId: row.userId,
+          session: null,
+          signIn: { at: null, method: null },
+        })),
+      );
     });
 
     // The CLI requests no resource, so its access tokens are opaque and stored hashed.
@@ -124,9 +136,16 @@ export const layer = Layer.effect(
         .pipe(Effect.map(Base64Url.encode), Effect.orDie);
       const rows = yield* db.run("find-oauth-token", (tx) =>
         tx
-          .select({ userId: oauthAccessToken.userId })
+          .select({
+            userId: user.id,
+            // That of the session it was approved in, which it may outlive.
+            createdAt: oauthRefreshToken.authTime,
+            authMethod: session.authMethod,
+          })
           .from(oauthAccessToken)
           .innerJoin(user, eq(user.id, oauthAccessToken.userId))
+          .leftJoin(oauthRefreshToken, eq(oauthRefreshToken.id, oauthAccessToken.refreshId))
+          .leftJoin(session, eq(session.id, oauthAccessToken.sessionId))
           .where(
             and(
               eq(oauthAccessToken.token, hash),
@@ -138,7 +157,13 @@ export const layer = Layer.effect(
           )
           .limit(1),
       );
-      return firstUser(rows);
+      return Option.fromNullishOr(rows[0]).pipe(
+        Option.map(({ userId, ...signIn }): Identity => ({
+          userId,
+          session: null,
+          signIn: signInOf(signIn),
+        })),
+      );
     });
 
     const isJwt = (token: string) => token.split(".").length === 3;

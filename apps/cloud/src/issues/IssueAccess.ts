@@ -1,4 +1,5 @@
 import {
+  type CabriCodeAuthError,
   CabriCodeForbiddenError,
   type CabriCodeIssueScopeKey,
   CabriCodeNotFoundError,
@@ -10,9 +11,9 @@ import { and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 
 import { highestOrgRole, holdsRole, isActiveUser } from "../auth/organizations.ts";
+import { orgPolicyError, orgPolicyRefusal } from "../auth/orgAccessPolicy.ts";
 import { API_KEYS_DISABLED } from "../auth/orgSettings.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
@@ -41,20 +42,12 @@ export interface IssueScopeAccess extends OrgAccess {
   readonly scope: typeof issueScopes.$inferSelect;
 }
 
-type AccessError = CabriCodeNotFoundError | CabriCodeForbiddenError | CloudDb.CloudDbError;
-
-/** For reading with a session, which no role and no org setting refuses. */
-export const neverForbidden = <A, E, R>(
-  effect: Effect.Effect<A, E | CabriCodeForbiddenError, R>,
-): Effect.Effect<A, Exclude<E, CabriCodeForbiddenError>, R> =>
-  effect.pipe(
-    Effect.catch((error) =>
-      isForbidden(error)
-        ? Effect.die(error)
-        : Effect.fail(error as Exclude<E, CabriCodeForbiddenError>),
-    ),
-  );
-const isForbidden = Schema.is(CabriCodeForbiddenError);
+export type AccessError =
+  | CabriCodeNotFoundError
+  | CabriCodeForbiddenError
+  /** The org wants a more recent sign-in. */
+  | CabriCodeAuthError
+  | CloudDb.CloudDbError;
 
 /**
  * The one place that decides who may touch an org's issues. A linked environment acts as its
@@ -63,10 +56,16 @@ const isForbidden = Schema.is(CabriCodeForbiddenError);
 export class IssueAccess extends Context.Service<
   IssueAccess,
   {
-    /** Without the orgs that refuse the principal's API key. */
+    /**
+     * Without the orgs that refuse the principal's API key or sign-in. When the sign-in is why none
+     * is left, it fails with that instead: an empty list would not say what to do.
+     */
     readonly listOrgs: (
       principal: Principal,
-    ) => Effect.Effect<ReadonlyArray<OrgAccess>, CloudDb.CloudDbError>;
+    ) => Effect.Effect<
+      ReadonlyArray<OrgAccess>,
+      CabriCodeForbiddenError | CabriCodeAuthError | CloudDb.CloudDbError
+    >;
     readonly requireOrg: (
       principal: Principal,
       orgId: string,
@@ -97,6 +96,7 @@ export const layer = Layer.effect(
               viewer: user.email,
               isSuperadmin: sql<boolean>`${holdsRole(user.role, "superadmin")} is true`,
               allowsApiKeys: sql<boolean>`${orgSettings.allowMemberApiKeys} is not false`,
+              policyRefusal: orgPolicyRefusal(tx, principal.signIn),
             })
             .from(member)
             .innerJoin(organization, eq(organization.id, member.organizationId))
@@ -117,17 +117,19 @@ export const layer = Layer.effect(
         )
         .pipe(
           Effect.map((rows) =>
-            rows.flatMap(({ roles, viewer, isSuperadmin, allowsApiKeys, ...org }) => {
-              const role = highestOrgRole(roles);
-              if (!role) return [];
-              const access: OrgAccess = { viewer, org: { ...org, role } as CabriCodeOrg };
-              const keyRefused =
-                principal.viaApiKey &&
-                !allowsApiKeys &&
-                !isSuperadmin &&
-                !ALLOWED.manage.includes(role);
-              return [{ access, keyRefused }];
-            }),
+            rows.flatMap(
+              ({ roles, viewer, isSuperadmin, allowsApiKeys, policyRefusal, ...org }) => {
+                const role = highestOrgRole(roles);
+                if (!role) return [];
+                const access: OrgAccess = { viewer, org: { ...org, role } as CabriCodeOrg };
+                const keyRefused =
+                  principal.viaApiKey &&
+                  !allowsApiKeys &&
+                  !isSuperadmin &&
+                  !ALLOWED.manage.includes(role);
+                return [{ access, keyRefused, policyRefusal }];
+              },
+            ),
           ),
         );
 
@@ -138,6 +140,7 @@ export const layer = Layer.effect(
     ) {
       const [found] = yield* findOrgs(principal, eq(organization.id, orgId));
       if (!found) return yield* new CabriCodeNotFoundError({ detail: "Organization not found." });
+      if (found.policyRefusal) return yield* orgPolicyError(found.policyRefusal);
       if (found.keyRefused) {
         return yield* new CabriCodeForbiddenError({ detail: API_KEYS_DISABLED });
       }
@@ -151,13 +154,15 @@ export const layer = Layer.effect(
     });
 
     return IssueAccess.of({
-      listOrgs: Effect.fn("IssueAccess.listOrgs")((principal) =>
-        findOrgs(principal).pipe(
-          Effect.map((found) =>
-            found.flatMap(({ access, keyRefused }) => (keyRefused ? [] : [access])),
-          ),
-        ),
-      ),
+      listOrgs: Effect.fn("IssueAccess.listOrgs")(function* (principal) {
+        const found = yield* findOrgs(principal);
+        const open = found.flatMap(({ access, keyRefused, policyRefusal }) =>
+          keyRefused || policyRefusal ? [] : [access],
+        );
+        const refusal = found.find(({ policyRefusal }) => policyRefusal)?.policyRefusal;
+        if (open.length === 0 && refusal) return yield* orgPolicyError(refusal);
+        return open;
+      }),
       requireOrg,
       requireIssueAccess: Effect.fn("IssueAccess.requireIssueAccess")(
         function* (principal, scopeKey, level) {

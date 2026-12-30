@@ -54,7 +54,7 @@ const LINK_TOKEN_PREFIX = "cabshare_";
 const MAX_ACTIVE_PER_CREATOR = 200;
 const DEFAULT_PAGE_SIZE = 50;
 
-type OrgError = CabriCodeNotFoundError | CloudDb.CloudDbError;
+type OrgError = IssueAccess.AccessError;
 
 /** Copies of conversations that people chose to publish, to their org or to whoever has the link. */
 export class SharedThreads extends Context.Service<
@@ -67,7 +67,7 @@ export class SharedThreads extends Context.Service<
       headers: AuditHeaders,
     ) => Effect.Effect<
       CabriCodeSharedThreadCreateResult,
-      OrgError | CabriCodeForbiddenError | CabriCodeValidationError | CabriCodeRateLimitError
+      OrgError | CabriCodeValidationError | CabriCodeRateLimitError
     >;
     readonly list: (
       caller: IssueAccess.Principal,
@@ -79,12 +79,12 @@ export class SharedThreads extends Context.Service<
       caller: IssueAccess.Principal,
       input: { readonly orgId: CabriCodeOrgId; readonly snapshotId: string },
       headers: AuditHeaders,
-    ) => Effect.Effect<void, OrgError | CabriCodeForbiddenError>;
+    ) => Effect.Effect<void, OrgError>;
     /** `authorization` is the request's header. Every refusal is the same. */
     readonly read: (
       snapshotId: string,
       authorization: string | undefined,
-    ) => Effect.Effect<CabriCodeSharedThreadDetail, OrgError>;
+    ) => Effect.Effect<CabriCodeSharedThreadDetail, CabriCodeNotFoundError | CloudDb.CloudDbError>;
     /** Deletes the content of those that expired. */
     readonly pruneExpired: Effect.Effect<void, CloudDb.CloudDbError>;
   }
@@ -258,7 +258,12 @@ export const layer = Layer.effect(
         const reader = Option.getOrNull(yield* identity.verifySessionJwt(credential));
         if (reader === null) return false;
         yield* access.requireOrg(
-          { userId: reader.userId, environment: null, viaApiKey: false },
+          {
+            userId: reader.userId,
+            environment: null,
+            viaApiKey: false,
+            signIn: reader.signIn,
+          },
           row.orgId,
           "read",
         );
@@ -271,7 +276,7 @@ export const layer = Layer.effect(
       if (!settings.allowPublicShareLinks) return false;
       // A link lasts only as long as its creator could still make it.
       yield* access.requireOrg(
-        { userId: row.createdByUserId, environment: null, viaApiKey: false },
+        { userId: row.createdByUserId, environment: null, viaApiKey: false, signIn: null },
         row.orgId,
         "write",
       );
@@ -372,7 +377,7 @@ export const layer = Layer.effect(
       }),
 
       list: Effect.fn("SharedThreads.list")(function* (caller, orgId, query) {
-        yield* access.requireOrg(caller, orgId, "read").pipe(IssueAccess.neverForbidden);
+        yield* access.requireOrg(caller, orgId, "read");
         return yield* listActive(db, eq(sharedThreadSnapshots.orgId, orgId), query);
       }),
 
@@ -421,6 +426,7 @@ export const layer = Layer.effect(
         Effect.catchTags({
           CabriCodeNotFoundError: () => Effect.fail(notFound()),
           CabriCodeForbiddenError: () => Effect.fail(notFound()),
+          CabriCodeAuthError: () => Effect.fail(notFound()),
         }),
       ),
 

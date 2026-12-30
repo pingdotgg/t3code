@@ -2,6 +2,7 @@ import {
   type CabriCodeEnvironmentThreadLinksInput,
   type CabriCodeEnvironmentThreadLinksResult,
   type CabriCodeConflictError,
+  type CabriCodeAuthError,
   CabriCodeForbiddenError,
   type CabriCodeIssueCreateInput,
   type CabriCodeIssueDetail,
@@ -85,8 +86,9 @@ type IssueParams = {
 type ReadError =
   | CabriCodeNotFoundError
   | CabriCodeValidationError
-  /** Of the API key: every role may read. */
+  /** Of the API key or the sign-in: every role may read. */
   | CabriCodeForbiddenError
+  | CabriCodeAuthError
   | CloudDb.CloudDbError;
 type WriteError = ReadError;
 
@@ -96,7 +98,10 @@ export class Issues extends Context.Service<
   {
     readonly listScopes: (
       principal: Principal,
-    ) => Effect.Effect<CabriCodeIssueScopeList, CloudDb.CloudDbError>;
+    ) => Effect.Effect<
+      CabriCodeIssueScopeList,
+      CabriCodeForbiddenError | CabriCodeAuthError | CloudDb.CloudDbError
+    >;
     readonly createScope: (
       principal: Principal,
       orgId: string,

@@ -19,7 +19,7 @@ import { Select } from "../components/ui/select";
 import { Cell, EmptyRow, Table } from "../components/ui/table";
 import { ORG_ROLES } from "../lib/access";
 import { useAdmin } from "../lib/admin";
-import { callAdmin } from "../lib/adminApi";
+import { callAdmin, callSignInAdmin } from "../lib/adminApi";
 import { rawText, text } from "../lib/formFields";
 import { orgsQuery, usersQuery } from "../lib/queries";
 
@@ -57,6 +57,9 @@ export const resetPassword = (userId: string, fields: FormData) =>
       payload: { password: Redacted.make(rawText(fields, "password")) },
     }),
   );
+
+export const resetMfa = (userId: string) =>
+  callSignInAdmin((client) => client.mfaAdmin.reset({ params: { userId } }));
 
 export const deleteUser = (userId: string) =>
   callAdmin((client) => client.users.delete({ params: { userId } }));
@@ -212,6 +215,16 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
             >
               <PasswordField label="New password (at least 8 characters)" />
             </ConfirmButton>
+            {user.mfaEnabled && (
+              <ConfirmButton
+                label="Reset 2FA"
+                accessibleLabel={`Reset 2FA of ${user.email}`}
+                title={`Reset two-factor authentication of ${user.email}?`}
+                description={`For someone who lost their authenticator app and their backup codes. Make sure it is really them who asks: afterwards their password alone signs them in, until they set it up again. Every session, command line sign-in and API key of theirs is revoked immediately. ${OPEN_CONNECTIONS}`}
+                successMessage="Two-factor authentication reset"
+                onConfirm={() => resetMfa(user.id)}
+              />
+            )}
             <ConfirmButton
               label="Delete"
               accessibleLabel={`Delete ${user.email}`}
@@ -244,6 +257,7 @@ function UsersTable({ users }: { readonly users: ReadonlyArray<CabriCodeAdminUse
             <div className="flex items-center gap-2">
               <span className="font-medium">{user.email}</span>
               {user.id === userId && <Badge>You</Badge>}
+              {user.mfaEnabled && <Badge tone="success">2FA</Badge>}
             </div>
             <div className="text-xs text-muted-foreground">{user.name}</div>
           </Cell>

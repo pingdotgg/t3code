@@ -1,8 +1,9 @@
 /**
- * The signed-in person's own account on the CabriCode cloud: the active organization, password and
- * sessions, and signing in through a provider in the system browser.
+ * The signed-in person's own account on the CabriCode cloud: the active organization, password,
+ * two-factor authentication and sessions, and signing in through a provider in the system browser.
  */
 import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import { CabriCodeMfaChallenge } from "@t3tools/contracts/cabricodeSignIn";
 import { pkceChallenge } from "@t3tools/shared/cabricodePkce";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -13,9 +14,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { msg } from "gt-i18n";
 
 import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
-import { makeCloudClient, signedInTarget } from "./cabricodeCloudClient.ts";
+import { makeCloudClient, makeSignInClient, signedInTarget } from "./cabricodeCloudClient.ts";
 import { createAtomCommandScheduler, createRuntimeCommand } from "./runtime.ts";
 
 interface AccountTarget {
@@ -68,6 +70,49 @@ export const revokeAccountSession = Effect.fn("account.revokeSession")(function*
   return yield* (yield* accountClient(target)).revokeSession({ params: { sessionId } });
 });
 
+const mfaClient = (target: AccountTarget) =>
+  makeSignInClient(target.relayUrl, target.sessionJwt).pipe(
+    Effect.map(({ mfaAccount }) => mfaAccount),
+  );
+
+const fetchMfaStatus = Effect.fn("account.fetchMfaStatus")(function* (target: AccountTarget) {
+  return yield* (yield* mfaClient(target)).status();
+});
+
+const setupMfa = Effect.fn("account.setupMfa")(function* (
+  target: AccountTarget,
+  currentPassword: string,
+) {
+  return yield* (yield* mfaClient(target)).setup({
+    payload: { currentPassword: Redacted.make(currentPassword) },
+  });
+});
+
+const verifyMfa = Effect.fn("account.verifyMfa")(function* (target: AccountTarget, code: string) {
+  return yield* (yield* mfaClient(target)).verify({ payload: { code: Redacted.make(code) } });
+});
+
+const disableMfa = Effect.fn("account.disableMfa")(function* (
+  target: AccountTarget,
+  input: { readonly currentPassword: string; readonly code: string },
+) {
+  return yield* (yield* mfaClient(target)).disable({
+    payload: {
+      currentPassword: Redacted.make(input.currentPassword),
+      code: Redacted.make(input.code),
+    },
+  });
+});
+
+const regenerateBackupCodes = Effect.fn("account.regenerateBackupCodes")(function* (
+  target: AccountTarget,
+  code: string,
+) {
+  return yield* (yield* mfaClient(target)).regenerateBackupCodes({
+    payload: { code: Redacted.make(code) },
+  });
+});
+
 /** Needs no session: the sign-in page asks. */
 export const fetchSsoProviders = Effect.fn("account.fetchSsoProviders")(function* (
   relayUrl: string,
@@ -94,6 +139,11 @@ export function createAccountAtoms<R, E>(
       ),
     )
     .pipe(Atom.withLabel(`${label}:account-sessions`));
+  const mfaStatusAtom = runtime
+    .atom((get) =>
+      signedInTarget(relayUrl(), get(managedRelaySessionAtom)).pipe(Effect.flatMap(fetchMfaStatus)),
+    )
+    .pipe(Atom.withLabel(`${label}:mfa-status`));
   const ssoProvidersAtom = runtime
     .atom(() => fetchSsoProviders(relayUrl()))
     .pipe(Atom.withLabel(`${label}:sso-providers`));
@@ -119,13 +169,34 @@ export function createAccountAtoms<R, E>(
   return {
     activeOrgAtom,
     sessionsAtom,
+    mfaStatusAtom,
     ssoProvidersAtom,
     setActiveOrg: command("set-active-org", activeOrgAtom, setActiveOrg),
     leaveOrg: command("leave-org", activeOrgAtom, leaveOrg),
     changePassword: command("change-password", sessionsAtom, changePassword),
     revokeSession: command("revoke-session", sessionsAtom, revokeAccountSession),
+    setupMfa: command("setup-mfa", mfaStatusAtom, setupMfa),
+    verifyMfa: command("verify-mfa", mfaStatusAtom, verifyMfa),
+    disableMfa: command("disable-mfa", mfaStatusAtom, disableMfa),
+    regenerateBackupCodes: command("regenerate-backup-codes", mfaStatusAtom, regenerateBackupCodes),
   };
 }
+
+const isMfaChallenge = Schema.is(CabriCodeMfaChallenge);
+
+/** The token to send with a code when a right password was not enough to sign in, or null. */
+export const readMfaChallenge = (answer: unknown): string | null =>
+  isMfaChallenge(answer) ? answer.challengeToken : null;
+
+/** What the cloud refuses a sign-in with, by the `code` of its answer. */
+export const SIGN_IN_REFUSALS: Readonly<Record<string, string>> = {
+  INVALID_MFA_CODE: msg("That code is not correct, or was used already."),
+  MFA_CHALLENGE_EXPIRED: msg(
+    "This sign-in took too long or had too many wrong codes. Start it again.",
+  ),
+  MFA_RATE_LIMITED: msg("Too many codes were tried. Wait 15 minutes, then sign in again."),
+  SSO_REQUIRED: msg("Your organization requires single sign-on. Use its button to sign in."),
+};
 
 /** What a sign-in in the system browser is bound to. Keep it in memory until the app is reopened. */
 export interface NativeSignIn {

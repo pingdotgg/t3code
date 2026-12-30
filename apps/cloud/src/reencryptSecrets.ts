@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { lockSuperadmins } from "./admin/guards.ts";
 import { webhookSecretUse } from "./admin/WebhookService.ts";
 import { decryptAuthDataWithFallback, encryptAuthData } from "./auth/authDataCrypto.ts";
+import { totpSecretOf } from "./auth/mfa.ts";
 import { lockMintKeys } from "./auth/mintKeys.ts";
 import { decryptSecretWithFallback, encryptSecret, type SecretUse } from "./auth/secretCrypto.ts";
 import { clientSecretUse } from "./auth/ssoCrypto.ts";
@@ -19,6 +20,7 @@ import {
   orgPolicyKeys,
   sandboxTemplates,
   ssoProviders,
+  userMfa,
   webhooks,
 } from "./persistence/schema.ts";
 import { policyKeyUse } from "./policy/policyKeys.ts";
@@ -114,6 +116,11 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
     .where(or(isNotNull(account.accessToken), isNotNull(account.refreshToken)))
     .orderBy(account.id)
     .for(LOCK);
+  const factors = await tx
+    .select({ row: userMfa.userId, encrypted: userMfa.secretEncrypted })
+    .from(userMfa)
+    .orderBy(userMfa.userId)
+    .for(LOCK);
   const signingKeys = await tx
     .select({ row: jwks.id, privateKey: jwks.privateKey })
     .from(jwks)
@@ -178,6 +185,15 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
         }),
       ),
       betterAuths,
+    ),
+    cabricode_user_mfa: await move(
+      "cabricode_user_mfa",
+      factors.map((stored) => ({
+        ...stored,
+        write: (secretEncrypted) =>
+          tx.update(userMfa).set({ secretEncrypted }).where(eq(userMfa.userId, stored.row)),
+      })),
+      ours(totpSecretOf),
     ),
     // Better Auth keeps these as JSON strings.
     jwks: await move(

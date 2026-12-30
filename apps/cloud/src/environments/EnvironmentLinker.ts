@@ -1,3 +1,4 @@
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import {
   RelayEnvironmentLinkProofInvalidReason,
   RelayEnvironmentLinkProofPayload,
@@ -15,6 +16,7 @@ import * as Schema from "effect/Schema";
 
 import type { AuditHeaders } from "../auth/audit.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
+import type { OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as CloudConfig from "../config.ts";
 import type * as CloudDb from "../db.ts";
@@ -41,6 +43,7 @@ export class EnvironmentLinkProofInvalid extends Schema.TaggedError<EnvironmentL
 export type EnvironmentLinkError =
   | EnvironmentLinkProofExpired
   | EnvironmentLinkProofInvalid
+  | OrgPolicyRefused
   | CloudDb.CloudDbError;
 
 /** Turns a machine's signed link proof into an active link of the user who asked for it. */
@@ -50,6 +53,7 @@ export class EnvironmentLinker extends Context.Service<
     readonly link: (input: {
       readonly userId: string;
       readonly activeOrganizationId: string | null;
+      readonly signIn: CabriCodeSignInFacts;
       readonly headers: AuditHeaders;
       readonly request: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<

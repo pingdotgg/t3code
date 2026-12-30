@@ -434,6 +434,8 @@ describe("an organization's settings", () => {
     maxGuestLinksPerEnv: null,
     maxGuestLinkHours: null,
     maxGuestPermission: "prompt",
+    requireMfaForPasswordUsers: false,
+    sessionMaxAgeDays: null,
     updatedAt: null,
   };
 
@@ -932,7 +934,7 @@ describe("a caller who lost their role while the request was under way", () => {
     await cloud.link(owner, machine);
     const membership = (await memberOf(orgId, viewer))!;
     // Read before the ban, as a request that waited for a lock did.
-    const principal = (await loadAdminPrincipal(cloud.db, stale.id))!;
+    const principal = (await loadAdminPrincipal(cloud.db, stale.id, null))!;
     expect(principal.instanceRole).toBe("superadmin");
     expect(await status("POST", `/v1/admin/users/${stale.id}/ban`, {})).toBe(204);
 

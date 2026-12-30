@@ -582,6 +582,7 @@ export const layer = Layer.effect(
           userId: approverUserId,
           // The machine finishes this without the approver's session.
           activeOrganizationId: null,
+          signIn: { at: null, method: null },
           headers: input.headers,
           request: { proof: input.proof, ...challengeRequest(row) },
         });

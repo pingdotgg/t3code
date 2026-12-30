@@ -1,3 +1,4 @@
+import type { CabriCodeSignInFacts } from "@t3tools/contracts/cabricodeCloud";
 import {
   RelayAccessTokenType,
   RelayApi,
@@ -50,6 +51,7 @@ import { CLIENT_IP_HEADER, requestHeaders } from "../auth/audit.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
+import { findRefusingOrgs, OrgPolicyRefused } from "../auth/orgAccessPolicy.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
@@ -129,6 +131,41 @@ const mapCommonErrors =
         },
       ),
     );
+
+const isPolicyRefusal = Schema.is(OrgPolicyRefused);
+/**
+ * In the relay's own shape, which its clients decode, with the org's reason beside it: `policyCode`
+ * is not part of their contract.
+ */
+const answerOrgPolicy = <A, E, R>(effect: Effect.Effect<A, E | OrgPolicyRefused, R>) =>
+  effect.pipe(
+    Effect.catch(
+      (error): Effect.Effect<HttpServerResponse.HttpServerResponse, Exclude<E, OrgPolicyRefused>> =>
+        isPolicyRefusal(error)
+          ? Effect.map(currentTraceId, (traceId) => {
+              const refused = { policyCode: error.code, detail: error.message, traceId };
+              return error.code === "MFA_REQUIRED"
+                ? HttpServerResponse.jsonUnsafe(
+                    {
+                      _tag: "RelayEnvironmentConnectNotAuthorizedError",
+                      code: "environment_connect_not_authorized",
+                      ...refused,
+                    },
+                    { status: 403 },
+                  )
+                : HttpServerResponse.jsonUnsafe(
+                    {
+                      _tag: "RelayAuthInvalidError",
+                      code: "auth_invalid",
+                      reason: "not_authorized",
+                      ...refused,
+                    },
+                    { status: 401 },
+                  );
+            })
+          : Effect.fail(error as Exclude<E, OrgPolicyRefused>),
+    ),
+  );
 
 const linkErrors = {
   EnvironmentLinkProofExpired: () =>
@@ -253,6 +290,12 @@ class SessionId extends Context.Reference<string | null>(
   { defaultValue: () => null },
 ) {}
 
+/** How the caller signed in. */
+class SignIn extends Context.Reference<CabriCodeSignInFacts>(
+  "@cabricode/cloud/http/relayApi/SignIn",
+  { defaultValue: () => ({ at: null, method: null }) },
+) {}
+
 const layerClientAuth = Layer.effect(
   RelayClientAuth,
   Effect.gen(function* () {
@@ -262,10 +305,11 @@ const layerClientAuth = Layer.effect(
         const token = readCredential(credential);
         const caller = yield* identity.verifyClientToken(token).pipe(Effect.catch(noIdentity));
         if (Option.isNone(caller)) return yield* authInvalid("invalid_bearer");
-        const { userId, session } = caller.value;
+        const { userId, session, signIn } = caller.value;
         return yield* httpEffect.pipe(
           Effect.provideService(RelayClientPrincipal, { userId, token }),
           Effect.provideService(ActiveOrganizationId, session?.activeOrganizationId ?? null),
+          Effect.provideService(SignIn, signIn),
         );
       }),
     };
@@ -304,6 +348,7 @@ const layerDpopClientAuth = Layer.effect(
             dpopScopes: claims.scope,
           }),
           Effect.provideService(SessionId, claims.sid),
+          Effect.provideService(SignIn, session.value.signIn),
         );
       }),
     };
@@ -456,6 +501,7 @@ const layerClient = HttpApiBuilder.group(
   RelayApi,
   "client",
   Effect.fnUntraced(function* (handlers) {
+    const db = yield* CloudDb.CloudDb;
     const config = yield* CloudConfig.CloudConfig;
     const mint = yield* CloudMintSigner.CloudMintSigner;
     const random = yield* SecureRandom.SecureRandom;
@@ -483,8 +529,14 @@ const layerClient = HttpApiBuilder.group(
                 ),
               );
             }
+            const signIn = yield* SignIn;
+            const refusing = yield* db.run("find-refusing-orgs", (tx) =>
+              findRefusingOrgs(tx, userId, signIn),
+            );
+            const isOpen = ({ link }: EnvironmentGrants.EnvironmentAccess) =>
+              !refusing.some((org) => org.orgId === link.orgId);
             return {
-              environments: environments.map(({ link }) => ({
+              environments: environments.filter(isOpen).map(({ link }) => ({
                 environmentId: link.environmentId as RelayEnvironmentId,
                 label: link.label,
                 endpoint: link.endpoint,
@@ -497,24 +549,29 @@ const layerClient = HttpApiBuilder.group(
         .handle("listDevicesV2", () => Effect.succeed({ devices: [] }))
         .handle(
           "linkEnvironment",
-          Effect.fn("RelayApi.linkEnvironment")(function* ({ payload }) {
-            yield* neverCache;
-            const { userId } = yield* RelayClientPrincipal;
-            return {
-              ok: true,
-              cloudUserId: userId,
-              ...(yield* linker
-                .link({
-                  userId,
-                  activeOrganizationId: yield* ActiveOrganizationId,
-                  headers: yield* requestHeaders,
-                  request: payload,
-                })
-                .pipe(Effect.catchTags(linkErrors))),
-              relayIssuer: config.publicOrigin,
-              cloudMintPublicKey: yield* mint.publicKey,
-            };
-          }, mapCommonErrors("not_authorized")),
+          Effect.fn("RelayApi.linkEnvironment")(
+            function* ({ payload }) {
+              yield* neverCache;
+              const { userId } = yield* RelayClientPrincipal;
+              return {
+                ok: true,
+                cloudUserId: userId,
+                ...(yield* linker
+                  .link({
+                    userId,
+                    activeOrganizationId: yield* ActiveOrganizationId,
+                    signIn: yield* SignIn,
+                    headers: yield* requestHeaders,
+                    request: payload,
+                  })
+                  .pipe(Effect.catchTags(linkErrors))),
+                relayIssuer: config.publicOrigin,
+                cloudMintPublicKey: yield* mint.publicKey,
+              };
+            },
+            answerOrgPolicy,
+            mapCommonErrors("not_authorized"),
+          ),
         )
         .handle(
           "createEnvironmentLinkChallenge",
@@ -662,34 +719,43 @@ const layerDpopClient = HttpApiBuilder.group(
     return handlers
       .handle(
         "connectEnvironment",
-        Effect.fn("RelayApi.connectEnvironment")(function* ({ params, payload }) {
-          yield* neverCache;
-          const { userId, proofKeyThumbprint } = yield* dpop.requireScope(
-            RelayEnvironmentConnectScope,
-          );
-          if (requestedThumbprint(payload) !== proofKeyThumbprint) {
-            return yield* new HttpApiError.Unauthorized({});
-          }
-          return yield* connector
-            .connect({
-              userId,
-              sessionId: yield* SessionId,
-              environmentId: params.environmentId,
-              clientProofKeyThumbprint: proofKeyThumbprint,
-              headers: yield* requestHeaders,
-              ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
-            })
-            .pipe(Effect.catchTags(connectErrors));
-        }, mapCommonErrors("invalid_dpop")),
+        Effect.fn("RelayApi.connectEnvironment")(
+          function* ({ params, payload }) {
+            yield* neverCache;
+            const { userId, proofKeyThumbprint } = yield* dpop.requireScope(
+              RelayEnvironmentConnectScope,
+            );
+            if (requestedThumbprint(payload) !== proofKeyThumbprint) {
+              return yield* new HttpApiError.Unauthorized({});
+            }
+            return yield* connector
+              .connect({
+                userId,
+                signIn: yield* SignIn,
+                sessionId: yield* SessionId,
+                environmentId: params.environmentId,
+                clientProofKeyThumbprint: proofKeyThumbprint,
+                headers: yield* requestHeaders,
+                ...(payload.deviceId ? { deviceId: payload.deviceId } : {}),
+              })
+              .pipe(Effect.catchTags(connectErrors));
+          },
+          answerOrgPolicy,
+          mapCommonErrors("invalid_dpop"),
+        ),
       )
       .handle(
         "getEnvironmentStatus",
-        Effect.fn("RelayApi.getEnvironmentStatus")(function* ({ params }) {
-          const { userId } = yield* dpop.requireScope(RelayEnvironmentStatusScope);
-          return yield* connector
-            .status({ userId, environmentId: params.environmentId })
-            .pipe(Effect.catchTags(connectErrors));
-        }, mapCommonErrors("invalid_dpop")),
+        Effect.fn("RelayApi.getEnvironmentStatus")(
+          function* ({ params }) {
+            const { userId } = yield* dpop.requireScope(RelayEnvironmentStatusScope);
+            return yield* connector
+              .status({ userId, signIn: yield* SignIn, environmentId: params.environmentId })
+              .pipe(Effect.catchTags(connectErrors));
+          },
+          answerOrgPolicy,
+          mapCommonErrors("invalid_dpop"),
+        ),
       );
   }),
 );
@@ -854,22 +920,26 @@ const layerHostEnrollment = HttpApiBuilder.group(
       )
       .handle(
         "linkHostRequest",
-        Effect.fn("RelayApi.linkHostRequest")(function* ({ params, payload }) {
-          yield* neverCache;
-          const linked = yield* hostRequests
-            .link({
-              requestId: params.requestId,
-              proof: payload.proof,
-              headers: yield* requestHeaders,
-            })
-            .pipe(Effect.catchTags({ ...hostRequestErrors, ...linkErrors }));
-          return {
-            ok: true,
-            ...linked,
-            relayIssuer: config.publicOrigin,
-            cloudMintPublicKey: yield* mint.publicKey,
-          };
-        }, mapCommonErrors("not_authorized")),
+        Effect.fn("RelayApi.linkHostRequest")(
+          function* ({ params, payload }) {
+            yield* neverCache;
+            const linked = yield* hostRequests
+              .link({
+                requestId: params.requestId,
+                proof: payload.proof,
+                headers: yield* requestHeaders,
+              })
+              .pipe(Effect.catchTags({ ...hostRequestErrors, ...linkErrors }));
+            return {
+              ok: true,
+              ...linked,
+              relayIssuer: config.publicOrigin,
+              cloudMintPublicKey: yield* mint.publicKey,
+            };
+          },
+          answerOrgPolicy,
+          mapCommonErrors("not_authorized"),
+        ),
       );
   }),
 );

@@ -202,22 +202,35 @@ export function startCloudAccount(): Promise<void> {
   return started;
 }
 
+/** Resolves with a challenge for `completeConnectMfa` when the account also wants a code. */
 export async function signInToConnect(credentials: {
   readonly email: string;
   readonly password: string;
-}): Promise<void> {
-  await auth.signIn(credentials);
+}): Promise<string | null> {
+  const challenge = await auth.signIn(credentials);
+  if (challenge === null) await readAccount();
+  return challenge;
+}
+
+export async function completeConnectMfa(
+  proof: Parameters<typeof auth.completeMfa>[0],
+): Promise<void> {
+  await auth.completeMfa(proof);
   await readAccount();
 }
 
 export const previewInvitation = auth.previewInvitation;
 
-/** Joins the inviting organization, with a new account when the invited email has none. */
+/**
+ * Joins the inviting organization, with a new account when the invited email has none. Resolves
+ * with a challenge for `completeConnectMfa` when the account it has also wants a code.
+ */
 export async function joinConnectOrganization(
   join: Parameters<typeof auth.joinOrganization>[0],
-): Promise<void> {
-  await auth.joinOrganization(join);
-  await readAccount();
+): Promise<string | null> {
+  const challenge = await auth.joinOrganization(join);
+  if (challenge === null) await readAccount();
+  return challenge;
 }
 
 const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {

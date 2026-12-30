@@ -8,9 +8,11 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { isWrongMfaCode } from "../../cloud/cabricodeAuth.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import {
   cabricodeAccount,
+  completeConnectMfa,
   joinConnectOrganization,
   previewInvitation,
   signInToConnect,
@@ -57,13 +59,35 @@ function FormPage(props: { readonly children: ReactNode }) {
   );
 }
 
+/** A right password for an account that also wants a code. */
+interface Challenge {
+  readonly challengeToken: string;
+  readonly invitation?: CabriCodeInvitationPreview;
+}
+
 /** Email and password, or an invitation. `onSignedIn` runs once the account is active here. */
 export function AccountSignInForm(props: { readonly onSignedIn: () => void }) {
   const [page, setPage] = useState<"sign-in" | "invitation" | CabriCodeInvitationPreview>(
     "sign-in",
   );
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  if (challenge !== null) {
+    return (
+      <MfaPage
+        challenge={challenge}
+        onSignedIn={props.onSignedIn}
+        onBack={() => setChallenge(null)}
+      />
+    );
+  }
   if (page === "sign-in") {
-    return <SignInPage onSignedIn={props.onSignedIn} onInvitation={() => setPage("invitation")} />;
+    return (
+      <SignInPage
+        onSignedIn={props.onSignedIn}
+        onChallenge={setChallenge}
+        onInvitation={() => setPage("invitation")}
+      />
+    );
   }
   return page === "invitation" ? (
     <InvitationLinkPage onFound={setPage} onBack={() => setPage("sign-in")} />
@@ -71,12 +95,80 @@ export function AccountSignInForm(props: { readonly onSignedIn: () => void }) {
     <JoinPage
       invitation={page}
       onSignedIn={props.onSignedIn}
+      onChallenge={setChallenge}
       onBack={() => setPage("invitation")}
     />
   );
 }
 
-function SignInPage(props: { readonly onSignedIn: () => void; readonly onInvitation: () => void }) {
+function MfaPage(props: {
+  readonly challenge: Challenge;
+  readonly onSignedIn: () => void;
+  readonly onBack: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { pending, problem, run } = useRequest();
+  const [code, setCode] = useState("");
+  const [ended, setEnded] = useState(false);
+  const ready = code.trim().length >= 6 && !pending && !ended;
+
+  return (
+    <FormPage>
+      <View key="about" layout={{ gap: 6 }}>
+        <Text fontSize={20} fontWeight="bold" color={theme.foreground} numberOfLines={0}>
+          {m(msg("Two-factor verification"))}
+        </Text>
+        <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+          {m(msg("Enter the code from your authenticator app, or one of your backup codes."))}
+        </Text>
+      </View>
+      <GroupedSection key="fields" {...(problem === null ? {} : { problem })}>
+        <View key="code" layout={{ paddingHorizontal: 12 }}>
+          <TextInput
+            layout={{ height: 44 }}
+            verbatim
+            placeholder={m(msg("Authentication code"))}
+            onTextChanged={({ text }) => setCode(text)}
+          />
+        </View>
+      </GroupedSection>
+      <Button
+        key="submit"
+        label={pending ? m(msg("Verifying…")) : m(msg("Verify"))}
+        tone="primary"
+        fullWidth
+        disabled={!ready}
+        onPress={() => {
+          if (!ready) return;
+          void run(async () => {
+            try {
+              await completeConnectMfa({ ...props.challenge, code });
+            } catch (error) {
+              setEnded(!isWrongMfaCode(error));
+              throw error;
+            }
+            props.onSignedIn();
+          });
+        }}
+      />
+      <Button
+        key="back"
+        label={m(msg("Back"))}
+        tone="text"
+        fullWidth
+        disabled={pending}
+        onPress={props.onBack}
+      />
+    </FormPage>
+  );
+}
+
+function SignInPage(props: {
+  readonly onSignedIn: () => void;
+  readonly onChallenge: (challenge: Challenge) => void;
+  readonly onInvitation: () => void;
+}) {
   const m = useMessages();
   const { pending, problem, run } = useRequest();
   // The password stays in the native field and this ref, never in rendered state.
@@ -94,10 +186,11 @@ function SignInPage(props: { readonly onSignedIn: () => void; readonly onInvitat
   const submit = async () => {
     if (!ready) return;
     await run(async () => {
-      await signInToConnect({ email, password: password.current });
+      const challengeToken = await signInToConnect({ email, password: password.current });
       password.current = "";
       passwordField.current?.clear();
-      props.onSignedIn();
+      if (challengeToken === null) props.onSignedIn();
+      else props.onChallenge({ challengeToken });
     });
   };
 
@@ -204,6 +297,7 @@ function InvitationLinkPage(props: {
 function JoinPage(props: {
   readonly invitation: CabriCodeInvitationPreview;
   readonly onSignedIn: () => void;
+  readonly onChallenge: (challenge: Challenge) => void;
   readonly onBack: () => void;
 }) {
   const { invitation } = props;
@@ -220,14 +314,15 @@ function JoinPage(props: {
   const submit = async () => {
     if (!ready) return;
     await run(async () => {
-      await joinConnectOrganization({
+      const challengeToken = await joinConnectOrganization({
         invitation,
         name: name.trim(),
         password: password.current,
       });
       password.current = "";
       passwordField.current?.clear();
-      props.onSignedIn();
+      if (challengeToken === null) props.onSignedIn();
+      else props.onChallenge({ challengeToken, invitation });
     });
   };
 

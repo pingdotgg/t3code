@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { makeQueryClient } from "../lib/queries";
 import { finishSso, forgetSsoProblem, ssoProblem, startSso } from "../lib/sso";
-import { SignIn } from "./SignIn";
+import { SignIn, TwoFactorStep } from "./SignIn";
 
 const CLOUD = "https://cloud.example.test";
 const PROVIDERS = "GET /v1/auth/sso-providers";
@@ -56,10 +56,18 @@ describe("the sign-in page", () => {
   });
 });
 
+it("asks for a code after the password, with a way back", () => {
+  const html = renderToString(<TwoFactorStep challengeToken="once" onCancel={() => {}} />);
+  expect(html).toContain("Two-factor verification");
+  expect(html).toContain('autoComplete="one-time-code"');
+  expect(html).toContain("Use a backup code");
+  expect(html).toContain("Start over");
+});
+
 describe("a sign-in through a provider", () => {
   it("runs on the cloud's origin and ends on the page it began on", async () => {
     tab.href = `${ORIGIN}/audit-logs?org=org_acme`;
-    await startSso(CLOUD, "acme");
+    await startSso(CLOUD, { providerId: "acme" });
     const left = tab.left!;
     expect(left.origin + left.pathname).toBe(`${CLOUD}/api/auth/admin-sso/start`);
     const { codeChallenge, ...sent } = Object.fromEntries(left.searchParams);
@@ -81,6 +89,14 @@ describe("a sign-in through a provider", () => {
     expect(cloud.to(EXCHANGE)).toHaveLength(1);
     expect(tab.href).toBe(`${ORIGIN}/`);
     expect(ssoProblem()).toContain("not started in this tab");
+  });
+
+  it("opens a SAML provider where the cloud does the same exchange", async () => {
+    await startSso(CLOUD, { providerId: "acme-okta", protocol: "saml" });
+    const left = tab.left!;
+    expect(left.origin + left.pathname).toBe(`${CLOUD}/v1/auth/saml/acme-okta/login`);
+    expect(left.searchParams.get("adminReturnOrigin")).toBe(ORIGIN);
+    expect(left.searchParams.get("codeChallenge")).toMatch(/^[\w-]{43}$/u);
   });
 
   it("says why it failed in its own words, never the address's", async () => {
@@ -105,7 +121,7 @@ describe("a sign-in through a provider", () => {
   });
 
   it("shows the server's refusal of a code", async () => {
-    await startSso(CLOUD, "acme");
+    await startSso(CLOUD, { providerId: "acme" });
     const message = "This sign-in is no longer valid. Start it again.";
     fakeCloud({ [EXCHANGE]: () => Response.json({ message }, { status: 401 }) });
     tab.href = `${ORIGIN}/?sso_code=late`;

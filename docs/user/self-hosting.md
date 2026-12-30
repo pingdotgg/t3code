@@ -103,11 +103,11 @@ Then open `https://cloud.example.com` on any device and sign in. Your machines a
 
 ## Sign in with your identity provider
 
-People can sign in with any provider that supports OpenID Connect, such as Microsoft Entra ID, Okta, Google Workspace, or Keycloak. SAML isn't supported.
+People can sign in with any provider that supports OpenID Connect, such as Microsoft Entra ID, Okta, Google Workspace, Keycloak, or Authentik. For one that only supports SAML 2.0, see [below](#use-a-saml-20-provider).
 
 1. Choose a provider ID, such as `acme`. It is part of the redirect URL and can't change later.
 2. In your identity provider, register a web application. Its redirect URL ends in the provider ID: `https://cloud.example.com/api/auth/callback/acme`. Copy its client ID and secret.
-3. In the dashboard, open **Single sign-on** (`https://admin.example.com/sso`) and choose **Add provider**. Enter the provider ID, the issuer address, the client ID and secret, and the email domains that may sign in.
+3. In the dashboard, open **Single sign-on** (`https://admin.example.com/sso`) and choose **Add provider**. Pick yours at the top: that fills in the issuer's pattern, scopes, group claim, and email setting, and shows what to set up on the other side. Replace the parts in braces. Then enter the provider ID, the issuer address, the client ID and secret, and the email domains that may sign in.
 4. Optionally, choose an organization and role for people who sign in for the first time. Without one, a new person needs an invitation from a superadmin before they can sign in this way. Then sign out and try it.
 
 The email domains are required, so that a provider that serves many companies, such as Google, lets in only yours. The issuer can't change later either: add a new provider instead.
@@ -117,6 +117,21 @@ The email domains are required, so that a provider that serves many companies, s
 The provider also signs people in to the dashboard. It needs no second redirect URL, but `https://admin.example.com` has to be in `CABRICODE_WEB_ORIGINS`, which it is unless you changed that setting. The same sign-in signs you in to `https://cloud.example.com`, so on a shared computer sign out of both.
 
 The dashboard takes passwords as well, so that you can still get in when the provider is down. Keep a password on at least one superadmin account.
+
+### Use a SAML 2.0 provider
+
+1. In the dashboard, open **Single sign-on**, then **SAML 2.0**, and choose **Add SAML provider**. Choose a provider ID, such as `acme`. It can't change later.
+2. The form now shows the addresses your identity provider asks for. Copy them into a new SAML application there:
+   - **SP entity ID** (also called audience): `https://cloud.example.com/v1/auth/saml/acme/metadata`
+   - **ACS URL** (also called reply URL or single sign-on URL): `https://cloud.example.com/v1/auth/saml/acme/acs`
+   - Some providers read both from the **SP metadata XML URL**, which answers once the provider is saved.
+3. Have it sign the assertion or the response with SHA-256, but not both, and leave encryption off. Okta signs both by default: under the advanced settings, set **Response** to **Unsigned**.
+4. Have it send the email address, as the name ID or as an attribute called `email`.
+5. Copy its entity ID, its single sign-on URL, and its signing certificate back into the form, and enter the email domains that may sign in. Name only domains your organization owns: the provider's word counts for every address in them.
+
+Start each sign-in at CabriCode. A tile on your identity provider's own page doesn't work. To offer one, let it open `https://app.example.com/sign-in`.
+
+The table shows when the certificate expires. When your provider changes it, paste the new one under **Edit**. Until then, sign-ins fail.
 
 ### Require single sign-on
 
@@ -130,9 +145,31 @@ Turn on **Enforce SSO for these domains** in the provider's settings. People wit
 
 Under **Group mappings**, choose which group of your provider gives which role in which organization. CabriCode applies them each time someone signs in. If several groups match, the highest role counts.
 
-- Your provider has to send the groups in the ID token. If the claim isn't called `groups`, enter its name under **Group claim**. Microsoft Entra ID sends each group's object ID instead of its name, so enter that.
+- For SAML, enter the attribute that lists the groups under **Group attribute**.
+- For OpenID Connect, your provider has to send the groups in the ID token. If the claim isn't called `groups`, enter its name under **Group claim**. Microsoft Entra ID sends each group's object ID instead of its name, so enter that.
 - Someone who loses a group keeps the membership. Use SCIM, below, to remove people automatically.
 - Owners are never changed.
+
+## Ask for a second factor
+
+People who sign in with a password can protect their account with an authenticator app. In the web, desktop, or mobile app they open their account's **Security** page (**Password and sessions** on a phone) and choose to set up **Two-factor authentication**. They get ten backup codes, which are shown once. Each signs them in once without the app.
+
+An organization can require it, and can ask for a new sign-in from time to time. Both are in the organization's settings in the dashboard:
+
+- **Require 2FA for password users:** members who signed in with a password and have no second factor can't open the organization's issues, machines, and shared conversations until they set one up. People who use your identity provider aren't affected: set it up there.
+- **Max session lifetime:** members whose sign-in is older than this many days have to sign out and in again. API keys and linked machines keep working.
+
+Superadmins can always open the dashboard, so that they can take a setting back.
+
+### When someone loses their authenticator app
+
+1. They sign in with a backup code and set it up again.
+2. Without backup codes, a superadmin opens **Users** and chooses **Reset 2FA**. Make sure it is really them who asks. This signs them out everywhere, and afterwards their password alone signs them in.
+3. If the only superadmin is locked out, remove their second factor in the database, on the server:
+
+   ```sh
+   docker compose exec postgres psql -U cabricode -d cabricode -c "delete from cabricode_user_mfa where user_id = (select id from \"user\" where email = 'you@example.com')"
+   ```
 
 ## Add and remove people automatically
 
@@ -460,7 +497,7 @@ docker compose exec -T postgres pg_restore -U cabricode -d cabricode --clean --i
 docker compose up -d --build
 ```
 
-**Don't replace `BETTER_AUTH_SECRET` in place.** Follow [Change the secrets](#change-the-secrets) instead. It encrypts the key that your linked machines trust, the client secrets of single sign-on, the keys that sign policies, and the signing secrets of webhooks and ChatOps webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, every policy's signing key rotated, with its new bootstrap file installed, every webhook added again, and every ChatOps webhook's secret replaced.
+**Don't replace `BETTER_AUTH_SECRET` in place.** Follow [Change the secrets](#change-the-secrets) instead. It encrypts the key that your linked machines trust, the client secrets of single sign-on, the secrets of authenticator apps, the keys that sign policies, and the signing secrets of webhooks and ChatOps webhooks. With another value, the cloud doesn't start until you put the old one back. If the old one is lost, you can't recover any of them: every machine has to be linked again, every client secret entered again in the dashboard, two-factor authentication reset for everyone who uses it, every policy's signing key rotated, with its new bootstrap file installed, every webhook added again, and every ChatOps webhook's secret replaced.
 
 ## Change the secrets
 
@@ -494,7 +531,7 @@ Do this on a schedule, when someone with access to the server leaves, or when a 
 
 Keep the old value with the backups you made before step 4: they can't be read without it.
 
-If the old value leaked, don't wait in step 5, and rotate the mint key too. Whoever has the value and a copy of the database can read everything it encrypted, so also replace the client secrets of single sign-on, rotate the signing keys under **Policies**, replace the secrets of your ChatOps webhooks, and add your webhooks again.
+If the old value leaked, don't wait in step 5, and rotate the mint key too. Whoever has the value and a copy of the database can read everything it encrypted, so also replace the client secrets of single sign-on, have everyone set up two-factor authentication again, rotate the signing keys under **Policies**, replace the secrets of your ChatOps webhooks, and add your webhooks again.
 
 ### Rotate the mint key
 

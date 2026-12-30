@@ -25,6 +25,8 @@ import {
 import {
   acceptInvitation,
   authenticateInvitee,
+  completeMfa,
+  isWrongMfaCode,
   previewInvitation,
   signIn,
   signInWithProvider,
@@ -32,6 +34,7 @@ import {
   useUser,
 } from "./cabricodeAuth";
 import { changeOrganization, signOutOfCloud } from "./cloudAccountService";
+import { MfaCodeField } from "./TwoFactorSettings";
 import { ProfileButtonRow, ProfileRow, ProfileSectionHeader } from "./ProfileRows";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 
@@ -192,12 +195,17 @@ function SignInForm(props: { readonly onInvitation: () => void }) {
   const { pending, problem, run } = useRequest();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [challenge, setChallenge] = useState<string | null>(null);
   const passwordInput = useRef<TextInputInstance>(null);
   const ready = email.trim() !== "" && password !== "";
   const submit = () => {
-    if (ready) void run(() => signIn.email({ email: email.trim(), password }));
+    if (!ready) return;
+    void run(async () => setChallenge(await signIn.email({ email: email.trim(), password })));
   };
 
+  if (challenge !== null) {
+    return <MfaForm challenge={challenge} onBack={() => setChallenge(null)} />;
+  }
   return (
     <View className="gap-3">
       <FormField
@@ -249,6 +257,59 @@ function SignInForm(props: { readonly onInvitation: () => void }) {
         disabled={pending}
         onPress={props.onInvitation}
       />
+    </View>
+  );
+}
+
+/** The password was right; the account also wants a code. */
+function MfaForm(props: {
+  readonly challenge: string;
+  readonly onVerified?: () => Promise<void>;
+  readonly onBack: () => void;
+}) {
+  const gt = useGT();
+  const { pending, problem, run } = useRequest();
+  const [code, setCode] = useState("");
+  const [ended, setEnded] = useState(false);
+  const ready = code.trim().length >= 6 && !ended;
+  const submit = () => {
+    if (!ready) return;
+    void run(async () => {
+      try {
+        await completeMfa(props.challenge, code);
+      } catch (error) {
+        setCode("");
+        setEnded(!isWrongMfaCode(error));
+        throw error;
+      }
+      await props.onVerified?.();
+    });
+  };
+
+  return (
+    <View className="gap-3">
+      <Text accessibilityRole="header" className="text-lg font-t3-bold">
+        {gt`Two-factor verification`}
+      </Text>
+      <Text className="text-sm text-foreground-muted">
+        {gt`Enter the code from your authenticator app, or one of your backup codes.`}
+      </Text>
+      <MfaCodeField
+        value={code}
+        onChange={setCode}
+        editable={!pending && !ended}
+        onSubmit={submit}
+      />
+      {problem ? <ErrorBanner message={problem} /> : null}
+      <Button
+        label={gt`Verify`}
+        tone="primary"
+        fullWidth
+        disabled={!ready}
+        loading={pending}
+        onPress={submit}
+      />
+      <Button label={gt`Back`} tone="text" fullWidth disabled={pending} onPress={props.onBack} />
     </View>
   );
 }
@@ -336,19 +397,28 @@ function JoinForm(props: {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const passwordInput = useRef<TextInputInstance>(null);
+  const [challenge, setChallenge] = useState<string | null>(null);
   const ready = name.trim() !== "" && password !== "";
+  const join = async () => {
+    // Signing in closes this form, so a failure from here on needs a dialog of its own.
+    try {
+      await changeOrganization(() => acceptInvitation(invitation));
+    } catch (error) {
+      Dialog.alert(gt`Could not join the organization`, failureMessage(error));
+    }
+  };
   const submit = () => {
     if (!ready) return;
     void run(async () => {
-      await authenticateInvitee({ invitation, name: name.trim(), password });
-      // Signing in closes this form, so a failure from here on needs a dialog of its own.
-      try {
-        await changeOrganization(() => acceptInvitation(invitation));
-      } catch (error) {
-        Dialog.alert(gt`Could not join the organization`, failureMessage(error));
-      }
+      const wanted = await authenticateInvitee({ invitation, name: name.trim(), password });
+      if (wanted === null) await join();
+      else setChallenge(wanted);
     });
   };
+
+  if (challenge !== null) {
+    return <MfaForm challenge={challenge} onVerified={join} onBack={() => setChallenge(null)} />;
+  }
 
   return (
     <View className="gap-3">

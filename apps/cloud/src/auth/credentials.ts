@@ -8,6 +8,7 @@ import {
   oauthRefreshToken,
   session,
 } from "../persistence/auth-schema.ts";
+import { mfaChallenges } from "../persistence/schema.ts";
 
 /** How Better Auth names an account that signs in with a password. */
 export const PASSWORD_PROVIDER = "credential";
@@ -57,6 +58,8 @@ export const deleteCredentials = async (
     .where(eq(oauthRefreshToken.userId, userId))
     .returning({ id: oauthRefreshToken.id });
   await tx.delete(deviceCode).where(eq(deviceCode.userId, userId));
+  // A password that was right just before must not let anyone finish signing in.
+  await tx.delete(mfaChallenges).where(eq(mfaChallenges.userId, userId));
   const apiKeys = await tx
     .delete(apikey)
     .where(eq(apikey.referenceId, userId))

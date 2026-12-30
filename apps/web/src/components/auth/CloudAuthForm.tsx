@@ -1,3 +1,4 @@
+import { SIGN_IN_REFUSALS } from "@t3tools/client-runtime/state/cabricodeAccount";
 import { sharedThreadErrorMessage } from "@t3tools/client-runtime/state/cabricodeSharedThreads";
 import { msg, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, type SubmitEvent, useId, useState } from "react";
@@ -25,6 +26,7 @@ export function AuthField({
 }
 
 const ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  ...SIGN_IN_REFUSALS,
   INVALID_EMAIL_OR_PASSWORD: msg("That email and password don't match."),
   USER_ALREADY_EXISTS: msg("This email already has an account. Sign in instead."),
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: msg("This email already has an account. Sign in instead."),
@@ -41,9 +43,9 @@ function submitErrorMessage(error: unknown, m: MessageResolver): string {
   if (typeof error !== "object" || error === null || !("status" in error)) {
     return sharedThreadErrorMessage(error, m);
   }
-  if (error.status === 429) return m(msg("Too many attempts. Wait a minute, then try again."));
   const known = "code" in error ? ERROR_MESSAGES[String(error.code)] : undefined;
   if (known !== undefined) return m(known);
+  if (error.status === 429) return m(msg("Too many attempts. Wait a minute, then try again."));
   return error instanceof Error && error.message
     ? error.message
     : m(msg("Something went wrong. Try again."));

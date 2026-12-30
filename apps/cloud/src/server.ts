@@ -34,7 +34,11 @@ import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
 import * as DpopProofs from "./auth/DpopProofs.ts";
 import * as IdentityProvider from "./auth/IdentityProvider.ts";
+import { pruneMfaChallenges } from "./auth/mfa.ts";
+import * as MfaService from "./auth/MfaService.ts";
 import * as RelayTokens from "./auth/RelayTokens.ts";
+import * as SamlService from "./auth/SamlService.ts";
+import { pruneSamlAssertions } from "./auth/samlSso.ts";
 import * as CloudConfig from "./config.ts";
 import * as CloudDb from "./db.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
@@ -93,6 +97,8 @@ export const layerServices = Layer.mergeAll(
   TeamAdminService.layer,
   ScimService.layer,
   AccountService.layer,
+  MfaService.layer,
+  SamlService.layer,
   SharedThreads.layer,
   OrgSkills.layer,
   Handoffs.layer,
@@ -142,6 +148,8 @@ const prune = Effect.gen(function* () {
       WebhookService.pruneWebhookDeliveries(tx, auditRetentionDays),
     ),
     db.run("prune-rate-limits", pruneRateLimits),
+    db.run("prune-mfa-challenges", pruneMfaChallenges),
+    db.run("prune-saml-assertions", pruneSamlAssertions),
     db.run("prune-pending-revocations", EnvironmentSessions.pruneRevocations),
     db.run("fail-abandoned-dispatches", failAbandonedDispatches),
   ];

@@ -24,12 +24,9 @@ import { member, session, user } from "../persistence/auth-schema.ts";
 import { displayNameOf } from "./displayName.ts";
 import { type PresenceEntry, PresenceStore } from "./presenceStore.ts";
 
-export interface Present {
-  readonly userId: string;
+export interface Present extends Pick<IssueAccess.Principal, "userId" | "signIn"> {
   readonly sessionId: string;
 }
-
-type AccessError = CabriCodeNotFoundError | CloudDb.CloudDbError;
 
 /** The most active of what someone has open stands for them. */
 const ACTIVITY = { idle: 0, viewing: 1, typing: 2 } as const;
@@ -43,19 +40,19 @@ export class PresenceHub extends Context.Service<
   {
     /** The org a machine is linked in, for whoever may reach it. */
     readonly locate: (
-      userId: string,
+      who: Present,
       environmentId: string,
-    ) => Effect.Effect<{ readonly orgId: CabriCodeOrgId }, AccessError>;
+    ) => Effect.Effect<{ readonly orgId: CabriCodeOrgId }, IssueAccess.AccessError>;
     readonly heartbeat: (
       who: Present,
       orgId: CabriCodeOrgId,
       input: CabriCodePresenceInput,
-    ) => Effect.Effect<CabriCodePresenceList, AccessError>;
+    ) => Effect.Effect<CabriCodePresenceList, IssueAccess.AccessError>;
     readonly list: (
       who: Present,
       orgId: CabriCodeOrgId,
       thread: CabriCodePresenceThread,
-    ) => Effect.Effect<CabriCodePresenceList, AccessError>;
+    ) => Effect.Effect<CabriCodePresenceList, IssueAccess.AccessError>;
     /** Only ever removes the caller's own entry, so it also works for someone who just left. */
     readonly leave: (
       who: Present,
@@ -74,16 +71,17 @@ export const layer = Layer.effect(
     const store = new PresenceStore();
     const noEnvironment = () => new CabriCodeNotFoundError({ detail: "Environment not found." });
 
+    const requireMember = ({ userId, signIn }: Present, orgId: string) =>
+      access.requireOrg({ userId, environment: null, viaApiKey: false, signIn }, orgId, "read");
+
     const authorize = Effect.fnUntraced(function* (
-      { userId }: Present,
+      who: Present,
       orgId: CabriCodeOrgId,
       { environmentId }: CabriCodePresenceThread,
     ) {
-      yield* access
-        .requireOrg({ userId, environment: null, viaApiKey: false }, orgId, "read")
-        .pipe(IssueAccess.neverForbidden);
+      yield* requireMember(who, orgId);
       const reached = yield* db.run("authorize-presence", (tx) =>
-        findOrgEnvironmentAccess(tx, { userId, orgId, environmentId }),
+        findOrgEnvironmentAccess(tx, { userId: who.userId, orgId, environmentId }),
       );
       if (reached === null) return yield* noEnvironment();
     });
@@ -137,18 +135,30 @@ export const layer = Layer.effect(
     });
 
     return PresenceHub.of({
-      locate: Effect.fn("PresenceHub.locate")(function* (userId, environmentId) {
+      locate: Effect.fn("PresenceHub.locate")(function* (who, environmentId) {
         const reached = yield* db.run("locate-environment", (tx) =>
-          findEnvironmentAccess(tx, userId, environmentId),
+          findEnvironmentAccess(tx, who.userId, environmentId),
         );
         if (reached === null) return yield* noEnvironment();
-        return { orgId: reached.link.orgId as CabriCodeOrgId };
+        const orgId = reached.link.orgId as CabriCodeOrgId;
+        yield* requireMember(who, orgId);
+        return { orgId };
       }),
       heartbeat: Effect.fn("PresenceHub.heartbeat")(function* (who, orgId, input) {
         yield* authorize(who, orgId, input);
+        const { userId, sessionId } = who;
         const { environmentId, threadId, state, deviceLabel } = input;
         const updatedAt = yield* Clock.currentTimeMillis;
-        store.put({ ...who, orgId, environmentId, threadId, state, deviceLabel, updatedAt });
+        store.put({
+          userId,
+          sessionId,
+          orgId,
+          environmentId,
+          threadId,
+          state,
+          deviceLabel,
+          updatedAt,
+        });
         return yield* present(orgId, { environmentId, threadId });
       }),
       list: Effect.fn("PresenceHub.list")(function* (who, orgId, thread) {

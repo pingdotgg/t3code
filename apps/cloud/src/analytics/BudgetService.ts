@@ -79,10 +79,7 @@ export class BudgetService extends Context.Service<
     readonly status: (
       principal: CabriCodePrincipal["Service"],
       orgId: string,
-    ) => Effect.Effect<
-      ReadonlyArray<CabriCodeBudgetNotice>,
-      CabriCodeNotFoundError | CloudDb.CloudDbError
-    >;
+    ) => Effect.Effect<ReadonlyArray<CabriCodeBudgetNotice>, IssueAccess.AccessError>;
     /** Alerts about the budgets that cover these people. Call once their usage is committed. */
     readonly evaluate: (
       orgId: string,
@@ -433,7 +430,7 @@ export const layer = Layer.effect(
       }),
 
       status: Effect.fn("BudgetService.status")(function* (principal, orgId) {
-        yield* access.requireOrg(principal, orgId, "read").pipe(IssueAccess.neverForbidden);
+        yield* access.requireOrg(principal, orgId, "read");
         const month = yield* currentMonth;
         return yield* db.run("read-budget-status", async (tx) => {
           const userIds = [principal.userId];

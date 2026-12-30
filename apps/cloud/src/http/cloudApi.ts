@@ -53,9 +53,12 @@ class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.C
 ) {}
 
 /** The session behind the JWT, which only `CabriCodeSessionAuth` provides. */
-class SessionId extends Context.Reference<string>("@cabricode/cloud/http/cloudApi/SessionId", {
-  defaultValue: () => "",
-}) {}
+export class SessionId extends Context.Reference<string>(
+  "@cabricode/cloud/http/cloudApi/SessionId",
+  {
+    defaultValue: () => "",
+  },
+) {}
 
 /**
  * Answers a declared 429 by itself, because an encoded error cannot carry the `Retry-After` header.
@@ -96,13 +99,14 @@ const layerAuth = Layer.effect(
               userId: link.ownerUserId,
               environment: { environmentId: link.environmentId, orgId: link.orgId },
               viaApiKey: false,
+              signIn: null,
             };
       }
       const caller = yield* identity.verifyCloudToken(token);
       if (Option.isNone(caller)) return null;
-      const { userId, session } = caller.value;
+      const { userId, session, signIn } = caller.value;
       // `verifyCloudToken` takes nothing else that has no session.
-      return { userId, environment: null, viaApiKey: session === null };
+      return { userId, environment: null, viaApiKey: session === null, signIn };
     });
     return {
       bearer: Effect.fn("CloudApi.bearer")(function* (httpEffect, { credential }) {
@@ -128,7 +132,7 @@ const layerAuth = Layer.effect(
   }),
 );
 
-const layerSessionAuth = Layer.effect(
+export const layerSessionAuth = Layer.effect(
   CabriCodeSessionAuth,
   Effect.gen(function* () {
     const identity = yield* IdentityProvider.IdentityProvider;
@@ -146,6 +150,7 @@ const layerSessionAuth = Layer.effect(
             userId: caller.value.userId,
             environment: null,
             viaApiKey: false,
+            signIn: caller.value.signIn,
           }),
           Effect.provideService(SessionId, session.id),
           // Here, where the caller is known: nobody else gets to send more than the default.
@@ -228,7 +233,9 @@ const layerOrgs = HttpApiBuilder.group(
 );
 
 /** Runs `use` as the account signed in with the session. */
-const asAccount = <A, E>(use: (caller: AccountService.AccountCaller) => Effect.Effect<A, E>) =>
+export const asAccount = <A, E>(
+  use: (caller: AccountService.AccountCaller) => Effect.Effect<A, E>,
+) =>
   Effect.all({
     principal: CabriCodePrincipal,
     sessionId: SessionId,
@@ -542,8 +549,8 @@ const layerHandoffs = HttpApiBuilder.group(
     const handoffs = yield* Handoffs.Handoffs;
     return handlers
       .handle("send", ({ params, payload }) =>
-        asAuditedCaller(({ userId }, headers) =>
-          handoffs.send({ userId, headers }, params.orgId, payload),
+        asAuditedCaller(({ userId, signIn }, headers) =>
+          handoffs.send({ userId, signIn, headers }, params.orgId, payload),
         ).pipe(answerRateLimit),
       )
       .handle("list", ({ params, query }) =>
@@ -553,12 +560,14 @@ const layerHandoffs = HttpApiBuilder.group(
         asCaller((caller) => handoffs.recipients(caller, params.orgId)),
       )
       .handle("update", ({ params, payload }) =>
-        asAuditedCaller(({ userId }, headers) =>
-          handoffs.setStatus({ userId, headers }, params, payload.status),
+        asAuditedCaller(({ userId, signIn }, headers) =>
+          handoffs.setStatus({ userId, signIn, headers }, params, payload.status),
         ),
       )
       .handle("delete", ({ params }) =>
-        asAuditedCaller(({ userId }, headers) => handoffs.delete({ userId, headers }, params)),
+        asAuditedCaller(({ userId, signIn }, headers) =>
+          handoffs.delete({ userId, signIn, headers }, params),
+        ),
       );
   }),
 );
@@ -570,11 +579,11 @@ const layerPresence = HttpApiBuilder.group(
     const presence = yield* PresenceHub.PresenceHub;
     const asPresent = <A, E>(use: (who: PresenceHub.Present) => Effect.Effect<A, E>) =>
       Effect.flatMap(SessionId, (sessionId) =>
-        asCaller(({ userId }) => use({ userId, sessionId })),
+        asCaller(({ userId, signIn }) => use({ userId, signIn, sessionId })),
       );
     return handlers
       .handle("locate", ({ params }) =>
-        asPresent(({ userId }) => presence.locate(userId, params.environmentId)),
+        asPresent((who) => presence.locate(who, params.environmentId)),
       )
       .handle("heartbeat", ({ params, payload }) =>
         asPresent((who) => presence.heartbeat(who, params.orgId, payload)),
@@ -598,7 +607,7 @@ const layerSandboxes = HttpApiBuilder.group(
     const sandboxes = yield* Sandboxes.Sandboxes;
     const asMember = <A, E>(
       use: (caller: Parameters<typeof sandboxes.launch>[0]) => Effect.Effect<A, E>,
-    ) => asAuditedCaller(({ userId }, headers) => use({ userId, headers }));
+    ) => asAuditedCaller(({ userId, signIn }, headers) => use({ userId, signIn, headers }));
     return handlers
       .handle("listTemplates", ({ params }) =>
         asMember((caller) =>

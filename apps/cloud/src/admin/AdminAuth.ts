@@ -14,14 +14,17 @@ import {
   CabriCodeAuthError,
   CabriCodeForbiddenError,
   type CabriCodeOrgId,
+  type CabriCodeSignInFacts,
 } from "@t3tools/contracts/cabricodeCloud";
 import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
+import { findRefusingOrgs, orgPolicyError } from "../auth/orgAccessPolicy.ts";
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import { highestOrgRole, isActiveUser, parseRoles } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
@@ -54,16 +57,22 @@ export const requireAdmin = CabriCodeAdminPrincipal.pipe(
   ),
 );
 
-/** Who the user is now; null once they are banned or gone. */
+/**
+ * Who the user is now; null once they are banned or gone. An org that refuses their sign-in is left
+ * out, unless they are a superadmin: an org's rules must not lock out who can change them.
+ */
 export const loadAdminPrincipal = async (
   tx: CloudDb.CloudDatabase,
   userId: string,
+  signIn: CabriCodeSignInFacts | null,
 ): Promise<AdminPrincipal | null> => {
   const [account] = await tx
     .select({ email: user.email, role: user.role })
     .from(user)
     .where(and(eq(user.id, userId), isActiveUser));
   if (!account) return null;
+  const instanceRole = instanceRoleOf(account.role);
+  const refusing = instanceRole === "superadmin" ? [] : await findRefusingOrgs(tx, userId, signIn);
   const memberships = await tx
     .select({ orgId: organization.id, roles: member.role })
     .from(member)
@@ -72,10 +81,13 @@ export const loadAdminPrincipal = async (
   return {
     userId,
     email: account.email,
-    instanceRole: instanceRoleOf(account.role),
+    instanceRole,
+    signIn,
     orgMemberships: memberships.flatMap(({ orgId, roles }) => {
       const role = highestOrgRole(roles);
-      return role ? [{ orgId: orgId as CabriCodeOrgId, role }] : [];
+      return role && !refusing.some((org) => org.orgId === orgId)
+        ? [{ orgId: orgId as CabriCodeOrgId, role }]
+        : [];
     }),
   };
 };
@@ -97,10 +109,23 @@ export const layer = Layer.effectContext(
 
     const resolveSession = Effect.fn("AdminAuth.resolveSession")(function* (token: string) {
       const caller = Option.getOrNull(yield* identity.verifySessionJwt(token));
-      const principal =
-        caller?.session &&
-        (yield* db.run("load-admin-principal", (tx) => loadAdminPrincipal(tx, caller.userId)));
-      return principal || (yield* new CabriCodeAuthError({ detail: "Sign in to continue." }));
+      const signedOut = new CabriCodeAuthError({ detail: "Sign in to continue." });
+      if (!caller?.session) return yield* signedOut;
+      const { userId, signIn } = caller;
+      const principal = yield* db.run("load-admin-principal", (tx) =>
+        loadAdminPrincipal(tx, userId, signIn),
+      );
+      if (!principal) return yield* signedOut;
+      if (isSuperadmin(principal)) return principal;
+      const refusing = yield* db.run("find-refusing-orgs", (tx) =>
+        findRefusingOrgs(tx, userId, signIn),
+      );
+      if (refusing.length === 0) return principal;
+      // Says why, where the org would otherwise look as if it did not exist.
+      const { url } = yield* HttpServerRequest.HttpServerRequest;
+      const named = refusing.find(({ orgId }) => url.includes(encodeURIComponent(orgId)));
+      const refusal = named ?? (managedOrgIds(principal).length === 0 ? refusing[0] : undefined);
+      return refusal ? yield* orgPolicyError(refusal.code) : principal;
     });
 
     /** Reads as an administrator of its org would, or as a superadmin when it has none. */
@@ -156,6 +181,7 @@ export const layer = Layer.effectContext(
       const principal: AdminPrincipal = {
         userId: `${TOKEN_USER_PREFIX}${found.id}`,
         email: "",
+        signIn: null,
         instanceRole: found.orgId === null ? "superadmin" : "user",
         orgMemberships:
           found.orgId === null ? [] : [{ orgId: found.orgId as CabriCodeOrgId, role: "admin" }],

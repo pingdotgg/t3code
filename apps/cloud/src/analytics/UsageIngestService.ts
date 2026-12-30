@@ -1,4 +1,5 @@
 import {
+  type CabriCodeAuthError,
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
   type CabriCodePrincipal,
@@ -15,6 +16,7 @@ import * as Layer from "effect/Layer";
 
 import { invalid, lockMemberships, makeTransaction } from "../admin/guards.ts";
 import { isActiveUser } from "../auth/organizations.ts";
+import { findRefusingOrgs, orgPolicyError } from "../auth/orgAccessPolicy.ts";
 import { loadOrgSettings } from "../auth/orgSettings.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
@@ -46,6 +48,7 @@ export class UsageIngestService extends Context.Service<
       input: CabriCodeUsageReportInput,
     ) => Effect.Effect<
       CabriCodeUsageReportResult,
+      | CabriCodeAuthError
       | CabriCodeForbiddenError
       | CabriCodeNotFoundError
       | CabriCodeValidationError
@@ -179,6 +182,13 @@ export const layer = Layer.effect(
           ) {
             return new CabriCodeNotFoundError({ detail: "Organization not found." });
           }
+          const [refusing] = await findRefusingOrgs(
+            tx,
+            principal.userId,
+            principal.signIn,
+            eq(organization.id, orgId),
+          );
+          if (refusing) return orgPolicyError(refusing.code);
           const { usageReportingEnabled } = await loadOrgSettings(tx, orgId);
           if (!usageReportingEnabled) return { accepted: 0, reportingEnabled: false };
           const rows = toRows(input.buckets, { orgId, environmentId, userId: principal.userId });
