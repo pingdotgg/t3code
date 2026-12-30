@@ -63,10 +63,8 @@ export function resolveEnvironmentNameEdit({
   /** How much of `proposedText` follows the caret, where the platform reports that instead. */
   readonly afterCaret?: number;
 }): string {
-  if (
-    proposedText.trim().length <= ENVIRONMENT_NAME_MAX_LENGTH ||
-    proposedText.length <= text.length
-  ) {
+  const proposedLength = proposedText.trim().length;
+  if (proposedLength <= ENVIRONMENT_NAME_MAX_LENGTH || proposedLength <= text.trim().length) {
     return proposedText;
   }
   const added = proposedText.length - text.length;

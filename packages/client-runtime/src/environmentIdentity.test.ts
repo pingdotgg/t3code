@@ -24,6 +24,7 @@ describe("resolveEnvironmentNameEdit", () => {
     ["replaces a selection with the part that fits", `${a(62)}bc`, `${a(62)}b😀`, `${a(62)}b`],
     ["does not count spaces around the name", "Old", ` ${a(62)}😀 `, ` ${a(62)}😀 `],
     ["cuts a paste after its leading space", "Old", ` ${a(62)}😀b`, ` ${a(62)}😀`],
+    ["counts a letter that replaces a leading space", ` ${a(64)}`, `b${a(64)}`, a(64)],
     ["leaves a name already past the limit", a(70), `${a(70)}b`, a(70)],
     ["shortens a name already past the limit", a(70), a(69), a(69)],
   ])("%s", (_name, text, proposedText, expected) => {
