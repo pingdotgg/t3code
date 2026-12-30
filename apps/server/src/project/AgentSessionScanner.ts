@@ -2872,6 +2872,9 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    // Claude transcripts only OpenCode ran. They wait until every OpenCode session has been read.
+    const openCodeCopies = new Set<(typeof eligibleTranscripts)[number]>();
+
     const completedByFile = Map.groupBy(
       completedSources,
       (source) => `${source.providerInstanceId}\0${source.filePath}`,
@@ -2963,8 +2966,12 @@ export const make = Effect.gen(function* () {
       return prefixes.flat();
     });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
-      Stream.mapEffect(({ candidate, transcript }) =>
+      Stream.mapEffect((eligible) =>
         Effect.gen(function* () {
+          const { candidate, transcript } = eligible;
+          if (openCodeReadable && openCodeCopies.has(eligible)) {
+            return Option.none<AgentSessionRecentThread>();
+          }
           // A rewind leaves the older rollouts on disk. Keep them for history_base,
           // but don't spend another import slot on a thread we've already read.
           if (candidate.source === "codex") {
@@ -3014,6 +3021,9 @@ export const make = Effect.gen(function* () {
             candidate.source,
             decompressionBudget,
           );
+          if (candidate.source === "opencode" && (snapshot === null || snapshot === "limit")) {
+            openCodeReadable = false;
+          }
           if (snapshot === "limit") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
@@ -3021,8 +3031,11 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
 
-          // OpenCode keeps this conversation as its own session. Left out here, it costs no slot.
+          // OpenCode keeps this conversation as its own session. The copy is only needed if one of
+          // those cannot be read, so it goes to the end of the list this stream is reading from.
           if (openCodeReadable && snapshot.claudeFields.openCodeOnly) {
+            openCodeCopies.add(eligible);
+            eligibleTranscripts.push(eligible);
             return Option.none<AgentSessionRecentThread>();
           }
           if (Option.isNone(snapshot.cwd)) {

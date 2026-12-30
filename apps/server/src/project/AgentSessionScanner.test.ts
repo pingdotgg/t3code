@@ -2306,6 +2306,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             ),
           );
           expect(yield* importedIds).toEqual(["continued", "ses_main"]);
+          // Still listed, but reading the session fails.
+          yield* runOpenCodeSql(dataHome, "ALTER TABLE session_message DROP COLUMN time_created;");
+          expect(yield* importedIds).toEqual(["continued", "copy"]);
           yield* fileSystem.writeFileString(`${dataHome}/opencode/opencode.db`, "not a database");
           expect(yield* importedIds).toEqual(["continued", "copy"]);
         }).pipe(
