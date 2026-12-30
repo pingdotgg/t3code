@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
@@ -23,6 +24,9 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -33,6 +37,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { base64UrlEncode } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
@@ -495,8 +502,10 @@ const dependencies = Layer.mergeAll(
   }),
   PreviewAgentActivity.layer,
   fakeContextsLayer,
+  AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
+  Layer.provideMerge(NodeHttpServer.layerTest),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies));
@@ -4966,4 +4975,138 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("a server tab loads this server's files behind an address only the client reaches", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const received: Array<Record<"file" | "authorization" | "cookie", string | undefined>> = [];
+      yield* HttpServer.serveEffect(
+        Effect.gen(function* () {
+          const { url, headers } = yield* HttpServerRequest.HttpServerRequest;
+          const { authorization, cookie } = headers;
+          const file = url.split("/").at(-1)!;
+          received.push({ file, authorization, cookie });
+          return file === "style.css"
+            ? HttpServerResponse.text("h1 { color: rgb(1, 2, 3) }", { contentType: "text/css" })
+            : HttpServerResponse.html(
+                `<title>${file}</title><link rel="stylesheet" href="style.css"><h1>Report</h1>
+                 <a href="popup.html" target="_blank">Open</a>`,
+              );
+        }),
+      );
+      const signer = yield* AssetSigner.AssetSigner;
+      const link = Effect.fn("link")(function* (origin: string, file: string, expiresAt: number) {
+        const payload = base64UrlEncode(
+          JSON.stringify({
+            version: 1,
+            kind: "workspace-file",
+            workspaceRoot: "/workspace",
+            baseRelativePath: "",
+            expiresAt,
+          }),
+        );
+        return `${origin}/api/assets/${payload}.${yield* signer.sign(payload)}/${file}`;
+      });
+      const { broker, browser, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const navigate = (url: string) =>
+        broker.invoke<void>({ scope, tabId, operation: "navigate", input: { url } });
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+
+      const clientOrigin = "https://unreachable.invalid";
+      const report = yield* link(clientOrigin, "report.html", Number.MAX_SAFE_INTEGER);
+      yield* navigate(report);
+      expect(yield* status).toMatchObject({ url: report, title: "report.html" });
+      expect(
+        yield* Effect.promise(() =>
+          page.evaluate(`getComputedStyle(document.querySelector("h1")).color`),
+        ),
+      ).toBe("rgb(1, 2, 3)");
+
+      const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
+      yield* Effect.promise(() => page.evaluate(`document.querySelector("a").click()`));
+      let popup = yield* PubSub.take(events);
+      while (popup.type !== "navigated" || popup.snapshot.navStatus._tag !== "Success")
+        popup = yield* PubSub.take(events);
+      expect(popup.snapshot).toMatchObject({
+        openerTabId: tabId,
+        navStatus: { url: report.replace("report.html", "popup.html"), title: "popup.html" },
+      });
+
+      const requests: Array<string> = [];
+      context.on("request", (request) => requests.push(request.url()));
+      const unsigned = `${clientOrigin}/unsigned.html`;
+      yield* Effect.promise(() => page.evaluate(`void window.open("${unsigned}")`));
+      let opened = yield* PubSub.take(events);
+      while (opened.type !== "opened") opened = yield* PubSub.take(events);
+      const other = PreviewTabId.make(opened.tabId);
+      yield* broker.invoke({ scope, tabId: other, operation: "status", input: {} });
+
+      yield* Effect.promise(() =>
+        page.evaluate(`fetch("${report}", { method: "POST" }).catch(() => {})`),
+      );
+      const tampered = (yield* link(
+        clientOrigin,
+        "tampered.html",
+        Number.MAX_SAFE_INTEGER,
+      )).replace("/tampered.html", "x/tampered.html");
+      const expired = yield* link(clientOrigin, "expired.html", 1);
+      for (const url of [tampered, expired, report.replace("/api/", "/not/")])
+        yield* navigate(url).pipe(Effect.flip);
+
+      // Another origin that signs in with HTTP Basic, sets a cookie and refuses an image.
+      const proxy = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      yield* HttpServer.serveEffect(
+        Effect.gen(function* () {
+          const { url, headers } = yield* HttpServerRequest.HttpServerRequest;
+          return url === "/" && headers.authorization
+            ? HttpServerResponse.html(`<title>Home</title><img src="/api/assets/image.png">`).pipe(
+                HttpServerResponse.setHeader("set-cookie", "session=secret"),
+              )
+            : HttpServerResponse.text("Sign in", {
+                status: 401,
+                headers: { "www-authenticate": `Basic realm="${url}"` },
+              });
+        }),
+      ).pipe(Effect.provide(proxy));
+      const { address } = yield* HttpServer.HttpServer.pipe(Effect.provide(proxy));
+      if (typeof address === "string" || !("port" in address)) throw new Error("No TCP port.");
+      const proxyOrigin = `http://localhost:${address.port}`;
+      yield* navigate(`${proxyOrigin}/`);
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* viewer.input({
+        type: "dialog",
+        accept: true,
+        authChallengeId: (yield* status).dialog?.authChallengeId,
+        username: "tester",
+        password: "hunter2",
+      });
+      yield* Effect.promise(() => page.waitForURL(`${proxyOrigin}/`));
+      expect(yield* status).toMatchObject({ title: "Home", dialog: null });
+      yield* viewer.input({ type: "releaseControl" });
+      yield* navigate(yield* link(proxyOrigin, "signed-in.html", Number.MAX_SAFE_INTEGER));
+
+      // Only this server's own links load again in a popup.
+      expect(requests.filter((url) => url === unsigned)).toHaveLength(1);
+      expect(received).toEqual(
+        ["report.html", "style.css", "popup.html", "style.css", "signed-in.html", "style.css"].map(
+          (file) => ({ file, authorization: undefined, cookie: undefined }),
+        ),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
 );

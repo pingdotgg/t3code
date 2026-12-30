@@ -1008,10 +1008,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   };
 });
 
-export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
-  token: string,
-  relativePath: string,
-) {
+const verifyAssetToken = Effect.fn("AssetAccess.verifyAssetToken")(function* (token: string) {
   const [encodedPayload, signature] = token.split(".");
   if (!encodedPayload || !signature) return null;
 
@@ -1024,6 +1021,29 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
+  return { claims, encodedPayload, signer };
+});
+
+/** Moves `url` to `origin` when it is an unexpired asset link this server signed, else null. */
+export const rebaseSignedAssetUrl = Effect.fn("AssetAccess.rebaseSignedAssetUrl")(function* (
+  url: string,
+  origin: string,
+) {
+  const parsed = URL.parse(url);
+  if (!parsed || !/^https?:$/.test(parsed.protocol)) return null;
+  const { pathname, search } = parsed;
+  if (!pathname.startsWith(`${ASSET_ROUTE_PREFIX}/`)) return null;
+  const token = pathname.slice(ASSET_ROUTE_PREFIX.length + 1).split("/", 1)[0] ?? "";
+  return (yield* verifyAssetToken(token)) ? `${origin}${pathname}${search}` : null;
+});
+
+export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
+  token: string,
+  relativePath: string,
+) {
+  const verified = yield* verifyAssetToken(token);
+  if (!verified) return null;
+  const { claims, encodedPayload, signer } = verified;
 
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;
