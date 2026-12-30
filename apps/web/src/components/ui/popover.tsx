@@ -125,7 +125,7 @@ function PopoverPopup({
             "transition-transform data-instant:transition-none motion-reduce:transition-none",
           // Base UI places it during the popup's starting frame; only later moves may glide.
           layoutWhileClosed &&
-            "not-has-[>[data-starting-style]]:transition-transform aria-hidden:transition-none data-instant:transition-none motion-reduce:transition-none",
+            "motion-safe:not-has-[>[data-starting-style]]:transition-transform aria-hidden:transition-none data-instant:transition-none",
           // A panel opened as a popover joins the popover tier (50), so a resized preview
           // mini-player (47–49) never paints over it.
           variant === "panel"
@@ -180,7 +180,7 @@ function PopoverPopup({
         >
           <Viewport
             className={cn(
-              "relative size-full max-h-(--available-height) overflow-clip px-(--viewport-inline-padding) has-data-[slot=calendar]:p-2 data-instant:transition-none **:data-current:data-ending-style:opacity-0 **:data-current:data-starting-style:opacity-0 **:data-previous:data-ending-style:opacity-0 **:data-previous:data-starting-style:opacity-0 **:data-current:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-previous:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-current:opacity-100 **:data-previous:opacity-100 **:data-current:transition-opacity **:data-previous:transition-opacity",
+              "relative size-full max-h-(--available-height) overflow-clip px-(--viewport-inline-padding) has-data-[slot=calendar]:p-2 data-instant:transition-none **:data-current:data-ending-style:opacity-0 **:data-current:data-starting-style:opacity-0 **:data-previous:data-ending-style:opacity-0 **:data-previous:data-starting-style:opacity-0 **:data-current:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-previous:w-[calc(var(--popup-width)-2*var(--viewport-inline-padding)-2px)] **:data-current:opacity-100 **:data-previous:opacity-100 motion-safe:**:data-current:transition-opacity motion-safe:**:data-previous:transition-opacity",
               tooltipStyle && padding === "default"
                 ? "py-1 [--viewport-inline-padding:--spacing(2)]"
                 : popoverViewportPaddingClassName[padding],
