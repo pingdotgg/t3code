@@ -843,7 +843,7 @@ function headBranchProbe(
 }
 
 function appendUnique(values: string[], next: string | null | undefined): void {
-  const trimmed = next?.trim() ?? "";
+  const trimmed = trimAsciiWhitespace(next ?? "");
   if (trimmed.length === 0 || values.includes(trimmed)) {
     return;
   }
@@ -876,7 +876,10 @@ function toStatusPr(pr: PullRequestInfo): {
 }
 
 function normalizePullRequestReference(reference: string): string {
-  const trimmed = reference.trim();
+  const url = reference.trim();
+  // Git forbids ":" in branch names, so only a URL can match and lose its Unicode padding.
+  if (/^https?:\/\//i.test(url)) return url;
+  const trimmed = trimAsciiWhitespace(reference);
   const hashNumber = /^#(\d+)$/.exec(trimmed);
   return hashNumber?.[1] ?? trimmed;
 }

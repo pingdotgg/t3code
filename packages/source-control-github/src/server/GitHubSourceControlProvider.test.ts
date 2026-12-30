@@ -427,12 +427,12 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       yield* gh
         .listChangeRequests({
           cwd: "/repo",
-          headSelector: "me:main",
+          headSelector: "me:main\u00a0",
           state: "open",
           repository: "me/web",
         })
         .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
-      assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain");
+      assert.include(paths[2], "repos/me/web/pulls?head=me%3Amain%C2%A0");
       // Background open lookups leave the quota reserve to the user's own actions.
       assert.deepStrictEqual(reserves, [false, false, true]);
       assert.lengthOf(graphqlCalls, 0);
@@ -589,16 +589,17 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
   it.effect("reads a pull request by number, and by URL on its own repository", () => {
     const { layer, graphqlCalls } = harness({
       remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
-      graphql: () => ({ pullRequest: { ...node(42, "feature"), baseRefName: "main\u00a0" } }),
+      graphql: () => ({ pullRequest: { ...node(42, "feature\u00a0"), baseRefName: "main\u00a0" } }),
     });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const pr = yield* gh.getChangeRequest({ cwd: "/repo", reference: "#42" });
       assert.strictEqual(pr.number, 42);
       assert.strictEqual(pr.baseRefName, "main\u00a0");
+      assert.strictEqual(pr.headRefName, "feature\u00a0");
       yield* gh.getChangeRequest({
         cwd: "/repo",
-        reference: "https://github.com/other/thing/pull/42",
+        reference: "\u3000https://github.com/other/thing/pull/42\u00a0",
       });
       assert.deepStrictEqual(
         graphqlCalls.flatMap((call) => call.lookups),

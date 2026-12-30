@@ -29,6 +29,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
@@ -6751,6 +6752,102 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             assert.deepEqual(counts, [1, 1, 0, 1]);
           }),
         ).pipe(Effect.provide(layerAdapterTest));
+
+        // Claude's user and managed servers load in every project; both init and status say so.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const misc = ProjectId.make("project-misc");
+            const other = ProjectId.make("project-other");
+
+            const hMisc = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-misc"),
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    { name: "user-docs", status: "failed", scope: "user", source: "user" },
+                    { name: "corp-managed", status: "failed", scope: "managed", source: "managed" },
+                    { name: "repo-tool", status: "failed", scope: "project", source: "project" },
+                    { name: "legacy-tool", status: "failed", scope: "user" },
+                    { name: "plugin-tool", status: "failed", scope: "project", source: "plugin" },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(hMisc.threadId, { mcpProject: { id: misc, servers: new Set() } }),
+            );
+            yield* hMisc.startTurn("One");
+            yield* hMisc.claude.emitAndWait(
+              F.init({
+                mcp_servers: [
+                  { name: "user-docs", status: "failed", source: "user" },
+                  { name: "corp-managed", status: "failed", source: "managed" },
+                  { name: "repo-tool", status: "failed", source: "project" },
+                  { name: "legacy-tool", status: "failed" },
+                  { name: "plugin-tool", status: "failed", source: "plugin" },
+                ],
+              }),
+            );
+            yield* hMisc.finishTurn();
+
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, definedBy, projectId }) => [
+                name,
+                definedBy,
+                projectId,
+              ]),
+              [
+                ["user-docs", "agent", null],
+                ["corp-managed", "agent", null],
+                ["repo-tool", "agent", misc],
+                ["legacy-tool", "agent", misc],
+                ["plugin-tool", "agent", misc],
+              ],
+            );
+
+            yield* sessions.clear(hMisc.threadId);
+            const hOther = yield* makeClaudeHarness({
+              threadId: ThreadId.make("thread-other"),
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([
+                    {
+                      name: "corp-managed",
+                      status: "connected",
+                      scope: "managed",
+                      source: "managed",
+                    },
+                  ]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(hOther.threadId, { mcpProject: { id: other, servers: new Set() } }),
+            );
+            yield* hOther.startTurn("Three");
+            yield* hOther.claude.emitAndWait(
+              F.init({
+                mcp_servers: [
+                  { name: "user-docs", status: "connected", source: "user" },
+                  { name: "corp-managed", status: "pending", source: "managed" },
+                  { name: "repo-tool", status: "connected", source: "project" },
+                  { name: "legacy-tool", status: "connected" },
+                  { name: "plugin-tool", status: "connected", source: "plugin" },
+                ],
+              }),
+            );
+            yield* hOther.finishTurn();
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, projectId }) => [name, projectId]),
+              [
+                ["repo-tool", misc],
+                ["legacy-tool", misc],
+                ["plugin-tool", misc],
+              ],
+            );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
       }),
   );
 
@@ -7770,6 +7867,32 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       assert.equal(terminal.failure.code, row.expectedCode);
       if (row.expected !== undefined) assert.equal(terminal.failure.message, row.expected);
       else assert.isNotEmpty(terminal.failure.message);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69022 a workflow step repeats a refused prompt because the failure reads as a passing API error
+  it.effect("tells a safeguard refusal apart from a passing API error", () =>
+    Effect.gen(function* () {
+      const failureOf = (result: string, stopReason: "refusal" | "stop_sequence") =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Continue.");
+          yield* h.claude.emit({
+            ...F.result({ result, isError: true, terminalReason: "api_error" }),
+            stop_reason: stopReason,
+          } as SDKMessage);
+          const terminal = yield* h.awaitTerminal(1);
+          if (terminal.status !== "failed") return assert.fail(`turn ended ${terminal.status}`);
+          const { message: _, ...failure } = terminal.failure;
+          return failure;
+        });
+      const refused = yield* failureOf(
+        "API Error: Opus 5.6's safeguards flagged this message (https://www.anthropic.com/legal/aup).",
+        "refusal",
+      );
+      const passing = yield* failureOf("API Error: Connection error.", "stop_sequence");
+      assert.notDeepEqual(refused, passing);
+      assert.equal(refused.code, "refusal");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -9251,11 +9374,13 @@ describe("ClaudeAdapter rollback", () => {
   );
 
   it.effect.each([
-    { withOutput: true, expectedHeadAfterInterrupt: undefined },
-    { withOutput: false, expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
-  ])(
-    "interrupted turn after rollback (withOutput=$withOutput) updates resumeSessionAt",
-    ({ withOutput, expectedHeadAfterInterrupt }) =>
+    { progress: "none", expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
+    { progress: "stream_start", expectedHeadAfterInterrupt: undefined },
+    { progress: "assistant", expectedHeadAfterInterrupt: undefined },
+    { progress: "compact_boundary", expectedHeadAfterInterrupt: undefined },
+  ] as const)(
+    "interrupted turn after rollback (progress=$progress) updates resumeSessionAt",
+    ({ progress, expectedHeadAfterInterrupt }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const pinnedHead = "00000000-0000-4000-8000-000000025510";
@@ -9273,8 +9398,43 @@ describe("ClaudeAdapter rollback", () => {
           nativeThreadHasTurns: true,
         });
         assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
-        if (withOutput) {
-          yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
+        if (progress === "stream_start") {
+          yield* h.claude.emitAndWait(
+            F.streamDelta({
+              type: "message_start",
+              message: {
+                id: "stream-after-rollback",
+                usage: { input_tokens: 100, output_tokens: 0 },
+              },
+            }),
+          );
+          yield* h.harness.awaitEventOf(
+            "provider_turn.updated",
+            (event) => event.providerTurn.tokenUsage !== undefined,
+          );
+        } else if (progress === "assistant") {
+          yield* h.claude.emitAll([
+            F.assistantText("Noted. Running sleep."),
+            F.assistantText("Still running."),
+          ]);
+          yield* h.harness.awaitEventOf(
+            "message.updated",
+            (event) => event.message.text === "Still running.",
+          );
+        } else if (progress === "compact_boundary") {
+          yield* h.claude.emitAndWait(
+            F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
+          );
+          yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "compaction" && event.turnItem.status === "completed",
+          );
+        }
+        if (progress !== "none") {
+          const midTurnThread = h.lastProviderThread();
+          assert.isNull(midTurnThread.nativeConversationHeadRef);
+          assert.equal(midTurnThread.status, "active");
         }
         const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
         yield* h.runtime.interruptTurn({
@@ -9353,6 +9513,69 @@ describe("ClaudeAdapter rollback", () => {
       }
       const { providerThread } = yield* rollback;
       assert.equal(providerThread.nativeConversationHeadRef?.nativeId, prompt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { kept: "near the end of", wholeReads: 0 },
+    { kept: "far from the end of", wholeReads: 2 },
+  ])("rewinds to a turn $kept a long session with $wholeReads whole reads", ({ wholeReads }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const projectDir = path.join(environment.CLAUDE_CONFIG_DIR, "projects", "-workspace");
+      const transcriptPath = path.join(projectDir, `${NATIVE_SESSION}.jsonl`);
+      let streamed = 0;
+      const h = yield* makeClaudeHarness({
+        environment,
+        fileSystem: {
+          ...fileSystem,
+          stream: (file, options) => {
+            if (file === transcriptPath) streamed += 1;
+            return fileSystem.stream(file, options);
+          },
+        },
+      });
+      const reply = "00000000-0000-4000-8000-000000068657";
+      yield* h.startTurn("Plan the work.");
+      yield* h.claude.emitAndWait(F.assistantText("Planned.", { uuid: reply }));
+      yield* h.finishTurn("Planned.");
+      const kept = h.lastProviderTurn();
+
+      const note = path.join(projectDir, "memory", "note.md");
+      yield* fileSystem.makeDirectory(path.dirname(note), { recursive: true });
+      yield* fileSystem.writeFileString(note, "removed");
+      const history = { type: "system", uuid: "history", parentUuid: null };
+      const bulk = { type: "progress", data: "x".repeat(3 * 1024 * 1024) };
+      const turn = { type: "assistant", uuid: reply, parentUuid: "history" };
+      const next = { type: "user", uuid: "removed-prompt", parentUuid: reply };
+      const write = {
+        type: "user",
+        uuid: "removed-note",
+        parentUuid: "removed-prompt",
+        toolUseResult: { type: "create", filePath: note, content: "removed", originalFile: null },
+      };
+      yield* fileSystem.writeFileString(
+        transcriptPath,
+        (wholeReads === 0 ? [history, bulk, turn, next, write] : [history, turn, next, bulk, write])
+          .map((entry) => `${encodeJsonString(entry)}\n`)
+          .join(""),
+      );
+
+      const { providerThread } = yield* h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-long-session"),
+          appRunOrdinal: 1,
+          providerTurn: kept,
+        },
+        providerThreadTurns: [kept],
+      });
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, reply);
+      assert.isFalse(yield* fileSystem.exists(note));
+      assert.equal(streamed, wholeReads);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -10149,14 +10372,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const roster = (taskIds: ReadonlyArray<string>) =>
+    F.bgTasksChanged(
+      taskIds.map((task_id) => ({ task_id, task_type: "local_bash", description: task_id })),
+    );
+  const backgroundWaitCall = (taskIds: ReadonlyArray<string>) =>
+    F.assistantToolUse({
+      id: "toolu-background-wait-call",
+      name: "mcp__t3-code__t3_background_wait",
+      input: { taskIds },
+    });
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       const awaitTasks = h.runtime.awaitBackgroundTasks!;
-      const roster = (taskIds: ReadonlyArray<string>) =>
-        F.bgTasksChanged(
-          taskIds.map((task_id) => ({ task_id, task_type: "local_bash", description: task_id })),
-        );
       const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
         tasks.map((t) => [t.taskId, t.awaited === true, t.needsUserAction === true]);
       let seenRosterEvents = 0;
@@ -10178,15 +10408,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.claude.emit(roster([WAKE_TASK_ID, "dev-server"]));
       yield* nextRoster((t) => t.length === 2);
 
-      assert.deepStrictEqual(
-        (yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: [WAKE_TASK_ID, "already-finished"],
-          awaited: true,
-          needsUserAction: true,
-        })).matched,
-        [WAKE_TASK_ID],
-      );
+      const marking = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID, "already-finished"],
+        awaited: true,
+        needsUserAction: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emit(backgroundWaitCall([WAKE_TASK_ID, "already-finished"]));
+      assert.deepStrictEqual((yield* Fiber.join(marking)).matched, [WAKE_TASK_ID]);
       assert.deepStrictEqual(marks(yield* nextRoster((t) => t.some((x) => x.awaited === true))), [
         [WAKE_TASK_ID, true, true],
         ["dev-server", false, false],
@@ -10254,26 +10483,84 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         ["dev-server", false, false],
         [WAKE_TASK_ID, false, false],
       ]);
-      assert.deepStrictEqual(
-        yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: ["never-listed"],
-          awaited: true,
-        }),
-        { matched: [], unmatchedKind: "never_listed" },
-      );
+      yield* h.claude.emitAndWait(backgroundWaitCall(["never-listed"]));
+      const guessed = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: ["never-listed"],
+        awaited: true,
+      });
+      assert.deepStrictEqual(guessed, {
+        matched: [],
+        unmatchedKind: "never_listed",
+      });
       yield* h.claude.emit(wakeNotification);
       yield* nextRoster((t) => t.length === 1);
-      assert.deepStrictEqual(
-        yield* awaitTasks({
-          providerThread: h.providerThread,
-          taskIds: [WAKE_TASK_ID, "never-listed"],
-          awaited: true,
-        }),
-        { matched: [], unmatchedKind: "finished" },
-      );
+      const late = yield* awaitTasks({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID, "never-listed"],
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emit(backgroundWaitCall([WAKE_TASK_ID, "never-listed"]));
+      assert.deepStrictEqual(yield* Fiber.join(late), { matched: [], unmatchedKind: "finished" });
       yield* h.finishTurn();
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "registers a wait that arrives before the stream delivers its task",
+      taskIds: [WAKE_TASK_ID],
+      read: [],
+      unread: [roster([WAKE_TASK_ID])],
+      matched: [WAKE_TASK_ID],
+    },
+    {
+      name: "holds a partial match until the stream delivers the other task",
+      taskIds: [WAKE_TASK_ID, "second-task"],
+      read: [
+        roster([WAKE_TASK_ID]),
+        backgroundWaitCall([WAKE_TASK_ID, "second-task"]),
+        F.toolResult({ toolUseId: "toolu-background-wait-call", content: "previous attempt" }),
+      ],
+      unread: [roster(["unrelated", WAKE_TASK_ID]), roster([WAKE_TASK_ID, "second-task"])],
+      matched: [WAKE_TASK_ID, "second-task"],
+    },
+  ])("$name", ({ taskIds, read, unread, matched }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the tests in the background.");
+      for (const frame of read) yield* h.claude.emitAndWait(frame);
+      const wait = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds,
+        awaited: true,
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* h.claude.emitAll(unread);
+      assert.deepStrictEqual((yield* Fiber.join(wait)).matched, matched);
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["process exit", "session shutdown"] as const)(
+    "releases an unread background wait on %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const sessionScope = yield* Scope.fork(yield* Effect.scope);
+        const h = yield* makeClaudeHarness().pipe(Scope.provide(sessionScope));
+        yield* h.startTurn("Run tests.");
+        const wait = yield* h.runtime.awaitBackgroundTasks!({
+          providerThread: h.providerThread,
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        }).pipe(Effect.forkScoped({ startImmediately: true }));
+        if (reason === "session shutdown") {
+          yield* Scope.close(sessionScope, Exit.void);
+        } else {
+          yield* h.claude.endStream;
+          yield* h.awaitTerminal(1);
+        }
+        assert.deepStrictEqual((yield* Fiber.join(wait)).matched, []);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("does not match a wait on a task that dies with its foreground subagent", () =>

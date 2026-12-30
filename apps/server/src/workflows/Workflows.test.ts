@@ -3899,6 +3899,26 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           "xyz after: the agent's turn was cut short: failed: You've hit your usage limit.",
         );
 
+        // So does a prompt the model refused.
+        const refused = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "refused" },
+        );
+        yield* agents.started(refused.runId, "first/0");
+        yield* agents.end(refused.runId, "first/0", {
+          ending: "failed",
+          detail: "failed: The model refused this message.",
+          refused: true,
+        });
+        yield* agents.started(refused.runId, "second/0");
+        yield* agents.end(refused.runId, "second/0", { output: { head: "uvw" } });
+        const refusal = yield* workflows.waitFor(refused.runId, status("completed", "paused"));
+        assert.equal(
+          refusal.result,
+          "uvw after: the agent's turn was cut short: failed: The model refused this message.",
+        );
+
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(
           "fallback",
