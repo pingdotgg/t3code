@@ -939,7 +939,8 @@ const SettingsEnv = Schema.Struct({
   ANTHROPIC_BASE_URL: Schema.optional(Schema.String),
   CLAUDE_CODE_ENTRYPOINT: Schema.optional(Schema.String),
   CLAUDE_CODE_PLUGIN_DIRS: Schema.optional(Schema.String),
-  // Unquoted JSON values must not fail the decode and drop ANTHROPIC_BASE_URL with them.
+  // Values that are not strings must not fail the decode and drop ANTHROPIC_BASE_URL with them.
+  CLAUDE_CODE_OAUTH_TOKEN: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: Schema.optional(Schema.Unknown),
 });
@@ -947,24 +948,35 @@ const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
 );
 
-/** The `env` values T3 Code reads from Claude's user and managed settings; later files win. */
+const decodeLaunchArgSettingsEnv = Schema.decodeUnknownOption(SettingsEnv);
+
+/**
+ * The `env` values T3 Code reads from Claude's user and managed settings; later files win.
+ * `launchArgEnv` is the `env` of `--settings`, which ranks between them.
+ */
 export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
+  config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  launchArgEnv?: unknown,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const managedPaths = claudeManagedSettingsPaths(path, platform, environment);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  for (const settingsPath of [
+    ...(claudeSettingSources(config.launchArgs).includes("user")
+      ? [path.join(configDirPath, "settings.json")]
+      : []),
+    "--settings",
+    ...managedPaths,
+  ]) {
+    if (settingsPath === "--settings") {
+      Object.assign(settingsEnv, Option.getOrUndefined(decodeLaunchArgSettingsEnv(launchArgEnv)));
+      continue;
+    }
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -1028,6 +1040,16 @@ export function claudeLaunchArgDirectories(launchArgs?: string): ReadonlyArray<s
 // The Claude CLI takes the next token as this flag's value even when it starts with `--`.
 export const claudeLaunchArgParseOptions = { valueFlags: ["append-system-prompt"] };
 
+// Omitted loads every file source. An explicit empty list leaves only flags and managed settings.
+export function claudeSettingSources(launchArgs = "") {
+  const selected = parseCliArgs(launchArgs, claudeLaunchArgParseOptions)
+    .flags["setting-sources"]?.split(",")
+    .map((source) => source.trim());
+  return (["user", "project", "local"] as const).filter(
+    (source) => selected === undefined || selected.includes(source),
+  );
+}
+
 export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
   "ClaudeSettingsLaunchArgError",
   {
@@ -1043,6 +1065,20 @@ export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSetti
 const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
+/** A relative settings path belongs to the checkout, never to an instance-wide probe. */
+export const claudeLaunchArgSettingsScope = Effect.fn("claudeLaunchArgSettingsScope")(function* (
+  config: Pick<ClaudeSettings, "launchArgs">,
+) {
+  const path = yield* Path.Path;
+  const value =
+    parseCliArgs(config.launchArgs, claudeLaunchArgParseOptions).flags.settings?.trim() ?? "";
+  if (!value) return undefined;
+  return value.startsWith("{") ||
+    path.isAbsolute(expandHomePath(value, yield* HostProcess.HomeDirectory))
+    ? ("instance" as const)
+    : ("workspace" as const);
+});
 
 /**
  * Reads the --settings launch argument: a value starting with a brace is inline
