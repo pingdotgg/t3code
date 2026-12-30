@@ -458,6 +458,52 @@ it.effect("has the helper forget what it heard under another account, also betwe
   }).pipe(Effect.scoped),
 );
 
+it.effect("tells a new call nothing that was said under another account", () =>
+  Effect.gen(function* () {
+    const { session, call, reads, line, fallback, joins, hears, decides, accountIs, grants } =
+      yield* makeSession;
+    const recent = (hello: TandemCallSource.CallLine) =>
+      "hello" in hello && hello.hello.type === "hello" ? hello.hello.recent : undefined;
+    const says = (id: string, text: string, final = true) =>
+      session.hear({ id, text, final, typed: false });
+    yield* accountIs(true);
+    yield* joins("c1");
+    yield* hears("c1", 1, "check the Stripe payments", { final: true, settled: 4 });
+    yield* decides("c1", "d1", 1, start("Check Stripe payments"));
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles.length === 1),
+      Stream.runHead,
+    );
+    yield* hears("c1", 2, "and email", { utterance: 2 });
+    yield* accountIs(false);
+    // The fallback still gets all of it for what the call left undecided.
+    assert.strictEqual(yield* Queue.take(reads), "check the Stripe payments||and email");
+    yield* accountIs(true);
+    // Said partly before the change, so none of it is for the new account's call.
+    yield* says("c1:2", "and email Sam");
+    yield* fallback({ actions: [start("Email Sam")] });
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c2", state: "idle" });
+    const hello = yield* line("hello");
+    assert.isUndefined(recent(hello));
+    assert.isTrue("hello" in hello && hello.hello.type === "hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return;
+    assert.deepStrictEqual(
+      hello.hello.bubbles.map(({ goal }) => goal),
+      ["Check Stripe payments", "Email Sam"],
+    );
+
+    yield* call.take({ callId: "c2", state: "ended", reason: "dropped" });
+    yield* says("u3", "open the dashboard");
+    yield* fallback({ actions: [start("Open the dashboard")] });
+    yield* Queue.offer(grants, granted("c3"));
+    yield* line("connect");
+    yield* call.take({ callId: "c3", state: "idle" });
+    assert.strictEqual(recent(yield* line("hello")), "open the dashboard");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks for a call again as soon as an account is there", () =>
   Effect.gen(function* () {
     const { call, grants, grantsAsked, line, accountIs } = yield* makeSession;

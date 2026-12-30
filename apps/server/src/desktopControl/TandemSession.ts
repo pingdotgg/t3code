@@ -169,6 +169,8 @@ export const make = Effect.gen(function* () {
   const callWords = yield* Ref.make<ReadonlyArray<CallWords>>([]);
   /** The call has decided on every spoken word before this one. */
   const decidedTo = yield* Ref.make(0);
+  /** Said under another account: the words before `to`, and all of the utterance being said then. */
+  const othersWords = yield* Ref.make({ to: 0, utterance: "" });
   /** Whether a steer that is on its way is a conflict, by the call's decision id. */
   const judging = yield* Ref.make(new Map<string, Fiber.Fiber<string | undefined>>());
   const decisions = yield* Ref.make<ReadonlyArray<MadeDecision>>([]);
@@ -429,15 +431,25 @@ export const make = Effect.gen(function* () {
     boards: SubscriptionRef.changes(state).pipe(Stream.map(({ board }) => board)),
     start: Effect.gen(function* () {
       if ((yield* Ref.get(unread)) !== undefined) return Option.none();
+      const others = yield* Ref.get(othersWords);
       const words = TandemTranscript.recentWords(
         yield* Ref.get(transcript),
         yield* Clock.currentTimeMillis,
+        (index, source) => index < others.to || source === others.utterance,
       );
       return Option.some({
         screen: yield* Ref.get(screenLine),
         recent: `${words.settled} ${words.tentative}`.trim(),
       });
     }),
+    accountChanged: Ref.get(transcript).pipe(
+      Effect.flatMap((words) =>
+        Ref.set(othersWords, {
+          to: TandemTranscript.wordCount(words),
+          utterance: words.words.at(-1)?.source ?? "",
+        }),
+      ),
+    ),
     decide,
     steering,
     event: (event) => onCall(event),

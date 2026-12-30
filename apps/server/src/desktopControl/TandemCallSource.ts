@@ -112,6 +112,8 @@ interface Hooks {
   readonly boards: Stream.Stream<TandemBoard>;
   /** None while the fallback still has words to decide on, which the call must not take too. */
   readonly start: Effect.Effect<Option.Option<CallStart>>;
+  /** From here on `start` holds nothing said so far, which was under another account. */
+  readonly accountChanged: Effect.Effect<void>;
   readonly decide: (answer: Answer) => Effect.Effect<void>;
   /** A steer is on its way, so whether it is a conflict can be judged meanwhile. */
   readonly steering: (decisionId: string, bubbleId: string) => Effect.Effect<void>;
@@ -291,6 +293,7 @@ export const make = Effect.gen(function* () {
         account.bound = bound;
         if (same) return;
         account.changes += 1;
+        yield* hooks.accountChanged;
         yield* say({ accountChanged: true });
         if (bound) {
           if ((yield* SubscriptionRef.get(wanted)).on) yield* Queue.offer(nudge, undefined);

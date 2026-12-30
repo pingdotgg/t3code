@@ -648,7 +648,8 @@ what was heard and how far it has been acted on; neither path keeps its own.
   words.
 - _Another account, relay key or TruSphere:_ the call ends before the binding changes, and a grant
   asked for before that is not used, so nothing is heard under the old identity. The desktop app,
-  which keeps sound until a call can hear it, drops that too.
+  which keeps sound until a call can hear it, drops that too. The recent words a new call is given
+  leave out everything said before the change; the fallback and the bubbles keep what they have.
 - Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
   to type asks for no call.
 
