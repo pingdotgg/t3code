@@ -1310,16 +1310,14 @@ export function delegatedCompletionWakeDetail(
           : `Delegated task ${title ? `"${title}" ` : ""}[${task.status}]${thread} (…${taskId.slice(-4)})`;
       if (task?.result != null) {
         // Quoted before measuring: quoting adds bytes to every command.
-        const detail = quoteSlashCommands(`${label}:\n${task.result}`);
+        const detail = `${label}:\n${quoteSlashCommands(task.result)}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
           return detail;
         }
       }
-      return quoteSlashCommands(
-        `${label}. Use task_status with taskId ${taskId} to read the result.`,
-      );
+      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
 }
