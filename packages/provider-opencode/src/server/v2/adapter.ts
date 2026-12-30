@@ -2852,7 +2852,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           runtimePolicy: subagent.call.turn.input.runtimePolicy,
         },
         providerTurn,
-        { scope: `${nativeTurnId}:`, awaitingStart: false },
+        { scope: `${nativeTurnId}:tool:`, awaitingStart: false },
       );
       turn.before = subagent.queued;
       subagent.queued = undefined;
