@@ -8,15 +8,17 @@ import {
   CommandId,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,7 +28,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
-import { make } from "./environment-cache-store";
+import * as EnvironmentCacheStore from "./environment-cache-store";
+
+const make = () => EnvironmentCacheStore.make(async (text) => text);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -260,7 +264,7 @@ function makeDatabase() {
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
       Effect.sync(() => {
         const id = cacheId(environmentId, kind, cacheKey);
-        values.set(id, payload);
+        if (typeof payload === "string") values.set(id, payload);
         schemaVersions.set(id, schemaVersion);
       }),
     removeCache: (environmentId, kind, cacheKey) =>
@@ -289,7 +293,71 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
+function storedServerConfig(cwd: string) {
+  return JSON.stringify({
+    schemaVersion: 1,
+    environmentId: ENVIRONMENT_ID,
+    config: {
+      environment: {
+        environmentId: ENVIRONMENT_ID,
+        label: "Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd,
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: {},
+    },
+  });
+}
+
 describe("mobile SQLite environment cache store", () => {
+  it.effect("decodes a server config once until its stored text changes", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const raw = storedServerConfig("/repo");
+      memory.values.set(id, raw);
+      using parse = vi.spyOn(JSON, "parse");
+
+      const load = store.loadServerConfig(ENVIRONMENT_ID);
+      const loaded = [...(yield* Effect.all([load, load], { concurrency: 2 })), yield* load];
+      expect(loaded.map((config) => Option.getOrThrow(config).cwd)).toEqual([
+        "/repo",
+        "/repo",
+        "/repo",
+      ]);
+      expect(parse.mock.calls.filter(([text]) => text === raw)).toHaveLength(1);
+
+      memory.values.set(id, storedServerConfig("/moved"));
+      expect(Option.getOrThrow(yield* load).cwd).toBe("/moved");
+      // Settings clears the database directly, without going through this store.
+      yield* memory.database.clearAllCaches;
+      expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
   it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

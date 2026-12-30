@@ -18,9 +18,11 @@ import {
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
-import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
+import { isWindowsAbsolutePath } from "./path.ts";
+import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
   chatMarkdownImageSource,
@@ -38,87 +40,6 @@ type MarkdownImageHastNode = {
   properties?: Record<string, unknown>;
   children?: MarkdownImageHastNode[];
 };
-
-// Whole tags, attributes, and comments, so closing-anchor text inside them never counts as a tag.
-const RAW_HTML_TAG_PATTERN = /<!--[\s\S]*?(?:-->|$)|<\/?[A-Za-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
-
-/**
- * Follows raw anchors the way the browser will: a bare `<a>` that never closes stays text, and
- * text inside any other open anchor already belongs to a link.
- */
-function scanRawHtmlAnchors(rawType: "raw" | "html") {
-  return (tree: MarkdownImageHastNode) => {
-    const anchors: Array<MarkdownImageHastNode | null> = [];
-    const anchorAt = new Map<MarkdownImageHastNode, MarkdownImageHastNode | null>();
-    // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
-    const nested = new Set<MarkdownImageHastNode>();
-    const bare = new Set<MarkdownImageHastNode>();
-    // An attributed anchor closes the open attributed one; bare anchors inside it stay text.
-    const closeAttributed = () => {
-      const outer = anchors.lastIndexOf(null);
-      if (outer < 0) return;
-      for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
-    };
-    let rawTextTag: string | undefined;
-    const visit = (node: MarkdownImageHastNode) => {
-      if (node.type === rawType && typeof node.value === "string") {
-        const tags = new RegExp(RAW_HTML_TAG_PATTERN);
-        let offset = 0;
-        while (rawTextTag !== "plaintext") {
-          // Raw text ends at its closing tag even inside comment-looking text.
-          const matcher = rawTextTag ? new RegExp(`</${rawTextTag}\\s*>`, "gi") : tags;
-          matcher.lastIndex = offset;
-          const match = matcher.exec(node.value);
-          if (!match) break;
-          const [tag] = match;
-          offset = matcher.lastIndex;
-          if (rawTextTag) {
-            rawTextTag = undefined;
-            continue;
-          }
-          if (tag.startsWith("<!--")) continue;
-          const closing = /^<\/([a-z]+)\s*>$/i.exec(tag)?.[1]?.toLowerCase();
-          const opening = /^<([a-z]+)(?:\s|\/?>)/i.exec(tag)?.[1]?.toLowerCase();
-          if (
-            opening &&
-            /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/.test(opening)
-          ) {
-            rawTextTag = opening;
-          } else if (opening === "a") {
-            const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
-            if (!isBare) closeAttributed();
-            else if (anchors.at(-1) === null) nested.add(node);
-            anchors.push(isBare ? node : null);
-          } else if (closing === "a") {
-            const anchor = anchors.pop();
-            if (anchor && nested.has(anchor)) anchors.pop();
-          }
-        }
-      } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
-      }
-      // Markdown links render as anchors: they close raw ones, including any opened in their label.
-      // The linker skips their labels.
-      const link =
-        node.type === "link" ||
-        node.type === "linkReference" ||
-        node.type === "footnoteReference" ||
-        node.tagName === "a";
-      if (link && !rawTextTag) closeAttributed();
-      if (link && rawType === "html") return;
-      node.children?.forEach(visit);
-      if (link && !rawTextTag) closeAttributed();
-    };
-
-    visit(tree);
-    for (const anchor of anchors) if (anchor) bare.add(anchor);
-    return {
-      bare,
-      insideAnchor: (node: MarkdownImageHastNode) =>
-        anchorAt.has(node) && !bare.has(anchorAt.get(node)!),
-    };
-  };
-}
 
 function rehypePreserveBareAnchorPlaceholders() {
   return (tree: MarkdownImageHastNode) => {
@@ -337,7 +258,8 @@ function remarkBreakAroundImageLines() {
   return (tree: Root) => {
     const visit = (node: Root | RootContent) => {
       if (node.type === "paragraph") breakLinesAroundImages(node);
-      else if ("children" in node) node.children.forEach(visit);
+      else if (node.type !== "heading" && node.type !== "table" && "children" in node)
+        node.children.forEach(visit);
     };
     visit(tree);
   };
@@ -355,7 +277,7 @@ type MarkdownAstNode = {
 
 function remarkKeepAutolinkSuffixes(): Transformer<Root> {
   return (tree, file) => {
-    const source = String(file);
+    const source = String(file).replace(/^\uFEFF/, "");
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
       for (let index = 0; index < node.children.length; index++) {
@@ -411,16 +333,14 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
         }
         const parts: PhrasingContent[] = [];
         let offset = 0;
-        for (const { index, path } of absoluteFilePathMatches(child.value)) {
+        for (const { index, path, href, isDrivePath } of absoluteFilePathMatches(child.value)) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
           parts.push({
             type: "link",
-            url: path,
+            url: href,
             children: [{ type: "text", value: path }],
             // Chat keeps a prose `C:\x` as text on a host that cannot open drive paths.
-            ...(isWindowsDrivePath(path)
-              ? { data: { hProperties: { dataBareDrivePath: "" } } }
-              : {}),
+            ...(isDrivePath ? { data: { hProperties: { dataBareDrivePath: "" } } } : {}),
           });
           offset = index + path.length;
         }
@@ -437,6 +357,7 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
 function remarkPreserveCodeMeta() {
   return (tree: MarkdownAstNode) => {
     const visit = (node: MarkdownAstNode) => {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       if (node.type === "code" && typeof node.meta === "string" && node.meta.trim().length > 0) {
         node.data = {
           ...node.data,
@@ -486,7 +407,9 @@ export function remarkAssistantInsights(this: Processor) {
     const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
     const source = text.slice(bom.length);
     if (!source.includes("★ Insight")) return;
-    const protectedRanges: { start: number; end: number; code: boolean }[] = [];
+    // A parent starts no later than its children, so both lists are sorted by start.
+    const codeRanges: Array<MarkdownRange> = [];
+    const codeAndQuoteRanges: Array<MarkdownRange> = [];
     const inspect = (node: RootContent | PhrasingContent) => {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
@@ -495,11 +418,14 @@ export function remarkAssistantInsights(this: Processor) {
           node.type === "code" ||
           node.type === "html" ||
           (node.type === "inlineCode" && node.position?.start.line !== node.position?.end.line);
-        if (code || node.type === "blockquote") protectedRanges.push({ start, end, code });
+        if (code) codeRanges.push([start, end]);
+        if (code || node.type === "blockquote") codeAndQuoteRanges.push([start, end]);
       }
       if ("children" in node) node.children.forEach(inspect);
     };
     tree.children.forEach(inspect);
+    const blocksClosing = ascendingRangeLookup(codeRanges);
+    const blocksOpening = ascendingRangeLookup(codeAndQuoteRanges);
     const starts = new Set<number>();
     const offsets: { original: number; rewritten: number; prefix: number }[] = [];
     let indent: string | undefined;
@@ -509,10 +435,7 @@ export function remarkAssistantInsights(this: Processor) {
       const value = line.replace(/[\r\n]+$/u, "");
       const blocked =
         value.includes("───") &&
-        protectedRanges.some(
-          (range) =>
-            original >= range.start && original < range.end && (indent === undefined || range.code),
-        );
+        (indent === undefined ? blocksOpening(original) : blocksClosing(original));
       const opening =
         indent === undefined && !blocked
           ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)

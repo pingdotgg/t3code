@@ -85,8 +85,10 @@ export function parseBase64DataUrl(
   const header = trimmed.slice(5, commaIndex);
   if (header.length === 0) return null;
 
+  const rawHeaderParts = header.split(";");
+  if (!rawHeaderParts[0]?.trim()) return null;
   const headerParts: Array<string> = [];
-  for (const part of header.split(";")) {
+  for (const part of rawHeaderParts) {
     const partTrimmed = part.trim();
     if (partTrimmed.length > 0) {
       headerParts.push(partTrimmed);
@@ -101,7 +103,7 @@ export function parseBase64DataUrl(
   }
 
   const mimeType = headerParts[0]?.toLowerCase();
-  if (!mimeType) return null;
+  if (!mimeType || mimeType.includes("=")) return null;
 
   const payload = trimmed.slice(commaIndex + 1);
   if (isPlainBase64(payload)) return { mimeType, base64: payload };

@@ -45,18 +45,22 @@ describe("withoutRemoteUrlCredentials", () => {
 });
 
 describe("cloneUrlForProtocol", () => {
-  it.each(["git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo"])(
-    "uses Azure's HTTPS host and repository path for %s",
-    (url) => {
-      expect(cloneUrlForProtocol(url, "https")).toBe(
-        "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
-      );
-    },
-  );
+  it.each([
+    "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+    "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo/",
+  ])("uses Azure's HTTPS host and repository path for %s", (url) => {
+    expect(cloneUrlForProtocol(url, "https")).toBe(
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+    );
+  });
 
   it.each([
     [
       "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+      "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+    ],
+    [
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo/",
       "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
     ],
     [
@@ -146,6 +150,26 @@ describe("cloneUrlForProtocol", () => {
     expect(cloneUrlForProtocol("ssh://git@host.example/team/my spec#100%.git", "https")).toBe(
       "https://host.example/team/my%20spec%23100%25.git",
     );
+  });
+
+  it.each([
+    "git@host.example:~/repo",
+    "git@host.example:~git/repo.git",
+    "git@git.sr.ht:../other/repo.git",
+    "ssh://git@host.example/~git/repo.git",
+    "ssh://git@host.example/%7Egit/repo.git",
+  ])("does not rewrite the home-relative path of %s to HTTPS", (url) => {
+    expect(cloneUrlForProtocol(url, "https")).toBeNull();
+  });
+
+  it.each([
+    ["git@git.example.org:~owner/repo", "https://git.example.org/~owner/repo"],
+    [
+      "ssh://me@git.launchpad.net/~owner/project/+git/repo",
+      "https://git.launchpad.net/~owner/project/+git/repo",
+    ],
+  ])("still rewrites the ~owner path of %s to HTTPS", (url, expected) => {
+    expect(cloneUrlForProtocol(url, "https")).toBe(expected);
   });
 
   it("keeps the URL as is for its own protocol and drops HTTPS credentials on switch", () => {

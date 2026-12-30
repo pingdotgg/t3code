@@ -54,7 +54,11 @@ const isAudioMp4 = Effect.fn("CodexAudio.isAudioMp4")(function* (
     const headerLength = size32 === 1 ? 16 : 8;
     const end = movieEnd ?? size;
     if (headerLength === 16 && bytes.length < 16) return false;
-    const bigLength = headerLength === 16 ? bytes.readBigUInt64BE(8) : BigInt(size32);
+    // ISO BMFF size 0 means a top-level box extends to the end of the file.
+    const bigLength =
+      headerLength === 16
+        ? bytes.readBigUInt64BE(8)
+        : BigInt(size32 === 0 && movieEnd === undefined ? end - at : size32);
     if (bigLength < BigInt(headerLength) || bigLength > BigInt(end - at)) return false;
     const length = Number(bigLength);
     if (at === 0 && type !== "ftyp") return false;

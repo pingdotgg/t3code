@@ -1,12 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
+import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootService.ts";
@@ -24,11 +27,8 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   readonly platform: "darwin" | "linux";
   readonly outputs: Readonly<Record<string, { readonly code: number; readonly stdout?: string }>>;
   readonly unitServesOtherHome?: boolean;
-  readonly restartPending?: boolean;
   readonly pendingUpdateProtocol?: SupportedLauncherProtocol;
   readonly activeVersion?: string;
-  readonly npmRuntime?: boolean;
-  readonly missingServiceState?: boolean;
   readonly environment?: NodeJS.ProcessEnv;
   readonly connected?: boolean;
 }) {
@@ -42,46 +42,24 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   }
   yield* fs.makeDirectory(path.join(serviceHome, "runtime"));
   const activeVersion = input.activeVersion ?? "0.0.42";
-  if (!input.missingServiceState) {
-    yield* fs.writeFileString(
-      path.join(serviceHome, "runtime", "service-state.json"),
-      JSON.stringify({
-        protocol: input.pendingUpdateProtocol ?? (input.npmRuntime ? 2 : SERVICE_LAUNCHER_PROTOCOL),
-        activeVersion,
-        update:
-          input.pendingUpdateProtocol !== undefined
-            ? {
-                id: "handoff",
-                fromVersion: activeVersion,
-                targetVersion: "0.1.15",
-                dbPath: path.join(serviceHome, "userdata", "statev2.sqlite"),
-                status: "pending",
-              }
-            : undefined,
-      }),
-    );
-  }
-  if (input.npmRuntime) {
-    const versionDir = path.join(serviceHome, "runtime", "versions", activeVersion);
-    const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-    yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-    yield* fs.writeFileString(entryPath, "");
-  }
-
-  if (input.restartPending) {
-    yield* fs.writeFileString(
-      path.join(serviceHome, "runtime", ".restart-pending"),
-      `${activeVersion}\n`,
-    );
-  }
-  const plan = {
-    program: input.npmRuntime
-      ? ["/usr/bin/node", path.join(serviceHome, "runtime", "service-launcher.mjs")]
-      : [],
-    baseDir: serviceHome,
-    logPath: "",
-    unitPath: "",
-  };
+  yield* fs.writeFileString(
+    path.join(serviceHome, "runtime", "service-state.json"),
+    JSON.stringify({
+      protocol: input.pendingUpdateProtocol ?? SERVICE_LAUNCHER_PROTOCOL,
+      activeVersion,
+      update:
+        input.pendingUpdateProtocol !== undefined
+          ? {
+              id: "handoff",
+              fromVersion: activeVersion,
+              targetVersion: "0.1.15",
+              dbPath: path.join(serviceHome, "userdata", "statev2.sqlite"),
+              status: "pending",
+            }
+          : undefined,
+    }),
+  );
+  const plan = { program: [], baseDir: serviceHome, logPath: "", unitPath: "" };
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
@@ -178,6 +156,40 @@ describe("server ownership", () => {
       assert.equal(attempts.filter((result) => result._tag === "Success").length, 1);
       const refused = attempts.find((result) => result._tag === "Failure");
       assert.equal(refused?.failure._tag, "ServerAlreadyRunningError");
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.live("t3 serve refuses an owned state directory without a stack trace", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-serve-" });
+      const stateDir = path.join(baseDir, "userdata");
+      yield* ServerOwnership.holdServerOwnershipLock(path.join(stateDir, "server-runtime.json"));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          [
+            path.join(import.meta.dirname, "bin.ts"),
+            "serve",
+            baseDir,
+            "--base-dir",
+            baseDir,
+            "--host",
+            "127.0.0.1",
+          ],
+          { stdin: "ignore" },
+        ),
+      );
+      const [output, exitCode] = yield* Effect.all(
+        [child.all.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
+        { concurrency: "unbounded" },
+      );
+      assert.equal(exitCode, SERVER_EXIT_CODE_STATE_DIR_OWNED);
+      assert.include(output, `A T3 Code server already owns ${stateDir}.`);
+      assert.notInclude(output, "ServerAlreadyRunningError");
+      assert.notInclude(output, "serverOwnership.ts:");
     }).pipe(Effect.provide(layerOwnership)),
   );
 
