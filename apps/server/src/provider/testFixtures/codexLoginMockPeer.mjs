@@ -106,11 +106,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
       return write({ id, error: { code: -32602, message: "unsupported login type" } });
     case "account/login/cancel":
-      write({ id, result: { status: "canceled" } });
-      return write({
-        method: "account/login/completed",
-        params: { loginId: params.loginId, success: false, error: "Login was not completed" },
-      });
+      return write({ id, result: { status: "canceled" } });
     case "account/logout":
       signedIn = false;
       return write({ id, result: {} });

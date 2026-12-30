@@ -42,6 +42,7 @@ const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
   const controller = yield* makeCodexCliAuth({
     instanceId,
     credentialKey: "codex:test",
+    authFile: path.join(dir, "auth.json"),
     launch: {
       binaryPath: options.missingBinary ? path.join(dir, "missing-codex") : binaryPath,
       homePath: dir,

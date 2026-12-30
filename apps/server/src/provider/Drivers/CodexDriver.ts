@@ -407,6 +407,7 @@ export const CodexDriver: ProviderDriver<
     const auth = yield* makeCodexCliAuth({
       instanceId,
       credentialKey: `codex:${accountKey}`,
+      authFile: pathService.join(accountKey, "auth.json"),
       launch: {
         binaryPath: effectiveConfig.binaryPath,
         homePath: effectiveConfig.homePath,
