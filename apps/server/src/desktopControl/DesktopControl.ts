@@ -47,6 +47,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -215,8 +216,8 @@ export type PillEvent =
       readonly timing?: VoiceTiming.PromptTiming;
       /** The live voice call that waits for this request's answer. */
       readonly liveCallId?: string;
-      /** What the live session's bubbles already did from these words, or are doing. */
-      readonly already?: string;
+      /** What the live session knows about these words that the thread has to. */
+      readonly sessionNote?: string;
     }
   | {
       readonly kind: "utterance";
@@ -232,7 +233,7 @@ export type PillEvent =
       readonly quietMs?: number;
       readonly otherAccount?: boolean | undefined;
       readonly call?: TandemCallSource.HeardByCall | undefined;
-      readonly already?: string;
+      readonly sessionNote?: string;
     }
   | {
       readonly kind: "transcript";
@@ -626,8 +627,10 @@ export class Turns extends Context.Service<
       text: string,
       revises?: boolean,
       utterance?: UtteranceRevision,
-      already?: string,
+      sessionNote?: string,
     ) => Effect.Effect<Delivery, DesktopControlUnavailableError>;
+    /** When the message came that began the thread's running turn. */
+    readonly requestedAt?: (threadId: ThreadId) => Effect.Effect<number | undefined>;
     /** Whether a message sent into a running turn is still waiting for the agent to read it. */
     readonly unread: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<boolean>;
     /** Whether the thread's provider supports steering an active run without interrupting tools. */
@@ -639,7 +642,7 @@ export class Turns extends Context.Service<
       text: string,
       like: ThreadId | undefined,
       utterance?: UtteranceRevision,
-      already?: string,
+      sessionNote?: string,
     ) => Effect.Effect<Delivery & { readonly threadId: ThreadId }, DesktopControlUnavailableError>;
     /** The thread's title; null when it is gone or archived. */
     readonly titleOf: (threadId: ThreadId) => Effect.Effect<string | null>;
@@ -768,6 +771,15 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
             waits: shell.status === "queued" || shell.pendingRuntimeRequest !== null,
           };
     }),
+    requestedAt: Effect.fn("Turns.requestedAt")(function* (threadId) {
+      const run = (yield* shellOf(threadId))?.activeRunId ?? null;
+      if (run === null) return undefined;
+      const { runs } = yield* threads
+        .getThreadRecords(threadId, ["runs"], { runIds: [run] })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+      const requestedAt = runs[0]?.requestedAt;
+      return requestedAt && DateTime.toEpochMillis(requestedAt);
+    }),
     titleOf: Effect.fn("Turns.titleOf")(function* (threadId) {
       const shell = yield* shellOf(threadId);
       return shell === null || shell.archivedAt !== null ? null : shell.title;
@@ -790,7 +802,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         ),
       );
     }),
-    send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance, already) {
+    send: Effect.fn("Turns.send")(function* (threadId, text, revises, utterance, sessionNote) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
       const id = yield* random.uuidV4().pipe(Effect.mapError(couldNot("send")));
@@ -813,7 +825,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
               text,
               utterance,
               revises,
-              already,
+              sessionNote,
               tasks: yield* ledger.summaryForPrompt,
             }),
             attachments: [],
@@ -874,7 +886,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       }
       return false;
     }),
-    launch: Effect.fn("Turns.launch")(function* (text, like, utterance, already) {
+    launch: Effect.fn("Turns.launch")(function* (text, like, utterance, sessionNote) {
       const { projectId } = yield* folders.ensureScratchProject.pipe(
         Effect.mapError(couldNot("start a thread for")),
       );
@@ -929,7 +941,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId,
-            ...pillMessage({ text, utterance, already, rules }),
+            ...pillMessage({ text, utterance, sessionNote, rules }),
             attachments: [],
           },
           createdBy: "user",
@@ -1770,7 +1782,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     interrupt,
     timing,
     liveCallId,
-    already,
+    sessionNote,
   }: Extract<PillEvent, { readonly kind: "prompt" }>) {
     const receivedAt = timing?.receivedAt ?? (yield* Clock.currentTimeMillis);
     // The pill names the request it works on, so a revision visibly replaces the one before.
@@ -1780,7 +1792,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, text, revises === true, undefined, already).pipe(
+        : yield* turns.send(target, text, revises === true, undefined, sessionNote).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1794,7 +1806,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (
         sent !== undefined && target !== undefined
           ? Effect.succeed(sent)
-          : turns.launch(text, yield* Ref.get(pillThread), undefined, already)
+          : turns.launch(text, yield* Ref.get(pillThread), undefined, sessionNote)
       )
         // Also when it could not be sent: no agent will read it, so no batch waits for it.
         .pipe(Effect.ensuring(Ref.set(routed, generation)))
@@ -1843,7 +1855,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const sent =
       target === undefined
         ? undefined
-        : yield* turns.send(target, event.text, false, revision, event.already).pipe(
+        : yield* turns.send(target, event.text, false, revision, event.sessionNote).pipe(
             Effect.map((delivery) => ({ ...delivery, threadId: target })),
             Effect.orElseSucceed(() => undefined),
           );
@@ -1855,7 +1867,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const deliveredResult = yield* (
       sent !== undefined && target !== undefined
         ? Effect.succeed(sent)
-        : turns.launch(event.text, yield* Ref.get(pillThread), revision, event.already)
+        : turns.launch(event.text, yield* Ref.get(pillThread), revision, event.sessionNote)
     ).pipe(Effect.ensuring(Ref.update(routed, (n) => Math.max(n, event.generation))));
     const { threadId } = deliveredResult;
     yield* Ref.update(utterances, (all) =>
@@ -2248,13 +2260,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             : Effect.void,
         ),
       ),
-    toThread: Effect.fnUntraced(function* (text, already) {
+    toThread: Effect.fnUntraced(function* (text, sessionNote) {
       yield* Ref.update(handing, (count) => count + 1);
       yield* onPill({
         kind: "prompt",
         text,
         generation: yield* Ref.get(routed),
-        ...(already === undefined ? {} : { already }),
+        ...(sessionNote === undefined ? {} : { sessionNote }),
       }).pipe(Effect.ensuring(Ref.update(handing, (count) => count - 1)));
     }),
     thread: {
@@ -2885,9 +2897,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       if (Option.isSome(liveSession)) yield* liveSession.value.told(text, spoken);
       return { spoken, shown: pill && said?.spoken !== true };
     });
+    // Read first, as Stop can come and another turn begin before the user has the whole reply.
+    const requestedAt =
+      before !== undefined || caller.threadId === undefined || Option.isNone(liveSession)
+        ? undefined
+        : yield* turns.requestedAt?.(caller.threadId) ?? Effect.undefined;
     const result = before ?? (yield* deliver);
     if (before === undefined && caller.threadId !== undefined && Option.isSome(liveSession)) {
-      yield* liveSession.value.reported(caller.threadId, text);
+      yield* liveSession.value.reported(caller.threadId, text, requestedAt);
     }
     if (key !== undefined) {
       yield* Ref.update(spokenReplies, (all) => new Map(all).set(key, result));

@@ -192,10 +192,16 @@ that step. Nothing in it says which request an answer is for, so the model reads
 Stop ends such a question, never time, so every new chat and call gets the talk again, with what the
 user said since, or it would take an answered question for an open one. To the thread goes every
 finished request nobody decided on, with what bubbles took on from the same words and what the user
-closed or stopped, as the thread gets an utterance whole. The helpers don't end an utterance at
-Stop, so the server cuts off what was said before it. A request whose answer nobody could read is
-kept until one can be read or the thread takes it. When it is older than the half minute a model
+closed or stopped, as the thread gets an utterance whole. A request whose answer nobody could read
+is kept until one can be read or the thread takes it. When it is older than the half minute a model
 hears, both are told its age.
+
+That talk is one log, trimmed only from its oldest end, so an answer never goes before its question.
+A line is left out of a question only when the question holds those same words. The helpers don't
+end an utterance at Stop, and the server doesn't cut one there: drafts are shorter than what was
+heard, and recognition merges and rewrites words, so a cut can lose a "don't". Whoever decides gets
+all of it, with what had been heard as Stop came. The server lets a word of it approve a step only
+when everything heard before Stop still stands in front of it.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /

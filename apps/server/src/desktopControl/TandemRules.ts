@@ -88,6 +88,8 @@ export interface AskPacket {
   readonly screen: string | undefined;
   /** Words at the start of `settled` whose answer nobody could read. */
   readonly unanswered?: Unanswered | undefined;
+  /** What had been heard as the user pressed Stop, of utterances that went on after it. */
+  readonly cut?: ReadonlyArray<{ readonly before: string }> | undefined;
   /** What was said in Tandem's own thread, which had the pill for a while, and since. */
   readonly thread?: ReadonlyArray<ThreadLine> | undefined;
   readonly changed: ReadonlyArray<string>;
@@ -109,14 +111,34 @@ const WHO = {
   since: "They said to you since, and it was dealt with",
 };
 
+const CALLED_OFF =
+  "What was said before Stop is called off and approves nothing, and what came after it counts. Those words can be written differently now, so judge from what is said where Stop came";
+
+const cutText = (who: string, before: string, what: string) =>
+  `[${who} pressed Stop while saying ${what}. At least this had been heard of it by then: "${before}". ${CALLED_OFF}]`;
+
+/** For the pill's thread, with an utterance that goes on after Stop. */
+export const stoppedDuring = (before: string) => cutText("I", before, "this");
+
+/** For the pill's thread, about words it may get whole. */
+export const bubblesDid = (lines: string) =>
+  `[Bubbles, which are other Tandem agents, have acted since I began to say this:\n${lines}\nWhat is done or at work there is theirs: don't do it again, and do only what is left. What I closed or stopped there is called off.]`;
+
 /** What the orchestrator has to know from before the words it hears now. */
-const beforeText = ({ thread, unanswered }: Pick<AskPacket, "thread" | "unanswered">) => [
+const beforeText = ({
+  thread,
+  unanswered,
+  cut = [],
+}: Pick<AskPacket, "thread" | "unanswered" | "cut">) => [
   ...(thread === undefined || thread.length === 0
     ? []
     : [
         [
           "[Before the words you hear now, Tandem's own thread worked for the person. What they asked there was handled there, so don't start it again. This is what was said, in order; an answer can be to any request before it. What they say now can be about it. A yes to a question it asked that is still open is their own word for that step, so start the step with `clear` and that yes as its `words`. Judge from how long ago it asked, and from what they said since, whether they mean that question. A new bubble knows nothing of this, so put what it needs in its goal]",
-          ...thread.map(({ by, text, secondsAgo }) => `${WHO[by]} (${ago(secondsAgo)}): ${text}`),
+          ...thread.map(
+            ({ by, text, secondsAgo, cut: stop }) =>
+              `${WHO[by]} (${ago(secondsAgo)}): ${text}${stop === undefined ? "" : ` ${cutText("They", stop, "that")}`}`,
+          ),
         ].join("\n"),
       ]),
   ...(unanswered === undefined
@@ -124,16 +146,17 @@ const beforeText = ({ thread, unanswered }: Pick<AskPacket, "thread" | "unanswer
     : [
         `["${unanswered.text}" was said ${ago(unanswered.secondsAgo)}. Your answer to it could not be read, so nothing was done about it]`,
       ]),
+  ...cut.map(({ before }) => cutText("They", before, "a part of the words below")),
 ];
 
 /** What a call reads as it begins. */
 export const recentText = (
-  packet: Pick<AskPacket, "thread" | "unanswered" | "settled" | "tentative">,
+  packet: Pick<AskPacket, "thread" | "unanswered" | "cut" | "settled" | "tentative">,
 ) => [...beforeText(packet), `${packet.settled} ${packet.tentative}`.trim()].join("\n\n").trim();
 
 /** A request the thread gets long after it was said, because no model's answer could be read. */
 export const lateRequest = (text: string, secondsAgo: number) =>
-  `[Said ${ago(secondsAgo)}, and Tandem did nothing about it] ${text}`;
+  `[Said ${ago(secondsAgo)}, and Tandem didn't finish deciding on it] ${text}`;
 
 /** One ask of the fallback model. */
 export const askText = (packet: AskPacket) => {

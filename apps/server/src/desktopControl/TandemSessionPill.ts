@@ -38,7 +38,7 @@ interface Pill {
     event: Extract<PillEvent, { readonly generation: number }>,
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
-  readonly toThread: (text: string, already?: string) => Effect.Effect<void>;
+  readonly toThread: (text: string, sessionNote?: string) => Effect.Effect<void>;
   readonly thread?: PillThread;
   /** The helper reads these lines at once, even during a batch; absent where there is no pill. */
   readonly call?:
@@ -117,7 +117,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
-          return pill.toThread(output.text, output.already);
+          return pill.toThread(output.text, output.sessionNote);
       }
     }),
     Effect.forkScoped,
@@ -145,12 +145,11 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   return {
     session,
     listen,
-    /** An event the session left: what was said since Stop, and what bubbles did from its words. */
+    /** An event the session left, with what it knows about its words. */
     passOn: Effect.fn("TandemSessionPill.passOn")(function* (event: PillEvent) {
       if (event.kind !== "utterance" || !(yield* session.on)) return event;
-      const already = yield* session.already?.(event.id) ?? Effect.undefined;
-      const text = yield* session.sinceStop?.(event.id, event.text) ?? Effect.succeed(event.text);
-      return { ...event, text, ...(already === undefined ? {} : { already }) };
+      const sessionNote = yield* session.note?.([event.id]) ?? Effect.undefined;
+      return { ...event, ...(sessionNote === undefined ? {} : { sessionNote }) };
     }),
     /** Whether the session took the event; what it leaves goes on as today. */
     take: Effect.fn("TandemSessionPill.take")(function* (event: PillEvent) {

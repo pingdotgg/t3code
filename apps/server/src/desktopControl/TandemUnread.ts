@@ -24,10 +24,11 @@ export interface Waiting extends Said {
   readonly earlier: ReadonlyArray<Said>;
 }
 
-/** Words whose answer nobody could read. One more question holds them, and then they are over. */
+/** Words whose answer nobody could read. They are over once there is an answer to a question with them. */
 export interface Lost extends Kept {
   /** When the last of them was said. */
   readonly at: number;
+  /** A question holds them, which can still be cut off by the next. */
   readonly asked: boolean;
   /** The utterances they are of, until an answer has read them. */
   readonly said: ReadonlyArray<Said>;
@@ -59,10 +60,6 @@ export const undecided = ({ mac, lost }: Unread, transcript: Transcript): Readon
   const before = lost?.said.filter(({ id }) => now.every((one) => one.id !== id)) ?? [];
   return [...before, ...now];
 };
-
-/** The utterances whose words the next question holds, or a later one. */
-export const sourcesIn = ({ words }: Transcript, { lost }: Unread): ReadonlySet<string> =>
-  new Set([...words.map(({ source }) => source), ...(lost?.said.map(({ id }) => id) ?? [])]);
 
 /** The first word the next question has to hold, however long ago it was said. */
 export const firstOf = ({ mac, call }: Unread): number | undefined => {
@@ -102,17 +99,21 @@ const after = (one: Waiting | undefined, { heard: { rev }, words, changedFrom }:
   return { ...one, from: changedFrom === null ? to : Math.min(to, changedFrom) };
 };
 
+/** There is an answer to the question that held them. */
+const over = ({ lost }: Unread) =>
+  lost?.asked === true ? { lost: { ...lost, said: [], words: [] } } : {};
+
 /** Somebody decided on these words. */
 export const read = (unread: Unread, by: "mac" | "call", basis: Basis): Unread => ({
   ...unread,
   [by]: after(unread[by], basis),
-  ...(by === "mac" && unread.lost?.asked === true && { lost: { ...unread.lost, said: [] } }),
+  ...(by === "mac" && over(unread)),
 });
 
 /** The fallback's answer could not be read, so nobody is deciding on its words. */
 export const unreadable = ({ mac, ...others }: Unread, transcript: Transcript): Unread =>
   mac === undefined
-    ? others
+    ? { ...others, ...over(others) }
     : {
         ...others,
         lost: {
@@ -128,7 +129,7 @@ export const unreadable = ({ mac, ...others }: Unread, transcript: Transcript): 
       };
 
 /** What the next question has to hold besides the last half minute. */
-export const owed = ({ lost }: Unread) => (lost?.asked === false ? lost : undefined);
+export const owed = ({ lost }: Unread) => (lost?.words.length === 0 ? undefined : lost);
 
 export const asked = (unread: Unread): Unread =>
   unread.lost === undefined ? unread : { ...unread, lost: { ...unread.lost, asked: true } };

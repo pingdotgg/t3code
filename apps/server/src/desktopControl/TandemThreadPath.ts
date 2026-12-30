@@ -18,44 +18,52 @@ export interface PillThread {
   readonly id: Effect.Effect<ThreadId | undefined>;
 }
 
-interface Line {
-  /** `since` is what the user said to the session after that. */
-  readonly by: "user" | "tandem" | "since";
+/** What the user said, by its utterances, of which a later version replaces an earlier one. */
+interface Spoken {
+  readonly ids: ReadonlyArray<string>;
   readonly text: string;
-  readonly at: number;
-  /** From before the TruSphere account changed, so the next call is not told. */
+  /** Some of it was said before the TruSphere account changed, so the next call is not told. */
   readonly otherAccount?: boolean | undefined;
+  /** What had been heard of it as the user pressed Stop. */
+  readonly cut?: string | undefined;
+}
+
+interface Line extends Spoken {
+  /** `since` is what the user said to the session after the thread had the pill. */
+  readonly by: "user" | "tandem" | "since";
+  readonly at: number;
+  /** When its first version came. */
+  readonly began: number;
 }
 
 /** What was said between the user and the thread, and since. */
-export interface ThreadLine extends Pick<Line, "by" | "text"> {
+export interface ThreadLine extends Pick<Line, "by" | "text" | "cut"> {
   readonly secondsAgo: number;
 }
 
-interface Talk {
-  readonly lines: ReadonlyArray<Line>;
-  /** By utterance, as a later version replaces an earlier one. */
-  readonly since: ReadonlyArray<Line & { readonly id: string }>;
-  /** How many lines there ever were, how many the last question held, and an answer has read. */
-  readonly count: number;
-  readonly shown: number;
-  readonly read: number;
-}
+/** How many words of each utterance a question holds itself. */
+type Shown = ReadonlyMap<string, number>;
 
-const linesOf = ({ lines, since }: Talk, now: number, open: ReadonlySet<string>) =>
-  [...lines, ...since.filter(({ id }) => !open.has(id))]
-    .toSorted((a, b) => a.at - b.at)
-    .map(({ by, text, at }) => ({ by, text, secondsAgo: Math.round((now - at) / 1000) }));
+const isShown = ({ by, ids, text }: Line, shown: Shown) =>
+  by === "since" && ids.every((id) => (shown.get(id) ?? 0) >= split(text).length);
+const keyOf = ({ ids, text, at }: Line) => `${at}\n${ids.join()}\n${text}`;
 
-const add = (talk: Talk, line: Line): Talk => ({
-  ...talk,
-  lines: [...talk.lines.slice(-KEPT), line],
-  count: talk.count + 1,
-});
-
-/** What was said of an utterance since Stop, as the helper doesn't end one there. */
-const after = (cut: { readonly id: string; readonly words: number }, id: string, text: string) =>
-  cut.id === id ? split(text).slice(cut.words).join(" ") : text;
+/** The lines a question doesn't hold itself. What was said since matters only to the thread's. */
+const linesOf = (
+  lines: ReadonlyArray<Line>,
+  shown: Shown,
+  now: number,
+): ReadonlyArray<ThreadLine> =>
+  lines.every(({ by }) => by === "since")
+    ? []
+    : lines
+        .filter((line) => !isShown(line, shown))
+        .map(({ by, text, at, cut }) => ({
+          by,
+          text,
+          secondsAgo: Math.round((now - at) / 1000),
+          ...(cut === undefined ? {} : { cut }),
+        }));
 
 export const make = Effect.gen(function* () {
   const given = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -64,11 +72,23 @@ export const make = Effect.gen(function* () {
     isFree: Effect.succeed(true),
     id: Effect.undefined,
   });
-  const requests = yield* Ref.make<ReadonlyArray<string>>([]);
-  const talk = yield* Ref.make<Talk>({ lines: [], since: [], count: 0, shown: 0, read: 0 });
-  /** The utterance heard last, by its number of words, and the one that Stop came in the middle of. */
-  const speaking = yield* Ref.make({ id: "", words: 0 });
-  const cut = yield* Ref.make({ id: "", words: 0 });
+  /** All that was said since the last Stop, in order. Only the oldest ever go, questions first. */
+  const log = yield* Ref.make<ReadonlyArray<Line>>([]);
+  /** The lines the fallback's last question held, and those that an answer of its chat has read. */
+  const held = yield* Ref.make<ReadonlyArray<string>>([]);
+  const read = yield* Ref.make<ReadonlySet<string>>(new Set());
+
+  const say = Effect.fnUntraced(function* (by: "user" | "since", spoken: Spoken) {
+    const at = yield* Clock.currentTimeMillis;
+    yield* Ref.update(log, (all) => {
+      const older = all.filter(({ ids }) => ids.some((id) => spoken.ids.includes(id)));
+      if (older.some((line) => line.by === by && line.text === spoken.text)) return all;
+      const otherAccount = spoken.otherAccount || older.some((line) => line.otherAccount);
+      const began = older.find((line) => line.by === by)?.began ?? at;
+      const others = all.filter((line) => !older.includes(line));
+      return [...others.slice(-KEPT), { ...spoken, by, at, began, otherAccount }];
+    });
+  });
 
   return {
     /** Whether the thread was given any version of this utterance, so the rest is for it too. */
@@ -76,106 +96,59 @@ export const make = Effect.gen(function* () {
     give: (id: string) => Ref.update(given, (ids) => [...ids.slice(-KEPT), id]),
     isFree: Effect.flatMap(Ref.get(pill), ({ isFree }) => isFree),
     joined: (thread: PillThread) => Ref.set(pill, thread),
-    /** The user's whole request went to the thread, which the helper can send more than once. */
-    asked: Effect.fnUntraced(function* (request: {
-      readonly id: string;
-      readonly text: string;
-      readonly otherAccount?: boolean | undefined;
-    }) {
-      const { id, text, otherAccount } = request;
-      const key = `${id}\n${text}`;
-      const again = yield* Ref.modify(requests, (all) =>
-        all.includes(key) ? [true, all] : [false, [...all.slice(-KEPT), key]],
-      );
-      if (again) return;
-      const at = yield* Clock.currentTimeMillis;
-      yield* Ref.update(talk, (now) => add(now, { by: "user", text, at, otherAccount }));
-    }),
-    /** Some thread told the user this. Without a request it was from before Stop. */
-    answered: Effect.fnUntraced(function* (threadId: ThreadId, text: string) {
+    /** The user's request went to the thread. The helper can send it more than once. */
+    asked: (request: Spoken) => say("user", request),
+    /**
+     * Some thread told the user this, in a turn that `requestedAt` began. It is about a request that
+     * is no newer than that, and without one from before Stop.
+     */
+    answered: Effect.fnUntraced(function* (threadId: ThreadId, text: string, requestedAt?: number) {
       if ((yield* (yield* Ref.get(pill)).id) !== threadId) return;
       const at = yield* Clock.currentTimeMillis;
-      yield* Ref.update(talk, (now) =>
-        now.lines.length === 0
-          ? now
-          : add(now, { by: "tandem", text, at, otherAccount: now.lines.at(-1)?.otherAccount }),
-      );
+      yield* Ref.update(log, (all) => {
+        const asked = all.filter(({ by }) => by === "user");
+        const first = asked.findLastIndex(({ began }) => began <= (requestedAt ?? at));
+        if (first === -1) return all;
+        // Later requests can have joined the turn.
+        const otherAccount = asked.slice(first).some((line) => line.otherAccount);
+        const line = { ids: [], by: "tandem" as const, text, at, began: at, otherAccount };
+        return [...all.slice(-KEPT), line];
+      });
     }),
     /** The user said this to the session, which can be the answer to what the thread asked. */
-    said: Effect.fnUntraced(function* (id: string, text: string) {
-      const at = yield* Clock.currentTimeMillis;
-      yield* Ref.update(talk, (now) =>
-        now.lines.length === 0
-          ? now
-          : {
-              ...now,
-              since: [
-                ...now.since.filter((one) => one.id !== id).slice(-KEPT),
-                { id, by: "since" as const, text, at },
-              ],
-            },
-      );
+    said: Effect.fnUntraced(function* (words: Spoken) {
+      if ((yield* Ref.get(log)).length > 0) yield* say("since", words);
     }),
-    /**
-     * For the session's next question: all of it if some is new, or if the model's chat is. Words of
-     * the utterances in `open` are in that question themselves.
-     */
-    talk: Effect.fnUntraced(function* (fresh: boolean, open: ReadonlySet<string>) {
-      const at = yield* Clock.currentTimeMillis;
-      const now = yield* Ref.updateAndGet(talk, (now) => ({ ...now, shown: now.count }));
-      return now.lines.length > 0 && (fresh || now.read < now.count) ? linesOf(now, at, open) : [];
+    /** For the session's next question: all of it if its chat has not read some, or is new. */
+    talk: Effect.fnUntraced(function* (fresh: boolean, shown: Shown) {
+      const lines = yield* Ref.get(log);
+      const known = fresh ? new Set<string>() : yield* Ref.get(read);
+      yield* Ref.set(read, known);
+      yield* Ref.set(held, lines.map(keyOf));
+      return lines.every((line) => known.has(keyOf(line)) || isShown(line, shown))
+        ? []
+        : linesOf(lines, shown, yield* Clock.currentTimeMillis);
     }),
-    talkRead: Ref.update(talk, (now) => ({ ...now, read: now.shown })),
-    /**
-     * For a call, which knows nothing yet. The fallback still has to read what it has not. `others`
-     * are the utterances from under another account.
-     */
-    talkForCall: Effect.fnUntraced(function* (
-      open: ReadonlySet<string>,
-      others: ReadonlySet<string>,
-    ) {
-      const now = yield* Ref.get(talk);
-      const lines = now.lines.filter(({ otherAccount }) => !otherAccount);
-      const since = now.since.filter(({ id, otherAccount }) => !otherAccount && !others.has(id));
-      const at = yield* Clock.currentTimeMillis;
-      return lines.length === 0 ? [] : linesOf({ ...now, lines, since }, at, open);
+    talkRead: Effect.flatMap(Ref.get(held), (keys) => Ref.set(read, new Set(keys))),
+    /** For a call, which knows nothing yet. The fallback still has to read what it has not. */
+    talkForCall: Effect.fnUntraced(function* (shown: Shown) {
+      const lines = (yield* Ref.get(log)).filter(({ otherAccount }) => !otherAccount);
+      return linesOf(lines, shown, yield* Clock.currentTimeMillis);
     }),
-    /**
-     * Another version of an utterance, of which it gives what was said since Stop: `late`, that is
-     * nothing. The helper doesn't end an utterance at Stop.
-     */
-    heard: Effect.fnUntraced(function* (id: string, text: string, late: boolean) {
-      const now = { id, words: split(text).length };
-      yield* Ref.set(speaking, now);
-      if (late) yield* Ref.set(cut, now);
-      return after(yield* Ref.get(cut), id, text);
-    }),
-    sinceStop: (id: string, text: string) =>
-      Effect.map(Ref.get(cut), (before) => after(before, id, text)),
     /** For the thread. What was said longer ago than what is being said now says so, and comes last. */
     requestText: Effect.fnUntraced(function* (requests: ReadonlyArray<Said>) {
-      const before = yield* Ref.get(cut);
       const now = yield* Clock.currentTimeMillis;
-      const recent: Array<string> = [];
-      const late: Array<string> = [];
-      for (const { id, text, at = now } of requests) {
-        const rest = after(before, id, text);
-        if (rest === "") continue;
-        if (at > now - WINDOW_MS) recent.push(rest);
-        else late.push(lateRequest(rest, Math.round((now - at) / 1000)));
-      }
-      return [...recent, ...late].join("\n\n");
+      const isLate = ({ at = now }: Said) => at <= now - WINDOW_MS;
+      return [
+        ...requests.filter((one) => !isLate(one)).map(({ text }) => text),
+        ...requests
+          .filter(isLate)
+          .map(({ text, at = now }) => lateRequest(text, Math.round((now - at) / 1000))),
+      ].join("\n\n");
     }),
     /** Nothing said before it can be approved after it. */
-    stopped: Effect.gen(function* () {
-      yield* Ref.set(cut, yield* Ref.get(speaking));
-      yield* Ref.update(talk, (now) => ({ ...now, lines: [], since: [] }));
-    }),
-    accountChanged: Ref.update(talk, (now) => ({
-      ...now,
-      lines: now.lines.map((line) => ({ ...line, otherAccount: true })),
-      since: now.since.map((line) => ({ ...line, otherAccount: true })),
-    })),
+    stopped: Ref.set(log, []),
+    accountChanged: Ref.update(log, (all) => all.map((line) => ({ ...line, otherAccount: true }))),
     /** The pill opened, so the session tries again whatever its model failed on. */
     tryAgain: Ref.set(retries, true),
     /** Whether the pill leaves the thread now. "Yes" or "also add" are for work it still has. */

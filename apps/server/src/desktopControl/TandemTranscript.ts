@@ -157,6 +157,7 @@ export const heardOf = (transcript: Transcript, startedAt: number): TandemHeard 
 };
 
 const bareOf = ({ text }: Word) => bare(text);
+const sourceOf = ({ source }: Word) => source;
 
 const lastOf = (words: ReadonlyArray<Word>, said: string) => {
   const wanted = split(said).map(bare).filter(Boolean);
@@ -166,6 +167,31 @@ const lastOf = (words: ReadonlyArray<Word>, said: string) => {
     }
   }
   return undefined;
+};
+
+/** An utterance that went on after Stop: what had been heard of it, and how many words surely came since. */
+export interface Cut {
+  readonly before: string;
+  readonly since: number;
+}
+
+/** The last Stop, with the utterances that go on after it. */
+export interface Stop {
+  readonly at: number;
+  readonly cuts: ReadonlyMap<string, Cut>;
+}
+
+/** For approvals: a word that may have been said before Stop was. */
+export const cutAt = (transcript: Transcript, { at, cuts }: Stop): Transcript => {
+  const words = [...transcript.words];
+  for (const [id, { since }] of cuts) {
+    const ofIt = words.flatMap(({ source }, index) => (source === id ? [index] : []));
+    for (const index of ofIt.slice(0, ofIt.length - since)) {
+      const word = words[index]!;
+      words[index] = { ...word, at: Math.min(word.at, at) };
+    }
+  }
+  return { ...transcript, words };
 };
 
 /** The words an approval rests on. */
@@ -220,7 +246,8 @@ export const groundOf = (
 /** Words as they were, for when the transcript no longer has them. */
 export interface Kept {
   readonly from: number;
-  readonly words: ReadonlyArray<string>;
+  /** Without text where they don't count. */
+  readonly words: ReadonlyArray<Pick<Word, "text" | "source">>;
 }
 
 /** What was said from word `from` on, by the utterances that count. */
@@ -232,48 +259,64 @@ export const keepFrom = (
   from,
   words: transcript.words
     .slice(Math.max(0, from - transcript.dropped))
-    .map(({ text, source }) => (counts(source) ? text : "")),
+    .map(({ text, source }) => ({ text: counts(source) ? text : "", source })),
 });
 
 /**
  * The last half minute: words that can still change are split off, and so are those another source
- * decides on. The utterance with word `keep` is in it however old, and so is `also`. Words said
- * before `after` are left out.
+ * decides on. The utterance with word `keep` is in it however old, and so is `also`. What was said
+ * before Stop is left out, and an utterance that went on after it is there whole, with `cut`.
  */
 export const recentWords = (
   transcript: Transcript,
   now: number,
   {
-    after,
+    stop,
     keep,
     also,
   }: {
-    readonly after: number;
+    readonly stop: Stop;
     readonly keep?: number | undefined;
     readonly also?: (Kept & { readonly at: number }) | undefined;
   },
   elsewhere: (index: number, source: string) => boolean = () => false,
 ) => {
   const kept = utteranceOf(transcript, keep);
+  const isRecent = ({ at }: Word) => at > now - WINDOW_MS;
+  const whole = new Set(
+    transcript.words.filter((word) => stop.cuts.has(word.source) && isRecent(word)).map(sourceOf),
+  );
   const inWindow = transcript.words
     .map((word, position) => ({ ...word, index: transcript.dropped + position }))
-    .filter(({ at, index }) => (at > now - WINDOW_MS || index >= kept) && at > after);
+    .filter(
+      (word) =>
+        whole.has(word.source) ||
+        ((isRecent(word) || word.index >= kept) &&
+          (word.at > stop.at || stop.cuts.has(word.source))),
+    );
   const first = inWindow[0]?.index ?? wordCount(transcript);
   const others = inWindow.filter(({ index, source }) => elsewhere(index, source));
   const recent = inWindow.filter((word) => !others.includes(word));
   const open = recent.findIndex((word) => word.unchanged < SETTLED_AFTER);
-  const cut = open === -1 ? recent.length : open;
+  const end = open === -1 ? recent.length : open;
   const text = (words: ReadonlyArray<Pick<Word, "text">>) =>
     words.map((word) => word.text).join(" ");
-  const older = text(
-    (also?.words ?? [])
-      .slice(0, Math.max(0, first - (also?.from ?? 0)))
-      .flatMap((word) => (word === "" ? [] : [{ text: word }])),
+  const before = (also?.words ?? [])
+    .slice(0, Math.max(0, first - (also?.from ?? 0)))
+    .filter((word) => word.text !== "");
+  const older = text(before);
+  const shown = new Map<string, number>();
+  for (const { source } of [...before, ...recent]) shown.set(source, (shown.get(source) ?? 0) + 1);
+  const cut = [...stop.cuts].flatMap(([id, one]) =>
+    inWindow.some(({ source }) => source === id) ? [{ id, before: one.before }] : [],
   );
   return {
-    settled: `${older} ${text(recent.slice(0, cut))}`.trim(),
-    tentative: text(recent.slice(cut)),
+    /** How many words of each utterance are there to be decided on. */
+    shown,
+    settled: `${older} ${text(recent.slice(0, end))}`.trim(),
+    tentative: text(recent.slice(end)),
     ...(others.length === 0 ? {} : { elsewhere: text(others) }),
+    ...(cut.length === 0 ? {} : { cut }),
     ...(also === undefined || older === ""
       ? {}
       : { unanswered: { text: older, secondsAgo: Math.round((now - also.at) / 1000) } }),

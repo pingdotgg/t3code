@@ -189,7 +189,7 @@ it.effect("tells the thread what bubbles already did from words it gets whole", 
       const event = utterance(id, text);
       assert.isFalse(yield* pill.take(event));
       const passed = yield* pill.passOn(event);
-      return "already" in passed ? passed.already : undefined;
+      return "sessionNote" in passed ? passed.sessionNote : undefined;
     });
     yield* session.hear({ ...said("open the calendar", true), id: "u0" });
     yield* decide({ actions: [{ kind: "start", goal: "Open the calendar" }] });

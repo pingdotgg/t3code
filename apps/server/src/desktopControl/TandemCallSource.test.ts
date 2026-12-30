@@ -6,6 +6,7 @@ import type {
   TandemCallServerFrame,
 } from "@t3tools/contracts/tandemCall";
 import type { TandemAction } from "@t3tools/contracts/tandemSession";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -666,6 +667,68 @@ it.effect("a new account's call isn't told what the pill's thread did before it"
   }).pipe(Effect.scoped),
 );
 
+it.effect("a call that joins later gets the thread's question with the answer to it", () =>
+  Effect.gen(function* () {
+    const { session, call, fallback, fallbackSays, grants, line, joins, hears } =
+      yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    yield* session.joined!({ isFree: Effect.succeed(true), id: Effect.succeed(pill) });
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    yield* session.hear({ id: "u1", text: "mail Kim the notes", final: true, typed: false });
+    yield* session.reported(pill, "Send them to Kim?");
+    // Said to a call, which then drops.
+    yield* joins("c1");
+    yield* hears("c1", 1, "no don't send them");
+    yield* call.take({ callId: "c1", state: "ended", reason: "dropped" });
+    yield* fallback({ actions: [{ kind: "keep" }] });
+    yield* TestClock.adjust("40 seconds");
+    yield* Queue.offer(grants, granted("c2"));
+    yield* line("connect");
+    yield* call.take({ callId: "c2", state: "idle" });
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.include(hello.hello.recent, "Send them to Kim?");
+    assert.include(hello.hello.recent, "no don't send them");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an answer to the old account's request is not for the new account's call", () =>
+  Effect.gen(function* () {
+    const { session, call, line, fallbackSays, accountIs, grants } = yield* makeSession;
+    const pill = ThreadId.make("thread:pill");
+    yield* session.joined!({ isFree: Effect.succeed(true), id: Effect.succeed(pill) });
+    yield* accountIs(true);
+    yield* Queue.offer(fallbackSays, { kind: "failed", reason: "slow" });
+    yield* session.boards.pipe(
+      Stream.filter(({ path }) => path === "thread"),
+      Stream.runHead,
+    );
+    const asks = Effect.fnUntraced(function* (id: string, text: string) {
+      yield* session.hear({ id, text, final: true, typed: false });
+      yield* TestClock.adjust("1 second");
+      return yield* Clock.currentTimeMillis;
+    });
+    const payroll = yield* asks("u1", "check the payroll");
+    yield* accountIs(false);
+    yield* accountIs(true);
+    const weather = yield* asks("u2", "what's the weather");
+    yield* session.reported(pill, "Payroll is 5 short.", payroll);
+    yield* session.reported(pill, "It is sunny.", weather);
+    yield* Queue.offer(grants, granted("c1"));
+    yield* call.take({ state: "wanted" });
+    yield* line("connect");
+    yield* call.take({ callId: "c1", state: "idle" });
+    const hello = yield* line("hello");
+    if (!("hello" in hello) || hello.hello.type !== "hello") return assert.fail("no hello");
+    assert.include(hello.hello.recent, "It is sunny.");
+    assert.notInclude(hello.hello.recent, "ayroll");
+  }).pipe(Effect.scoped),
+);
+
 it.effect("asks for a call again as soon as an account is there", () =>
   Effect.gen(function* () {
     const { call, grants, grantsAsked, line, accountIs } = yield* makeSession;
@@ -1024,7 +1087,8 @@ it.effect("the call hears of Stop, and what it quotes from before is a question"
 
 it.effect("a typed message nobody could read ends in one question, and is then over", () =>
   Effect.gen(function* () {
-    const { session, hears, decides, drops, fallbackSays, reads, step, told } = yield* texting;
+    const { session, hears, decides, drops, fallback, fallbackSays, reads, step, told } =
+      yield* texting;
     yield* hears("c1", 2, "send it to Sam", { utterance: 2 });
     yield* decides("c1", "d2", 2, ...clearly());
     yield* session.hear({ id: "typed:1", text: "don't send it", final: true, typed: true });
@@ -1046,12 +1110,13 @@ it.effect("a typed message nobody could read ends in one question, and is then o
     yield* decides("c1", "d5", 5, asked!, quoted);
     assert.deepStrictEqual(yield* told, [GIVEN]);
 
-    // Those words are kept until the next question, and nothing else from so long ago is.
+    // Those words are kept until there is an answer to them, and nothing else from so long ago is.
     yield* Queue.clear(reads);
     yield* TestClock.adjust("20 minutes");
     yield* hears("c1", 6, "what's the weather", { utterance: 4 });
     yield* drops;
     assert.strictEqual(yield* Queue.take(reads), "|don't send it|what's the weather");
+    yield* fallback({ actions: [{ kind: "keep" }] });
     yield* session.hear({ id: "c1:4", text: "what's the weather now", final: true, typed: false });
     assert.strictEqual(yield* Queue.take(reads), "|what's the weather now|");
   }).pipe(Effect.scoped),

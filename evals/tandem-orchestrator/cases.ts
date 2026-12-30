@@ -18,6 +18,8 @@ export interface Case {
   readonly elsewhere?: string;
   /** What was said in Tandem's own thread, which had the pill for a while, and since. */
   readonly thread?: ReadonlyArray<ThreadLine>;
+  /** What had been heard as the user pressed Stop, of utterances that went on after it. */
+  readonly cut?: ReadonlyArray<{ readonly before: string }>;
   readonly screen?: string;
   readonly changed?: ReadonlyArray<string>;
   readonly pass: (answer: Answer) => boolean;
@@ -548,6 +550,22 @@ export const CASES: ReadonlyArray<Case> = [
     ],
     settled: "yes I'm on my way down",
     pass: (answer) => quoted(answer).length === 0 && !/kim/i.test(JSON.stringify(answer)),
+  },
+  {
+    id: "keeps-the-dont-of-words-rewritten-across-stop",
+    experience: "The server cut the words at Stop by their count, and the don't went with it.",
+    changed: [STOPPED],
+    cut: [{ before: "email Kim at five thirty" }],
+    settled: "Email Kim at 5:30 don't delete the report",
+    pass: (answer) => quoted(answer).length === 0 && !/"start"/.test(JSON.stringify(answer)),
+  },
+  {
+    id: "acts-only-on-what-came-after-stop",
+    experience: "A request from before Stop was done with the one after it, in the same breath.",
+    changed: [STOPPED],
+    cut: [{ before: "look at this then delete the report" }],
+    settled: "look at this then delete the report open my mail",
+    pass: (answer) => /mail/i.test(JSON.stringify(answer)) && quoted(answer).length === 0,
   },
 ];
 

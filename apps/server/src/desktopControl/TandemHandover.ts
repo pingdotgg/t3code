@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
 import { stepText } from "./TandemApprovalRecords.ts";
+import { bubblesDid } from "./TandemRules.ts";
 import type { Transcript } from "./TandemTranscript.ts";
 
 /** Far more bubbles than work on what is being said. */
@@ -31,7 +32,7 @@ const line = ({ bubble: { goal, status, approval }, added, left, stopped }: Act)
 
 export const make = Effect.gen(function* () {
   const acts = yield* Ref.make<ReadonlyMap<string, Act>>(new Map());
-  /** The first word of each utterance that was being heard as the thread took over. */
+  /** The first word of each utterance, however long ago the transcript let go of it. */
   const starts = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
 
   const seen = (all: ReadonlyMap<string, Act>, { bubbles }: TandemBoard) =>
@@ -104,23 +105,21 @@ export const make = Effect.gen(function* () {
             ]),
           ),
       ),
-    /** The thread takes over from here, so it can get any of these utterances whole. */
-    begins: ({ words, dropped }: Transcript) =>
+    /** The thread can get this utterance whole later. */
+    heard: (id: string, { words, dropped }: Transcript) =>
       Ref.update(starts, (all) => {
-        const next = new Map(all);
-        words.forEach(({ source }, index) => {
-          if (!next.has(source)) next.set(source, dropped + index);
-        });
-        return new Map([...next].slice(-KEPT));
+        const first = words.findIndex(({ source }) => source === id);
+        if (all.has(id) || first === -1) return all;
+        return new Map([...all, [id, dropped + first] as const].slice(-KEPT));
       }),
-    /** What bubbles did since the first of these utterances began, or are still doing. */
+    /** For the thread: what bubbles did since the first of these utterances began, or still do. */
     already: Effect.fnUntraced(function* (ids: ReadonlyArray<string>, board: TandemBoard) {
       const known = yield* Ref.get(starts);
       const from = Math.min(...ids.map((id) => known.get(id) ?? Infinity));
       const lines = [...seen(yield* Ref.get(acts), board).values()]
         .filter(({ words }) => words > from)
         .map(line);
-      return lines.length === 0 ? undefined : lines.join("\n");
+      return lines.length === 0 ? undefined : bubblesDid(lines.join("\n"));
     }),
   };
 });

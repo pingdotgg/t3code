@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -8,9 +10,17 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { askText } from "./TandemRules.ts";
+import { askText, STOPPED } from "./TandemRules.ts";
 import type * as TandemSession from "./TandemSession.ts";
-import { onThread, PILL_THREAD, said, started, THREAD, withPill } from "./TandemSession.testkit.ts";
+import {
+  makeSession,
+  onThread,
+  PILL_THREAD,
+  said,
+  started,
+  THREAD,
+  withPill,
+} from "./TandemSession.testkit.ts";
 
 const ASKED = "The notes are ready. Send them to Kim?";
 
@@ -119,6 +129,18 @@ it.effect("shows the thread's answers in order, with every request they can be f
   }).pipe(Effect.scoped),
 );
 
+/** What the thread gets once no model can decide. */
+const lastResort = (session: TandemSession.TandemSession["Service"]) =>
+  session.outputs.pipe(
+    Stream.filter(
+      (one): one is Extract<TandemSession.SessionOutput, { kind: "last-resort" }> =>
+        one.kind === "last-resort",
+    ),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.forkChild({ startImmediately: true }),
+  );
+
 const passesOn = Effect.fnUntraced(function* (
   { pill, utterance }: Effect.Success<typeof withPill>,
   id: string,
@@ -129,7 +151,7 @@ const passesOn = Effect.fnUntraced(function* (
   const passed = yield* pill.passOn(event);
   return {
     text: "text" in passed ? passed.text : "",
-    already: "already" in passed ? (passed.already ?? "") : "",
+    note: "sessionNote" in passed ? (passed.sessionNote ?? "") : "",
   };
 });
 
@@ -153,19 +175,19 @@ it.effect("tells the thread what bubbles took on, and what the user closed or st
     yield* session.stop;
     yield* says("u2", "also add the sales chart check Stripe tell Sam and", false);
     yield* fails;
-    const { already } = yield* passesOn(
+    const { note } = yield* passesOn(
       made,
       "u2",
       "also add the sales chart check Stripe tell Sam and open my mail",
     );
-    assert.include(already, "Add the sales chart");
-    assert.match(already, /Check Stripe: .*closed/);
-    assert.notMatch(already, /Check Stripe: Working/);
-    assert.match(already, /Tell Sam: .*user stopped/);
+    assert.include(note, "Add the sales chart");
+    assert.match(note, /Check Stripe: .*closed/);
+    assert.notMatch(note, /Check Stripe: Working/);
+    assert.match(note, /Tell Sam: .*user stopped/);
   }).pipe(Effect.scoped),
 );
 
-it.effect("gives the thread only what was said after Stop of an utterance that spans it", () =>
+it.effect("gives the thread the whole utterance that Stop came in the middle of, and says so", () =>
   Effect.gen(function* () {
     const made = yield* withPill;
     yield* made.session.hear({ ...said("mail the notes to Kim"), id: "u1" });
@@ -173,8 +195,10 @@ it.effect("gives the thread only what was said after Stop of an utterance that s
     // Recognition runs behind, so these are the last words before Stop.
     yield* made.session.hear({ ...said("mail the notes to Kim now"), id: "u1", quietMs: 500 });
     yield* made.fails;
-    const { text } = yield* passesOn(made, "u1", "mail the notes to Kim now open the calendar");
-    assert.strictEqual(text, "open the calendar");
+    const spans = "mail the notes to Kim now open the calendar";
+    const { text, note } = yield* passesOn(made, "u1", spans);
+    assert.strictEqual(text, spans);
+    assert.match(note, /pressed Stop .*"mail the notes to Kim now"/);
     // Nothing was said after it.
     yield* made.session.hear({ ...said("delete the old report"), id: "u2" });
     yield* made.session.stop;
@@ -182,19 +206,172 @@ it.effect("gives the thread only what was said after Stop of an utterance that s
   }).pipe(Effect.scoped),
 );
 
+it.effect("a draft is not all that was heard before Stop", () =>
+  Effect.gen(function* () {
+    const made = yield* onThread;
+    yield* made.session.hear({ ...said("look at this then delete the report"), id: "u1" });
+    yield* made.says("u1", "look at this then", false);
+    yield* made.says("u0", "good morning", false);
+    yield* made.session.stop;
+    assert.isTrue(yield* made.says("u1", "look at this then", false));
+    const spans = "look at this then delete the report open my mail";
+    const { text, note } = yield* passesOn(made, "u1", spans);
+    assert.strictEqual(text, spans);
+    assert.match(note, /pressed Stop .*"look at this then delete the report"/);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps the don't of words that recognition rewrote across Stop, on either path", () =>
+  Effect.gen(function* () {
+    const spans = "Email Kim at 5:30 don't delete the report";
+    const made = yield* withPill;
+    yield* made.session.hear({ ...said("email Kim at five thirty"), id: "u1" });
+    yield* made.session.stop;
+    assert.isTrue(yield* made.says("u1", spans));
+    const read = yield* readBy(made);
+    assert.include(read, spans);
+    assert.match(read, /pressed Stop .*"email Kim at five thirty"/);
+    const clear = {
+      action: "delete",
+      what: "the report",
+      to: "the report",
+      words: "delete the report",
+    } as const;
+    yield* made.decide({ actions: [{ kind: "start", goal: "Delete the report", clear }] });
+    assert.isUndefined((yield* Queue.take(made.launches)).approved);
+
+    const other = yield* onThread;
+    yield* other.session.hear({ ...said("email Kim at five thirty"), id: "u1" });
+    yield* other.session.stop;
+    const { text, note } = yield* passesOn(other, "u1", spans);
+    assert.strictEqual(text, spans);
+    assert.include(note, "email Kim at five thirty");
+  }).pipe(Effect.scoped),
+);
+
+const NO = "no don't send them";
+const refusals: Record<string, (made: Effect.Success<typeof onThread>) => Effect.Effect<unknown>> =
+  {
+    "a quiet spell": ({ says }) => says("u2", NO),
+    "no final version": ({ session }) => session.hear({ ...said(NO), id: "u2" }),
+    "many more words": ({ says, decide }) =>
+      Effect.gen(function* () {
+        yield* says("u2", NO);
+        yield* decide({ actions: [{ kind: "keep" }] });
+        for (let index = 0; index < 51; index++) yield* says(`more${index}`, "open the next one");
+      }),
+  };
+
+it.effect.each(Object.keys(refusals))(
+  "a new chat never gets the thread's question without the no it got: %s",
+  (way) =>
+    Effect.gen(function* () {
+      const made = yield* withPill;
+      yield* started(made.session, made.decide);
+      yield* made.fails;
+      yield* Ref.set(made.recovered, true);
+      yield* made.says("u1", "mail the notes to Kim");
+      yield* made.session.reported(PILL_THREAD, ASKED);
+      yield* Ref.set(made.free, true);
+      yield* refusals[way]!(made);
+      yield* made.decide({ actions: [{ kind: "keep" }] });
+      yield* TestClock.adjust("6 minutes");
+      yield* Ref.set(made.fresh, true);
+      yield* made.session.reported(THREAD, "The dashboard is open.");
+      const read = yield* readBy(made);
+      assert.include(read, "The dashboard is open.");
+      if (read.includes(ASKED)) assert.include(read, NO);
+      else assert.strictEqual(way, "many more words");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("tells the thread what bubbles took on from a late request, and not that none did", () =>
+  Effect.gen(function* () {
+    const made = yield* withPill;
+    const { session, decide, says, events, launches } = made;
+    const output = yield* lastResort(session);
+    yield* session.hear({ ...said("refund order 1182"), id: "u1" });
+    yield* decide({ actions: [{ kind: "start", goal: "Refund order 1182" }] });
+    yield* Queue.take(launches);
+    yield* says("u1", "refund order 1182 and email Sam");
+    yield* Queue.offer(events, { kind: "undecided" });
+    yield* TestClock.adjust("2 minutes");
+    yield* says("u2", "what's the weather");
+    yield* Queue.offer(events, { kind: "failed", reason: "slow" });
+    const { text, sessionNote } = yield* Fiber.join(output);
+    assert.include(text, "refund order 1182 and email Sam");
+    assert.notInclude(text, "nothing");
+    assert.include(sessionNote, "Refund order 1182");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an answer from a turn that began before Stop asks nothing after it", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    const before = yield* Clock.currentTimeMillis;
+    yield* made.session.stop;
+    yield* Ref.set(made.free, false);
+    yield* TestClock.adjust("1 second");
+    assert.isFalse(yield* made.says("u2", "what's the weather"));
+    yield* made.session.reported(PILL_THREAD, ASKED, before);
+    yield* Ref.set(made.free, true);
+    yield* made.says("u3", "yes please do");
+    assert.notInclude(yield* readBy(made), "Kim");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("the first question after Stop says so, also while a decision holds the board", () =>
+  Effect.gen(function* () {
+    const judged = yield* Deferred.make<void>();
+    const made = yield* makeSession("conflict", undefined, Deferred.await(judged));
+    const bubbleId = yield* started(made.session, made.decide);
+    yield* made.session.hear({ ...said("ask Kim instead"), id: "u2" });
+    yield* made
+      .decide({ actions: [{ kind: "steer", bubbleId, text: "Ask Kim" }] })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    const stop = yield* made.session.stop.pipe(Effect.forkChild({ startImmediately: true }));
+    yield* made.session.hear({ ...said("yes do that"), id: "u3" });
+    assert.include((yield* made.packet)?.changed ?? [], STOPPED);
+    yield* Deferred.succeed(judged, undefined);
+    yield* Fiber.join(stop);
+    yield* made.session.hear({ ...said("yes do that now"), id: "u3" });
+    assert.notInclude((yield* made.packet)?.changed ?? [], STOPPED);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a request nobody could read is asked again when a correction cuts its question off",
+  () =>
+    Effect.gen(function* () {
+      const made = yield* withPill;
+      yield* made.says("u1", "summarize my email");
+      yield* Queue.offer(made.events, { kind: "undecided" });
+      yield* TestClock.adjust("1 minute");
+      yield* made.says("u2", "open the calendar");
+      yield* made.says("u3", "no open the map");
+      assert.include(yield* readBy(made), "summarize my email");
+      yield* made.decide({ actions: [{ kind: "keep" }] });
+      yield* made.says("u4", "and the weather");
+      assert.notInclude(yield* readBy(made), "summarize my email");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a request that went from the session to the thread is told once", () =>
+  Effect.gen(function* () {
+    const made = yield* thatAsked;
+    yield* made.says("u2", "check Stripe");
+    yield* made.fails;
+    yield* Ref.set(made.fresh, true);
+    yield* made.says("u3", "open the map");
+    assert.lengthOf((yield* readBy(made)).split("check Stripe"), 2);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("says so when the thread gets a request that nobody could read hours ago", () =>
   Effect.gen(function* () {
     const made = yield* withPill;
     const { session, says, events } = made;
-    const output = yield* session.outputs.pipe(
-      Stream.filter(
-        (one): one is Extract<TandemSession.SessionOutput, { kind: "last-resort" }> =>
-          one.kind === "last-resort",
-      ),
-      Stream.runHead,
-      Effect.map(Option.getOrThrow),
-      Effect.forkChild({ startImmediately: true }),
-    );
+    const output = yield* lastResort(session);
     yield* says("u1", "summarize my email");
     yield* Queue.offer(events, { kind: "undecided" });
     yield* TestClock.adjust("5 hours");
