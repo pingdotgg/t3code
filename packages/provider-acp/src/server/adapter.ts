@@ -2796,35 +2796,11 @@ function holdsOutput(
 const toolOutputLength = (toolCall: AcpToolCallState): number =>
   textFromUnknown(toolCall.data.rawOutput ?? toolCall.data.content)?.length ?? 0;
 
-const RESENT_OUTPUT_STORED_EVERY = Duration.seconds(1);
-// Below the 8,000 characters the parser keeps of a text field, or bounded output is never held.
-const RESENT_OUTPUT_HELD_FROM_CHARS = 4 * 1024;
-
 /**
- * Whether an update that only resends a running tool's output can wait for the row's next stored
- * update. Each one repeats the whole output, so a long one is stored once per
- * `RESENT_OUTPUT_STORED_EVERY` instead of once per update. Lengths are read where agents put the
- * text, without copying it.
+ * An update that only resends a running tool's output waits for the row's next stored update, at
+ * most this long. Each one repeats the whole output, so storing every one grows with its square.
  */
-function holdsResentOutput(
-  context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt">,
-  key: string,
-  toolCall: AcpToolCallState,
-): boolean {
-  if (!context.toolStartedAt.has(key)) return false;
-  const { rawOutput, content } = toolCall.data;
-  let length = typeof rawOutput === "string" ? rawOutput.length : 0;
-  for (const value of Object.values(unknownRecord(rawOutput) ?? {})) {
-    if (typeof value === "string") length += value.length;
-  }
-  for (const entry of Array.isArray(content) ? content : []) {
-    const text = unknownRecord(unknownRecord(entry)?.content)?.text;
-    if (typeof text === "string") length += text.length;
-  }
-  if (length <= RESENT_OUTPUT_HELD_FROM_CHARS) return false;
-  context.heldOutput.set(key, context.heldOutput.get(key) ?? 0);
-  return true;
-}
+const RESENT_OUTPUT_STORED_EVERY = Duration.seconds(1);
 
 /**
  * Agents can resend whole calls while streaming arguments. `output` is an update whose only
@@ -2847,7 +2823,7 @@ function toolUpdatePersistence(
       ? "other"
       : toolCallVisibleChange(previous, next);
   const persistence =
-    change === "output" && previous?.kind === next.kind && previous?.command === next.command
+    change === "output" && previous?.kind === next.kind
       ? "output"
       : change !== "none" || skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY
         ? "store"
@@ -5192,16 +5168,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           key: string,
           store: Effect.Effect<void>,
         ) => {
+          state.heldOutput.set(key, state.heldOutput.get(key) ?? 0);
           if (state.heldOutputTimers.has(key)) return Effect.void;
           state.heldOutputTimers.add(key);
+          const storeIfHeld = Effect.suspend(() =>
+            state.heldOutput.has(key) ? store : Effect.void,
+          );
           return Effect.sleep(RESENT_OUTPUT_STORED_EVERY).pipe(
             Effect.andThen(
-              runtimeCallbackPermit.withPermit(
-                Effect.suspend(() => {
-                  state.heldOutputTimers.delete(key);
-                  return state.heldOutput.has(key) ? store : Effect.void;
-                }),
-              ),
+              Effect.suspend(() => {
+                state.heldOutputTimers.delete(key);
+                // The tool's end has usually stored it already; then the permit is not taken.
+                return state.heldOutput.has(key)
+                  ? runtimeCallbackPermit.withPermit(storeIfHeld)
+                  : Effect.void;
+              }),
             ),
             Effect.forkIn(sessionScope),
             Effect.asVoid,
@@ -5264,7 +5245,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               persistence === "output" &&
               chunkLength === 0 &&
               holds &&
-              holdsResentOutput(context, key, merged)
+              context.toolStartedAt.has(key)
             ) {
               yield* storeHeldOutputSoon(context, key, flushSubagentTool(subagent, key));
               return;
@@ -7202,7 +7183,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const held =
               persistence === "output" &&
               !context.finalized &&
-              holdsResentOutput(context, toolCall.toolCallId, toolCall);
+              context.toolStartedAt.has(toolCall.toolCallId);
             if (held) {
               if (context.liveCommandRows.has(toolCall.toolCallId)) {
                 yield* emitProviderEvent({

@@ -2044,9 +2044,9 @@ describe("AcpAdapter", () => {
         ["ticker", "tick"],
         ["text-ticker", "tock"],
       ] as const) {
-        const ticks = items.filter((i) => i.nativeItemRef?.nativeId?.endsWith(id));
-        for (let t = 1; t <= 5; t++)
-          assert.isTrue(ticks.some((i) => encodeJson(i).includes(`${word} ${t}`)));
+        // Replaced output is held, so the turn's end stores the last one.
+        const last = items.findLast((i) => i.nativeItemRef?.nativeId === id);
+        assert.include(encodeJson(last), `${word} 5`);
       }
     }).pipe(Effect.provide(layerTest)),
   );
@@ -3240,9 +3240,16 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["tool", "command", "child tool"] as const)(
-    "stores the resent output of a running %s about once a second",
-    (kind) =>
+  it.effect.each([
+    ["tool", "rawOutput"],
+    ["tool", "content"],
+    ["command", "rawOutput"],
+    ["command", "content"],
+    ["child tool", "rawOutput"],
+    ["child tool", "content"],
+  ] as const)(
+    "stores the resent output of a running %s about once a second (%s)",
+    ([kind, field]) =>
       Effect.gen(function* () {
         const opened = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -3264,22 +3271,34 @@ describe("AcpAdapter", () => {
         });
         const turn = yield* acp.thread.startTurn("run");
         yield* Deferred.await(opened);
-        const send = (rawOutput: string, status = "in_progress") =>
-          acp.controller().emitSessionUpdate(
+        // After the first update the agent sends only what changed, as the protocol allows.
+        let started = false;
+        const send = (output: string, status?: "completed") => {
+          const call = started
+            ? {}
+            : {
+                title: "Report",
+                kind: kind === "command" ? "execute" : "other",
+                status: "in_progress",
+                rawInput: { command: "make" },
+              };
+          started = true;
+          return acp.controller().emitSessionUpdate(
             u.tcu("report", {
-              title: "Report",
-              kind: kind === "command" ? "execute" : "other",
-              status,
-              rawInput: { command: "make" },
-              rawOutput,
+              ...call,
+              ...(status === undefined ? {} : { status }),
+              ...(field === "rawOutput"
+                ? { rawOutput: output }
+                : { content: [{ type: "content", content: { type: "text", text: output } }] }),
             }),
             child ? "worker" : undefined,
           );
+        };
         const rows = () =>
           acp.items().filter((item) => item.nativeItemRef?.nativeId?.endsWith("report"));
         const lastHas = (text: string) => encodeJson(rows().at(-1)).includes(text);
 
-        const start = "x".repeat(8 * 1024);
+        const start = "x".repeat(1024);
         const outputs = Array.from({ length: 120 }, (_, i) => `${start}${".".repeat(i)}`);
         for (const [i, output] of outputs.entries()) {
           yield* send(output);
@@ -3388,7 +3407,7 @@ describe("AcpAdapter", () => {
           ["old", true],
           ["new", true],
           ["", true],
-          ["one\n", true],
+          ["one\n", undefined],
           ["two\n", undefined],
         ],
       );

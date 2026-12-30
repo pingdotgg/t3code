@@ -919,12 +919,16 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
-/** What a resent call changed that its row shows: nothing, only its output, or anything else. */
+/**
+ * What a resent call changed that its row shows: nothing, only its output, or anything else.
+ * `detail` is not compared: rows do not show it, and an update without a title or command takes
+ * it from the output text.
+ */
 export function toolCallVisibleChange(
   previous: AcpToolCallState,
   next: AcpToolCallState,
 ): "none" | "output" | "other" {
-  if (previous.detail !== next.detail || toolCallLocationsChanged(previous, next)) return "other";
+  if (previous.command !== next.command || toolCallLocationsChanged(previous, next)) return "other";
   return toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
     (previous.data.rawOutput !== next.data.rawOutput &&
       JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
