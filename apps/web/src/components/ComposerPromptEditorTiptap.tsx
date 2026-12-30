@@ -2381,6 +2381,8 @@ function ComposerPromptEditorTiptapInner(
       contextIds: collectInlineContextIds(value),
     };
     selectionRangeRef.current = { start, end };
+    // Sending or recalling a prompt moves the caret without a user edit.
+    if (!initialSelection) saveDraftSelection(draftKey, value, { start, end });
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
     const isFocused = rootElement.ownerDocument.activeElement === rootElement;
