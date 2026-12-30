@@ -399,12 +399,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
-  const rememberedLevels = rememberedThinkingLevels(options.rememberedMetadata?.models ?? []);
-  const thinkingLevels = new Map<string, ThinkingConfig | null>(rememberedLevels);
+  const thinkingLevels = new Map<string, ThinkingConfig | null>(
+    rememberedThinkingLevels(options.rememberedMetadata?.models ?? []),
+  );
   // Models whose levels are only remembered from the saved snapshot, not yet
   // observed from the catalog in this instance. Their saved default gets
   // different live-update treatment (see mergeLiveThinkingConfig).
-  const rememberedThinkingModels = new Set(rememberedLevels.map(([slug]) => slug));
+  const rememberedThinkingModels = new Set(thinkingLevels.keys());
   let defaultModelSlug: string | undefined;
   // The registry forgets a model's levels once a session omits it, e.g. agy's built-in fallback
   // catalog after gateway discovery times out, and this instance may never have observed them.
