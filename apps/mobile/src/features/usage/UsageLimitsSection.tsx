@@ -295,9 +295,14 @@ export function ResetCredits(props: {
     ]);
   };
 
-  return (
+  const choices = resetCreditChoices(credits, input, now, false, m);
+  if (choices.length === 0 && busyKey === null && status === null) return null;
+  const using = gt({ context: "reset credit is being used" })`Using…`;
+  // A refresh can remove the last row before its result arrives.
+  const feedback = busyKey !== null && choices.length === 0 ? using : status;
+  const content = (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
@@ -319,9 +324,7 @@ export function ResetCredits(props: {
                     : "text-sm font-t3-medium text-foreground"
                 }
               >
-                {busyKey === choice.key
-                  ? gt({ context: "reset credit is being used" })`Using…`
-                  : choice.actionLabel}
+                {busyKey === choice.key ? using : choice.actionLabel}
               </Text>
             </Pressable>
           ) : null}
@@ -332,7 +335,16 @@ export function ResetCredits(props: {
           <T>This connection cannot manage provider accounts.</T>
         </Text>
       ) : null}
-      {status ? <Text className="text-sm text-foreground">{status}</Text> : null}
+      {feedback ? <Text className="text-sm text-foreground">{feedback}</Text> : null}
+    </View>
+  );
+  if (dense) return content;
+  return (
+    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+      <Text className="text-sm font-t3-medium text-foreground">
+        <T>Reset credits</T>
+      </Text>
+      {content}
     </View>
   );
 }

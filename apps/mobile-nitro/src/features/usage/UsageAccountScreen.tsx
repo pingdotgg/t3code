@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { resetCreditFailureText, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -89,6 +89,7 @@ export function ResetCredits(props: {
   readonly input: ProviderConsumeResetCreditInput;
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
+  readonly inCard?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -119,9 +120,14 @@ export function ResetCredits(props: {
     );
   };
 
-  return (
+  const choices = resetCreditChoices(props.credits, props.input, props.now, false, m);
+  if (choices.length === 0 && busyKey === null && status === null) return null;
+  const using = m(msg({ context: "reset credit is being used" })`Using…`);
+  // A refresh can remove the last row before its result arrives.
+  const feedback = busyKey !== null && choices.length === 0 ? using : status;
+  const content = (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
@@ -129,11 +135,7 @@ export function ResetCredits(props: {
             </Text>
             {choice.availableCount > 0 && confirming !== choice.key ? (
               <PillButton
-                label={
-                  busyKey === choice.key
-                    ? m(msg({ context: "reset credit is being used" })`Using…`)
-                    : choice.actionLabel
-                }
+                label={busyKey === choice.key ? using : choice.actionLabel}
                 disabled={busyKey !== null || !canManage}
                 onPress={() => setConfirming(choice.key)}
               />
@@ -160,12 +162,21 @@ export function ResetCredits(props: {
           {m(msg("This connection cannot manage provider accounts."))}
         </Text>
       )}
-      {status === null ? null : (
+      {feedback === null ? null : (
         <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
-          {status}
+          {feedback}
         </Text>
       )}
     </View>
+  );
+  if (!props.inCard) return content;
+  return (
+    <Card>
+      <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+        {m(msg("Reset credits"))}
+      </Text>
+      {content}
+    </Card>
   );
 }
 
@@ -188,6 +199,7 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
+  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -285,19 +297,15 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem && account.limits.resetCredits ? (
-            <Card>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {m(msg("Reset credits"))}
-              </Text>
-              <ResetCredits
-                key={account.key}
-                environmentId={account.redeem.environmentId}
-                input={account.redeem.input}
-                credits={account.limits.resetCredits}
-                now={now}
-              />
-            </Card>
+          {account.redeem && credits ? (
+            <ResetCredits
+              key={account.key}
+              inCard
+              environmentId={account.redeem.environmentId}
+              input={account.redeem.input}
+              credits={credits}
+              now={now}
+            />
           ) : null}
         </>
       )}
