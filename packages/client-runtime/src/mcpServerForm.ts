@@ -12,6 +12,7 @@ import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
+import { type ArgumentRow, commandArgumentsEqual, newArgumentRow } from "./argumentRows.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 import {
   projectMcpServerConfigs,
@@ -47,11 +48,10 @@ export interface McpServerDraft {
   readonly name: string;
   readonly kind: "stdio" | "http";
   readonly command: string;
-  /** One argument per line, so an argument can hold spaces. */
-  readonly args: string;
-  /** The saved arguments, kept exactly while the text above is unchanged. */
+  readonly args: ReadonlyArray<ArgumentRow>;
+  /** The saved arguments, kept exactly while the rows above say the same. */
   readonly savedArgs?: ReadonlyArray<string>;
-  /** Starts with every Claude session, not on first use. Command servers only. */
+  /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
   /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
   readonly openedEager?: boolean;
@@ -124,9 +124,9 @@ export const transportHasStoredSecrets = (transport: McpServerTransport): boolea
   ) ||
   (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
-export const STARTUP_LABEL = msg("Start with every Claude session");
+export const STARTUP_LABEL = msg("Start with every session");
 export const STARTUP_HINT = msg(
-  "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
+  "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
 );
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
@@ -151,7 +151,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     name,
     kind: transport?.type ?? "stdio",
     command: transport?.type === "stdio" ? transport.command : "",
-    args: transport?.type === "stdio" ? transport.args.join("\n") : "",
+    args: transport?.type === "stdio" ? transport.args.map((arg) => newArgumentRow(arg)) : [],
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     eager: false,
     url: transport?.type === "http" ? transport.url : "",
@@ -340,6 +340,14 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
   };
 }
 
+/** A row left blank isn't an argument, but a saved server can have an empty one. */
+function argumentsOf({ args, savedArgs }: McpServerDraft): ReadonlyArray<string> {
+  const values = args.map(({ value }) => value);
+  return savedArgs !== undefined && commandArgumentsEqual(values, savedArgs)
+    ? savedArgs
+    : values.filter((value) => value.trim().length > 0);
+}
+
 /** The config to save. `previous` is the server being edited or imported: its switch carries over. */
 export function draftConfig(
   draft: McpServerDraft,
@@ -352,11 +360,7 @@ export function draftConfig(
       ? {
           type: "stdio",
           command: draft.command.trim(),
-          // Lines can't hold an empty argument or a line break, so untouched ones stay as saved.
-          args:
-            draft.savedArgs !== undefined && draft.args === draft.savedArgs.join("\n")
-              ? draft.savedArgs
-              : draft.args.split("\n").filter((arg) => arg.trim().length > 0),
+          args: argumentsOf(draft),
           env: variables,
         }
       : {
