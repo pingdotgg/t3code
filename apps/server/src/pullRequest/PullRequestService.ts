@@ -4347,10 +4347,14 @@ const make = Effect.gen(function* () {
       Effect.map((value) => {
         if (!value.checksUnavailable || value.headSha === undefined) return value;
         const previous = lastGoodDetail.peek(key);
-        // Keep previously read rows visible for the same revision, marked unavailable.
-        return previous?.headSha === value.headSha && previous.baseBranch === value.baseBranch
-          ? { ...value, checks: previous.checks }
-          : value;
+        // Keep previously read rows and their original observation time for the same revision.
+        if (previous?.headSha !== value.headSha || previous.baseBranch !== value.baseBranch) {
+          return value;
+        }
+        const checksObservedAt = previous.checksUnavailable
+          ? previous.checksObservedAt
+          : previous.observedAt;
+        return { ...value, checks: previous.checks, checksObservedAt };
       }),
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);

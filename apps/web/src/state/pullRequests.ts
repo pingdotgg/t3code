@@ -597,9 +597,12 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       observePullRequestSummary(
         registry,
         checkoutObservationKey(registry, environmentId, input),
-        { ...detail, checksState: pullRequestChecksState(detail.checks) },
+        {
+          ...detail,
+          checksState: detail.checksUnavailable ? undefined : pullRequestChecksState(detail.checks),
+        },
         at,
-        detail.checks,
+        detail.checksUnavailable ? undefined : detail.checks,
       );
     }),
   checks: ({ environmentId, input }, checks, registry) =>

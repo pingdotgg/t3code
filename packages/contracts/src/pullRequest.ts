@@ -744,6 +744,8 @@ export const PullRequestDetail = Schema.Struct({
   checks: Schema.Array(PullRequestCheck),
   /** Current checks could not be read. Any listed rows are from an earlier observation. */
   checksUnavailable: Schema.optional(Schema.Boolean),
+  /** When the retained checks were read, independently of the detail metadata. */
+  checksObservedAt: Schema.optional(Schema.Finite),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),

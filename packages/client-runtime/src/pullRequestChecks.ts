@@ -23,11 +23,18 @@ export function resolvePullRequestDetailChecks(
     detail.observedAt !== undefined && checks.observedAt !== undefined
       ? checks.observedAt >= detail.observedAt
       : checksAreNewer;
+  if (detail.checksUnavailable) {
+    const retainedAt = detail.checksObservedAt;
+    const replacesRetained =
+      retainedAt === undefined
+        ? newer || detail.checks.length === 0
+        : checks.observedAt !== undefined && checks.observedAt >= retainedAt;
+    if (!replacesRetained) return detail;
+  }
   if (!newer) {
-    // A REST overview is a new metadata observation, not a new checks observation.
-    // Display earlier rows as unavailable without taking their older pull request state.
-    return detail.checksUnavailable && detail.checks.length === 0 && checks.state === detail.state
-      ? { ...detail, checks: checks.checks }
+    // An earlier checks read can update retained rows without confirming current checks or PR state.
+    return detail.checksUnavailable && checks.state === detail.state
+      ? { ...detail, checks: checks.checks, checksObservedAt: checks.observedAt }
       : detail;
   }
   // Older servers omit the count. Their check rows can still confirm that nothing needs approval.
@@ -41,7 +48,7 @@ export function resolvePullRequestDetailChecks(
     ...detail,
     state: detail.state === "merged" ? "merged" : checks.state,
     checks: checks.checks,
-    ...(detail.checksUnavailable ? { checksUnavailable: false } : {}),
+    ...(detail.checksUnavailable ? { checksUnavailable: false, checksObservedAt: undefined } : {}),
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
 }
