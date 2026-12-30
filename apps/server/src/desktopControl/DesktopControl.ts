@@ -2977,7 +2977,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       : live.listen(on ? (sleeping ? "sleeping" : "listening") : "off");
     if (listening === undefined) {
       return yield* unavailable(
-        "The pill can't be shown right now, for example during Mission Control, and the microphone never goes on without it. Try again later, or ask the user to press the pill's microphone.",
+        "The pill can't be shown right now, for example during Mission Control or while the computer is locked, and the microphone never goes on without it. Try again later, or ask the user to press the pill's microphone.",
       );
     }
     yield* Effect.logInfo("tandem_listening", {
