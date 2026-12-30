@@ -23,14 +23,14 @@ const LABELS: Record<ForgeList, string | Msg> = {
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
 };
 
-const ForgeListSwitcherContext = createContext<((list: ForgeList) => void) | null>(null);
+const ForgeListSwitcherContext = createContext(false);
 
 /** The forge tab's leading title: a switcher menu inside `ForgeListScreen`, plain text elsewhere. */
 export function useForgeListTitle(list: ForgeList) {
   const m = useMessages();
-  const onSelectList = useContext(ForgeListSwitcherContext);
+  const canSwitch = useContext(ForgeListSwitcherContext);
   const text = m(LABELS[list]);
-  if (onSelectList === null) return { text };
+  if (!canSwitch) return { text };
   return {
     text,
     menu: {
@@ -41,7 +41,7 @@ export function useForgeListTitle(list: ForgeList) {
         on: id === list,
       })),
       onSelect: (id: string) => {
-        if (Object.hasOwn(LABELS, id)) onSelectList(id as ForgeList);
+        if (Object.hasOwn(LABELS, id)) selectForgeList(id as ForgeList);
       },
     },
   };
@@ -53,7 +53,7 @@ export function ForgeListScreen() {
   const Screen =
     list === "workflows" ? WorkflowsScreen : list === "pulls" ? PullRequestsScreen : IssuesScreen;
   return (
-    <ForgeListSwitcherContext.Provider value={selectForgeList}>
+    <ForgeListSwitcherContext.Provider value={true}>
       <Screen />
     </ForgeListSwitcherContext.Provider>
   );
