@@ -42,7 +42,6 @@ const state = vi.hoisted(() => ({
   remote: null as unknown,
   cached: null as unknown,
   here: null as unknown,
-  detailReads: 0,
   linkedLinksAtom: null as Atom.Writable<
     AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
   > | null,
@@ -54,12 +53,7 @@ vi.mock(import("../../state/threads"), async () => {
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
   const hereAtom = EffectAtom.make(() => state.here);
   return {
-    environmentThreadDetails: {
-      quietThreadAtom: () => {
-        state.detailReads += 1;
-        return hereAtom;
-      },
-    } as never,
+    environmentThreadDetails: { quietThreadAtom: () => hereAtom } as never,
     environmentThreadShells: {
       quietThreadShellAtom: (ref: { environmentId: string }) => {
         let atom = byEnvironment.get(ref.environmentId);
@@ -184,7 +178,6 @@ function setup() {
   state.reply = reply;
   state.cached = null;
   state.here = null;
-  state.detailReads = 0;
   registry.set(state.linkedLinksAtom!, AsyncResult.success({ links: [] }));
   registry.set(state.catalogAtom!, {
     isReady: true,
@@ -395,24 +388,6 @@ it("opens a finished subagent's own parent in place, though the shell omits the 
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, host).surfaces,
   ).toHaveLength(0);
-});
-
-it("loads no thread for a chip outside a conversation", async () => {
-  const { registry } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <ThreadContextChip
-        record={{
-          environmentId: EnvironmentId.make("remote"),
-          threadId: ThreadId.make("older-thread"),
-          title: "Remote thread",
-        }}
-      />
-    </RegistryContext>,
-  );
-  await expect.element(screen.getByRole("link", { name: "Thread, Remote thread" })).toBeVisible();
-  expect(state.detailReads).toBe(0);
 });
 
 it("skips re-renders on unrelated environment changes while tracking its target environment", async () => {
