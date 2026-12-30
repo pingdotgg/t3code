@@ -271,7 +271,7 @@ vi.mock("../features/thread/Composer.tsx", () => ({
 vi.mock("../features/voice/voiceSession.ts", () => ({
   globalVoiceSession: { cancel: vi.fn(), cancelPendingSend: vi.fn() },
 }));
-vi.mock("../i18n/messages.ts", () => ({}));
+vi.mock("../i18n/messages.ts", () => ({ m: (message: string) => message }));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
     catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -144,6 +144,59 @@ describe("Spec: Delegated Completion Delivery", () => {
       );
     },
   );
+
+  it.effect(
+    "[#25639] a card a linked child left open does not replace its parent's outcome",
+    () => {
+      const supervisor = Thread.ref("card-supervisor");
+      const parent = Thread.ref("card-parent");
+      return referenceStory(
+        Story.runningTurn(supervisor, "run the release"),
+        Story.when(Thread.delegate(supervisor, "prepare it", { as: parent })),
+        Story.turnStarts(parent, /prepare it/),
+        Story.emit(Provider.turnCompleted(supervisor)),
+        Story.when(Thread.delegate(parent, "build it", { remoteChild })),
+        Story.when(
+          Thread.completeRemoteDelegated(parent, 0, RunId.make("run:build"), "BUILT", [
+            RuntimeRequestId.make("node"),
+          ]),
+        ),
+        // The result names the card, in the turn that is already running.
+        Story.call(Provider.steerTurn, {
+          threadId: parent,
+          text: /^Delegated task \(….{4}\) left a question open\. .*"requestId":"node".*\n\nDelegated task finished\. /,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.assistantMessage(parent, "RELEASE_READY")),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(supervisor, taskReference),
+        Story.runs(parent, ["completed"]),
+        Story.projection(supervisor, (p) => {
+          assert.equal(p.subagents[0]?.result, "RELEASE_READY");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#69020] an idle parent is woken once, by the result that names the open card", () => {
+    const parent = Thread.ref("idle-card-parent");
+    return story(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { remoteChild })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(
+        Thread.completeRemoteDelegated(parent, 0, RunId.make("run:build"), "BUILT", [
+          RuntimeRequestId.make("node"),
+        ]),
+      ),
+      Story.turnStarts(
+        parent,
+        /^Delegated task \(….{4}\) left a question open\. .*"requestId":"node".*\n\nDelegated task \[completed\] \(….{4}\):\nBUILT$/,
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.runs(parent, ["completed", "completed"]),
+    );
+  });
 
   it.effect(
     "batches sibling completions into one queued wake, rewrites on partial ack, and cancels once all are acked",
