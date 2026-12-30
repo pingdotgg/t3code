@@ -5,11 +5,7 @@ import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts"
 import type { NativeReviewDiffRow } from "../review/nativeReviewDiffTypes.ts";
 import type { ReviewRenderableLineRow } from "../review/reviewModel.ts";
 import { ReviewDiffView } from "../review/ReviewDiffView.tsx";
-import {
-  advanceSourceContentsRevision,
-  type SourceContentsRevision,
-  sourceContentResetKey,
-} from "./sourceView.logic.ts";
+import { advanceSourceContentsRevision } from "./sourceView.logic.ts";
 
 const SOURCE_FILE_ID = "source-file";
 
@@ -58,14 +54,9 @@ export function SourceView(props: {
   readonly onRefresh?: () => void;
 }) {
   const { path, contents, notice, initialLine, selectedRowIds, onPressLine } = props;
-  const [contentsState, setContentsState] = useState<SourceContentsRevision>(() => ({
-    contents,
-    revision: 0,
-  }));
+  const [contentsState, setContentsState] = useState(() => ({ contents, revision: 0 }));
   const nextContentsState = advanceSourceContentsRevision(contentsState, contents);
-  if (nextContentsState !== contentsState) {
-    setContentsState(nextContentsState);
-  }
+  if (nextContentsState !== contentsState) setContentsState(nextContentsState);
   const lines = useMemo(() => splitSourceFileLines(contents), [contents]);
   const data = useMemo((): NativeReviewDiffData => {
     const rows: NativeReviewDiffRow[] = lines.map((line, index) => ({
@@ -112,7 +103,7 @@ export function SourceView(props: {
     <ReviewDiffView
       data={data}
       source
-      contentResetKey={sourceContentResetKey(path, contents)}
+      contentResetKey={`source:${path}:${contents.length}`}
       tokensKey={String(nextContentsState.revision)}
       collapsedFileIds={[]}
       viewedFileIds={[]}

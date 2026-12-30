@@ -665,14 +665,3 @@ export function getCachedNativeReviewDiffData(
   });
   return data;
 }
-
-export function buildReviewDiffTokensResetKey(input: {
-  readonly contentResetKey: string;
-  readonly tokensKey?: string | undefined;
-  readonly scheme: "light" | "dark";
-  readonly fileCount: number;
-  readonly rowCount: number;
-}): string {
-  const base = `${input.contentResetKey}:${input.scheme}:${input.fileCount}:${input.rowCount}`;
-  return input.tokensKey === undefined ? base : `${base}:${input.tokensKey}`;
-}

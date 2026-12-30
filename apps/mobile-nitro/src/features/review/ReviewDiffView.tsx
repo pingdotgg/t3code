@@ -7,7 +7,6 @@ import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
-  buildReviewDiffTokensResetKey,
   createNativeReviewDiffStyle,
   NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
   NATIVE_REVIEW_DIFF_ROW_HEIGHT,
@@ -180,13 +179,9 @@ export function ReviewDiffView(
     [collapsedFileIdsKey],
   );
   // Like apps/mobile's, tokens follow the content, the color scheme and the row set.
-  const tokensResetKey = buildReviewDiffTokensResetKey({
-    contentResetKey: props.contentResetKey,
-    tokensKey: props.tokensKey,
-    scheme,
-    fileCount: props.data.files.length,
-    rowCount: props.data.rows.length,
-  });
+  const tokensBaseKey = `${props.contentResetKey}:${scheme}:${props.data.files.length}:${props.data.rows.length}`;
+  const tokensResetKey =
+    props.tokensKey === undefined ? tokensBaseKey : `${tokensBaseKey}:${props.tokensKey}`;
   const highlighting = useNativeReviewDiffHighlighting({
     files: props.data.files,
     rows: props.data.rows,
