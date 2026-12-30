@@ -153,9 +153,17 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
       const uid = yield* HostProcess.UserId;
       if (root === cwd || root === (yield* HostProcess.HomeDirectory) || uid === undefined)
         return cwd;
-      for (const entry of [root, path.join(root, ".git"), path.join(root, ".claude")]) {
-        const stat = yield* fileSystem.lstat(entry).pipe(Effect.option);
-        if (Option.isNone(stat) || !Option.contains(stat.value.uid, uid)) return cwd;
+      // Claude checks the directory itself and the two entries within it. Only .claude is optional.
+      const local = path.join(root, ".claude");
+      for (const entry of [root, path.join(root, ".git"), local]) {
+        const stat = entry === root ? fileSystem.stat(entry) : fileSystem.lstat(entry);
+        const owned = yield* stat.pipe(
+          Effect.match({
+            onFailure: (error) => entry === local && error.reason._tag === "NotFound",
+            onSuccess: (info) => Option.contains(info.uid, uid),
+          }),
+        );
+        if (!owned) return cwd;
       }
       return root;
     }
