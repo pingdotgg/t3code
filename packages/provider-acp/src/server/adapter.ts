@@ -2831,7 +2831,7 @@ const commandOutputText = (tool: AcpToolCallState) =>
   textFromUnknown(tool.data.rawOutput) || textFromUnknown(tool.data.content);
 
 function heldSnapshotAppend(
-  context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt">,
+  context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt" | "toolUpdatesSkipped">,
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
@@ -2840,7 +2840,9 @@ function heldSnapshotAppend(
   if (
     previous === undefined ||
     previous.status !== next.status ||
-    (toolStatus(next.status) !== "running" && next.status !== "pending")
+    (toolStatus(next.status) !== "running" && next.status !== "pending") ||
+    // The stored row still misses a skipped update, such as the final arguments.
+    (context.toolUpdatesSkipped.get(key) ?? 0) > 0
   )
     return;
   // Live viewers get even small appends immediately. Other tools still need frequent early rows.
@@ -2873,9 +2875,6 @@ function shouldPersistToolUpdate(
     previous === undefined ||
     previous.status !== next.status ||
     previous.title !== next.title ||
-    previous.kind !== next.kind ||
-    (next.kind === "execute" &&
-      !Equal.equals(toolSnapshotMetadata(previous), toolSnapshotMetadata(next))) ||
     toolCallVisibleOutputChanged(previous, next) ||
     skipped + 1 >= TOOL_UPDATE_PERSIST_EVERY;
   context.toolUpdatesSkipped.set(key, persist ? 0 : skipped + 1);

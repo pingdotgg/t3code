@@ -123,7 +123,7 @@ describe("ACP command snapshots", () => {
   const output = "x".repeat(96 * 1024);
 
   it.effect(
-    "streams every append, checkpoints growth and immediately stores metadata and completion",
+    "streams every append, checkpoints growth and stores skipped input with the next output",
     () =>
       Effect.gen(function* () {
         const { rows, frames } = yield* run((_p, _o, ctrl) =>
@@ -137,16 +137,20 @@ describe("ACP command snapshots", () => {
             }
             yield* ctrl.emitSessionUpdate({ ...update, status: "in_progress" });
             yield* ctrl.emitSessionUpdate({ ...update, title: "Testing" });
-            yield* ctrl.emitSessionUpdate({ ...update, rawInput: { command: "make test" } });
-            yield* ctrl.emitSessionUpdate({ ...update, locations: [{ path: "/repo/Makefile" }] });
             yield* ctrl.emitSessionUpdate({
               ...update,
-              rawOutput: { type: "Text", text: output + "!", exitCode: 0 },
+              rawInput: { command: "make", description: "Run" },
             });
             yield* ctrl.emitSessionUpdate({
               ...update,
-              rawOutput: { type: "Text", text: output + "!!", exitCode: 0 },
+              rawInput: { command: "make", description: "Run tests" },
             });
+            for (const tail of ["!", "!!"]) {
+              yield* ctrl.emitSessionUpdate({
+                ...update,
+                rawOutput: { type: "Text", text: output + tail },
+              });
+            }
             yield* ctrl.emitSessionUpdate({ ...update, status: "completed" });
             return { stopReason: "end_turn" as const };
           }),
@@ -155,13 +159,11 @@ describe("ACP command snapshots", () => {
         expect(checkpoints.length).toBeGreaterThan(1);
         expect(checkpoints.at(-1)?.output?.length).toBeGreaterThan((output.length * 7) / 8);
         expect(rows.length).toBeLessThan(45);
-        expect(rows.slice(-6)).toMatchObject([
-          { status: "running", input: "make", output },
-          { status: "running", input: "make", output },
-          { status: "running", input: "make test", output },
-          { status: "running", input: "make test", output },
-          { status: "running", output: output + "!" },
-          { status: "completed", output: output + "!!", exitCode: 0 },
+        expect(rows.slice(-4)).toMatchObject([
+          { status: "running", output },
+          { status: "running", title: "Testing", output },
+          { status: "running", description: "Run tests", output: output + "!" },
+          { status: "completed", description: "Run tests", output: output + "!!" },
         ]);
         let live = "";
         for (const [i, frame] of frames.slice(0, 192).entries()) {
