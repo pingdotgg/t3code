@@ -1,4 +1,5 @@
 import { useMessages, msg } from "gt-react";
+import * as Option from "effect/Option";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -16,12 +17,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
-import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  canEditStoppedPromptDirectly,
+  findRevertCheckpoint,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { newThreadId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { waitForThreadShell } from "../../state/entities";
 import { openRevertConfirm } from "./ChatOverlayHosts";
 import { assetEnvironment } from "../../state/assets";
@@ -133,7 +138,16 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (restoreFiles === undefined) {
+    const canEditDirectly = () => {
+      const state = appAtomRegistry.get(environmentThreadDetails.stateAtom(routeThreadRef));
+      return (
+        state.status === "live" &&
+        Option.exists(state.data, (projection) =>
+          canEditStoppedPromptDirectly(projection, turnCount, messageId),
+        )
+      );
+    };
+    if (restoreFiles === undefined && !canEditDirectly()) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
     }
@@ -148,13 +162,19 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       routeThreadRef,
       threadId: activeThread.id,
       turnCount,
-      restoreFiles,
+      restoreFiles: restoreFiles ?? false,
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
       composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
       createAssetUrl: createAttachmentAssetUrl,
-      revertThreadCheckpoint,
+      revertThreadCheckpoint: (command) => {
+        // A different client may have sent another turn while attachments downloaded.
+        if (restoreFiles === undefined && !canEditDirectly()) {
+          throw new Error(m(msg("The thread has changed. Select a message to rewind again.")));
+        }
+        return revertThreadCheckpoint(command);
+      },
     });
     useComposerDraftStore.setState((store) => {
       const remaining = new Set(store.rewindingThreadKeys);
