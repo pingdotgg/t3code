@@ -262,13 +262,29 @@ const make = Effect.gen(function* () {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
       );
-      if (named !== undefined && named.driverKind !== requested.driverKind) {
+      if (named === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message: `Provider instance ${requested.providerInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
+        });
+      }
+      if (named.driverKind !== requested.driverKind) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      return requested.providerInstanceId;
+      if (!named.canRunChildTask) {
+        const detail = named.constraints.join(" ").trim();
+        return yield* new OrchestratorMcpFailure({
+          code: "provider_unavailable",
+          message:
+            detail.length > 0
+              ? `Provider ${named.providerInstanceId} there cannot run a child task: ${detail}`
+              : `Provider ${named.providerInstanceId} there cannot run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
+        });
+      }
+      return named.providerInstanceId;
     }
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,

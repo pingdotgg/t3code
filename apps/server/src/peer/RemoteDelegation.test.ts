@@ -256,6 +256,7 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -782,13 +783,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       }),
     ),
   );
-  const boxClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
-    instanceId: boxClaude.instanceId,
-    driver: boxClaude.driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-    openSession: () => Effect.die("No provider process needed"),
-  };
+  const providers = options?.providers ?? [boxClaude];
+  const providerAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]> = providers.map(
+    (provider) => ({
+      instanceId: provider.instanceId,
+      driver: provider.driver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+      openSession: () => Effect.die("No provider process needed"),
+    }),
+  );
   const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(box.environmentId),
     getDescriptor: Effect.succeed(box),
@@ -818,8 +822,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(ProviderRegistryMock.layer(providers)),
+    Layer.provide(ProviderAdapterRegistry.layerFromAdapters(providerAdapters)),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -1540,6 +1544,98 @@ it.effect("a task naming another driver there runs on it with the options saved 
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(saved);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "refuses a disabled or unknown named remote provider with driverKind before forwarding",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const disabledBoxClaude: ServerProvider = {
+          ...boxClaude,
+          instanceId: ProviderInstanceId.make("claude-box-disabled"),
+          enabled: false,
+          status: "disabled",
+        };
+        const { thread, a } = yield* setupDelegation({
+          box: { providers: [boxClaude, disabledBoxClaude] },
+        });
+        const parseFailure = (result: McpSchema.CallToolResult) => {
+          const first = result.content[0];
+          return JSON.parse(first?.type === "text" ? first.text : "{}") as {
+            code?: string;
+            message?: string;
+          };
+        };
+
+        const disabled = yield* a.call("delegate_task", {
+          task: "Run on the disabled provider.",
+          target: {
+            environmentId: box.environmentId,
+            driverKind: "claudeAgent",
+            providerInstanceId: disabledBoxClaude.instanceId,
+            model: "claude-sonnet-4-6",
+          },
+          clientRequestId: "disabled-remote-provider",
+        });
+        expect(disabled.isError).toBe(true);
+        expect(parseFailure(disabled)).toMatchObject({
+          code: "provider_unavailable",
+          message: expect.stringContaining("Provider instance is disabled."),
+        });
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        const unknown = yield* a.call("delegate_task", {
+          task: "Run on an unknown provider.",
+          target: {
+            environmentId: box.environmentId,
+            driverKind: "claudeAgent",
+            providerInstanceId: ProviderInstanceId.make("claude-box-missing"),
+            model: "claude-sonnet-4-6",
+          },
+          clientRequestId: "unknown-remote-provider",
+        });
+        expect(unknown.isError).toBe(true);
+        expect(parseFailure(unknown)).toMatchObject({
+          code: "provider_unavailable",
+          message: expect.stringContaining("claude-box-missing"),
+        });
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        const mismatched = yield* a.call("delegate_task", {
+          task: "Run with the wrong driver for this provider.",
+          target: {
+            environmentId: box.environmentId,
+            driverKind: "codex",
+            providerInstanceId: boxClaude.instanceId,
+            model: "claude-sonnet-4-6",
+          },
+          clientRequestId: "mismatched-remote-driver",
+        });
+        expect(mismatched.isError).toBe(true);
+        expect(parseFailure(mismatched)).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining("uses driver claudeAgent, not codex"),
+        });
+        expect(yield* Ref.get(thread.launched)).toBeNull();
+
+        const valid = yield* a.call("delegate_task", {
+          task: "Run on the enabled named provider.",
+          target: {
+            environmentId: box.environmentId,
+            driverKind: "claudeAgent",
+            providerInstanceId: boxClaude.instanceId,
+            model: "claude-sonnet-4-6",
+          },
+          clientRequestId: "valid-remote-provider",
+        });
+        expect(valid.isError, JSON.stringify(valid.content)).toBe(false);
+        expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+          instanceId: boxClaude.instanceId,
+          model: "claude-sonnet-4-6",
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("follows an open task again after the laptop restarts", () =>
