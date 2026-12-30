@@ -96,6 +96,7 @@ const runCases = Effect.gen(function* () {
             screen: one.screen,
             thread: one.thread,
             cut: one.cut,
+            replied: one.replied,
             changed: one.changed ?? [],
           }),
         );

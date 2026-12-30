@@ -485,7 +485,7 @@ const reply = (text: string) => ({
 
 it.effect("one reply for the same words, however often they are asked about", () =>
   Effect.gen(function* () {
-    const { session, decide, reads } = yield* makeSession();
+    const { session, decide, reads, packet } = yield* makeSession();
     const replies = yield* repliesOf(session);
     yield* session.hear(said("what is seventeen times three"));
     yield* decide(reply("It is 51."));
@@ -495,7 +495,11 @@ it.effect("one reply for the same words, however often they are asked about", ()
     assert.strictEqual(yield* Queue.take(reads), "what is seventeen times three|");
     yield* decide(reply("That is 51."));
     assert.deepStrictEqual(yield* replies, ["It is 51."]);
+    // More words may ask for nothing new, which is the model's to judge.
+    assert.strictEqual((yield* packet)?.replied, "It is 51.");
+    yield* TestClock.adjust("31 seconds");
     yield* session.hear({ ...said("and what is that again", true), id: "u2" });
+    assert.isUndefined((yield* packet)?.replied);
     yield* decide(reply("51."));
     assert.deepStrictEqual(yield* replies, ["51."]);
   }).pipe(Effect.scoped),

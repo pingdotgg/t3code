@@ -92,6 +92,8 @@ export interface AskPacket {
   readonly cut?: ReadonlyArray<{ readonly before: string }> | undefined;
   /** What was said in Tandem's own thread, which had the pill for a while, and since. */
   readonly thread?: ReadonlyArray<ThreadLine> | undefined;
+  /** What the model told the user last, if they may still be on it. */
+  readonly replied?: string | undefined;
   readonly changed: ReadonlyArray<string>;
 }
 
@@ -178,6 +180,11 @@ export const askText = (packet: AskPacket) => {
       ? []
       : [
           `[Heard before that and already acted on, so only for what the new words refer to] ${packet.elsewhere}`,
+        ]),
+    ...(packet.replied === undefined
+      ? []
+      : [
+          `[You told them] "${packet.replied}" They heard it, so give another reply only for what this doesn't answer, or to put it right.`,
         ]),
     `[Heard, last 30 seconds]\nsettled: ${packet.settled || "(nothing)"}\ntentative: ${packet.tentative || "(nothing)"}`,
   ].join("\n\n");
