@@ -339,7 +339,7 @@ export class PullRequestService extends Context.Service<
     readonly checkLogs: (
       input: PullRequestRef & {
         readonly check?: string | undefined;
-        readonly url?: string | undefined;
+        readonly url?: string | null | undefined;
         readonly tailLines: number;
       },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
@@ -347,7 +347,7 @@ export class PullRequestService extends Context.Service<
     readonly rerunChecks: (
       input: PullRequestRef & {
         readonly check?: string | undefined;
-        readonly url?: string | undefined;
+        readonly url?: string | null | undefined;
       },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
@@ -5059,7 +5059,8 @@ const make = Effect.gen(function* () {
     project: SupportedProject,
     input: PullRequestRef & {
       readonly check?: string | undefined;
-      readonly url?: string | undefined;
+      /** Null is an app's row without a link: its exact name, and an unlinked check first. */
+      readonly url?: string | null | undefined;
     },
     operation: string,
   ) {
@@ -5080,7 +5081,9 @@ const make = Effect.gen(function* () {
       named === undefined && url === undefined
         ? check.status === "failure" || check.status === "cancelled"
         : (named === undefined ||
-            check.name.toLowerCase() === named ||
+            (input.url === null
+              ? check.name === input.check?.trim()
+              : check.name.toLowerCase() === named) ||
             check.url?.trim() === input.check?.trim()) &&
           (url === undefined || check.url?.trim() === url),
     );
@@ -5091,7 +5094,11 @@ const make = Effect.gen(function* () {
         detail: `No check is named ${wanted}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    return matches.map(({ name, url, nativeId }) => ({
+    const unlinked =
+      input.url === null && named !== undefined
+        ? matches.filter((check) => !check.url?.trim())
+        : [];
+    return (unlinked.length > 0 ? unlinked : matches).map(({ name, url, nativeId }) => ({
       name,
       url,
       ...(nativeId === undefined ? {} : { nativeId }),

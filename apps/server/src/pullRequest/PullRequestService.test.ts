@@ -1161,11 +1161,11 @@ it.effect(
             getChangeRequestChecks: () =>
               Effect.succeed({
                 state: "open" as const,
-                checks: Array.from({ length: 200 }, (_, run) => ({
-                  name: "Test",
+                checks: Array.from({ length: 201 }, (_, run) => ({
+                  name: run === 200 ? "test" : "Test",
                   status: "failure" as const,
                   description: null,
-                  url: url(run),
+                  url: run === 200 ? null : url(run),
                 })),
               }),
             getCheckLogs: ({ checks }) =>
@@ -1191,11 +1191,12 @@ it.effect(
       const one = { ...ref, check: "Test", url: url(7) };
 
       yield* service.rerunChecks(one);
+      yield* service.rerunChecks({ ...ref, check: "test", url: null });
       access = { rerunChecks: false };
       const refused = yield* Effect.flip(service.rerunChecks(one));
       assert.include(refused.message, "write access");
       const single = yield* service.checkLogs({ ...one, tailLines: 50 });
-      assert.deepStrictEqual(asked, [[url(7)], [url(7)]]);
+      assert.deepStrictEqual(asked, [[url(7)], [null], [url(7)]]);
       yield* service.checkLogs({ ...ref, check: url(8), tailLines: 50 });
       assert.deepStrictEqual(asked.at(-1), [url(8)]);
       const missing = yield* Effect.flip(

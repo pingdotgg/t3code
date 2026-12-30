@@ -4561,12 +4561,16 @@ const layerWsRpc = (
               pullRequests
                 .checkLogs({
                   ...input,
+                  url: input.url ?? null,
                   tailLines: input.tailLines ?? PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
                 })
                 .pipe(Effect.map((checks) => ({ checks }))),
             ),
           [WS_METHODS.pullRequestsRerunChecks]: (input) =>
-            withPullRequestViewer(input, pullRequests.rerunChecks(input)).pipe(
+            withPullRequestViewer(
+              input,
+              pullRequests.rerunChecks({ ...input, url: input.url ?? null }),
+            ).pipe(
               Effect.map((checks) => ({ checks })),
               Effect.tap(() =>
                 resolvePullRequestSyncKey(input).pipe(
