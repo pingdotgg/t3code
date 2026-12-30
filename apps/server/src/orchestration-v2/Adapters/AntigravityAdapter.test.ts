@@ -311,35 +311,52 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
-  const field = (n: number, body: Uint8Array) => {
-    const varint = (v: number) => {
-      const bytes: number[] = [];
-      let rem = v;
-      do {
-        let b = rem & 0x7f;
-        rem >>>= 7;
-        if (rem > 0) b |= 0x80;
-        bytes.push(b);
-      } while (rem > 0);
-      return Buffer.from(bytes);
-    };
-    return Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  const varint = (v: number) => {
+    const bytes: number[] = [];
+    let rem = v;
+    do {
+      let b = rem & 0x7f;
+      rem >>>= 7;
+      if (rem > 0) b |= 0x80;
+      bytes.push(b);
+    } while (rem > 0);
+    return Buffer.from(bytes);
   };
-  const writeStep = (index: number, type: number, status: number, payload: Uint8Array) =>
+  const field = (n: number, body: Uint8Array) =>
+    Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  const varintField = (n: number, value: number) => Buffer.concat([varint(n << 3), varint(value)]);
+  const writeStep = (
+    index: number,
+    type: number,
+    status: number,
+    payload: Uint8Array,
+    metadata: Uint8Array | null = null,
+  ) =>
     Effect.sync(() => {
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec(
-          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB, metadata BLOB)",
         );
-        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(index, type, status, 0, payload);
+        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)").run(
+          index,
+          type,
+          status,
+          0,
+          payload,
+          metadata,
+        );
       } finally {
         db.close();
       }
     });
   const writePlannerStep = (
     index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
+    options?: {
+      readonly status?: number;
+      readonly withToolCall?: boolean;
+      readonly usage?: { readonly input: number; readonly cached: number; readonly output: number };
+    },
   ) => {
     const body = options?.withToolCall
       ? Buffer.concat([
@@ -347,7 +364,20 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
           field(7, field(1, Buffer.from("call_1"))),
         ])
       : field(1, Buffer.from("Recovered reply."));
-    return writeStep(index, 15, options?.status ?? 3, field(20, body));
+    const usage = options?.usage;
+    // The model usage agy stores with each step: 2 uncached input, 3 output, 5 cached input.
+    const metadata =
+      usage === undefined
+        ? null
+        : field(
+            9,
+            Buffer.concat([
+              varintField(2, usage.input),
+              varintField(3, usage.output),
+              varintField(5, usage.cached),
+            ]),
+          );
+    return writeStep(index, 15, options?.status ?? 3, field(20, body), metadata);
   };
   /** agy 1.6.4's `run_command` step: metadata{4: tool call{1: id}}; its task id is `task-<index>`. */
   const writeCommandStep = (index: number, toolCallId: string) =>
@@ -552,6 +582,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
+    readonly firstPromptUsage?: EffectAcpSchema.Usage;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
@@ -623,7 +654,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
         if (options.skipInitialUsage !== true) yield* emitNorm(AGY_USAGE);
         if (options.holdsFirstPrompt === true) yield* Deferred.await(steered);
         if (options.beforeFirstPromptEnds) yield* options.beforeFirstPromptEnds;
-        return END_TURN;
+        return options.firstPromptUsage === undefined
+          ? END_TURN
+          : { ...END_TURN, usage: options.firstPromptUsage };
       }),
     },
   });
@@ -1914,6 +1947,87 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.include(agy.harness.assistantText(turn), "Here is the chart.");
       assert.lengthOf(agy.offers, 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #68964 a wake has no PromptResponse, so its tokens are only in agy's step log
+  it.effect("records the step log's token usage for a turn a background wake started", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-wake-usage-");
+      const agy = yield* openRunningCommand(
+        { IsDaemon: true, WaitMsBeforeAsync: 500 },
+        {
+          profileDirectory: profile.dir,
+          firstPromptUsage: {
+            inputTokens: 10,
+            cachedReadTokens: 100,
+            outputTokens: 8,
+            totalTokens: 118,
+          },
+          beforeFirstPromptEnds: profile.writePlannerStep(0, {
+            usage: { input: 10, cached: 100, output: 8 },
+          }),
+        },
+      );
+      assert.equal((yield* agy.thread.turn("chart")).terminal.status, "completed");
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const wake = yield* agy.thread.startTurn("chart", agy.continuation);
+      yield* agy.send(u.msg("Here is the chart."));
+      yield* profile.writePlannerStep(1, { usage: { input: 25, cached: 250, output: 12 } });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* wake.awaitTerminal()).status, "completed");
+
+      const wakeId = yield* wake.providerTurnId;
+      const usage = agy.harness
+        .eventsOf("provider_turn.updated")
+        .findLast((e) => e.providerTurn.id === wakeId)?.providerTurn.turnTokenUsage;
+      assert.equal(usage?.usageStatus, "complete");
+      assert.equal(usage?.inputTokens, 275);
+      assert.equal(usage?.cachedInputTokens, 250);
+      assert.equal(usage?.outputTokens, 12);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #68964 tokens spent after PromptResponse were dropped from a "complete" total
+  it.effect("counts the tokens of a reply that follows the prompt's end in the same turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-deferred-usage-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          firstPromptUsage: {
+            inputTokens: 10,
+            cachedReadTokens: 100,
+            outputTokens: 8,
+            totalTokens: 118,
+          },
+          beforeFirstPromptEnds: profile.writePlannerStep(0, {
+            usage: { input: 10, cached: 100, output: 8 },
+          }),
+        },
+      );
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* TestClock.adjust("10 seconds");
+      yield* agy.send(u.msg("Here is the chart."));
+      yield* profile.writePlannerStep(1, { usage: { input: 25, cached: 250, output: 12 } });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "Here is the chart.");
+
+      const turnId = yield* turn.providerTurnId;
+      const usage = agy.harness
+        .eventsOf("provider_turn.updated")
+        .findLast((e) => e.providerTurn.id === turnId)?.providerTurn.turnTokenUsage;
+      assert.equal(usage?.usageStatus, "complete");
+      assert.equal(usage?.inputTokens, 385);
+      assert.equal(usage?.cachedInputTokens, 350);
+      assert.equal(usage?.outputTokens, 20);
     }).pipe(Effect.provide(layerSession)),
   );
 
