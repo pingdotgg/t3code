@@ -1530,6 +1530,7 @@ const make = Effect.gen(function* () {
     // Set once the wait depends on the answer to a cut run's question.
     let followsAnswers = false;
     // Work counts from the run that answers, so sends queued after it are left out.
+    // Refreshed on each read: a queued run gets a later ordinal when it starts behind a newer one.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     /** The runs, with their continuations, that the answers to a cut run's questions started. */
@@ -1616,9 +1617,9 @@ const make = Effect.gen(function* () {
           chain = yield* readRunsWith([movedTo]);
           current = chain.find((run) => run.id === movedTo) ?? found;
         }
-        anchorRun = current;
       }
       targetRunId = current.id;
+      anchorRun = current;
       // A named wait follows only the continuations that carry on that run's own work.
       const followed = new Set([current.id]);
       const follows = (source: OrchestrationV2Run) =>
