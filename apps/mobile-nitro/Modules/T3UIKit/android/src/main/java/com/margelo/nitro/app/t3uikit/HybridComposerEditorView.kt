@@ -132,9 +132,14 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      val inset = (value * editor.resources.displayMetrics.density).toInt()
-      editor.setPadding(0, inset, 0, inset)
+      applyVerticalInset()
     }
+
+  // A draft past the height limit scrolls through the editor's full height.
+  private fun applyVerticalInset() {
+    val inset = if (scrollEnabled) 0.0 else contentInsetVertical
+    editor.verticalInset = (inset * editor.resources.displayMetrics.density).roundToInt()
+  }
 
   override var editable: Boolean = true
     set(value) {
@@ -148,6 +153,7 @@ private constructor(
       if (field == value) return
       field = value
       editor.isVerticalScrollBarEnabled = value
+      applyVerticalInset()
     }
 
   override var enterBehavior: String = "newline"
@@ -606,6 +612,20 @@ class ComposerEditText(context: Context) : EditText(context) {
       )
     }
     applying = prevApplying
+  }
+
+  var verticalInset = 0
+    set(value) {
+      field = value
+      setPadding(paddingLeft, value, paddingRight, value)
+    }
+
+  // The renderer resets a text view's padding from its layout style after every layout.
+  override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+    if (left == paddingLeft && right == paddingRight && paddingTop == verticalInset && paddingBottom == verticalInset) {
+      return
+    }
+    super.setPadding(left, verticalInset, right, verticalInset)
   }
 
   // One line sits level with the row's buttons; in a taller editor text starts at the top, as on iOS.
