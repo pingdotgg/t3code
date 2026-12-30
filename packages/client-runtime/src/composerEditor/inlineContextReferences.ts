@@ -181,7 +181,7 @@ export function withTrailingBoundary(
   ) {
     return spaced;
   }
-  // Some file and skill chips are only read with the space, as before a closing backtick.
+  // Some file chips are only read with the space, as before a closing backtick.
   return endsTextChip(`${before} ${after}`, before.length) &&
     !endsTextChip(`${before}${after}`, before.length)
     ? spaced

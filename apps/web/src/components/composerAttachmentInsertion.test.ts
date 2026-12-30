@@ -287,16 +287,14 @@ it("omits the trailing space only where it would break a closing Markdown delimi
     ["**|bold|**", ref, `**${ref}**`],
     [`**${starred}|**`, starred, `**${starred} ${starred}**`],
     ["**see |@src|**", file, `**see ${file}**`],
-    ["**use |$rev|**", "$review", "**use $review**"],
     // The delimiter closes nothing here, or no longer does once the range is replaced.
     ["|**bold**", ref, `${ref} **bold**`],
     ["|**bold|**", ref, `${ref} **`],
     ["**bold|**hi", ref, `**bold ${ref} **hi`],
     ["*.ts and |*.tsx", ref, `*.ts and ${ref} *.tsx`],
     ["```md\n**bold|**\n```", ref, `\`\`\`md\n**bold ${ref} **\n\`\`\``],
-    // These chips are only read with the space.
+    // This chip is only read with the space.
     ["`see |@src|`", file, `\`see ${file} \``],
-    ["**use |$rev|**-hi", "$review", "**use $review **-hi"],
   ] as const) {
     const [before = "", selected = "", rest] = prompt.split("|");
     const after = rest ?? selected;

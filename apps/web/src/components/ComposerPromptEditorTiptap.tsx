@@ -141,7 +141,10 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
-import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  collectInlineContextIds,
+  withTrailingBoundary,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -1677,14 +1680,21 @@ function ComposerPromptEditorTiptapInner(
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);
-    if (isChip(lastToken) && lastToken?.end === text.length) {
-      text += " ";
-    }
-    if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
+    const endsInChip = isChip(lastToken) && lastToken?.end === text.length;
+    const startsInChip = isChip(tokens[0]) && tokens[0]?.start === 0;
+    let dropsTrailingSpace = false;
+    if (!onNewLine && (startsInChip || endsInChip)) {
       const map = serializeEditorDoc(view.state.doc);
-      const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
+      const start = flatToMarkdown(map, pmToFlat(map, pasteFrom));
+      const end = flatToMarkdown(map, pmToFlat(map, pasteTo));
+      if (startsInChip && start > 0 && !/\s/.test(map.value[start - 1]!)) text = ` ${text}`;
+      dropsTrailingSpace =
+        endsInChip &&
+        (lastToken.type === "mention" || lastToken.type === "secret") &&
+        withTrailingBoundary(map.value, { start, end }, text) === text;
     }
+    // The pasted text only parses as a chip with the space, so it is dropped after the insertion.
+    if (endsInChip) text += " ";
     const { $from } = view.state.selection;
     const lineBefore = onNewLine
       ? ""
@@ -1764,6 +1774,13 @@ function ComposerPromptEditorTiptapInner(
               tr.replaceSelection(
                 new Slice(Fragment.from(nodes), open(nodes[0]!), open(nodes.at(-1)!)),
               );
+              return true;
+            })
+            .command(({ tr }) => {
+              const caret = tr.selection.from;
+              if (dropsTrailingSpace && tr.doc.textBetween(caret - 1, caret) === " ") {
+                tr.delete(caret - 1, caret);
+              }
               return true;
             })
             .command(({ tr }) => {

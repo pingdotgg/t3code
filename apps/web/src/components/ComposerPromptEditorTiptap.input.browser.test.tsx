@@ -572,6 +572,19 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
 });
 
+it("keeps a file pasted before closing stars as a chip inside the bold text", async () => {
+  await using screen = await mountEditor("hi **bold**", false);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection("hi **bold".length + 1);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "[a.md](a.md)");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("hi **bold [a.md](a.md)**");
+  expect(editor.state.doc.textContent).toBe("hi **bold **");
+});
+
 // A drag leaves the code styled; a caret in it shows its backticks, one position each.
 it.each([
   { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },

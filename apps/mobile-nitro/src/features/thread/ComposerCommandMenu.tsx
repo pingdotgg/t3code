@@ -507,7 +507,7 @@ function replacementFor(item: CommandItem, withBoundary: (chip: string) => strin
     case "path":
       return withBoundary(serializeComposerFileLink(item.path));
     case "skill":
-      return withBoundary(`$${item.skill.name}`);
+      return `$${item.skill.name} `;
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":

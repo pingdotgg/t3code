@@ -66,8 +66,7 @@ export const SKILL_MENTION_PATTERN = new RegExp(
 );
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
-// Every formula has one of these. `findMath` decides; this only spares other drafts the masking.
-const MATH_SYNTAX = /[$\\]|(?:```|~~~)[ \t]*math/;
+const MATH_DELIMITERS = ["$", "\\", "```", "~~~"];
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
@@ -320,6 +319,14 @@ export function composerMathRanges(
   }));
 }
 
+/** `findMath` can parse the whole draft on each key press, so ask only when a formula could reach a token. */
+function formulaMayOverlap(text: string, tokens: ReadonlyArray<ComposerInlineToken>): boolean {
+  const found = MATH_DELIMITERS.filter((delimiter) => text.includes(delimiter));
+  const first = Math.min(...found.map((delimiter) => text.indexOf(delimiter)));
+  const last = Math.max(...found.map((delimiter) => text.lastIndexOf(delimiter)));
+  return tokens.some(({ start, end }) => first < end && last > start);
+}
+
 export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
@@ -363,7 +370,7 @@ export function collectComposerInlineTokens(
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
-    matches.length > 0 && options.findMath && MATH_SYNTAX.test(text)
+    matches.length > 0 && options.findMath && formulaMayOverlap(text, matches)
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
   const sorted = excludeOverlappingRanges(matches, math).sort(
