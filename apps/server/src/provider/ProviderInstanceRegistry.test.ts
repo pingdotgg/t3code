@@ -766,6 +766,22 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           _tag: "DelegateQuotaExceeded",
         });
         expect(yield* canStart(savedLogin)).toBe(true);
+        // A nested checkout uses root-local settings only when Claude trusts their owner.
+        const nested = path.join(project, "nested");
+        yield* fs.makeDirectory(nested);
+        yield* fs.makeDirectory(path.join(project, ".git"));
+        const rootLogin = saved.usageLimitKeyForCwd!(nested);
+        expect(yield* rootLogin).toBeDefined();
+        expect(
+          yield* rootLogin.pipe(Effect.provideService(HostProcess.UserId, -1)),
+        ).toBeUndefined();
+        // An explicit empty local override masks both the project and the process token.
+        yield* setWorkspaceToken("", project, ".claude/settings.local.json");
+        expect(yield* canStart(sameToken, project)).toBe(true);
+        yield* launches.observe(sameToken, refusal, { ...workspace, cwd: project });
+        expect(yield* Effect.flip(acquire(sameToken, project))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         // The saved login's later probe can confirm only its own pre-restart refusal.
         yield* saved.snapshot.applyUsageLimits({
           checkedAt: DateTime.formatIso(yield* DateTime.now),

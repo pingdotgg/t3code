@@ -174,6 +174,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const platform = yield* HostProcess.Platform;
+    const savedLoginKey = platform === "darwin" ? configDir : continuationGroupKey;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
@@ -260,7 +262,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                   (launched) => (key?: string | null) =>
                     key === undefined
                       ? readOauthTokenHash.pipe(Effect.map((current) => launched === current))
-                      : Effect.succeed(key === (launched ? `token:${launched}` : null)),
+                      : Effect.succeed(
+                          launched
+                            ? key === `token:${launched}`
+                            : key === null || key === savedLoginKey,
+                        ),
                 ),
               ),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
@@ -324,7 +330,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           : yield* readClaudeProjectOAuthToken(cwd, fileSystem, path, settingSources);
       if (token === undefined) return undefined;
       const hash = yield* tokenHash({ CLAUDE_CODE_OAUTH_TOKEN: token });
-      return hash ? `token:${hash}` : undefined;
+      if (hash) return `token:${hash}`;
+      // An empty override clears the instance token. Keep the saved login's reports off that token.
+      return (yield* readOauthTokenHash) ? savedLoginKey : undefined;
     });
     // A project token's streamed windows cannot be published as the machine login's limits.
     const workspaceLimits = yield* Cache.make({
@@ -679,8 +687,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       ),
     );
-
-    const platform = yield* HostProcess.Platform;
 
     return {
       instanceId,

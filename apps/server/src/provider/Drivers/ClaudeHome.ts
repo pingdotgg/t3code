@@ -2,6 +2,7 @@ import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerIns
 import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -136,8 +137,7 @@ const mainCheckoutRoot = Effect.fnUntraced(function* (checkout: string) {
 });
 
 // Claude Code keeps .claude/settings.local.json at the repository root, or in cwd outside a
-// repository, on Windows, or when the root is home. Its owner check is skipped, so callers must
-// stay safe when Claude Code ignores the root file.
+// repository, on Windows, or when the root is home or its ownership cannot be verified.
 export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirectory")(function* (
   cwd: string,
 ) {
@@ -150,7 +150,14 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
       .pipe(Effect.orElseSucceed(() => false));
     if (isCheckout) {
       const root = yield* mainCheckoutRoot(directory);
-      return root === (yield* HostProcess.HomeDirectory) ? cwd : root;
+      const uid = yield* HostProcess.UserId;
+      if (root === cwd || root === (yield* HostProcess.HomeDirectory) || uid === undefined)
+        return cwd;
+      for (const entry of [root, path.join(root, ".git"), path.join(root, ".claude")]) {
+        const stat = yield* fileSystem.lstat(entry).pipe(Effect.option);
+        if (Option.isNone(stat) || !Option.contains(stat.value.uid, uid)) return cwd;
+      }
+      return root;
     }
     if (path.dirname(directory) === directory) return cwd;
   }
