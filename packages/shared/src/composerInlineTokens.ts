@@ -81,12 +81,16 @@ function excludeMarkdownCode<T extends { readonly start: number; readonly end: n
   const fence = /```|~~~/.exec(text)?.index ?? text.length;
   const firstTick = text.indexOf("`");
   const lastTick = text.lastIndexOf("`");
-  const mayBeInCode = items.some(
-    ({ start, end }) =>
+  let scanned = 0;
+  const mayBeInCode = items.some(({ start, end }) => {
+    const gap = text.slice(scanned, start);
+    scanned = end;
+    return (
       fence < start ||
       (firstTick !== -1 && firstTick < start && end <= lastTick) ||
-      / {4}|\t/.test(text.slice(text.lastIndexOf("\n", start) + 1, start)),
-  );
+      / {4}|\t/.test(gap.slice(gap.lastIndexOf("\n") + 1))
+    );
+  });
   if (!mayBeInCode) return [...items];
   // Nothing after the next blank line changes what is code before it, so typing there reuses this.
   const blankLine = /\n[ \t\r]*\n/g;

@@ -375,9 +375,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
+    let passed = 0;
     for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Inside a range, an odd number of its sorted boundaries has passed.
-      if (code.filter((offset) => offset <= match.index).length % 2 === 1) continue;
+      while (code[passed] !== undefined && code[passed]! <= match.index) passed++;
+      if (passed % 2 === 1) continue;
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
