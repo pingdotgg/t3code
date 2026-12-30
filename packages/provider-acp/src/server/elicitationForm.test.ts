@@ -143,7 +143,7 @@ describe("parseElicitationForm", () => {
       {
         type: "object",
         properties: {
-          targets: { type: "array", minItems: 1, items },
+          targets: { type: "array", minItems: 1, maxItems: 1, items },
           extras: { type: "array", items },
           platforms: { type: "array", minItems: 1, items },
           pair: { type: "array", minItems: 2, items },
@@ -162,6 +162,8 @@ describe("parseElicitationForm", () => {
         ["pair", true, 2],
       ],
     );
+    assert.deepInclude(form.questions[0], { maxSelections: 1 });
+    assert.isUndefined(form.content({ targets: ["web", "mobile"], pair: ["web", "mobile"] }));
     assert.isUndefined(form.content({ targets: ["web"], pair: ["web"] }));
     assert.deepStrictEqual(
       form.content({ targets: ["web"], extras: [], platforms: [], pair: ["web", "mobile"] }),

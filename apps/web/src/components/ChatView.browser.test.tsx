@@ -1781,7 +1781,7 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
   await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
-  await expect.element(page.getByText("Context handoff pending")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
   // Using the picker dismissed the details popover.
   await userEvent.keyboard("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
