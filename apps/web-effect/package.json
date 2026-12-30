@@ -11,10 +11,10 @@
     "i18n:generate": "gt generate && node scripts/i18n-seed-from-web.ts"
   },
   "dependencies": {
-    "@betteroffice/docx": "0.6.1",
-    "@betteroffice/fonts": "0.5.0",
-    "@betteroffice/pptx": "0.6.1",
-    "@betteroffice/xlsx": "0.6.1",
+    "@betteroffice/docx": "0.8.0",
+    "@betteroffice/fonts": "0.6.1",
+    "@betteroffice/pptx": "0.8.0",
+    "@betteroffice/xlsx": "0.8.0",
     "@clerk/clerk-js": "catalog:",
     "@clerk/electron": "catalog:",
     "@clerk/shared": "catalog:",
