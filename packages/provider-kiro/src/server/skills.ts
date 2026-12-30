@@ -36,11 +36,12 @@ function parseYaml(source: string): unknown {
 /**
  * Quotes each top-level `key: value` line that is invalid YAML by itself, such
  * as `description: Use for: anything`. Like Kiro, it leaves nested lines and
- * values that open with a quote or a YAML indicator alone.
+ * values that open with a quote or a YAML indicator alone. `yaml` does not
+ * reject `description: {x}: y` but reads a second, empty key from it.
  */
 const quoteInvalidValues = (yaml: string): string =>
   yaml.replace(/^([\w.-]+:[ \t]+)([^\s"'|>*!].*)$/gm, (line, key: string, value: string) =>
-    parseYaml(line) === undefined ? key + JSON.stringify(value) : line,
+    Object.keys(parseYaml(line) ?? {}).length === 1 ? line : key + JSON.stringify(value),
   );
 
 /**
@@ -58,10 +59,11 @@ function parseKiroSkill(
   const rest = contents.slice(opening[0].length);
   const closing = /^---[ \t]*\r?$/m.exec(rest);
   const yaml = closing === null ? rest : rest.slice(0, closing.index);
-  const parsed =
-    parseYaml(yaml) ??
-    (repairsYaml && closing !== null ? parseYaml(quoteInvalidValues(yaml)) : undefined);
-  const frontmatter = Option.getOrUndefined(decodeSkillFrontmatter(parsed));
+  const frontmatter =
+    Option.getOrUndefined(decodeSkillFrontmatter(parseYaml(yaml))) ??
+    (repairsYaml && closing !== null
+      ? Option.getOrUndefined(decodeSkillFrontmatter(parseYaml(quoteInvalidValues(yaml))))
+      : undefined);
   if (frontmatter === undefined) return undefined;
   const { name } = frontmatter;
   // Kiro shows a block description on one line.
