@@ -15345,10 +15345,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly share_id: string;
         readonly title: string;
         readonly guest_name: string | null;
+        readonly expires_at: string;
       }>`
         SELECT thread_id, title,
           json_extract(payload_json, '$.guestShare.id') AS share_id,
-          json_extract(payload_json, '$.guestShare.guestName') AS guest_name
+          json_extract(payload_json, '$.guestShare.guestName') AS guest_name,
+          json_extract(payload_json, '$.guestShare.expiresAt') AS expires_at
         FROM orchestration_v2_projection_threads
           INDEXED BY orchestration_v2_projection_threads_guest_share_idx
         WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
@@ -15361,6 +15363,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         shareId: GuestShareId.make(row.share_id),
         title: row.title,
         guestName: row.guest_name,
+        expiresAt: row.expires_at,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
