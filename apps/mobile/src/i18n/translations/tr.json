@@ -326,7 +326,7 @@
   "0b303b3ba7026e1f": "Dosyalar",
   "faf75f6f50358378": "Dosya erişimi kontrol ediliyor...",
   "c93152b30d9da0fb": "Dosya kullanılamıyor",
-  "d78cfeb7477ba03b": "Bu bağlantı ana makine dosyalarını okuyamıyor.",
+  "d78cfeb7477ba03b": "Bu bağlantı ana bilgisayar dosyalarını okuyamıyor.",
   "774325636ca6ed11": "Bu konuşmada etkin bir çalışma alanı yolu yok.",
   "2bf8727fc8b84460": "Dosya açılıyor...",
   "3ca50086601d8df1": "Yolu kopyala",
@@ -740,7 +740,7 @@
   "7787148f1b8bc2dd": "Proje klonlamasının bitmesini bekleyin.",
   "ff8f9123d05a95f9": "Projenin dalları hâlâ okunuyor.",
   "90f531e74be9f1ea": [["project"], " içinde ne geliştirelim?"],
-  "4cea84cc88f5c326": [["term", "select", { "cr": ["#", ["number"], " numaralı değişiklik isteğinden"], "mr": ["#", ["number"], " numaralı MR'dan"], "other": ["#", ["number"], " numaralı PR'dan"] }]],
+  "4cea84cc88f5c326": [["term", "select", { "cr": ["#", ["number"], " numaralı change request'ten"], "mr": ["#", ["number"], " numaralı MR'dan"], "other": ["#", ["number"], " numaralı PR'dan"] }]],
   "d7d9a6b08c864eaf": "Dal seç",
   "9b49799013d1999f": [["branchName"], " dalından (uzak)"],
   "9f1dabe030d1d7d5": [["branchName"], " dalından"],
@@ -962,7 +962,7 @@
   "f1a92226021b1db2": "Özel",
   "d87f14c8d9a1e099": "Genel bakış",
   "bbb056dfb2f5537f": "Yapıtlar",
-  "1fbb9b3b758e0d32": "Kılavuz",
+  "1fbb9b3b758e0d32": "Rehber",
   "abe99a26b344810d": "İş akışlarını onayla",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " onay bekliyor"], "other": [["count"], " onay bekliyor"] }]],
   "8b0e2886155800bd": ["Bu ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " iş akışlarının çalışmasına izin verilsin mi? Önce iş akışı değişikliklerini inceleyin."],
@@ -1783,7 +1783,7 @@
   "35aeafc51ae40ad1": "Varsayılan dal",
   "5dd232f61ab522d2": "Otomatik pull",
   "0412f6f83f185579": "Klonlar",
-  "0515115a707117e7": "Ana makine klasörlerine klonla",
+  "0515115a707117e7": "Ana bilgisayar klasörlerine klonla",
   "1a4c5a5a50fc2363": "Yeni worktree'ler",
   "ce7cbc4e256df670": "Sunucu ve sağlayıcı güncellemeleri",
   "474db3fce8eb73f9": "Güncellemeler",
@@ -1960,7 +1960,7 @@
   "052f42fe57914893": "Bir organizasyona yükle",
   "e3a01750ea5d09a5": [["code"], " kodunu girin"],
   "f3cd1ab45268f350": "pull request'ler ve içerikler için okuma ve yazma erişimi",
-  "bded2f25f574dd1f": "Ana makine",
+  "bded2f25f574dd1f": "Ana bilgisayar",
   "7a871f89631f987e": "Token oluştur",
   "60b8d194a07ffea3": "Kaldır",
   "0a56b5f63ccd3a8b": "Kimlik bilgileri",
@@ -1986,7 +1986,7 @@
   "6f56ff5d7cff7b06": [["message"], "\n\nİzleme kimliği: ", ["traceId"]],
   "69ab232e17f6e4b2": "Kaydı sil",
   "9c8411f7f834de25": "Sunucunun kaydı silinsin mi?",
-  "b6156f7ff674672f": ["“", ["environment"], "” bu hesaptan kaldırılacak. ", ["product"], " erişimi iptal edilecek, yönetilen tüm tüneller kaldırılacak ve bir ana makine yuvası boşa çıkacak. Cihazlarınızdaki yerel bağlantılar değişmez."],
+  "b6156f7ff674672f": ["“", ["environment"], "” bu hesaptan kaldırılacak. ", ["product"], " erişimi iptal edilecek, yönetilen tüm tüneller kaldırılacak ve bir ana bilgisayar yuvası boşa çıkacak. Cihazlarınızdaki yerel bağlantılar değişmez."],
   "5bd53cc3c8ecec50": "Ortamlar yükleniyor",
   "4c233923f48b1abf": "Kayıtlı sunucu yok",
   "a82f6e5f21e1a8d8": [["product"], " üzerinden erişmek için sunucuyu kendi yerel Ayarlar'ından bağlayın."],
@@ -2386,7 +2386,7 @@
   "2f534072153fe558": "Kapatıldı",
   "a10f79215faceff5": [["preview"], ", kapatıldı"],
   "9fe86c1eda93d28b": ["Görsel kullanılamıyor. ", ["detail"]],
-  "b0869ddd3f0cf8c2": "Bu bağlantı ana makine dosyalarını okuyamıyor. Görüntülemek için yeni bir bağlantıyla yeniden eşleştirin.",
+  "b0869ddd3f0cf8c2": "Bu bağlantı ana bilgisayar dosyalarını okuyamıyor. Görüntülemek için yeni bir bağlantıyla yeniden eşleştirin.",
   "bd07c6957afd1119": "Alt ajan çalışması yüklenemedi.",
   "8deda35b623b297e": "Salt okunur. Bu alt ajanlar mesaj alamaz.",
   "660d4592c4e9501d": "Sağlayıcıda bu çağrının hangi alt ajanları başlattığına dair kayıt yok.",
@@ -2486,7 +2486,7 @@
   "1c0a01f61338cfd9": "Bu makinede bağlı makine yok. Masaüstü veya web uygulamasındaki Ayarlar'dan bir makine bağlayın.",
   "0470729a34dd357e": ["Bu makinede bellek azalırken ", ["usage"], " kullanıyor. Durdurmak diğerlerine yardımcı olur."],
   "1b5ae1eb8c0df5a5": ["Bu makine aşırı yüklüyken ", ["usage"], " kullanıyor. Durdurmak diğerlerine yardımcı olur."],
-  "3d6039f3e56f6448": "Ana makine durumu bekleniyor",
+  "3d6039f3e56f6448": "Ana bilgisayar durumu bekleniyor",
   "3b9a568cd929340c": [["term", "select", { "cr": "Bu change request bağlanamadı", "mr": "Bu merge request bağlanamadı", "other": "Bu pull request bağlanamadı" }]],
   "6cc242028d58834f": [["term", "select", { "cr": "Bu change request bağlantısı kaldırılamadı", "mr": "Bu merge request bağlantısı kaldırılamadı", "other": "Bu pull request bağlantısı kaldırılamadı" }]],
   "aade65d543117fe0": [["term", "select", { "cr": "Change request bağla (URL veya #123)", "mr": "Merge request bağla (URL veya #123)", "other": "Pull request bağla (URL veya #123)" }]],
@@ -2857,7 +2857,7 @@
       "term",
       "select",
       {
-        "cr": ["değişiklik isteği #", ["number"], " ", ["state", "select", { "closed": "kapalı", "merged": "birleştirildi", "open": "açık", "other": [["state"]] }]],
+        "cr": ["change request #", ["number"], " ", ["state", "select", { "closed": "kapalı", "merged": "birleştirildi", "open": "açık", "other": [["state"]] }]],
         "mr": ["MR #", ["number"], " ", ["state", "select", { "closed": "kapalı", "merged": "birleştirildi", "open": "açık", "other": [["state"]] }]],
         "other": ["PR #", ["number"], " ", ["state", "select", { "closed": "kapalı", "merged": "birleştirildi", "open": "açık", "other": [["state"]] }]]
       }
@@ -2883,8 +2883,8 @@
   "2376abb5040f2fe6": [["branch"], " dalındaki son değişiklikler çekildi"],
   "db435cff553147fd": "Kaynak kontrolü eylemi çalıştırılıyor",
   "14c2ff17a39ed3b7": "Dallar yenilenemedi.",
-  "0b5b97642bd14ccb": [["term", "select", { "cr": "Açık değişiklik isteği yok", "mr": "Açık MR yok", "other": "Açık PR yok" }]],
-  "e312df138d5ee316": [["term", "select", { "cr": "Bu dalda açık bir değişiklik isteği yok.", "mr": "Bu dalda açık bir merge request yok.", "other": "Bu dalda açık bir pull request yok." }]],
+  "0b5b97642bd14ccb": [["term", "select", { "cr": "Açık change request yok", "mr": "Açık MR yok", "other": "Açık PR yok" }]],
+  "e312df138d5ee316": [["term", "select", { "cr": "Bu dalda açık bir change request yok.", "mr": "Bu dalda açık bir merge request yok.", "other": "Bu dalda açık bir pull request yok." }]],
   "9971ae2cae1008af": "Durum kontrol ediliyor",
   "040125bbae5057f0": "Depo değil",
   "fbbe7bcdb2d3a858": [["count", "plural", { "one": [["count"], " değişiklik"], "other": [["count"], " değişiklik"] }]],
@@ -2893,7 +2893,7 @@
   "da1f23910319e734": [["count", "plural", { "one": [["count"], " geride"], "other": [["count"], " geride"] }]],
   "1d1e6fb25d47cdb5": "Dal durumu yükleniyor…",
   "bb85590a7cccb3ff": "Bir Git deposu değil",
-  "667361f558d716a7": [["term", "select", { "cr": ["değişiklik isteği #", ["number"], " açık"], "mr": ["MR #", ["number"], " açık"], "other": ["PR #", ["number"], " açık"] }]],
+  "667361f558d716a7": [["term", "select", { "cr": ["change request #", ["number"], " açık"], "mr": ["MR #", ["number"], " açık"], "other": ["PR #", ["number"], " açık"] }]],
   "02cf4a61e9322e9f": "Geri birleştirilemedi",
   "84d24bf68d37e3e5": "Depo worktree'leri",
   "724655f2f371ad8d": "Tur diff'leri",
@@ -3625,7 +3625,7 @@
   "0a923bdf389555ac": "Ortam kimlik bilgisi gereken erişim yetkisini vermiyor.",
   "b554ce38015db36b": "Ortam kimlik doğrulama isteğini reddetti.",
   "db50d2b507e02eee": "Ortam uç noktası bulunamadı.",
-  "4ae4eca99dafb0dc": "Bu cihaz ana makinede onay bekliyor.",
+  "4ae4eca99dafb0dc": "Bu cihaz ana bilgisayarda onay bekliyor.",
   "c168c9fffdde7ad8": "Ortam bağlantıyı yetkilendiremedi.",
   "306dc7a7b3d1ea18": [["host"], " ", ["seconds"], " sn dondu"],
   "3fefb8cc98706b0e": ["CPU aşırı yüklü (", ["cpuCount", "plural", { "one": [["cpuCount"], " çekirdek"], "other": [["cpuCount"], " çekirdek"] }], " üzerinde yük: ", ["load"], ")."],
@@ -3834,10 +3834,10 @@
   "59d37f458cb2ba37": "yok",
   "6953d289ea04ff15": [["name"], ": yüklü ", ["installed"], "; gerekli ", ["required"], "; çalışan ", ["running"], "."],
   "ad0ab5d36745a22b": [["name"], ": yüklü ", ["installed"], "; gerekli ", ["required"], "."],
-  "805d4132c9755233": "Sürümler denetlenmedi. Ana makineyi yeniden bağlayın ve sürümleri denetleyin.",
-  "ee8f10f9673d9aa2": "Güncelleme bekliyor. Gerekli araçlar bir sonraki kullanımda otomatik olarak yüklenecektir. Ana makinenin ağ erişimine ihtiyacı vardır; yedek olarak daha eski bir kurulum kullanılmaz.",
+  "805d4132c9755233": "Sürümler denetlenmedi. Ana bilgisayarı yeniden bağlayın ve sürümleri denetleyin.",
+  "ee8f10f9673d9aa2": "Güncelleme bekliyor. Gerekli araçlar bir sonraki kullanımda otomatik olarak yüklenecektir. Ana bilgisayarın ağ erişimine ihtiyacı vardır; yedek olarak daha eski bir kurulum kullanılmaz.",
   "97ecf466ac79272d": "Gerekli araçlar gerektiğinde otomatik olarak yüklenir. Sürümleri denetlemek herhangi bir şey yüklemez veya başlatmaz.",
-  "6f99299bcc321604": "Bu ortamın T3 sunucusu, kendisi ve SSH ana makineleri için cihaz aracı sürümlerini seçer. Daha yeni araç sürümlerini almak için bu sunucuyu güncelleyin; yalnızca tarayıcınızı veya mobil uygulamanızı güncellemek uzak bir sunucuyu güncellemez.",
+  "6f99299bcc321604": "Bu ortamın T3 sunucusu, kendisi ve SSH ana bilgisayarları için cihaz aracı sürümlerini seçer. Daha yeni araç sürümlerini almak için bu sunucuyu güncelleyin; yalnızca tarayıcınızı veya mobil uygulamanızı güncellemek uzak bir sunucuyu güncellemez.",
   "eb6ece736b73c30b": "Ortam isteğini yetkilendirmek için kullanılabilir bir DPoP imzalayıcısı yok.",
   "1cc3606699b32265": "Ortam isteği yetkilendirme kanıtı oluşturulamadı.",
   "b99d23b1147d1483": "Ortam isteği için kullanılabilir bir aktarıcı yetkilendirme hizmeti yok.",
@@ -3855,7 +3855,7 @@
       "kind",
       "select",
       {
-        "generic": "Push yapmadan veya bir değişiklik isteği açmadan önce bir branch oluşturup checkout yapın.",
+        "generic": "Push yapmadan veya bir change request açmadan önce bir branch oluşturup checkout yapın.",
         "mr": "Push yapmadan veya bir MR açmadan önce bir branch oluşturup checkout yapın.",
         "other": ["Push yapmadan veya ", ["changeRequest"], " açmadan önce bir branch oluşturup checkout yapın."],
         "pr": "Push yapmadan veya bir PR açmadan önce bir branch oluşturup checkout yapın."
@@ -3869,7 +3869,7 @@
       "kind",
       "select",
       {
-        "generic": "Push yapmadan veya bir değişiklik isteği oluşturmadan önce bir \"origin\" remote'u ekleyin.",
+        "generic": "Push yapmadan veya bir change request oluşturmadan önce bir \"origin\" remote'u ekleyin.",
         "mr": "Push yapmadan veya bir MR oluşturmadan önce bir \"origin\" remote'u ekleyin.",
         "other": ["Push yapmadan veya ", ["changeRequest"], " oluşturmadan önce bir \"origin\" remote'u ekleyin."],
         "pr": "Push yapmadan veya bir PR oluşturmadan önce bir \"origin\" remote'u ekleyin."
@@ -3895,7 +3895,7 @@
       "kind",
       "select",
       {
-        "generic": "Detached HEAD: Bir değişiklik isteği oluşturmadan önce bir branch'e checkout yapın.",
+        "generic": "Detached HEAD: Bir change request oluşturmadan önce bir branch'e checkout yapın.",
         "mr": "Detached HEAD: Bir MR oluşturmadan önce bir branch'e checkout yapın.",
         "other": ["Detached HEAD: ", ["changeRequest"], " oluşturmadan önce bir branch'e checkout yapın."],
         "pr": "Detached HEAD: Bir PR oluşturmadan önce bir branch'e checkout yapın."
@@ -3906,16 +3906,16 @@
     [
       "kind",
       "select",
-      { "generic": "Bir değişiklik isteği oluşturmadan önce bir \"origin\" remote'u ekleyin.", "mr": "Bir MR oluşturmadan önce bir \"origin\" remote'u ekleyin.", "other": [["changeRequest"], " oluşturmadan önce bir \"origin\" remote'u ekleyin."], "pr": "Bir PR oluşturmadan önce bir \"origin\" remote'u ekleyin." }
+      { "generic": "Bir change request oluşturmadan önce bir \"origin\" remote'u ekleyin.", "mr": "Bir MR oluşturmadan önce bir \"origin\" remote'u ekleyin.", "other": [["changeRequest"], " oluşturmadan önce bir \"origin\" remote'u ekleyin."], "pr": "Bir PR oluşturmadan önce bir \"origin\" remote'u ekleyin." }
     ]
   ],
-  "9e63c7a3ca9ae59d": [["kind", "select", { "generic": "Bir değişiklik isteğine eklenecek yerel commit yok.", "mr": "Bir MR'a eklenecek yerel commit yok.", "other": [["changeRequest"], " içine eklenecek yerel commit yok."], "pr": "Bir PR'a eklenecek yerel commit yok." }]],
+  "9e63c7a3ca9ae59d": [["kind", "select", { "generic": "Bir change request'e eklenecek yerel commit yok.", "mr": "Bir MR'a eklenecek yerel commit yok.", "other": [["changeRequest"], " içine eklenecek yerel commit yok."], "pr": "Bir PR'a eklenecek yerel commit yok." }]],
   "4fcad24f8b86e331": [
     [
       "kind",
       "select",
       {
-        "generic": "Branch upstream'in gerisinde. Bir değişiklik isteği oluşturmadan önce pull/rebase yapın.",
+        "generic": "Branch upstream'in gerisinde. Bir change request oluşturmadan önce pull/rebase yapın.",
         "mr": "Branch upstream'in gerisinde. Bir MR oluşturmadan önce pull/rebase yapın.",
         "other": ["Branch upstream'in gerisinde. ", ["changeRequest"], " oluşturmadan önce pull/rebase yapın."],
         "pr": "Branch upstream'in gerisinde. Bir PR oluşturmadan önce pull/rebase yapın."
@@ -3935,7 +3935,7 @@
       "kind",
       "select",
       {
-        "generic": ["Bu işlem \"", ["branch"], "\" üzerinde commit ve push yapacak ve bir değişiklik isteği oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
+        "generic": ["Bu işlem \"", ["branch"], "\" üzerinde commit ve push yapacak ve bir change request oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "mr": ["Bu işlem \"", ["branch"], "\" üzerinde commit ve push yapacak ve bir MR oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "other": ["Bu işlem \"", ["branch"], "\" üzerinde commit ve push yapacak ve ", ["changeRequest"], " oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "pr": ["Bu işlem \"", ["branch"], "\" üzerinde commit ve push yapacak ve bir PR oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."]
@@ -3949,7 +3949,7 @@
       "kind",
       "select",
       {
-        "generic": ["Bu işlem \"", ["branch"], "\" üzerindeki yerel commit'leri push yapacak ve bir değişiklik isteği oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
+        "generic": ["Bu işlem \"", ["branch"], "\" üzerindeki yerel commit'leri push yapacak ve bir change request oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "mr": ["Bu işlem \"", ["branch"], "\" üzerindeki yerel commit'leri push yapacak ve bir MR oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "other": ["Bu işlem \"", ["branch"], "\" üzerindeki yerel commit'leri push yapacak ve ", ["changeRequest"], " oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."],
         "pr": ["Bu işlem \"", ["branch"], "\" üzerindeki yerel commit'leri push yapacak ve bir PR oluşturacak. Bu branch'te devam edebilir veya bir feature branch oluşturup aynı işlemi orada çalıştırabilirsiniz."]
@@ -4019,7 +4019,7 @@
   "b0ae5317e8dcfc58": [["count"], " boşta"],
   "c9e7bc311a041f09": "Proje",
   "d842d00ea0b81447": "Dal",
-  "b92ed6e2a1ff7185": "Çalışma ağacı",
+  "b92ed6e2a1ff7185": "Worktree",
   "4e224d52b9ff3685": "Çalışma alanı",
   "63288c286cbe98fd": [["count", "plural", { "=1": "Bir alt ajan bekleniyor", "other": [["count"], " alt ajan bekleniyor"] }]],
   "cb0cedce492117a7": "Önbellekte",
@@ -5065,7 +5065,7 @@
   "e2a136edc524cf3a": "Ortam bakımını yap",
   "2f203d694df1d443": "Sunucuyu güncelle ve ortam işlemlerini denetle.",
   "3784848cc2c6116c": "Önizlemeleri kontrol et",
-  "51010804cdb18f40": "Tarayıcı önizlemelerini aç ve ana makine tarayıcı otomasyonunu kullan.",
+  "51010804cdb18f40": "Tarayıcı önizlemelerini aç ve ana bilgisayar tarayıcı otomasyonunu kullan.",
   "ea63f60d442e9f7b": "Tanılamaları ve kullanımı görüntüle",
   "3643c52a8a8c82e8": "İşlem tanılamalarını, kaynak geçmişini ve kullanım toplamlarını oku.",
   "3be8820e21d6191e": "Terminalleri görüntüle",
@@ -5075,7 +5075,7 @@
   "54c8274338c255ec": "Kaynak denetimini değiştir",
   "f66e29b8b0fff02b": "Commit ve push yap, dalları ve depoları yönet, pull request'leri değiştir.",
   "1d97fd51ea7cfe62": "Dosyaları oku",
-  "58d242340f308726": "Ana makine dosyalarına göz at, çalışma alanlarında arama yap ve yerel değişiklikleri incele.",
+  "58d242340f308726": "Ana bilgisayar dosyalarına göz at, çalışma alanlarında arama yap ve yerel değişiklikleri incele.",
   "96abb2b9f5588524": "Dosyalara yaz",
   "47767104cca3319b": "Çalışma alanı dosyalarını düzenle ve planları diske kaydet.",
   "5986a583df122852": "Erişimi görüntüle",
@@ -5407,7 +5407,7 @@
   "4430660a0919afca": "Beceri",
   "0b63f56d3b1ca80b": "Bu beceri için açıklama mevcut değil.",
   "d42a2b9261acefcf": "Talimatları görüntüle",
-  "1fe759fef6c8ae18": [["term", "select", { "cr": "Değişiklik isteği", "mr": "Merge request", "other": "Pull request" }], " açılamadı"],
+  "1fe759fef6c8ae18": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " açılamadı"],
   "c9a2870e17c42878": "Bağlandığınızda tekrar deneyin.",
   "a6376c1c3cd384eb": "Eki aç",
   "0cd0953bc96d96f1": ["Satır ", { "i": 1, "v": "v" }, "–", { "i": 2, "v": "v" }],
@@ -5559,8 +5559,8 @@
       "term",
       "select",
       {
-        "cr": ["#", ["number"], " değişiklik isteği ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
-        "mr": ["#", ["number"], " birleştirme isteği ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+        "cr": ["#", ["number"], " change request ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+        "mr": ["#", ["number"], " merge request ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
         "other": ["#", ["number"], " pull request ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
       }
     ]
@@ -5575,8 +5575,8 @@
             "count",
             "plural",
             {
-              "one": ["Yığında ", ["count"], " değişiklik isteği, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
-              "other": ["Yığında ", ["count"], " değişiklik isteği, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
+              "one": ["Yığında ", ["count"], " change request, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+              "other": ["Yığında ", ["count"], " change request, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
             }
           ]
         ],
@@ -5585,8 +5585,8 @@
             "count",
             "plural",
             {
-              "one": ["Yığında ", ["count"], " birleştirme isteği, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
-              "other": ["Yığında ", ["count"], " birleştirme isteği, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
+              "one": ["Yığında ", ["count"], " merge request, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+              "other": ["Yığında ", ["count"], " merge request, ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
             }
           ]
         ],
@@ -5613,8 +5613,8 @@
             "count",
             "plural",
             {
-              "one": [["count"], " bağlı değişiklik isteği, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
-              "other": [["count"], " bağlı değişiklik isteği, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
+              "one": [["count"], " bağlı change request, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+              "other": [["count"], " bağlı change request, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
             }
           ]
         ],
@@ -5623,8 +5623,8 @@
             "count",
             "plural",
             {
-              "one": [["count"], " bağlı birleştirme isteği, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
-              "other": [["count"], " bağlı birleştirme isteği, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
+              "one": [["count"], " bağlı merge request, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]],
+              "other": [["count"], " bağlı merge request, genel durum ", ["state", "select", { "draft": "taslak", "merged": "birleştirildi", "open": "açık", "other": "kapalı", "pending": "durum bekleniyor" }]]
             }
           ]
         ],
@@ -5652,9 +5652,9 @@
       "term",
       "select",
       {
-        "cr": "Değişiklik isteği çalışma ağacında yerel değişiklikler var ve değişiklik isteğinin son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün.",
-        "mr": "MR çalışma ağacında yerel değişiklikler var ve MR'ın son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün.",
-        "other": "PR çalışma ağacında yerel değişiklikler var ve PR'ın son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün."
+        "cr": "Change request worktree'sinde yerel değişiklikler var ve change request'in son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün.",
+        "mr": "MR worktree'sinde yerel değişiklikler var ve MR'ın son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün.",
+        "other": "PR worktree'sinde yerel değişiklikler var ve PR'ın son durumuna güncellenemedi. Tekrar denemeden önce bunları çözün."
       }
     ]
   ],
@@ -5964,16 +5964,16 @@
   "01bec54f937f8e44": "Kullanıcılar aranıyor…",
   "ed3ad83cd5f9a146": "Barındırıcıda kullanıcı aranamadı",
   "9840fb83cc4b557e": "Eşleşen kullanıcı yok",
-  "e75032bff0f9f3e0": "Bir sorun veya değişiklik isteği referanslayın",
+  "e75032bff0f9f3e0": "Bir sorun veya change request referanslayın",
   "2533fb04e87ded96": "Aranıyor...",
-  "c697fb7652f28276": "Eşleşen sorun veya değişiklik isteği yok",
+  "c697fb7652f28276": "Eşleşen sorun veya change request yok",
   "b89246c3b78c7d6e": "Açık",
   "ba7bbbdfc8f0f5ed": "Kapalı",
   "73a35da5294f54d2": "Birleştirildi",
   "26ba7633b90e5509": [["token"], " ekle"],
-  "d475e4e108c9d838": [["term", "select", { "cr": "değişiklik isteği", "mr": "MR", "other": "PR" }], " üzerinde çalış"],
+  "d475e4e108c9d838": [["term", "select", { "cr": "change request", "mr": "MR", "other": "PR" }], " üzerinde çalış"],
   "3b536c36933ef841": ["İncelemeyi gönder · ", ["count"]],
-  "846ad05aa40f57bc": [["term", "select", { "cr": "Değişiklik isteği", "mr": "MR", "other": "PR" }], " ajan işlemleri"],
+  "846ad05aa40f57bc": [["term", "select", { "cr": "Change request", "mr": "MR", "other": "PR" }], " ajan işlemleri"],
   "d771ac9f7be68c82": "Yapay zeka yardımcıları",
   "ad03131bb7d27eb4": "Açıklamayı daralt",
   "da1a1a1b707bd671": "Açıklamayı genişlet",
@@ -5985,8 +5985,8 @@
   "b27e46db0aa49b8b": "Yanıtla",
   "116f7f1241573507": "Bu tartışma artık mevcut değil.",
   "c77dcd5536c20ccc": "Sağlayıcı değişikliği reddetti.",
-  "65532f45ab2a7a6f": [["term", "select", { "cr": "Değişiklik isteği", "mr": "Birleştirme isteği", "other": "Pull request" }], " başlığı"],
-  "cc01216ec16e1229": [["term", "select", { "cr": "Değişiklik isteği", "mr": "Birleştirme isteği", "other": "Pull request" }], " açıklaması"],
+  "65532f45ab2a7a6f": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " başlığı"],
+  "cc01216ec16e1229": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " açıklaması"],
   "a5f8407d3022c4c2": "Kod",
   "25aabb11cf5057a7": "Testler",
   "5adf6b20efd9050f": "Mock'lar",
@@ -6029,7 +6029,7 @@
   "1ccdf4fc5e883bf8": "kontrol bekliyor",
   "5c1d2b6a4c2adc66": "Kontroller başarılı",
   "0ebc3a7fd7185e43": "Kontroller bekliyor",
-  "26323b7aa6213dd0": [["term", "select", { "cr": "Değişiklik isteği", "mr": "Birleştirme isteği", "other": "Pull request" }], " ", ["number"]],
+  "26323b7aa6213dd0": [["term", "select", { "cr": "Change request", "mr": "Merge request", "other": "Pull request" }], " ", ["number"]],
   "fd57edb494033050": ["yığın ", ["position"], " / ", ["size"]],
   "786ba7fdc0d8c3cb": "Açmak için çift dokunun. Hızlı işlemler için dokunup basılı tutun.",
   "66f3d1a4e9616bf6": ["Eki görüntüle: ", ["caption"]],
@@ -6044,7 +6044,7 @@
   "a7a9ea62d26dafec": [["login"], " ekibinden inceleme iste"],
   "1bad334541b79533": [["login"], " kullanıcısından inceleme isteğini kaldır"],
   "8605ab45c828a00b": [["login"], " kullanıcısından inceleme iste"],
-  "8dd3f8630dfd203c": ["Bu ", ["term", "select", { "cr": "değişiklik isteği", "mr": "birleştirme isteği", "other": "pull request" }], " yüklenemedi."],
+  "8dd3f8630dfd203c": ["Bu ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " yüklenemedi."],
   "918b4496d1ae7122": "İnceleyen Kimliği",
   "f9d3c8aa453829ce": "İnceleme istemek için birine dokunun. İsteği kaldırmak için inceleme istenen kişiye dokunun. Değişiklikler bu sayfayı kapattığınızda gönderilir.",
   "8d3770f150f0bcb4": "İstendi",
@@ -6149,7 +6149,7 @@
   "dcb66ca96253d444": "Seçimi mesaj alanında alıntıla",
   "d1e9fedec3944e77": "Seçime yorum ekle",
   "2d6b4e67d9dec4b0": "İnceleme diff'i yok",
-  "7d35634b7d263808": "Bu konuşmada hazır tur diff'i yok ve çalışma ağacı diff'i boş.",
+  "7d35634b7d263808": "Bu konuşmada hazır tur diff'i yok ve worktree diff'i boş.",
   "3431477a42a1792e": "Bu diff boş.",
   "c3ceec490d628d41": "İnceleme kullanılamıyor",
   "e2688849f060f4c9": ["Bu turdaki ", { "i": 1, "v": "v" }, " değişiklikleri ", "listelenemiyor."],
@@ -6508,7 +6508,7 @@
   "890d9af4a3637219": ["Bu uygulamada ", { "i": 1, "v": "v" }, " için başka bir makinenin ulaşabileceği bir adres yok. Makinenin https veya Tailscale adresini girin."],
   "b45e9badadee2740": ["Bu ortam zaten ", { "i": 1, "v": "v" }, " ile bağlantılı. Ajan bu bağlantıyı olduğu gibi kullanabilir; erişimini Ayarlar → Ortamlar bölümünden değiştirebilirsiniz."],
   "f4df93b2da86737f": "Buradaki bir ajan, orada da buradaki kendi modundan daha fazla yetki almaz. Orada başlattığı konuşmalar, o ortamın kendi konuşmalarını, projelerini veya ayarlarını değiştiremez.",
-  "b82fac2740308147": [["term", "select", { "cr": ["Değişiklik isteği ", ["number"], ", ", ["title"]], "mr": ["Birleştirme isteği ", ["number"], ", ", ["title"]], "other": ["Pull request ", ["number"], ", ", ["title"]] }]],
+  "b82fac2740308147": [["term", "select", { "cr": ["Change request ", ["number"], ", ", ["title"]], "mr": ["Merge request ", ["number"], ", ", ["title"]], "other": ["Pull request ", ["number"], ", ", ["title"]] }]],
   "ea7d559887bee188": "ana bilgisayar durumu bekleniyor",
   "f6251d539d81d4bb": [["branch"], " dalıyla çakışıyor"],
   "80cef7d8c9f3f8c4": "çakışmalar var",
@@ -6848,9 +6848,9 @@
   "c222cb94d9e147e5": "başlık yeniden oluşturuluyor",
   "2dc9aa6d357cd5bd": "Kuyruktaki mesajı kaldır",
   "8354df41546ca2a0": [
-    ["term", "select", { "cr": "Bir değişiklik isteği URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin.", "mr": "Bir merge request URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin.", "other": "Bir pull request URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin." }]
+    ["term", "select", { "cr": "Bir change request URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin.", "mr": "Bir merge request URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin.", "other": "Bir pull request URL'si yapıştırın veya bu konuşmanın deposu için 123 / #123 girin." }]
   ],
-  "1e1ed38dd443dc18": [["term", "select", { "cr": "Değişiklik isteği URL'si veya #42", "mr": "Merge request URL'si veya #42", "other": "Pull request URL'si veya #42" }]],
+  "1e1ed38dd443dc18": [["term", "select", { "cr": "Change request URL'si veya #42", "mr": "Merge request URL'si veya #42", "other": "Pull request URL'si veya #42" }]],
   "5661986afecc9e5e": "Yönlendirme · okunmayı bekliyor",
   "270bc6ec122a3a2f": "Yönlendirme, çalışan komut bittikten sonra ajanın okumasını bekliyor",
   "f79d0bbc0cdc88f6": "Yönlendir",
@@ -6989,7 +6989,7 @@
   "3cfe94b56a7f1e0a": "Commit edilecek değişmiş dosya yok.",
   "615c79bda1e1db07": [["count", "plural", { "one": [["count"], " depo worktree'si"], "other": [["count"], " depo worktree'si"] }]],
   "7fc716a043339639": "Tur diff'lerini incele",
-  "c8bdf26aca4d8003": [["term", "select", { "cr": "URL veya numara ile değişiklik isteği ekle", "mr": "URL veya numara ile birleştirme isteği (MR) ekle", "other": "URL veya numara ile pull request ekle" }]],
+  "c8bdf26aca4d8003": [["term", "select", { "cr": "URL veya numara ile change request ekle", "mr": "URL veya numara ile merge request (MR) ekle", "other": "URL veya numara ile pull request ekle" }]],
   "a8820c942835b549": "Bu konuşmadan kaldır",
   "91a95f78cd6ddb01": "Depo proje tarafından izlenmeye devam eder",
   "7972b771c0723991": "Git deposu değil",
@@ -7735,7 +7735,7 @@
   "06d824749013e56a": "Grupta yeni konuşma",
   "3054a3b9fe618eeb": [["name"], " grubunda"],
   "99944d312e54b4b7": "Birleştirmeden önce tüm konuşmaları çözün.",
-  "75b83f2e72610e07": ["Ana makinenin bilinen son sürümü: ", ["version"]],
+  "75b83f2e72610e07": ["Ana bilgisayarın bilinen son sürümü: ", ["version"]],
   "65b8ffd0eb87c542": "Her satıra bir tane, sırayla. Her biri tam yazıldığı gibi iletilir; bu yüzden tırnak kullanmayın.",
   "da82f21d1959a5dc": "Özel model ekle",
   "3245c3d5a462059a": [["name"], " öğesini düzenle"],
@@ -7838,7 +7838,7 @@
   "6f9e1bc0ab328cd3": "Kayıtlı token yeni bir URL'ye gönderilmez. Yeni URL gerektiriyorsa token'ı yeniden girin.",
   "4c78d6804746db58": "Kayıtlı anahtar yeni bir URL'ye gönderilmez. Anahtarı yeniden girin.",
   "e5b72721f81ce828": "Limitler okunamadı",
-  "b75cd15ebeeef2b5": "Ana makinenin bilinen son sürümü",
+  "b75cd15ebeeef2b5": "Ana bilgisayarın bilinen son sürümü",
   "3945bcdfea44d57c": "T3 Connect şu anda yavaş olabilir veya ağınız onu engelliyor olabilir. Birkaç dakika sonra yeniden deneyin ya da başka bir ağ deneyin.",
   "49bebc42afdc9546": "Bu klasörün adı boşlukla bitiyor; proje yolları bunu koruyamaz. Klasörü yeniden adlandırıp tekrar seçin.",
   "1ffd2114f5398807": "T3 Connect oturumu kullanılamıyor.",
@@ -8249,7 +8249,7 @@
   "57b6da999c6ba69d": ".env dahil izlenmeyen ve yoksayılan dosyaları siler.",
   "5558452323257b22": "Hemen",
   "69753ecd20aba656": [["count", "plural", { "one": [["count"], " gün sonra"], "other": [["count"], " gün sonra"] }]],
-  "45ffede4af61398d": "Bir ana makine girin.",
+  "45ffede4af61398d": "Bir ana bilgisayar girin.",
   "a6ecfa64b994b766": [["credential"], ", ", ["environment"], " ortamından kaldırılsın mı?"],
   "32f06393420cf71c": "Yeniden kullanmak için tekrar girmeniz gerekir.",
   "f22f04439026c7a9": "Tokenlar",
@@ -8293,10 +8293,10 @@
   "db250ece72d9837f": ["Seçilen girişin oturumu kapalı olduğundan etkin ", ["cli"], " girişi kullanılıyor."],
   "0e943684150dec45": "Yakında",
   "99dc2bc33b72657d": "Hesaplar",
-  "21ea2281d6013397": ["Sunucunun ana makinesinde ", ["command"], " ile oturum açın, ardından yeniden tarayın."],
+  "21ea2281d6013397": ["Sunucunun ana bilgisayarında ", ["command"], " ile oturum açın, ardından yeniden tarayın."],
   "d1d9d4620f494634": ["Etkin ", ["cli"], " girişi (", ["account"], ")"],
   "9e3d153abaabcb02": ["Etkin ", ["cli"], " girişi"],
-  "853a79de0610ae31": "Bu ana makineyi kullan",
+  "853a79de0610ae31": "Bu ana bilgisayarı kullan",
   "3078f5b7463550d6": "Oturum açan hesap",
   "762c149e801b5e21": "Varsayılan hesap",
   "31f96e8cb5535c47": "Etkin girişi kullan",
