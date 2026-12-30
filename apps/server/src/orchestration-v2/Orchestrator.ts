@@ -13238,7 +13238,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  /** Gives back every thread the captain took over, before it goes away or stops being one. */
+  /** Gives back every thread the captain took over, before it stops being one. */
   const giveBackTakenOverThreads = Effect.fnUntraced(function* (
     command: OrchestrationV2ServerCommand,
     familyIds: ReadonlyArray<ThreadId>,
@@ -13324,10 +13324,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * the marker of that move away instead, so nobody hears of either.
    */
   const emitCaptainThreadNotice = Effect.fnUntraced(function* (
-    command: Extract<
-      OrchestrationV2ServerCommand,
-      { readonly type: "thread.captain.assign" | "thread.archive" }
-    >,
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.captain.assign" }>,
     captainThreadId: ThreadId,
     thread: OrchestrationV2AppThread,
     taken: boolean,
@@ -21065,12 +21062,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
-        // Threads a captain took over are the user's own and outlive it.
-        const givenBack = yield* giveBackTakenOverThreads(command, cascadeIds, events);
-        const deletedIds = cascadeIds.filter((threadId) => !givenBack.has(threadId));
         const plans = [
           yield* planDeletion(command),
-          ...(yield* Effect.forEach(deletedIds, (threadId) =>
+          ...(yield* Effect.forEach(cascadeIds, (threadId) =>
             planDeletion({
               ...command,
               commandId: CommandId.make(`${command.commandId}:cascade:${threadId}`),
@@ -21079,12 +21073,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )),
         ];
         return {
-          events: [...(yield* Ref.get(events)), ...plans.flatMap((plan) => plan.events)],
+          events: plans.flatMap((plan) => plan.events),
           effects: plans.flatMap((plan) => plan.effects),
           // A continuation would hold off the purge, and a late title would bring text back.
           // A start still opening its session would attach it after the detach above ran.
           cancelUnsettledEffects: {
-            threadIds: [command.threadId, ...deletedIds],
+            threadIds: [command.threadId, ...cascadeIds],
             effectTypes: [
               "provider-runtime.continue",
               "thread-title.generate",
@@ -21100,28 +21094,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unarchive": {
         const parent = yield* findThread(command.threadId);
         const parentArchivedAt = parent?.archivedAt ?? null;
-        let sideChatIds = cascadeIds;
-        if (command.type === "thread.archive" && parent?.captain != null) {
-          // The locks of all its threads are held, so this can move the ones it took over.
-          sideChatIds = yield* liveSideChatIds(command.threadId);
-          for (const { thread } of yield* takenOverThreads(command, cascadeIds)) {
-            yield* emitCaptainThreadNotice(
-              command,
-              command.threadId,
-              thread,
-              false,
-              yield* DateTime.now,
-              events,
-            );
-          }
-          yield* giveBackTakenOverThreads(command, cascadeIds, events);
-        }
         // The effects of the turns this archive stopped, which each thread's interrupt named.
         const abandoned = new Map<ThreadId, ReadonlyArray<OrchestrationEffectRequestV2["type"]>>();
         const own = yield* dispatchThreadMutation(command, events, effects);
         if (own !== undefined) abandoned.set(command.threadId, own.effectTypes);
         // Unarchive restores the side chats this parent's archive took, not ones archived before it.
-        for (const threadId of sideChatIds) {
+        for (const threadId of cascadeIds) {
           const sideChatArchivedAt = (yield* findThread(threadId))?.archivedAt ?? null;
           const follows =
             command.type === "thread.archive"
@@ -22251,12 +22229,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
       return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
     }
-    const isCaptainArchive =
-      command.type === "thread.archive" && (yield* findThread(command.threadId))?.captain != null;
-    if (
-      (command.type === "thread.archive" || command.type === "thread.unarchive") &&
-      !isCaptainArchive
-    ) {
+    if (command.type === "thread.archive" || command.type === "thread.unarchive") {
       return yield* threadDispatch.withLock(command.threadId, dispatchCascade(command));
     }
     const dispatchWithFamily = withFamilyLocks(commandThreadId(command), (familyIds) =>
@@ -22264,7 +22237,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (
       command.type === "thread.delete" ||
-      isCaptainArchive ||
       (command.type === "thread.captain.set" && !command.captain)
     ) {
       return yield* threadDispatch.withDeletionLock(dispatchWithFamily);

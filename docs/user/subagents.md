@@ -42,4 +42,4 @@ To hand a captain a thread you already have, drag the thread onto the captain in
 - The eye button in the thread details shows the work a captain keeps out of the chat.
 - The stop button stops the captain and every thread it runs.
 - **Stop being captain** turns it back into a normal thread and shows everything it did.
-- When you archive or delete a captain, or it stops being one, the threads you moved to it come back to your sidebar.
+- When you archive or delete a captain, its threads go with it, including the ones you moved to it. When it stops being a captain, the ones you moved to it come back to your sidebar.

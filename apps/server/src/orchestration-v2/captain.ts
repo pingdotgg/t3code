@@ -103,7 +103,6 @@ export const captainThreadNotice = (
   now: DateTime.Utc,
 ): SystemNotice => ({
   ...captainNotice(
-    // Archiving a captain gives back several threads with one command.
     `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}:${thread.id}`,
     captainThreadId,
     taken ? `Took over ${thread.title}` : `Gave back ${thread.title}`,

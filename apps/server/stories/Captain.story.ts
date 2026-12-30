@@ -597,50 +597,19 @@ describe("Spec: Captains", () => {
       },
     );
 
-    it.effect("deleting a captain keeps the threads it took over", () => {
-      const worker = Thread.ref("captain-worker");
-      return story(
-        ...startCaptain,
-        Story.runningTurn(thread, "fix the login crash"),
-        Story.when(Thread.moveToCaptain(thread, captain)),
-        Story.when(Thread.send(captain, "write the notes")),
-        Story.turnStarts(captain),
-        Story.when(Thread.delegate(captain, "draft them", { as: worker })),
-        Story.turnStarts(worker),
-        Story.when(Thread.delete(captain)),
-        Story.call(Provider.unloadThread, { threadId: worker }),
-        Story.succeed(Provider.unloadThread),
-        Story.call(Provider.unloadThread, { threadId: captain }),
-        Story.succeed(Provider.unloadThread),
-        Story.call(Provider.unloadThread, { threadId: worker }),
-        Story.succeed(Provider.unloadThread),
-        Story.projection(worker, ({ thread }) => assert.isNotNull(thread.deletedAt)),
-        runBy(null),
-        Story.runs(thread, ["running"]),
-      );
-    });
-
-    it.effect("archiving a captain gives back the threads it took over", () =>
+    it.effect("deleting a captain deletes the threads it took over", () =>
       story(
         ...startCaptain,
         Story.runningTurn(thread, "fix the login crash"),
         Story.emit(Provider.turnCompleted(thread)),
         Story.advance("10 seconds"),
         Story.when(Thread.moveToCaptain(thread, captain)),
-        Story.when(Thread.send(captain, "what is left?")),
-        Story.turnStarts(captain, /assigned these threads to you/),
-        Story.emit(sent("left", "Nothing.")),
-        Story.emit(Provider.turnCompleted(captain)),
-        Story.when(Thread.archive(captain)),
+        Story.when(Thread.delete(captain)),
         Story.call(Provider.unloadThread, { threadId: captain }),
         Story.succeed(Provider.unloadThread),
-        runBy(null),
-        Story.projection(thread, ({ thread }) => assert.isNull(thread.archivedAt)),
-        markers(["Took over thread:moved", "Gave back thread:moved"]),
-        Story.when(Thread.unarchive(captain)),
-        runBy(null),
-        Story.when(Thread.send(captain, "hi")),
-        Story.turnStarts(captain, /took these threads back/),
+        Story.call(Provider.unloadThread, { threadId: thread }),
+        Story.succeed(Provider.unloadThread),
+        Story.projection(thread, ({ thread }) => assert.isNotNull(thread.deletedAt)),
       ),
     );
 
