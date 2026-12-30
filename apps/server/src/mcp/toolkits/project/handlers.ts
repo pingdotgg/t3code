@@ -1,4 +1,5 @@
 import {
+  type EnvironmentId,
   GitRefName,
   MessageId,
   ThreadId,
@@ -10,7 +11,10 @@ import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpFailure,
+  orchestratorMcpOutsideLaunchNext,
+} from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
@@ -260,6 +264,23 @@ const agentProjectRow = ({
   ...(archivedAt == null ? {} : { archivedAt }),
 });
 
+/** A linked environment gets no `next`: its own caller may be a thread, which can be woken. */
+const withOutsideNext = (
+  scope: McpInvocationContext.McpInvocationScope,
+  launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+  environmentId?: EnvironmentId,
+) =>
+  scope.thread !== undefined || scope.client?.linked === true || launched.runId === null
+    ? launched
+    : {
+        ...launched,
+        next: orchestratorMcpOutsideLaunchNext({
+          ...(environmentId === undefined ? {} : { environmentId }),
+          threadId: launched.threadId,
+          runId: launched.runId,
+        }),
+      };
+
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
   (input, { runtimeMode, interactionMode, linkOrigin }) =>
@@ -318,7 +339,8 @@ const launchesThread = McpToolAccess.startsThreads(
       if (attachments.some((attachment) => !Claims.attachmentIsPendingUpload(attachment)))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: "A new thread accepts only pending attachment uploads.",
+          message:
+            "A new thread accepts only pending attachment uploads. Upload each file with t3_attachment_prepare_upload and pass the returned id; ids from sent messages cannot be reused. No thread was created.",
         });
       if (
         input.scratch === true &&
@@ -689,14 +711,14 @@ const launchesThread = McpToolAccess.startsThreads(
           runId: run.id,
           link: link ?? null,
         });
-      return {
+      return withOutsideNext(scope, {
         threadId: thread.id,
         link,
         projectId: thread.projectId,
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
-      };
+      });
     }),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
@@ -725,7 +747,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.delegatedFrom !== undefined ||
           input.workflowRun !== undefined
         )
-          return launched;
+          return withOutsideNext(scope, launched, environmentId);
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
         yield* SpawnGroup.groupSpawnedThread(
           scope,
