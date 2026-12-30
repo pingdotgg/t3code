@@ -2027,29 +2027,38 @@ export const layer: Layer.Layer<
           projection.thread,
           cut.run,
         ).pipe(Effect.orElseSucceed(() => true));
-        const messageIds = projection.runs.flatMap((sent) =>
-          !stopped &&
-          sent.ordinal <= cut.run.ordinal &&
-          sent.providerThreadId === providerThread.id &&
-          deliveredRunIds().has(sent.id)
-            ? [sent.userMessageId]
-            : [],
-        );
+        const sentRuns = stopped
+          ? []
+          : (yield* fullTurnRecords).runs.filter(
+              (sent) =>
+                sent.ordinal <= cut.run.ordinal &&
+                sent.providerThreadId === providerThread.id &&
+                (sent.status === "completed" || deliveredRunIds().has(sent.id)),
+            );
         const messages = yield* projectionStore
-          .getMessagesById(threadId, messageIds)
+          .getMessagesById(
+            threadId,
+            sentRuns.map((sent) => sent.userMessageId),
+          )
           .pipe(Effect.orElseSucceed(() => new Map<MessageId, typeof message>()));
+        const texts = sentRuns.map(({ userMessageId }) => {
+          const sent = messages.get(userMessageId);
+          return projectComposerContextForProvider({
+            text: sent?.text ?? "",
+            records: sent?.context?.records ?? [],
+          });
+        });
+        const lastCompleted = Math.max(
+          0,
+          sentRuns.findLastIndex((sent) => sent.status === "completed"),
+        );
         // As when the turn ends: an unknown answer resends the request rather than losing it.
         return yield* session
           .nativeTurnKept({
             providerThread,
             nativeTurnId: cut.nativeTurnId,
-            requestTexts: messageIds.map((id) => {
-              const sent = messages.get(id);
-              return projectComposerContextForProvider({
-                text: sent?.text ?? "",
-                records: sent?.context?.records ?? [],
-              });
-            }),
+            olderRequestTexts: texts.slice(0, lastCompleted),
+            requestTexts: texts.slice(lastCompleted),
           })
           .pipe(Effect.orElseSucceed(() => false));
       });

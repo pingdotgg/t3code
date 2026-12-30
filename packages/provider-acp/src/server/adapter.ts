@@ -13970,11 +13970,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 nativeTurnKept: Effect.fn("AcpAdapter.nativeTurnKept")(function* (turn: {
                   readonly providerThread: OrchestrationV2ProviderThread;
                   readonly nativeTurnId: string;
+                  readonly olderRequestTexts?: ReadonlyArray<string>;
                   readonly requestTexts?: ReadonlyArray<string>;
                 }) {
                   const squash = (text: string) => text.replace(/\s+/gu, " ").trim();
                   const sent = (turn.requestTexts ?? []).map(squash);
                   const request = sent.pop() ?? "";
+                  const earlier = [...(turn.olderRequestTexts ?? []).map(squash), ...sent];
                   const nativeId = turn.providerThread.nativeThreadRef?.nativeId;
                   if (
                     nativeId !== replayedSessionId ||
@@ -14002,7 +14004,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     replayed.some(
                       (text) =>
                         text === request ||
-                        (!sent.includes(text) && text.includes(request.slice(0, 200))),
+                        (!earlier.includes(text) && text.includes(request.slice(0, 200))),
                     )
                   );
                 }),
