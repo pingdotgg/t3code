@@ -483,9 +483,9 @@ const featureBranchNameFromSubject = (subject: string) =>
 
 function resolvePullRequestWorktreeLocalBranchName(
   pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
-  localBranches: ReadonlySet<string>,
+  localBranches: ReadonlySet<string> | null,
 ): string {
-  if (!pullRequest.isCrossRepository) {
+  if (localBranches === null) {
     return pullRequest.headBranch;
   }
 
@@ -1369,6 +1369,36 @@ export const make = Effect.gen(function* () {
         preferredName: preferredRemoteName,
         url: remoteUrl,
       });
+    },
+  );
+
+  // A PR within the parent repository can still share a branch name with this clone's fork.
+  const needsSeparatePullRequestBranch = Effect.fn("GitManager.needsSeparatePullRequestBranch")(
+    function* (cwd: string, pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo) {
+      if (pullRequest.isCrossRepository) return true;
+      const trackedRemote = yield* gitCore.readConfigValue(
+        cwd,
+        `branch.${pullRequest.headBranch}.remote`,
+      );
+      if (trackedRemote === null) return false;
+      const remoteUrl = yield* readRemoteUrl(cwd, trackedRemote);
+      const key = pullRequestRepositoryKey(pullRequest.url);
+      if (remoteUrl && key && sourceControlDefinitions.recognizeRemote(remoteUrl)) {
+        return (
+          sourceControlDefinitions.canonicalRepositoryKey(key) !==
+          sourceControlDefinitions.canonicalRepositoryKey(
+            sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
+          )
+        );
+      }
+      const repository = resolveHeadRepositoryNameWithOwner(pullRequest);
+      if (repository === null) {
+        return trackedRemote !== (yield* gitCore.resolvePrimaryRemoteName(cwd));
+      }
+      const headRemote = yield* ensurePullRequestHeadRemote(cwd, pullRequest, repository).pipe(
+        Effect.option,
+      );
+      return Option.isNone(headRemote) || trackedRemote !== headRemote.value;
     },
   );
 
@@ -4527,7 +4557,11 @@ export const make = Effect.gen(function* () {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
       } as const;
-      const localBranches = pullRequestWithRemoteInfo.isCrossRepository
+      const needsSeparateBranch = yield* needsSeparatePullRequestBranch(
+        input.cwd,
+        pullRequestWithRemoteInfo,
+      );
+      const localBranches = needsSeparateBranch
         ? new Set(
             (yield* gitCore.execute({
               operation: "GitManager.preparePullRequestThread.localBranches",
@@ -4538,7 +4572,7 @@ export const make = Effect.gen(function* () {
               .split("\n")
               .filter((name) => name.length > 0),
           )
-        : new Set<string>();
+        : null;
       const localPullRequestBranch = resolvePullRequestWorktreeLocalBranchName(
         pullRequestWithRemoteInfo,
         localBranches,
