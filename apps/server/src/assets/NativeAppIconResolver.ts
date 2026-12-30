@@ -18,7 +18,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Hex from "effect/encoding/Hex";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
@@ -58,13 +57,10 @@ const existingFile = Effect.fn("NativeAppIconResolver.existingFile")(function* (
 const commandOutput = Effect.fn("NativeAppIconResolver.commandOutput")(function* (
   command: string,
   args: ReadonlyArray<string>,
-  env?: Record<string, string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   return yield* spawner
-    .string(
-      ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore", env, extendEnv: true }),
-    )
+    .string(ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore" }))
     .pipe(Effect.timeout(COMMAND_TIMEOUT));
 });
 
@@ -141,11 +137,12 @@ const resolveApplicationPath = Effect.fn("NativeAppIconResolver.resolveApplicati
   return mostRecentlyUsed?.path ?? null;
 });
 
-const macIconSource = Effect.fn("NativeAppIconResolver.macIconSource")(function* (
+const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUncached")(function* (
   app: NativeAppIconReference,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
   const appPath = yield* resolveApplicationPath(app);
   if (!appPath) return null;
 
@@ -182,70 +179,13 @@ const macIconSource = Effect.fn("NativeAppIconResolver.macIconSource")(function*
   const appVersion =
     (yield* plistValue(infoPlistPath, "CFBundleVersion")) ||
     (yield* plistValue(infoPlistPath, "CFBundleShortVersionString"));
-  return {
-    key: `${canonicalAppPath}\0${appVersion}\0${sourceIconPath}`,
-    write: (output: string) =>
-      commandOutput("/usr/bin/sips", [
-        "-z",
-        String(ICON_SIZE),
-        String(ICON_SIZE),
-        "-s",
-        "format",
-        "png",
-        sourceIconPath,
-        "--out",
-        output,
-      ]),
-  };
-});
-
-// Rendering a link must never start its program or contact a UNC host. Only drive paths
-// qualify, and both paths travel as data, outside the fixed PowerShell source.
-const LOCAL_EXE = /^[a-z]:[\\/][^:]+\.exe$/i;
-const windowsIconSource = Effect.fn("NativeAppIconResolver.windowsIconSource")(function* (
-  app: NativeAppIconReference,
-) {
-  if (app._tag !== "app-path") return null;
-  const path = expandHomePath(app.path, yield* HostProcess.HomeDirectory);
-  if (!LOCAL_EXE.test(path) || containsControlCharacter(path)) return null;
-  const fs = yield* FileSystem.FileSystem;
-  const exe = yield* fs.realPath(path);
-  if (!LOCAL_EXE.test(exe)) return null;
-  const info = yield* fs.stat(exe);
-  if (info.type !== "File") return null;
-  const powershell = windowsPowerShellPath(yield* HostProcess.Environment);
-  return {
-    key: `${exe}\0${Option.getOrNull(info.mtime)?.getTime()}\0${info.size}`,
-    write: (output: string) =>
-      commandOutput(
-        powershell,
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
-$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:T3_ICON_EXE)
-$icon.ToBitmap().Save($env:T3_ICON_OUT, [System.Drawing.Imaging.ImageFormat]::Png)`,
-        ],
-        { T3_ICON_EXE: exe, T3_ICON_OUT: output },
-      ),
-  };
-});
-
-const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUncached")(function* (
-  app: NativeAppIconReference,
-) {
-  const platform = yield* HostProcess.Platform;
-  const source = yield* platform === "win32" ? windowsIconSource(app) : macIconSource(app);
-  if (!source) return null;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const config = yield* ServerConfig.ServerConfig;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const cacheKey = yield* digest
-    .digest(Digest.sha256, new TextEncoder().encode(source.key))
+    .digest(
+      Digest.sha256,
+      new TextEncoder().encode(`${canonicalAppPath}\0${appVersion}\0${sourceIconPath}`),
+    )
     .pipe(Effect.map(Hex.encode), Effect.orDie);
   const cacheDirectory = path.join(config.providerStatusCacheDir, "native-app-icons");
   const cachePath = path.join(cacheDirectory, `${cacheKey}-${ICON_SIZE}.png`);
@@ -256,7 +196,17 @@ const resolveNativeAppIconUncached = Effect.fn("NativeAppIconResolver.resolveUnc
     cacheDirectory,
     `.${cacheKey}-${process.pid}-${(yield* Clock.currentTimeMillis).toString(36)}-${yield* random.uuidV4()}.png`,
   );
-  yield* source.write(temporaryPath).pipe(
+  yield* commandOutput("/usr/bin/sips", [
+    "-z",
+    String(ICON_SIZE),
+    String(ICON_SIZE),
+    "-s",
+    "format",
+    "png",
+    sourceIconPath,
+    "--out",
+    temporaryPath,
+  ]).pipe(
     Effect.tap(() => fileSystem.rename(temporaryPath, cachePath)),
     Effect.ensuring(
       fileSystem.remove(temporaryPath).pipe(Effect.catchTags({ PlatformError: () => Effect.void })),
@@ -299,7 +249,7 @@ export const make = Effect.gen(function* () {
     app: NativeAppIconReference,
   ) {
     if (
-      (hostPlatform !== "darwin" && hostPlatform !== "win32") ||
+      hostPlatform !== "darwin" ||
       (app._tag === "display-name" && containsControlCharacter(app.displayName))
     ) {
       return null;

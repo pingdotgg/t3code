@@ -1,5 +1,5 @@
 import { AuthFilesystemReadScope, sessionGrantsScope } from "@t3tools/contracts/auth";
-import { appLinkIcon, nativeAppLinkTargets, type AppLinkContext } from "../appLinks.ts";
+import { nativeAppLinkTargets, type AppLinkContext } from "../appLinks.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
 import type {
   AssetCreateUrlInput,
@@ -357,14 +357,13 @@ export function createAssetEnvironmentAtoms<R, E>(
     }) =>
       Atom.make((get) => {
         const os = get(session.initialConfigValueAtom(environmentId))?.environment.platform.os;
-        if (os !== "darwin" && os !== "windows") return emptyIcons;
+        if (os !== "darwin") return emptyIcons;
         const auth = get(session.sessionStateValueAtom(environmentId));
         if (!auth || !sessionGrantsScope(auth, AuthFilesystemReadScope)) return emptyIcons;
         const connection = get(session.preparedConnectionValueAtom(environmentId));
         if (Option.isNone(connection)) return emptyIcons;
         const icons = new Map<string, string>();
         for (const { href, path } of targets) {
-          if (appLinkIcon(path, os) !== "native") continue;
           const resource = { _tag: "native-app-icon", app: { _tag: "app-path", path } } as const;
           const result = get(createUrl({ environmentId, input: { resource } }));
           const asset = assetUrlStateFromResult(result, connection.value.httpBaseUrl);

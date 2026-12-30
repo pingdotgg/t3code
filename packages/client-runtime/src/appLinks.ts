@@ -1,18 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
-import { resolveMarkdownFileLink } from "@t3tools/shared/markdownLinks";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { resolveMarkdownLinkPath } from "@t3tools/shared/fileLinks";
+import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
+import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
 
-function nativeAppPlatform(path: string) {
-  if (/\.app\/?$/i.test(path)) return "darwin";
-  if (/\.exe$/i.test(path)) return "windows";
-  return null;
-}
+const APP_BUNDLE = /\.app\/?$/i;
 
 export function appLinkIcon(path: string, os?: ExecutionEnvironmentPlatformOs) {
-  const platform = nativeAppPlatform(path);
-  if (platform) return platform === os ? "native" : "generic";
-  return /\.(?:appimage|desktop)$/i.test(path) ? "generic" : null;
+  if (APP_BUNDLE.test(path)) return os === "darwin" ? "native" : "generic";
+  return /\.(?:exe|appimage|desktop)$/i.test(path) ? "generic" : null;
 }
 
 export interface AppLinkContext {
@@ -21,16 +17,19 @@ export interface AppLinkContext {
 }
 
 export function mayContainNativeAppLink(text: string) {
-  return /\.(?:app|exe)\b/i.test(text);
+  // The extension itself can be percent-encoded. Only decode individual destinations.
+  return /\.app\b|%[\da-f]{2}/i.test(text);
 }
 
-// Native markdown views collect their links by URL before asking for any icons.
 export function nativeAppLinkTargets(urls: Iterable<string>, cwd: string | null) {
   const targets: Array<{ href: string; path: string }> = [];
   for (const href of urls) {
     if (!mayContainNativeAppLink(href)) continue;
-    const path = resolveMarkdownFileLink(href, cwd ?? undefined)?.position.path;
-    if (path && !isNetworkPath(path) && nativeAppPlatform(path)) targets.push({ href, path });
+    const source = parseMarkdownFileLink(href)?.path;
+    if (!source || !APP_BUNDLE.test(source)) continue;
+    // Keep ~/ intact for the host to expand, even when the workspace is under another home.
+    const path = cwd ? resolveMarkdownLinkPath(source, cwd) : source;
+    if (isHostPath(path) && !isNetworkPath(path)) targets.push({ href, path });
   }
   return targets;
 }
