@@ -54,6 +54,8 @@ interface CommandScope {
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
+// The global scopes again by window, so a widget asking about one key does not walk every pop-out's.
+const globalScopesByView = new Map<Window, CommandScope[]>();
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   const doc = eventDocument(event);
@@ -123,14 +125,18 @@ export function hasCommandForKeyDown(event: KeyboardEvent): boolean {
 
 /**
  * Whether this keydown runs `command` in a bubble-phase scope, for a widget that must not act on
- * the same key. Only scopes handling the command are resolved, so other keys cost a lookup each.
+ * the same key. Only this window's scopes that handle the command are resolved.
  */
 export function runsCommandOnKeyDown(event: KeyboardEvent, command: KeybindingCommand): boolean {
-  return globalScopes.some(
-    (scope) =>
-      scope.commands[command] !== undefined &&
-      hearsKeyDown(scope, event) &&
-      scopeCommand(scope, event) === command,
+  const scopes = globalScopesByView.get(event.view ?? window);
+  return (
+    scopes !== undefined &&
+    scopes.some(
+      (scope) =>
+        scope.commands[command] !== undefined &&
+        (!scope.options.when || scope.options.when(event)) &&
+        scopeCommand(scope, event) === command,
+    )
   );
 }
 
@@ -181,8 +187,23 @@ export function registerCommands(
   commands: CommandHandlers,
   options: CommandScopeOptions = {},
 ): () => void {
-  const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
-  return pushScope(scopes, { commands, options });
+  const scope = { commands, options };
+  if (options.observe) return pushScope(observerScopes, scope);
+  if (options.capture) return pushScope(captureScopes, scope);
+  const stop = pushScope(globalScopes, scope);
+  if (typeof window === "undefined") return stop;
+  const view = options.view ?? window;
+  const viewScopes = globalScopesByView.get(view) ?? [];
+  globalScopesByView.set(view, viewScopes);
+  viewScopes.push(scope);
+  return () => {
+    stop();
+    const index = viewScopes.lastIndexOf(scope);
+    if (index !== -1) viewScopes.splice(index, 1);
+    if (viewScopes.length === 0 && globalScopesByView.get(view) === viewScopes) {
+      globalScopesByView.delete(view);
+    }
+  };
 }
 
 /**

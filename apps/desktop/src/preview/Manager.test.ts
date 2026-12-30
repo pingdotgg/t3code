@@ -710,6 +710,8 @@ describe("PreviewManager", () => {
         };
         let reloaded = Promise.withResolvers<void>();
         preview.reload.mockImplementation(() => reloaded.resolve());
+        const mousePressed = Promise.withResolvers<void>();
+        const mouseAnswer = Promise.withResolvers<unknown>();
         Object.assign(preview.webContents, {
           getUserAgent: () => "Electron",
           once: vi.fn(),
@@ -723,6 +725,10 @@ describe("PreviewManager", () => {
             off: vi.fn(),
             // Chromium shows the guest a relayed key before it answers the command.
             sendCommand: vi.fn(async (method: string, params?: { autoRepeat?: boolean }) => {
+              if (method === "Input.dispatchMouseEvent") {
+                mousePressed.resolve();
+                return mouseAnswer.promise;
+              }
               if (method !== "Input.dispatchKeyEvent") return undefined;
               emit(
                 "before-input-event",
@@ -781,6 +787,32 @@ describe("PreviewManager", () => {
         emit("will-prevent-unload", unloadEvent);
         expect(showMessageBoxSync).not.toHaveBeenCalled();
         expect(unloadEvent.preventDefault).not.toHaveBeenCalled();
+
+        // A person's own refresh keeps this window's box while an agent's press awaits its answer.
+        watchMacKeyHold.mockReturnValue(() => false);
+        yield* host.handleCommandLine(
+          JSON.stringify({
+            type: "cdp",
+            ...serverTab,
+            message: JSON.stringify({
+              id: 4,
+              method: "Input.dispatchMouseEvent",
+              params: { type: "mousePressed", x: 1, y: 1, button: "left", clickCount: 1 },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+        yield* Effect.promise(() => mousePressed.promise);
+        reloaded = Promise.withResolvers<void>();
+        emit(
+          "before-input-event",
+          { preventDefault: vi.fn() },
+          { type: "keyDown", key: "r", code: "KeyR", meta: true },
+        );
+        yield* Effect.promise(() => reloaded.promise);
+        mouseAnswer.resolve({});
+        emit("will-prevent-unload", unloadEvent);
+        expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 

@@ -1724,7 +1724,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (isPreviewRefreshShortcut(input, hostPlatform) && !input.isComposing) {
         event.preventDefault();
         // A relayed key carries its own repeat mark; this keyboard only knows a person's key here.
-        const relayed = browserHost.relaysPress(wc);
+        const relayed = browserHost.takeRelayedKeyDown(wc, input);
         if (input.isAutoRepeat || (!relayed && isRefreshHeld())) return;
         if (!relayed && hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
         runFork(
