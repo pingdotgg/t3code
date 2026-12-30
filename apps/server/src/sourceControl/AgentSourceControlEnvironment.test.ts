@@ -11,8 +11,9 @@ import { SourceControlDrivers } from "./builtInDrivers.ts";
 const github = SourceControlProviderKind.make("github");
 
 // regression: #69097 a repository read that Git did not answer read as "no login chosen"
-it.effect("names a checkout's last account, without its token, while Git does not answer", () => {
+it.effect("asks the checkout's last forge for its account while Git does not answer", () => {
   let git: "answers" | "stalls" | "no remote" = "answers";
+  let chosen = true;
   return Effect.gen(function* () {
     const { forCheckout } = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const read = Effect.map(forCheckout("/repo"), ({ GH_TOKEN }) =>
@@ -22,6 +23,10 @@ it.effect("names a checkout's last account, without its token, while Git does no
     git = "stalls";
     assert.equal(yield* read, "github.com/work=");
     assert.isNull(yield* Effect.map(forCheckout("/other"), ({ GH_TOKEN }) => GH_TOKEN ?? null));
+    // The driver reads Settings on every call, so a login turned off there is not named.
+    chosen = false;
+    assert.isNull(yield* read);
+    chosen = true;
     git = "no remote";
     assert.isNull(yield* read);
     git = "stalls";
@@ -61,10 +66,19 @@ it.effect("names a checkout's last account, without its token, while Git does no
               kinds: [github],
               get: () =>
                 Effect.succeed({
-                  agentEnvironment: () =>
-                    Effect.succeed({
-                      GH_TOKEN: Redacted.make("work-token", { label: "github.com/work" }),
-                    }),
+                  agentEnvironment: (
+                    _cwd: string,
+                    options?: { readonly repositoryUnread?: boolean },
+                  ) =>
+                    Effect.succeed(
+                      chosen
+                        ? {
+                            GH_TOKEN: Redacted.make(options?.repositoryUnread ? "" : "work-token", {
+                              label: "github.com/work",
+                            }),
+                          }
+                        : {},
+                    ),
                 } as never),
               loaded: () => [],
             }),

@@ -5698,6 +5698,32 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reopens an idle process for changed folders even when the token is not read", () =>
+    Effect.gen(function* () {
+      const withToken = (token: string) => ({
+        GH_TOKEN: Redacted.make(token, { label: "github.com/work" }),
+      });
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Request 1", {
+        runtimePolicy: {
+          environment: withToken("work-token"),
+          workspace: {
+            folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
+            extraRoots: ["/elsewhere/foo"],
+          },
+        },
+      });
+      const originalOpts = h.claude.latestOptions();
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", {
+        runtimePolicy: { environment: withToken(""), workspace: undefined },
+      });
+      yield* h.finishTurn("Understood.");
+      assert.notStrictEqual(h.claude.latestOptions(), originalOpts);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("reverting a refused message during background work", () => {
     const reply = "00000000-0000-4000-8000-00000000a001";
     const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>

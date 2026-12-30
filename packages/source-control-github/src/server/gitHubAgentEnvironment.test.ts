@@ -233,6 +233,31 @@ describe("GitHubAgentEnvironment", () => {
       });
       git = "times out";
       expect(yield* read).toBeNull();
+
+      const settings = (yield* SourceControlHost.SourceControlHost).settings;
+      yield* settings.update({
+        sourceControlHosts: {
+          github: { hosts: { "github.com": { enabled: true, account: "work" } } },
+        },
+      });
+      git = "answers";
+      expect(yield* read).toBe("github.com/work=work-token");
+      // A caller that could not read the repository gets the account without a Git read here.
+      expect((yield* environmentFor("/repo", { repositoryUnread: true })).GH_TOKEN?.label).toBe(
+        "github.com/work",
+      );
+      // A login now preferred for the repository must not run as the one it falls back to.
+      yield* settings.update({
+        sourceControlHosts: {
+          github: {
+            hosts: {
+              "github.com": { enabled: true, account: "work", repositories: { "acme/web": "new" } },
+            },
+          },
+        },
+      });
+      git = "times out";
+      expect(yield* read).toBeNull();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

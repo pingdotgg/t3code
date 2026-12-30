@@ -4798,6 +4798,11 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
 }
 
 // Live-query reuse must include MCP pre-approvals, which can differ for the same policy key.
+const sameClaudeWorkspace = (
+  left: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
+  right: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
+) => JSON.stringify(left) === JSON.stringify(right);
+
 export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
   mcpOverrides: {
@@ -17268,14 +17273,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // A changed folder list or a renewed token alone must not end background work, including a
           // finished task whose notification has not arrived yet; a later process picks them up.
-          // A token not read in time keeps its account's process, working or idle.
+          // A token not read in time keeps its account's process; an idle one only with its folders.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            (environmentIsPartial ||
+            ((environmentIsPartial &&
+              sameClaudeWorkspace(
+                existing.runtimePolicy.workspace,
+                turnInput.runtimePolicy.workspace,
+              )) ||
               (yield* liveProcessRunsBackgroundWork(existing)) ||
               openAppToolCalls.size > 0 ||
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)

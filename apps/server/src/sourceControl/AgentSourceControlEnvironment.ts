@@ -1,8 +1,9 @@
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { SourceControlDrivers } from "./builtInDrivers.ts";
@@ -37,32 +38,28 @@ export const layer = Layer.effect(
     if (Option.isNone(identities) || Option.isNone(drivers)) {
       return none;
     }
-    // Whose variables a checkout last got, by label and without the values.
-    const lastAccounts = new Map<string, Readonly<Record<string, Redacted.Redacted<string>>>>();
-    const remember = (
-      cwd: string,
-      environment: Readonly<Record<string, Redacted.Redacted<string>>>,
-    ) => {
-      const accounts = Object.entries(environment).flatMap(([name, { label }]) =>
-        label === undefined ? [] : [[name, Redacted.make("", { label })] as const],
-      );
-      lastAccounts.delete(cwd);
-      if (accounts.length > 0) lastAccounts.set(cwd, Object.fromEntries(accounts));
-      if (lastAccounts.size > REMEMBERED_CHECKOUTS) {
-        lastAccounts.delete(lastAccounts.keys().next().value!);
-      }
-      return environment;
-    };
+    // The forge each checkout was last read as. Bounded: the oldest checkout is dropped.
+    const lastProviders = new Map<string, SourceControlProviderKind>();
     return AgentSourceControlEnvironment.of({
       forCheckout: Effect.fn("AgentSourceControlEnvironment.forCheckout")(function* (cwd) {
-        // Git not answering says nothing about the account, so agents running as it are kept.
         const identity = yield* identities.value.resolve(cwd).pipe(Effect.option);
-        if (Option.isNone(identity)) return lastAccounts.get(cwd) ?? NONE;
+        const provider = Option.isNone(identity)
+          ? lastProviders.get(cwd)
+          : identity.value?.provider;
+        if (Option.isSome(identity)) {
+          lastProviders.delete(cwd);
+          if (provider !== undefined) lastProviders.set(cwd, provider);
+          if (lastProviders.size > REMEMBERED_CHECKOUTS) {
+            lastProviders.delete(lastProviders.keys().next().value!);
+          }
+        }
         // A checkout without a forge gets nothing from one.
-        if (identity.value?.provider === undefined) return remember(cwd, NONE);
-        const driver = yield* drivers.value.get(identity.value.provider);
-        if (driver?.agentEnvironment === undefined) return remember(cwd, NONE);
-        return remember(cwd, yield* driver.agentEnvironment(cwd));
+        if (provider === undefined) return NONE;
+        const driver = yield* drivers.value.get(provider);
+        if (driver?.agentEnvironment === undefined) return NONE;
+        // Git not answering says nothing about the account: the driver names its last one, read
+        // against Settings and without a Git read of its own, so agents running as it are kept.
+        return yield* driver.agentEnvironment(cwd, { repositoryUnread: Option.isNone(identity) });
       }),
     });
   }),

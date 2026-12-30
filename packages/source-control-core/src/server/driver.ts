@@ -80,10 +80,12 @@ export interface SourceControlDriverInstance {
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
    * account Settings chose for the repository there. Empty when nothing was chosen. When the
-   * lookup did not finish, the last account's variable with its label and an empty value.
+   * lookup did not finish, or the caller could not read the repository, the last account's
+   * variable with its label and an empty value, if Settings still choose it the same way.
    */
   readonly agentEnvironment?: (
     cwd: string,
+    options?: { readonly repositoryUnread?: boolean },
   ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
 }
 

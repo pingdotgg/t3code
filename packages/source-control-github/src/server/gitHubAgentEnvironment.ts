@@ -74,9 +74,15 @@ export const make = Effect.gen(function* () {
 
   // A git or gh that did not answer says nothing about the login, so the checkout's last one is
   // named again with an empty value: its running agents are kept, and no token is remembered.
-  const lastLogin = new Map<string, { host: string; repository: string; account: string }>();
+  const lastLogin = new Map<
+    string,
+    { host: string; repository: string; account: string; chosen: string }
+  >();
 
-  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {
+  return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (
+    cwd: string,
+    options?: { readonly repositoryUnread?: boolean },
+  ) {
     const settings = yield* sourceControlHost.settings.get.pipe(Effect.option);
     if (Option.isNone(settings)) return NONE;
     const { hosts } = readSourceControlHostSettings(
@@ -96,11 +102,12 @@ export const make = Effect.gen(function* () {
       last?.host === host &&
       last.repository === repository &&
       hosts[host]?.enabled !== false &&
-      hostAccountsFor(hosts[host], repository).includes(last.account)
+      // The same logins in the same order: a newly preferred one must not run as the old.
+      hostAccountsFor(hosts[host], repository).join("\n") === last.chosen
         ? { GH_TOKEN: Redacted.make("", { label: `${host}/${last.account}` }) }
         : forget();
     if (!mayApply) return forget();
-    const locator = yield* repositoryOf(cwd);
+    const locator = options?.repositoryUnread ? UNANSWERED : yield* repositoryOf(cwd);
     if (locator === UNANSWERED) {
       return last === undefined ? NONE : unanswered(last.host, last.repository);
     }
@@ -118,7 +125,7 @@ export const make = Effect.gen(function* () {
     const { account, source, token } = credential.success;
     if (source !== "gh" || account === undefined || !chosen.includes(account)) return forget();
     lastLogin.delete(cwd);
-    lastLogin.set(cwd, { host: locator.host, repository, account });
+    lastLogin.set(cwd, { host: locator.host, repository, account, chosen: chosen.join("\n") });
     if (lastLogin.size > REMEMBERED_CHECKOUTS) lastLogin.delete(lastLogin.keys().next().value!);
     return {
       GH_TOKEN: Redacted.make(Redacted.value(token), { label: `${locator.host}/${account}` }),
