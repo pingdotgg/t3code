@@ -14,6 +14,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
@@ -76,7 +77,8 @@ function ExpandableSearch({
 }
 
 const FIND_BLOCKER_SELECTOR =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([data-slot="toast-popup"]):not([role="tooltip"]), [data-context-menu="true"], [data-keybinding-capture]';
+const OPEN_OVERLAY_SELECTOR = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}, [role="alertdialog"][aria-modal="true"], dialog[open]`;
 
 export function PullRequestsColumn({
   refreshing,
@@ -150,7 +152,11 @@ export function PullRequestsColumn({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (!isPullRequestSearchShortcut(event)) return;
-      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
+      if (
+        (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) ||
+        document.querySelector(OPEN_OVERLAY_SELECTOR) !== null
+      )
+        return;
       event.preventDefault();
       // A closed topbar search has no input yet; opening it mounts one that focuses itself.
       if (condensed) setSearchOpen(true);
