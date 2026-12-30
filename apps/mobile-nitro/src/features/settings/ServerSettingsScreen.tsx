@@ -420,6 +420,14 @@ export function ServerSettingsScreen() {
       ({ environment }) =>
         environment.serverConfig.environment.capabilities.worktreesDirectory === true,
     );
+  const offersFastCheckout =
+    page === "worktrees" &&
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every(
+      ({ environment }) =>
+        environment.serverConfig.environment.capabilities.fastWorktreeCheckout === true,
+    );
   const texts = useWorktreeTexts({
     targetsKey,
     saved: {
@@ -1042,6 +1050,25 @@ export function ServerSettingsScreen() {
                 />
               ) : null}
             </GroupedSection>
+            {offersFastCheckout ? (
+              <GroupedSection
+                footer={
+                  managed("fastWorktreeCheckout") ??
+                  m(
+                    msg(
+                      "Speed up new worktrees by caching on macOS or preparing them while you type.",
+                    ),
+                  )
+                }
+              >
+                <SettingSwitch
+                  page={settingsPage}
+                  setting="fastWorktreeCheckout"
+                  icon="bolt.circle"
+                  title={m(msg("Fast worktree checkout"))}
+                />
+              </GroupedSection>
+            ) : null}
             <BranchNamesSection
               mode={uniform("branchNamingMode")}
               texts={texts}
