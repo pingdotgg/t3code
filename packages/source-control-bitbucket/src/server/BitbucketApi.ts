@@ -30,7 +30,7 @@ import {
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { sanitizeBranchFragment } from "@t3tools/shared/git";
+import { decodeGitRemotePathSeparators, sanitizeBranchFragment } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
 import { definition } from "../shared/definition.ts";
@@ -503,7 +503,7 @@ function parseBitbucketRemoteUrl(remoteUrl: string): BitbucketRepositoryLocator 
   }
 
   try {
-    return parseBitbucketRepositorySlug(new URL(trimmed).pathname);
+    return parseBitbucketRepositorySlug(new URL(decodeGitRemotePathSeparators(trimmed)).pathname);
   } catch {
     return null;
   }
