@@ -44,22 +44,6 @@ import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
 import * as TandemUnread from "./TandemUnread.ts";
 
-export interface Words {
-  /** One utterance; the same id again rewrites it. Typed ones begin with `typed:`. */
-  readonly id: string;
-  /** All of it so far. */
-  readonly text: string;
-  readonly final: boolean;
-  /** Typed words are finished and never change. */
-  readonly typed: boolean;
-  /** How long ago the microphone last heard a voice, as speech recognition runs behind. */
-  readonly quietMs?: number;
-  /** This Mac's count of the utterance's versions; the call counts its own. */
-  readonly rev?: number | undefined;
-  /** Set when the cluster call heard them, and so decides on them. */
-  readonly call?: TandemCallSource.HeardByCall | undefined;
-}
-
 /** What the pill does for the session. */
 export type SessionOutput =
   | { readonly kind: "reply"; readonly text: string; readonly subjectChanged: boolean }
@@ -84,7 +68,7 @@ export class TandemSession extends Context.Service<
      * Takes words; false when the pill's thread has to, because no source can decide. Tandem's own
      * voice is always taken.
      */
-    readonly hear: (words: Words) => Effect.Effect<boolean>;
+    readonly hear: (words: TandemReading.Words) => Effect.Effect<boolean>;
     /** The pill opened: gets a source ready, trying again after a failure. */
     readonly opened: Effect.Effect<void>;
     /** One line about the screen, for the next decision. */
@@ -342,8 +326,6 @@ export const make = Effect.gen(function* () {
         yield* log.append(effect.entry);
         return;
       case "reply":
-        yield* PubSub.publish(outputs, effect);
-        return;
       case "listen":
         yield* PubSub.publish(outputs, effect);
         return;
@@ -548,7 +530,7 @@ export const make = Effect.gen(function* () {
     event: (event) => onCall(event),
   });
 
-  const isOld = (words: Words, path: TandemBoard["path"]) =>
+  const isOld = (words: TandemReading.Words, path: TandemBoard["path"]) =>
     Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {

@@ -21,6 +21,7 @@ import * as TandemCallSource from "./TandemCallSource.ts";
 import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
+import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
@@ -122,7 +123,7 @@ const makeSession = (
       session: {
         ...session,
         // No two things are said at the very same moment.
-        hear: (words: TandemSession.Words) =>
+        hear: (words: TandemReading.Words) =>
           TestClock.adjust("1 milli").pipe(Effect.andThen(session.hear(words))),
       },
       decide: yield* Deferred.await(decider),
