@@ -47,13 +47,14 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
 
 const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   description:
-    "Send a Markdown message to the user, shown verbatim. In this thread they see only these messages; all other text, tool calls, and thread reports are hidden. When you need a decision or answer, put it in `question`, never only in `message`; it alerts them with a card. If the user wrote while you were working, this fails and returns what they wrote. Account for it, then call again.",
+    "Send a Markdown message to the user, shown verbatim; all other text, tool calls, and thread reports are hidden. Use for user replies, combined results, urgent findings, or blocking questions, not per-step updates. Put any question in `question`, never only in `message`. If the user wrote meanwhile, this fails and returns their message; account for it and call again.",
   parameters: Schema.Struct({
     ...SendToUserTool.parametersSchema.fields,
     question: Schema.optional(
       Schema.Struct({
         text: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(500)).annotate({
-          description: "The single decision or question you need. Do not repeat it in `message`.",
+          description:
+            "Must stand alone for someone who forgot everything above: name the thing in plain words, why it matters, and what happens for each choice. Do not repeat it in `message`.",
         }),
         choices: Schema.optional(
           Schema.Array(Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(120)))
@@ -66,7 +67,7 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
       }),
     ).annotate({
       description:
-        "Ask the user without pausing your turn. Shows a card; their answer arrives as a message. Anything else they write closes it.",
+        "Ask the user without pausing your turn. Shows an alert card; their answer arrives as a message, and anything else they write closes it. Put related open questions in one message when you can.",
     }),
   }),
   success: SendToUserTool.successSchema,
@@ -88,7 +89,7 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const UserStatusUpdateTool = Tool.make(USER_STATUS_UPDATE_TOOL_NAME, {
-  description: `Set the one-line status under this captain's title on its sidebar card. Each call replaces the last one and stays when idle, so never leave it claiming work that ended. Update it when you start, change, or finish work, when a wake changes where the job stands, or before ending a turn if the line is no longer true. Skip it if nothing changed. Name the work or outcome, never helper threads or counts; the card already shows title, working state, live thread count, and prompts. Sends no message or notification and does not answer the user; when they write, call \`${MESSAGE_USER_TOOL_NAME}\` first.`,
+  description: `Set the one-line status under this captain's title on its sidebar card. Each call replaces the last one and stays when idle, so never leave it claiming work that ended. Change it only when the job itself changes state (started, needs the user, done), not between steps. Name the overall job or outcome, never the current step, helper threads or counts; the card already shows title, working state, live thread count, and prompts. Sends no message or notification and does not answer the user; when they write, call \`${MESSAGE_USER_TOOL_NAME}\` first.`,
   parameters: Schema.Struct({
     status: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({
       description:

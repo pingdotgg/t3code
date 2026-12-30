@@ -61,7 +61,7 @@ describe("Spec: Captains", () => {
       Story.when(Thread.queue(captain, "a worker finished", { createdBy: "agent" })),
       Story.turnStarts(
         captain,
-        /^a worker finished\n\n\[[^[]*only if the user needs an answer, outcome, or plan change\. [^[]*\]$/,
+        /^a worker finished\n\n\[[^[]*only when a request finishes[^[]*\]$/,
       ),
       Story.emit(Provider.assistantMessage(captain, "Noted, nothing to report.")),
       Story.emit(Provider.turnCompleted(captain)),
