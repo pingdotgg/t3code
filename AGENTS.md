@@ -151,6 +151,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | OpenUI answers (generative UI in chat)     | [22_openui.md](docs/internals/22_openui.md)                                                                                                                                                       |
 | Mobile account & Team Relay tunnel         | [23_mobile-account.md](docs/internals/23_mobile-account.md)                                                                                                                                       |
 | Problem reports & the software factory     | [25_problem-reports.md](docs/internals/25_problem-reports.md)                                                                                                                                     |
+| Tandem live session (orchestrator)         | [26_tandem-turns-redesign.md](docs/internals/26_tandem-turns-redesign.md)                                                                                                                         |
 
 ## Taste
 
