@@ -60,9 +60,9 @@ function BrowserBar(
   const m = useMessages();
   const theme = useTheme();
   const { ink, scheme } = browserInk(props.surface);
-  // TextInput always draws in the app theme's colors, so on a page of the opposite shade the
-  // address needs the theme's own surface behind it.
-  const themedField = scheme !== theme.appearance;
+  // Android's TextInput always draws in the app theme's colors, so on a page of the opposite shade
+  // the address needs the theme's own surface behind it. On iOS it follows the glass's colorScheme.
+  const themedField = Platform.OS === "android" && scheme !== theme.appearance;
   const fieldInk = themedField ? theme.foreground : ink;
   return (
     <View
