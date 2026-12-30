@@ -290,7 +290,9 @@ function UsageScreen(props: {
         id: `environment:${environment.environmentId}`,
         title: environment.label,
         icon: symbolOf(environment.environmentId),
-        subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
+        ...(showingLimits
+          ? {}
+          : { subtitle: usageEnvironmentStatus(environment, refreshingUsage, m) }),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>

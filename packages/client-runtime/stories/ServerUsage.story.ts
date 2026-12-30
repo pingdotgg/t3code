@@ -82,7 +82,7 @@ describe("Spec: Server Usage Summary", () => {
           "hydrates provisional -> notModified -> awaitRefresh cleanly",
           (settled, { requests }) => {
             expect(requests).toEqual([
-              { ...revInput, provisional: true },
+              { ...revInput, provisional: true, maxStaleMs: 60_000 },
               { ...revInput, maxStaleMs: 60_000, ifRevision: "rev-1" },
               { ...revInput, awaitRefresh: true, maxStaleMs: 60_000, ifRevision: "rev-1" },
             ]);
@@ -152,7 +152,10 @@ describe("Spec: Server Usage Summary", () => {
           host,
           "other window stays automatic while rolled-over window makes one forced read",
           (_summary, { newRequests }) => {
-            expect(newRequests).toEqual([{ ...other, provisional: true }, next]);
+            expect(newRequests).toEqual([
+              { ...other, provisional: true, maxStaleMs: 60_000 },
+              next,
+            ]);
           },
         ),
       );
