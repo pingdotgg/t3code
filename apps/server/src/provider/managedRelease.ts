@@ -11,7 +11,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { resolveCommandPath } from "@t3tools/shared/shell";
+import { CommandResolutionCache, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -66,23 +66,23 @@ export const customBinaryPaths = Effect.fn("customBinaryPaths")(function* (
   const entries = { [defaultInstanceIdForDriver(CODEX)]: { driver: CODEX }, ...instances };
   for (const { driver, config, environment } of Object.values<ProviderInstanceConfig>(entries)) {
     const configured = hasBinaryPath(config) ? config.binaryPath.trim() : "";
-    const command = driver === CODEX && !usesManagedSetup(config) ? "codex" : "";
-    const binaryPath = expandHomePath(configured || command, home);
+    const binaryPath = expandHomePath(configured || (driver === CODEX ? "codex" : ""), home);
     if (!binaryPath) continue;
+    // Managed Codex starts T3 Code's own executable and only carries the default name.
+    if (driver === CODEX && binaryPath === "codex" && usesManagedSetup(config)) continue;
     const searchesPath = !binaryPath.includes("/") && !(windows && binaryPath.includes("\\"));
     const hasSecretPath = environment?.some(
       ({ name, value }) =>
         (windows ? name.toUpperCase() : name) === "PATH" && typeof value !== "string",
     );
-    if (searchesPath && hasSecretPath) {
-      // Managed Codex starts T3 Code's own executable and only carries the default name.
-      if (driver === CODEX && binaryPath === "codex" && usesManagedSetup(config)) continue;
-      return null;
-    }
+    if (searchesPath && hasSecretPath) return null;
     const env = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
-    const resolved = yield* resolveCommandPath(binaryPath, { env });
+    // A cached hit or miss can hide the executable a new process would start.
+    const resolved = yield* resolveCommandPath(binaryPath, { env }).pipe(
+      Effect.provideService(CommandResolutionCache, new Map()),
+    );
     paths.push(binaryPath, ...(resolved === null ? [] : [resolved]));
   }
   return paths;
