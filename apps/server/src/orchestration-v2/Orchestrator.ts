@@ -278,6 +278,7 @@ import {
   type ActiveThreadPageQuery,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type ShellSnapshotRead,
   isQuietRunForShell,
   isSilentRunForShell,
 } from "./ProjectionStore.ts";
@@ -792,10 +793,7 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
-  ) => Effect.Effect<
-    Effect.Effect<OrchestrationV2ThreadShellSnapshot, OrchestratorV2Error>,
-    OrchestratorV2Error
-  >;
+  ) => Effect.Effect<Effect.Effect<ShellSnapshotRead, OrchestratorV2Error>, OrchestratorV2Error>;
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, OrchestratorV2Error>;

@@ -3617,6 +3617,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    // Pages walk the same tree newest-created first and say when older members remain.
+    const familyPage = (before?: number) =>
+      store
+        .readShellSnapshot({
+          location: "active",
+          familyOf: id("child"),
+          familyPage: { limit: 2, before },
+        })
+        .pipe(Effect.flatten);
+    const newest = yield* familyPage();
+    assert.sameMembers(
+      newest.threads.map((thread) => thread.id),
+      [id("child"), id("grandchild")],
+    );
+    assert.isDefined(newest.nextFamilyCursor);
+    const oldest = yield* familyPage(newest.nextFamilyCursor);
+    assert.deepEqual(
+      oldest.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    assert.isUndefined(oldest.nextFamilyCursor);
+
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
       excludeSubagents: true,

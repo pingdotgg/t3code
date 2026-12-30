@@ -4819,6 +4819,12 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Reads the family a page at a time, newest-created first: at most `limit` threads older than
+   * `before`, the previous page's `nextCursor`. Without `limit` the whole family is one reply.
+   */
+  limit: Schema.optionalKey(PositiveInt),
+  before: Schema.optionalKey(NonNegativeInt),
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
 
@@ -4831,6 +4837,8 @@ export const OrchestrationV2ThreadFamily = withCompactShellWire(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
     threads: Schema.Array(OrchestrationV2ThreadShell),
+    /** Older family threads remain: pass this as `before` to read the next page. */
+    nextCursor: Schema.optionalKey(NonNegativeInt),
     compactShell: CompactShellMarker,
     idTable: IdTableMarker,
   }),

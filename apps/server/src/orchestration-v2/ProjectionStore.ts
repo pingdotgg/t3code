@@ -827,6 +827,11 @@ export interface ProjectionTimelinePage {
   readonly hasEarlier: boolean;
 }
 
+/** A shell read; `nextFamilyCursor` is set when a `familyPage` read left older members unread. */
+export interface ShellSnapshotRead extends OrchestrationV2ThreadShellSnapshot {
+  readonly nextFamilyCursor?: number;
+}
+
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
@@ -838,6 +843,11 @@ export interface ShellSnapshotOptions {
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
    */
   readonly familyOf?: ThreadId;
+  /**
+   * With `familyOf`: at most `limit` members created before the `before` cursor, newest first.
+   * The family index yields them in that order, so a page costs its own rows and no sort.
+   */
+  readonly familyPage?: { readonly limit: number; readonly before?: number | undefined };
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
@@ -1077,7 +1087,7 @@ export interface ProjectionStoreV2Shape {
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
-    Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>,
+    Effect.Effect<ShellSnapshotRead, ProjectionStoreV2Error>,
     ProjectionStoreV2Error
   >;
   readonly getThreadShell: (
@@ -1902,6 +1912,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
 
 type ShellThreadRow = {
   readonly thread_id: string;
+  readonly row_id: number;
   readonly payload_json: string;
   readonly updated_at: string;
   readonly inherits_history: number;
@@ -13484,6 +13495,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         activityCandidatesOnly = false,
         familyOf,
+        familyPage,
         worktreePath,
         threadIds,
         groupId,
@@ -13497,6 +13509,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
+              t.rowid AS row_id,
               t.payload_json,
               t.updated_at,
               ${inheritsShellHistory} AS inherits_history,
@@ -13683,7 +13696,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     FROM orchestration_v2_projection_threads member
                     WHERE member.thread_id = ${familyOf}
                   )`
-            }${
+            }${familyPage?.before === undefined ? sql`` : sql` AND t.rowid < ${familyPage.before}`}${
               worktreePath === undefined
                 ? sql``
                 : // Matches orchestration_v2_projection_threads_worktree_path_key_idx, so this never
@@ -13695,7 +13708,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
             }
-            ORDER BY t.updated_at ASC, t.thread_id ASC
+            ${
+              familyPage === undefined
+                ? sql`ORDER BY t.updated_at ASC, t.thread_id ASC`
+                : // One row past the page tells whether older members remain.
+                  sql`ORDER BY t.rowid DESC LIMIT ${familyPage.limit + 1}`
+            }
           `;
 
     // A retained fork includes even a deleted source. UNION visits shared ancestors once
@@ -14574,7 +14592,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const worktreePath = options?.worktreePath;
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
-      const targetThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
+      const selectedThreadRows = yield* selectShellThreadRows(undefined, options);
+      const page = options?.familyPage;
+      let pageRows = selectedThreadRows;
+      let nextFamilyCursor: number | undefined;
+      if (page !== undefined) {
+        const newestFirst = selectedThreadRows.slice(0, page.limit);
+        if (newestFirst.length < selectedThreadRows.length) {
+          nextFamilyCursor = newestFirst.at(-1)?.row_id;
+        }
+        // Within a page, keep the order every other shell read has.
+        const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        pageRows = newestFirst.sort(
+          (a, b) => compare(a.updated_at, b.updated_at) || compare(a.thread_id, b.thread_id),
+        );
+      }
+      const targetThreadRows = pageRows.filter(
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
@@ -14587,12 +14620,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE application_event_version = 2
           AND aggregate_kind = 'thread'
       `;
-      return { rows, snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0 };
+      return {
+        rows,
+        snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0,
+        nextFamilyCursor,
+      };
     });
 
     const decodeShellSnapshot = Effect.fn("ProjectionStore.decodeShellSnapshot")(function* ({
       rows,
       snapshotSequence,
+      nextFamilyCursor,
     }: Effect.Success<ReturnType<typeof readShellSnapshotRows>>) {
       const shells = yield* decodeShells(rows);
       return {
@@ -14600,6 +14638,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         snapshotSequence,
         threads: shells.filter((thread) => thread.archivedAt === null),
         archivedThreads: shells.filter((thread) => thread.archivedAt !== null),
+        ...(nextFamilyCursor === undefined ? {} : { nextFamilyCursor }),
       };
     }, Effect.mapError(shellSnapshotReadError));
 

@@ -1316,6 +1316,9 @@ export const ServerLifecycleAndTelemetryWsRpcGroup = pickServerWsRpcGroup(
 const AUTH_ACCESS_WS_RPC_TAGS = [WS_METHODS.subscribeAuthAccess] as const;
 export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS);
 
+// One page is one statement on a database reader: a client cannot ask for an unbounded one.
+const THREAD_FAMILY_PAGE_MAX = 2_000;
+
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
@@ -3100,7 +3103,11 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
     // Rows the shell can omit, read with the same snapshot sequence the shell uses.
     const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
       function* (
-        options: { readonly location: "active"; readonly familyOf: ThreadId },
+        options: {
+          readonly location: "active";
+          readonly familyOf: ThreadId;
+          readonly familyPage?: { readonly limit: number; readonly before?: number | undefined };
+        },
         message: string,
       ) {
         const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
@@ -3111,13 +3118,30 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         }).pipe(
           Effect.mapError((cause) => new OrchestrationV2GetShellSnapshotError({ message, cause })),
         );
-        return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
+        return {
+          snapshotSequence,
+          threads: [...threads.threads, ...threads.archivedThreads],
+          ...(threads.nextFamilyCursor === undefined
+            ? {}
+            : { nextCursor: threads.nextFamilyCursor }),
+        };
       },
     );
     return OrchestrationReadWsRpcGroup.of({
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
         readOmittableShellRows(
-          { location: "active", familyOf: input.threadId },
+          {
+            location: "active",
+            familyOf: input.threadId,
+            ...(input.limit === undefined
+              ? {}
+              : {
+                  familyPage: {
+                    limit: Math.min(input.limit, THREAD_FAMILY_PAGE_MAX),
+                    before: input.before,
+                  },
+                }),
+          },
           "Failed to load the thread family",
         ).pipe(
           Effect.map((family) => ({

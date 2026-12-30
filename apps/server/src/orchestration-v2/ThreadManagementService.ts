@@ -52,6 +52,7 @@ import type {
   ProjectionRecordFilter,
   ProjectionRecords,
   ShellSnapshotOptions,
+  ShellSnapshotRead,
 } from "./ProjectionStore.ts";
 import {
   delegatedTaskProgress,
@@ -576,9 +577,12 @@ export interface ThreadManagementServiceShape {
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   readonly readShellSnapshot: (
-    options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
+    options?: Pick<
+      ShellSnapshotOptions,
+      "location" | "familyOf" | "familyPage" | "worktreePath" | "threadIds"
+    >,
   ) => Effect.Effect<
-    Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>,
+    Effect.Effect<ShellSnapshotRead, Orchestrator.OrchestratorV2Error>,
     Orchestrator.OrchestratorV2Error
   >;
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];

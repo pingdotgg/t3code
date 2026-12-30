@@ -220,8 +220,10 @@ describe("createThreadFamilyAtoms", () => {
         yield* Queue.unbounded<
           Effect.Effect<OrchestrationV2ThreadFamily, OrchestrationV2GetShellSnapshotError>
         >();
+      const requests = yield* Queue.unbounded<{ readonly before?: number }>();
       const client = {
-        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: () => Effect.flatten(Queue.take(replies)),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly before?: number }) =>
+          Queue.offer(requests, input).pipe(Effect.andThen(Effect.flatten(Queue.take(replies)))),
       } as unknown as WsRpcProtocolClient;
       const session = {
         client,
@@ -325,6 +327,29 @@ describe("createThreadFamilyAtoms", () => {
       yield* settle;
       expect(threadFamilyRead(registry.get(family))).toBe("settled");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
+
+      // A family longer than a page shows its newest page while the read is still pending, and
+      // settles only once every page is in.
+      yield* Queue.takeAll(requests);
+      registry.set(shellState, AsyncResult.success(shellAt(3)));
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 7, threads: [child], nextCursor: 40 }),
+      );
+      expect((yield* Queue.take(requests)).before).toBeUndefined();
+      expect((yield* Queue.take(requests)).before).toBe(40);
+      expect(threadFamilyRead(registry.get(family))).toBe("pending");
+      expect(mergedIds()).toEqual(["parent", "idle-child"]);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 6, threads: [row("older-child")] }),
+      );
+      yield* settle;
+      expect(threadFamilyRead(registry.get(family))).toBe("settled");
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
+      expect(AsyncResult.getOrElse(registry.get(family), () => null)).toMatchObject({
+        snapshotSequence: 6,
+      });
     }),
   );
 });

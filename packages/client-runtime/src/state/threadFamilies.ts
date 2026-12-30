@@ -31,6 +31,11 @@ interface MountedRows {
   readonly count: number;
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
+// A thread can have tens of thousands of finished subagents, and each costs the server several
+// disk reads. The newest are shown from a small first page; the rest follow in pages short enough
+// that a read nobody waits for any more ends within one of them.
+const FAMILY_FIRST_PAGE = 100;
+const FAMILY_NEXT_PAGE = 500;
 // Generation 0 is the cached shell from before this session's first authoritative snapshot. A read
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
@@ -96,10 +101,13 @@ export function createThreadFamilyAtoms<R, ER, E>(
     label: "environment-data:orchestration:thread-family",
     staleTimeMs: Number.POSITIVE_INFINITY,
     idleTtlMs: 60_000,
-    execute: Effect.fn("ThreadFamilies.read")(function* (input: {
-      readonly threadId: ThreadId;
-      readonly generation: number;
-    }) {
+    execute: Effect.fn("ThreadFamilies.read")(function* (
+      input: {
+        readonly threadId: ThreadId;
+        readonly generation: number;
+      },
+      emit: (value: OrchestrationV2ThreadFamily) => Effect.Effect<void>,
+    ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
       if (Option.isNone(session)) {
@@ -112,11 +120,31 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
-      return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
-        threadId: input.threadId,
-        compactShell: true,
-        compactIds: true,
-      });
+      const readPage = (limit: number, before?: number) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          threadId: input.threadId,
+          compactShell: true,
+          compactIds: true,
+          limit,
+          ...(before === undefined ? {} : { before }),
+        });
+      // A server without pages ignores `limit` and answers with the whole family.
+      const first = yield* readPage(FAMILY_FIRST_PAGE);
+      if (first.nextCursor === undefined) return first;
+      // Provisional: the read stays pending, so nothing decides a thread is gone from this page.
+      yield* emit(first);
+      const threads = [...first.threads];
+      let snapshotSequence = first.snapshotSequence;
+      let before: number | undefined = first.nextCursor;
+      while (before !== undefined) {
+        const page: OrchestrationV2ThreadFamily = yield* readPage(FAMILY_NEXT_PAGE, before);
+        for (const thread of page.threads) threads.push(thread);
+        // The oldest page's sequence: a thread removed after any page was read stays removed.
+        snapshotSequence = Math.min(snapshotSequence, page.snapshotSequence);
+        before = page.nextCursor;
+      }
+      const { nextCursor: _, ...family } = first;
+      return { ...family, snapshotSequence, threads };
     }),
   });
   const queryFor = (environmentId: EnvironmentId, threadId: ThreadId, generation: number) =>
