@@ -1657,7 +1657,8 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not fail a continuation on the stop reason of the turn before it", () =>
+  // regression: #68776 a child announced while the parent is idle stayed hidden until the next prompt
+  it.effect("shows a v2 child announced after a failed turn without failing its continuation", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/qoder-acp" },
@@ -1674,14 +1675,28 @@ describe("AcpRegistryAdapter", () => {
         },
       });
       assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "failed");
-      yield* emit(reg.controller(), u.child("late", "running", { title: "Late" }), [
-        "late",
-        u.msg("late-work", ROOT, "late"),
-      ]);
+      yield* emit(
+        reg.controller(),
+        u.child("late", "running", { title: "Late" }),
+        ["late", u.msg("late-work", ROOT, "late")],
+        ["late", u.read("read-late")],
+      );
       yield* Queue.take(reg.offered);
       const { terminal } = yield* reg.thread.turn("test prompt", reg.continuation);
       assert.equal(terminal.status, "completed");
-      assert.equal(reg.harness.subagents().find((s) => s.title === "Late")?.status, "running");
+      const late = reg.harness.subagents().find((s) => s.title === "Late");
+      assert.equal(late?.status, "running");
+      const awaitLateTool = (status: "running" | "completed") =>
+        reg.harness.awaitEventOf(
+          "turn_item.updated",
+          ({ turnItem }) =>
+            turnItem.type === "dynamic_tool" &&
+            turnItem.threadId === late?.childThreadId &&
+            turnItem.status === status,
+        );
+      yield* awaitLateTool("running");
+      yield* emit(reg.controller(), ["late", u.tool("read-late", { status: "completed" })]);
+      yield* awaitLateTool("completed");
     }).pipe(Effect.provide(layerTest)),
   );
 
