@@ -4,6 +4,7 @@ import {
   linkBatchFailureLabel,
   linkWithMintedCode,
 } from "@t3tools/client-runtime/link-batch";
+import { linkFormTarget, peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
   type LinkPairingInput,
@@ -11,23 +12,22 @@ import {
   staleLinkChoices,
   linkRequestFailureMessage,
 } from "@t3tools/client-runtime/link-request";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type PeerLinkSummary,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import {
   isAtomCommandInterrupted,
+  atomCommandFailureMessage,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { peerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { getMessages, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { textDirection } from "../../textDirection";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironment } from "~/state/environments";
@@ -69,7 +69,7 @@ import { LinkAddressWarning, LinkMachineSelect, LinkPairingWait } from "./LinkMa
 import { LinkSeveralEnvironmentsAction } from "./LinkSeveralEnvironments";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
-import { m as resolveMessage } from "../../i18n/messages";
+
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -89,10 +89,10 @@ const failureToast = (title: string, description: string, fullDescription?: bool
 
 // A PeerLinkError is the linking server's advice, such as how to turn linking on at the peer:
 // it is shown whole, since the part a user needs to act on can come last.
-const linkFailureToast = (title: string, failure: unknown) =>
+const linkFailureToast = (title: string, failure: unknown, message: string) =>
   failureToast(
     title,
-    String(failure),
+    message,
     typeof failure === "object" &&
       failure !== null &&
       "_tag" in failure &&
@@ -134,7 +134,17 @@ export function LinkedEnvironmentsSettings({
   return (
     <SettingsSection
       {...(isSearchTarget ? { id: search.id } : {})}
-      title={environmentLabel === null ? search.title : `${search.title} · ${environmentLabel}`}
+      title={
+        environmentLabel === null ? (
+          search.title
+        ) : (
+          <>
+            {search.title}
+            {" · "}
+            <span dir={textDirection(environmentLabel)}>{environmentLabel}</span>
+          </>
+        )
+      }
       headerAction={
         canLink ? (
           <div className="flex items-center gap-2">
@@ -181,7 +191,7 @@ function LinkedEnvironmentRow({
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
   const { busy, forget } = useForgetPeerLink(environmentId, link);
-  const status = peerLinkStatusText(health, gt);
+  const status = peerLinkStatusText(health, m);
   return (
     <div className={ITEM_ROW_CLASSNAME}>
       <div className={ITEM_ROW_INNER_CLASSNAME}>
@@ -200,7 +210,9 @@ function LinkedEnvironmentRow({
               }
               pingClassName={null}
             />
-            <h3 className="text-sm font-medium text-foreground">{link.label}</h3>
+            <h3 className="text-sm font-medium text-foreground" dir={textDirection(link.label)}>
+              {link.label}
+            </h3>
           </div>
           <p className="text-xs text-muted-foreground">
             {m(accessConfig[link.access].label)} · {status}
@@ -339,20 +351,21 @@ export function LinkEnvironmentDialog({
   // Machines that would not give a code through a link, so the dialog asks for one instead.
   const [throughFailed, setThroughFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
-  const selected = choice ?? (machines.length === 0 ? ANOTHER_ADDRESS : null);
+  const {
+    selected,
+    machine,
+    needsAddress,
+    key: targetKey,
+  } = linkFormTarget(machines, { choice, address });
   // Only for the machine the dialog opened for: another choice or address is another machine.
   const prefilledAddress =
     selected === ANOTHER_ADDRESS && address.trim() === (prefill?.address ?? "").trim();
   const prefilledThrough = prefilledAddress ? (prefill?.through ?? null) : null;
   const prefilledExpected = prefilledAddress ? (prefill?.expected ?? null) : null;
-  const machine = machines.find((candidate) => candidate.environmentId === selected) ?? null;
   const targetId = machine?.environmentId ?? null;
   const prepared = usePreparedConnection(targetId);
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
-  // A picked machine that left the list has no address here either.
-  const needsAddress = selected !== null && (machine === null || machine.urls.length === 0);
-  const targetKey = `${selected ?? ""}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
@@ -454,10 +467,7 @@ export function LinkEnvironmentDialog({
     const minted = await mintPairingCodeOn(targetId, access);
     if (Result.isSuccess(minted)) return minted.success;
     setMintFailed((failed) => new Set(failed).add(targetId));
-    failureToast(
-      gt`Could not link the environment`,
-      linkRequestFailureMessage(minted.failure, resolveMessage),
-    );
+    failureToast(gt`Could not link the environment`, linkRequestFailureMessage(minted.failure, m));
     return null;
   };
   const submit = async () => {
@@ -540,12 +550,16 @@ export function LinkEnvironmentDialog({
       if (back?.kind === "failed") {
         failureToast(
           gt`Could not link ${{ target: names.target }} back to ${{ source: names.source }}`,
-          back.detail ?? linkBatchFailureLabel(back.failure, m),
+          back.detail ?? linkBatchFailureLabel(back.failure, await getMessages()),
         );
       }
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
-      linkFailureToast(gt`Could not link the environment`, squashAtomCommandFailure(result));
+      linkFailureToast(
+        gt`Could not link the environment`,
+        squashAtomCommandFailure(result),
+        atomCommandFailureMessage(result, await getMessages()),
+      );
     }
   };
   return (
@@ -573,7 +587,7 @@ export function LinkEnvironmentDialog({
           <DialogDescription>
             <T>
               Agents here can then launch, message and wait on threads there. It appears under
-              Authorized clients in that environment's Sharing & access, where it can be revoked.
+              Clients in that environment's Sharing & access, where it can be revoked.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -654,6 +668,7 @@ export function LinkEnvironmentDialog({
                   <T>Pairing code</T>
                 </span>
                 <Input
+                  data-broadcast-field
                   value={pairingCode}
                   onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}
                   placeholder={
@@ -677,7 +692,7 @@ export function LinkEnvironmentDialog({
                   <span className="block text-xs text-muted-foreground">
                     <T>
                       Create a link on <Var>{machine.label}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
+                      Clients → Create link, then paste its code here.
                     </T>
                   </span>
                 ) : null}
@@ -724,25 +739,6 @@ export function LinkEnvironmentDialog({
   );
 }
 
-/** What a link's health means for the user, in a sentence. */
-export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
-  return health.kind === "expired"
-    ? gt`Expired. Link it again with a new pairing code.`
-    : health.kind === "unreachable"
-      ? (health.detail ?? gt`Not answering right now.`)
-      : health.kind === "failing"
-        ? health.detail
-        : health.expiresInDays !== null
-          ? gt`${plural(
-              { days: health.expiresInDays },
-              {
-                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
-                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
-              },
-            )}`
-          : gt`Reachable`;
-}
-
 /** Forgets `link` from `environmentId` after the user confirms. */
 export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSummary) {
   const gt = useGT();
@@ -766,7 +762,10 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not forget the link`, String(squashAtomCommandFailure(result)));
+      failureToast(
+        gt`Could not forget the link`,
+        atomCommandFailureMessage(result, await getMessages()),
+      );
     }
   };
   return { busy, forget };

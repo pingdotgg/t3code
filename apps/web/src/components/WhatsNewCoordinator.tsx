@@ -23,6 +23,7 @@ const LazyWhatsNewDialog = lazy(() =>
 // keepMounted popups (and the narrow-window sidebar sheet) stay in the DOM while closed.
 const OPEN_POPUP_SELECTOR = [
   "dialog-popup",
+  "media-dialog-popup",
   "alert-dialog-popup",
   "command-dialog-popup",
   "sheet-popup",
@@ -35,7 +36,7 @@ const OPEN_POPUP_SELECTOR = [
   .map((slot) => `[data-slot="${slot}"]`)
   .concat('[data-slot="sidebar"][data-mobile="true"]')
   .map((selector) => `${selector}:is([data-open],[data-ending-style])`)
-  .concat('[data-context-menu="true"]')
+  .concat('[data-context-menu="true"]', '[data-slot="command-overlay-popup"]')
   .join(",");
 
 const readAfterUpdates = () =>

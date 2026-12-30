@@ -2,7 +2,7 @@ export {
   ACP_REGISTRY_DEFAULT_INSTANCE_ID,
   ACP_REGISTRY_PROVIDER,
   acpRegistryPromptFailure,
-  makeAcpRegistryAdapterV2,
+  makeAcpRegistryAdapter,
   registerMistralVibeAcpExtensions,
 } from "./server/adapter.ts";
 export {

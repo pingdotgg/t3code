@@ -2,6 +2,8 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
+import type { AppStateSource } from "../rpc/backgroundActivity.ts";
+
 export type ConnectionWakeup =
   | "application-active"
   | "application-active-probe"
@@ -22,7 +24,7 @@ export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
   return isApplicationActiveWakeup(reason) || reason === "network-changed";
 }
 
-// A mobile resume leaves freshness to the supervisor's probe: a socket that answers it has
+// A resume from suspension leaves freshness to the supervisor's probe: a socket that answers it has
 // delivered every earlier update, and a socket that fails it is replaced, which resubscribes.
 export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
   return reason === "application-active";
@@ -46,6 +48,8 @@ export class ConnectionWakeups extends Context.Service<
   ConnectionWakeups,
   {
     readonly changes: Stream.Stream<ConnectionWakeup>;
+    /** Absent on web and desktop, which count as open for as long as they run. */
+    readonly appState?: AppStateSource;
   }
 >()("@t3tools/client-runtime/connection/wakeups/ConnectionWakeups") {}
 

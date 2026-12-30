@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 
 import {
   formatHostForUrl,
+  isBenchmarkingAddressHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -15,12 +16,14 @@ import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { hostShellWord } from "./cli/invocation.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import { resolveBaseDir } from "./os-jank.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -45,12 +48,12 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
 };
 
 /**
- * Container, VM and Kubernetes networks have private addresses only this machine
- * reaches. Docker bridges are `br-` plus 12 hex digits of the network ID; host
- * bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN address.
+ * Container, VM, Kubernetes and hotspot networks reach only this machine's guests. Docker bridges are
+ * `br-` plus 12 hex digits; host bridges such as `br0`, `br-lan` or Proxmox's `vmbr0` carry the LAN.
+ * Windows hotspot adapters are named `Local Area Connection* 2`, with the asterisk in every language.
  */
 const VIRTUAL_INTERFACE =
-  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
+  /^(docker|br-[0-9a-f]{12}$|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)|\* \d+$/;
 
 // VirtualBox and VMware host-only adapters on Windows. Their names are mutable; Linux bridges can inherit these MACs.
 export const WINDOWS_HOST_ADAPTER_MAC = /^(0a:00:27|00:50:56:c0:00):/i;
@@ -169,7 +172,7 @@ const resolveHeadlessConnectionHost = (
     .flatMap(([name, entries]) =>
       privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
     );
-  const externalIpv4Entries = interfaceEntries.filter(
+  const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
       isIpv4Family(entry.family) &&
@@ -177,6 +180,13 @@ const resolveHeadlessConnectionHost = (
         (isPrivateNetworkAddress(entry.address) &&
           !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)))),
   );
+  // Proxy TUN adapters use 198.18.0.0/15 for fake-IP routing; use one only when nothing else is
+  // external, since falling back to loopback would point the scanning device at itself.
+  const routableIpv4Entries = eligibleIpv4Entries.filter(
+    (entry) => !isBenchmarkingAddressHost(entry.address),
+  );
+  const externalIpv4Entries =
+    routableIpv4Entries.length > 0 ? routableIpv4Entries : eligibleIpv4Entries;
   // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
   const externalIpv4 = privateNetworkOnly
     ? (externalIpv4Entries.find((entry) => !isSharedAddressSpaceHost(entry.address)) ??
@@ -348,10 +358,15 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
       ),
     );
   }
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const pairCommand =
+    baseDir === (yield* resolveBaseDir(undefined))
+      ? "t3 pair"
+      : `t3 pair --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`;
   return [
     "T3 Code server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
-    "Run `t3 pair` on this machine to connect a device.",
+    `Run \`${pairCommand}\` on this machine to connect a device.`,
     "",
   ].join("\n");
 });

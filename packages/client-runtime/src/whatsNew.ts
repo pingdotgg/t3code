@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   parseWhatsNewManifest,
@@ -7,7 +7,8 @@ import {
   type WhatsNewSurface,
 } from "@t3tools/shared/whatsNew";
 import * as Option from "effect/Option";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./state/models.ts";
 

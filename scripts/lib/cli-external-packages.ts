@@ -13,6 +13,9 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "@transcribe-cpp/",
   "koffi",
   "@koromix/",
+  // The dictation cleanup worker requires it from disk and it loads per-platform binaries.
+  "onnxruntime-node",
+  "onnxruntime-common",
   // The local speech worker imports it from disk to encode MP3 off the server's thread.
   "@breezystack/lamejs",
   // Speech Rule Engine reads its rule files from beside its module, and requires these.
@@ -81,7 +84,7 @@ export function findInlinedExternalPackages(modulePaths: Iterable<string>): {
     moduleCount += 1;
     for (const candidate of modulePath.matchAll(packagePattern)) {
       const name = candidate[1];
-      if (name === undefined || name === ".pnpm") continue;
+      if (name === undefined || name === ".pnpm" || inlinedPackages.has(name)) continue;
       inlinedPackages.add(name);
       if (isExternalCliDependency(name)) inlined.add(name);
     }

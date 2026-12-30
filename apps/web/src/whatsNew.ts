@@ -1,5 +1,5 @@
 import { createWhatsNew, type WhatsNewRequest } from "@t3tools/client-runtime/whats-new";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { APP_VERSION, WHATS_NEW_URL } from "./branding";
 import { isElectron } from "./env";

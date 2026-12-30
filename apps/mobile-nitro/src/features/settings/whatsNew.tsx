@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { createMobileWhatsNew, type WhatsNewRequest } from "@t3tools/client-runtime/whats-new";
 import type { WhatsNewEntry, WhatsNewHighlight } from "@t3tools/shared/whatsNew";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Image, renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
@@ -49,6 +49,7 @@ function presentSheet(request: WhatsNewRequest): void {
     sheet,
     mNow(msg("What's new")),
     "",
+    true,
     () => {},
     () => appAtomRegistry.set(requestAtom, null),
   );
