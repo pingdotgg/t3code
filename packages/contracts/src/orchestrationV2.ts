@@ -5420,14 +5420,9 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
 });
 export type OrchestrationV2SearchThreadInput = typeof OrchestrationV2SearchThreadInput.Type;
 
-const threadFindEntry = {
+export const OrchestrationV2ThreadFindMatch = Schema.Struct({
   entryId: TrimmedNonEmptyString,
   runId: Schema.NullOr(RunId),
-  /** A late reply needs the original question to display its option labels. */
-  question: Schema.optionalKey(Schema.Struct({ itemId: TurnItemId, runId: Schema.NullOr(RunId) })),
-};
-export const OrchestrationV2ThreadFindMatch = Schema.Struct({
-  ...threadFindEntry,
   occurrence: NonNegativeInt,
 });
 export const OrchestrationV2SearchThreadResult = Schema.Struct({
@@ -5439,7 +5434,8 @@ export const OrchestrationV2SearchThreadResult = Schema.Struct({
   navigation: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        ...threadFindEntry,
+        entryId: TrimmedNonEmptyString,
+        runId: Schema.NullOr(RunId),
         startIndex: NonNegativeInt,
         count: NonNegativeInt,
       }),

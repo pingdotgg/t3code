@@ -103,6 +103,9 @@ export function useThreadFind({
   const count = remote.data?.totalMatches ?? 0;
   const activeIndex = localSelection?.activeIndex ?? remote.data?.activeIndex ?? 0;
   const selectedMatch = localSelection?.match ?? remote.data?.match;
+  const entryId = selectedMatch?.entryId;
+  const runId = selectedMatch?.runId;
+  const occurrence = selectedMatch?.occurrence;
   const counting = remote.data?.complete === false;
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
@@ -111,7 +114,10 @@ export function useThreadFind({
     findOpen: isOpen,
     findExpanded,
     findQuery,
-    activeFindMatch: selectedMatch ?? null,
+    activeFindMatch:
+      entryId !== undefined && occurrence !== undefined
+        ? { entryId, runId: runId ?? null, occurrence }
+        : null,
     findNavigationId: navigationId,
   };
   // Keep timeline identity stable during count and response updates to avoid extra jumps.
@@ -167,7 +173,6 @@ export function useThreadFind({
             match: {
               entryId: entry.entryId,
               runId: entry.runId,
-              ...(entry.question ? { question: entry.question } : {}),
               occurrence: nextIndex - entry.startIndex,
             },
             navigationId: nextNavigationId,
@@ -302,8 +307,6 @@ function sameTimeline(a: TimelineFields, b: TimelineFields) {
       ? aMatch === bMatch
       : aMatch.entryId === bMatch.entryId &&
         aMatch.runId === bMatch.runId &&
-        aMatch.question?.itemId === bMatch.question?.itemId &&
-        aMatch.question?.runId === bMatch.question?.runId &&
         aMatch.occurrence === bMatch.occurrence)
   );
 }

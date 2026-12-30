@@ -11,7 +11,11 @@ import {
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-import { isUneditedQuestionReply, questionAnswerEntries } from "@t3tools/shared/questionAnswers";
+import {
+  isUneditedQuestionReply,
+  questionAnswerEntries,
+  type QuestionReply,
+} from "@t3tools/shared/questionAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
@@ -50,8 +54,9 @@ interface FindPayload extends FindRow {
   readonly type: OrchestrationV2TurnItem["type"];
   readonly emptyText: boolean;
 }
-interface FindDocument
-  extends FindRow, Omit<NonNullable<OrchestrationV2SearchThreadResult["match"]>, "occurrence"> {
+interface FindDocument extends FindRow {
+  readonly entryId: string;
+  readonly runId: OrchestrationV2TurnItem["runId"];
   readonly count: number;
 }
 interface RenderedDocument extends Omit<FindDocument, "count"> {
@@ -254,10 +259,6 @@ function selectMatch(
   return { totalMatches, activeIndex, document: null, occurrence: 0 };
 }
 
-function findEntry({ entryId, runId, question }: FindDocument) {
-  return { entryId, runId, ...(question ? { question } : {}) };
-}
-
 function resultForSelection(
   selected: ReturnType<typeof selectMatch>,
   documents: readonly FindDocument[],
@@ -265,10 +266,10 @@ function resultForSelection(
 ): OrchestrationV2SearchThreadResult {
   let startIndex = 0;
   const entries: Array<NonNullable<OrchestrationV2SearchThreadResult["navigation"]>[number]> = [];
-  for (const document of documents) {
-    if (document.count === 0) continue;
-    entries.push({ ...findEntry(document), count: document.count, startIndex });
-    startIndex += document.count;
+  for (const { entryId, runId, count } of documents) {
+    if (count === 0) continue;
+    entries.push({ entryId, runId, count, startIndex });
+    startIndex += count;
   }
   const selectedEntry = entries.findIndex((entry) => entry.entryId === selected.document?.entryId);
   const navigation =
@@ -287,7 +288,8 @@ function resultForSelection(
       selected.document === null
         ? null
         : {
-            ...findEntry(selected.document),
+            entryId: selected.document.entryId,
+            runId: selected.document.runId,
             occurrence: selected.occurrence,
           },
   };
@@ -571,7 +573,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         // during the same run, which must not match again as its own message.
         const questions = new Map<string, FindPayload>();
         const answeredCards = new Map<number, RenderedDocument>();
-        const uneditedReply = new Map<number, (text: string) => boolean>();
+        const uneditedReply = new Map<number, (reply: QuestionReply) => boolean>();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const decoded = yield* decode(payload);
@@ -596,8 +598,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               ].filter((text): text is string => Boolean(text)),
           );
           const { questionAnswer, questions: asked } = item;
-          uneditedReply.set(payload.position, (text) =>
-            isUneditedQuestionReply(text, questionAnswer, asked),
+          uneditedReply.set(payload.position, (reply) =>
+            isUneditedQuestionReply(reply, questionAnswer, asked),
           );
           answeredCards.set(payload.position, {
             ...documentFor(decoded, 0),
@@ -621,16 +623,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           if (
             card &&
             item.type === "user_message" &&
-            uneditedReply.get(question.position)?.(item.text) &&
+            uneditedReply.get(question.position)?.(item) &&
             item.runId !== null &&
             !(item.inputIntent === "queued_turn" && item.status === "pending")
           ) {
             answeredCards.delete(question.position);
-            answeredCards.set(payload.position, {
-              ...card,
-              ...documentFor(decoded, 0),
-              question: { itemId: question.sourceItemId, runId: question.runId },
-            });
+            answeredCards.set(payload.position, { ...card, ...documentFor(decoded, 0) });
           }
         }
         // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
@@ -794,7 +792,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             snapshotSequence: sequence,
             totalMatches: 1,
             activeIndex: 0,
-            match: { ...findEntry(document), occurrence },
+            match: { entryId: document.entryId, runId: document.runId, occurrence },
           };
           return Stream.concat(Stream.succeed(first), Stream.fromEffect(finish));
         }

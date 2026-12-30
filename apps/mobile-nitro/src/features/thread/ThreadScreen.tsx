@@ -1812,11 +1812,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     );
 
     const toRow = (
-      source: ThreadFeedEntry,
+      entry: ThreadFeedEntry,
       previous: ThreadFeedEntry | undefined,
     ): ListItem<Rows> => {
-      const entry =
-        source.type === "message" && source.answeredQuestion ? source.answeredQuestion : source;
       const message = entry.type === "message" ? entry.message : null;
       const continuesSteer =
         message !== null &&
@@ -1840,7 +1838,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         key: entry.id,
         data: {
           entry,
-          expandedRowIds: expandedIdsForEntry(entry, expandedRows),
+          expandedRowIds: expandedIdsForEntry(
+            (entry.type === "message" && entry.answeredQuestion) || entry,
+            expandedRows,
+          ),
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,

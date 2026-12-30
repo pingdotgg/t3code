@@ -34,7 +34,7 @@ export function indexQuestionAnswers(rows: ReadonlyArray<OrchestrationV2Projecte
       item.runId !== null &&
       question.item.type === "user_input_request" &&
       question.item.questionAnswer &&
-      isUneditedQuestionReply(item.text, question.item.questionAnswer, question.item.questions)
+      isUneditedQuestionReply(item, question.item.questionAnswer, question.item.questions)
     ) {
       hidden.add(question);
       late.set(row, question);

@@ -983,12 +983,21 @@ describe("buildThreadFeed", () => {
         },
       });
       expect(buildThreadFeed(rows.slice(1))[2]).not.toHaveProperty("answeredQuestion");
-      const edited = rows.map((row) =>
-        row.item.type === "user_message" && row.item.messageId === answerMessageId
-          ? { ...row, item: { ...row.item, text: "Which color?\nGreen" } }
-          : row,
-      );
-      expect(buildThreadFeed(edited)[3]).not.toHaveProperty("answeredQuestion");
+      const file = {
+        type: "file",
+        id: "added",
+        name: "a.txt",
+        mimeType: "text/plain",
+        sizeBytes: 1,
+      };
+      for (const edit of [{ text: "Which color?\nGreen" }, { attachments: [file] }]) {
+        const edited = rows.map((row) =>
+          row.item.type === "user_message" && row.item.messageId === answerMessageId
+            ? ({ ...row, item: { ...row.item, ...edit } } as typeof row)
+            : row,
+        );
+        expect(buildThreadFeed(edited)[3]).not.toHaveProperty("answeredQuestion");
+      }
     },
   );
 

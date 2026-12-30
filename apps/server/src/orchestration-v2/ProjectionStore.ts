@@ -12775,15 +12775,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    // A late reply knows its question only by request id.
+    const historyTargetId = (threadId: ThreadId, entryId: string) =>
+      sql<{ readonly id: string }>`
+        SELECT item.turn_item_id AS id
+        FROM orchestration_v2_projection_runtime_requests AS request
+        CROSS JOIN orchestration_v2_projection_turn_items AS item
+          ON item.node_id = request.node_id
+          AND item.type = 'user_input_request'
+          AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+        WHERE request.runtime_request_id = ${entryId}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows[0]?.id ?? entryId),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
       threadId,
       cursor,
-      throughEntryId,
+      entryId,
       conversationOnly,
       mode,
     ) =>
-      (mode === "detached" || mode === "detached-turns") && throughEntryId !== undefined
+      (mode === "detached" || mode === "detached-turns") && entryId !== undefined
         ? Effect.gen(function* () {
+            const throughEntryId = yield* historyTargetId(threadId, entryId);
             const around = yield* readDetachedHistoryPage(
               threadId,
               cursor,
@@ -12802,7 +12819,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ))
             );
           })
-        : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
+        : readThreadHistoryPage(threadId, cursor, entryId, conversationOnly, mode);
 
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
     const readLocalTimelinePage = Effect.fn("ProjectionStore.readLocalTimelinePage")(function* (

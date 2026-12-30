@@ -1,8 +1,5 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2SearchThreadInput,
-  OrchestrationV2SearchThreadResult,
-} from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2SearchThreadInput } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
@@ -52,7 +49,11 @@ export function buildThreadFindInput({
   };
 }
 
-export type ThreadFindMatch = NonNullable<OrchestrationV2SearchThreadResult["match"]>;
+export interface ThreadFindMatch {
+  readonly entryId: string;
+  readonly runId: RunId | null;
+  readonly occurrence: number;
+}
 
 function clampThreadFindIndex(index: number, total: number): number {
   if (total <= 0 || !Number.isFinite(index) || index < 0) return 0;

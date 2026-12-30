@@ -109,16 +109,27 @@ export function questionAnswerEntries(
   });
 }
 
-/** Whether a reply still says what its question card shows. A queued reply can be edited before it is sent. */
+export interface QuestionReply {
+  readonly text: string;
+  readonly attachments: readonly { readonly id: string }[];
+}
+
+/** Whether a reply still holds what its question card shows. A queued reply can be edited before it is sent. */
 export function isUneditedQuestionReply(
-  text: string,
+  reply: QuestionReply,
   answer: UserInputAttachmentAnswerPayload,
   questions: readonly OrchestrationV2UserInputQuestion[] | undefined,
 ): boolean {
-  const replies = questionAnswerEntries(answer, questions).flatMap((entry) => {
-    const reply = entry.noneSelected ? "None selected" : entry.text.trim();
-    if (reply) return [`${entry.question}\n${reply}`];
+  const entries = questionAnswerEntries(answer, questions);
+  const answers = entries.flatMap((entry) => {
+    const text = entry.noneSelected ? "None selected" : entry.text.trim();
+    if (text) return [`${entry.question}\n${text}`];
     return entry.attachments.length > 0 ? [entry.question] : [];
   });
-  return composerContextProviderTextForDisplay(text).trim() === replies.join("\n\n").trim();
+  const answered = new Set(entries.flatMap(({ attachments }) => attachments.map(({ id }) => id)));
+  return (
+    composerContextProviderTextForDisplay(reply.text).trim() === answers.join("\n\n").trim() &&
+    reply.attachments.length === answered.size &&
+    reply.attachments.every(({ id }) => answered.has(id))
+  );
 }

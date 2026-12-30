@@ -8,6 +8,8 @@ const FIND_MATCH_VIEW_MARGIN = 96;
 const FIND_SCROLL_VIEWPORT_SELECTOR =
   'pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"]';
 
+const LATE_REPLY_ID_PREFIX = "async-answer:";
+
 type FindEntries = readonly TimelineEntry[];
 
 interface RevealInputs {
@@ -26,6 +28,8 @@ interface RevealState {
   positioning: { key: string; rowIndex: number; entries: FindEntries } | null;
   settledMatch: string | null;
   activeRange: Range | null;
+  /** The match `activeRange` was painted for. A redrawn reply leaves it behind until the next paint. */
+  activeRangeKey: string | null;
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
@@ -221,13 +225,19 @@ export function useThreadFindNavigation({
     | undefined;
   deferredTurnKey?: string | null;
 }) {
-  const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
+  const matchEntry = match && entries.find((entry) => entry.id === match.entryId);
+  const lateReply = matchEntry?.kind === "message" ? matchEntry.message : undefined;
+  // Loading a late reply's question redraws the reply and adds rows above it, so reveal it again.
+  const matchKey = match
+    ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}:${lateReply?.answeredQuestion ? "card" : ""}`
+    : null;
   const historyLoading = historyControls?.loading ?? false;
   const historyError = historyControls?.error ?? null;
   const stateRef = useRef<RevealState>({
     positioning: null,
     settledMatch: null,
     activeRange: null,
+    activeRangeKey: null,
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
@@ -276,11 +286,18 @@ export function useThreadFindNavigation({
     if (requestedPagesRef.current.key !== matchKey)
       requestedPagesRef.current = { key: matchKey, pages: new Set() };
     if (!match || !listReady || !historyControls || historyControls.loading) return;
-    const entry = entries.find((entry) => entry.id === match.entryId);
     // A loaded late reply still shows raw values until its question arrives.
-    const question =
-      entry?.kind === "message" && !entry.message.answeredQuestion ? match.question : undefined;
-    if (!question && (rowIndex >= 0 || entry)) return;
+    const requestId =
+      matchEntry?.id.startsWith(LATE_REPLY_ID_PREFIX) && !lateReply?.answeredQuestion
+        ? matchEntry.id.slice(LATE_REPLY_ID_PREFIX.length)
+        : undefined;
+    const loaded =
+      requestId === undefined
+        ? rowIndex >= 0 || matchEntry != null
+        : entries.some(
+            (row) => row.kind === "work" && row.entry.questionAnswer?.requestId === requestId,
+          );
+    if (loaded) return;
     // An entry the timeline lacks is above its top, in a gap a jump left, or inside a deferred turn.
     const unloaded =
       historyControls.hasMoreHistory ||
@@ -288,13 +305,23 @@ export function useThreadFindNavigation({
       deferredTurnKey !== null;
     if (!unloaded) return;
     // A failed request is not retried for the same match and page; a new match retries.
-    const target = question?.itemId ?? match.entryId;
+    const target = requestId ?? match.entryId;
     const cursor = `${target}:${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(target, question ? question.runId : match.runId);
-  }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
+    historyControls.onLoadEarlier(target, requestId === undefined ? match.runId : undefined);
+  }, [
+    deferredTurnKey,
+    entries,
+    historyControls,
+    lateReply,
+    listReady,
+    match,
+    matchEntry,
+    matchKey,
+    rowIndex,
+  ]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
   );
@@ -305,14 +332,19 @@ export function useThreadFindNavigation({
     activeRowId: match?.entryId ?? null,
     activeOccurrence: match?.occurrence ?? 0,
     navigationId,
-    onActiveRange: (range) => reveal(range, readInputs()),
+    onActiveRange: (range) => {
+      const inputs = readInputs();
+      stateRef.current.activeRangeKey = inputs.matchKey;
+      reveal(range, inputs);
+    },
   });
   // Positioning also depends on the list: a loaded page or a shifted row must
   // retry the jump for the same selection. Declared after the highlight
   // effects so it reuses the range they just resolved.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list to the active match after commit when rows or the loaded page change
   useEffect(() => {
-    reveal(stateRef.current.activeRange, {
+    const { activeRange, activeRangeKey } = stateRef.current;
+    reveal(activeRangeKey === matchKey ? activeRange : null, {
       matchKey,
       rowIndex,
       entries,
