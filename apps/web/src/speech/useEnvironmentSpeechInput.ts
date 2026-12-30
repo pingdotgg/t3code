@@ -241,7 +241,8 @@ const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
 const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 
 export function useEnvironmentSpeechInput(input: HookInput) {
-  const m = useStableCallback(useMessages());
+  const messages = useMessages();
+  const m = useStableCallback(messages);
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
@@ -324,13 +325,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
   const destinationDisconnected = !rawAudio && destination.disconnected === true;
+  if (disconnectedNotice && !destinationDisconnected) setDisconnectedNotice(false);
   const disconnectedState = destinationDisconnected
-    ? resolveVoiceInputState(disconnectedVoiceDestinationState(destination.environmentLabel), m)
+    ? resolveVoiceInputState(
+        disconnectedVoiceDestinationState(destination.environmentLabel),
+        messages,
+      )
     : null;
   const state =
-    owns || !disconnectedNotice || !disconnectedState || busyElsewhere
-      ? sessionState
-      : disconnectedState;
+    disconnectedNotice &&
+    disconnectedState &&
+    !busyElsewhere &&
+    !voiceInputBlocksSubmission(sessionState)
+      ? disconnectedState
+      : sessionState;
 
   const startRequestRef = useRef(0);
   const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
@@ -676,6 +684,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (destination.disconnected) {
+      if (
+        session?.ownerKey === latestRef.current.input.ownerKey &&
+        session.state.phase === "error"
+      ) {
+        session.cancel();
+      }
       setDisconnectedNotice(true);
       return;
     }

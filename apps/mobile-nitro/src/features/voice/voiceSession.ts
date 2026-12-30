@@ -186,6 +186,7 @@ class GlobalVoiceSession {
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
+  private unsubscribeDisconnected: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
   private unsubscribeAppState: (() => void) | null = null;
@@ -290,6 +291,18 @@ class GlobalVoiceSession {
     this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
       if (!this.snapshot.rawAudio) this.controller?.cancel();
     });
+    this.unsubscribeDisconnected = appAtomRegistry.subscribe(
+      voiceDestinationDisconnectedAtom,
+      (disconnected) => {
+        if (
+          disconnected === null &&
+          !this.snapshot.rawAudio &&
+          this.controller?.currentState.errorCode === "destination-disconnected"
+        ) {
+          this.controller.cancel();
+        }
+      },
+    );
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
       if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {
@@ -297,12 +310,14 @@ class GlobalVoiceSession {
       }
     });
     this.unsubscribeDictation = appAtomRegistry.subscribe(dictationEnabledAtom, (enabled) => {
+      const state = this.controller?.currentState;
       if (
         !enabled &&
         !this.snapshot.rawAudio &&
-        this.controller?.currentState.phase === "preparing"
-      )
-        this.controller.cancel();
+        (state?.phase === "preparing" || state?.errorCode === "destination-disconnected")
+      ) {
+        this.controller?.cancel();
+      }
     });
     this.unsubscribeAppState = onAppStateChange((state) => {
       if (state === "background") {
@@ -453,6 +468,8 @@ class GlobalVoiceSession {
     this.silenceTimer = null;
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
+    this.unsubscribeDisconnected?.();
+    this.unsubscribeDisconnected = null;
     this.unsubscribeRawAudio?.();
     this.unsubscribeRawAudio = null;
     this.unsubscribeDictation?.();

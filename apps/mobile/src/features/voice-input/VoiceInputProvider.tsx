@@ -243,10 +243,20 @@ export const voiceInputAtom = Atom.make((get) => {
     }
   });
   get.subscribe(voiceInputAvailableAtom, (available) => {
+    const { phase, errorCode } = session.controller.currentState;
     if (
       !available &&
       !session.getSnapshot().rawAudio &&
-      session.controller.currentState.phase === "preparing"
+      (phase === "preparing" || errorCode === "destination-disconnected")
+    ) {
+      session.controller.cancel();
+    }
+  });
+  get.subscribe(voiceDestinationDisconnectedAtom, (disconnected) => {
+    if (
+      disconnected === null &&
+      !session.getSnapshot().rawAudio &&
+      session.controller.currentState.errorCode === "destination-disconnected"
     ) {
       session.controller.cancel();
     }

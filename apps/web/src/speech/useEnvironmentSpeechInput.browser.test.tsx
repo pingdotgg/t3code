@@ -1,3 +1,4 @@
+import { setLocale } from "gt-react";
 import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -466,6 +467,19 @@ it("keeps the mic available and links to Voice settings when the chosen environm
     error: "Dictation is set to Mac Studio, which isn’t connected.",
   });
 
+  // Switching locale updates both the hover hint and active disconnected notice.
+  try {
+    await act(() => setLocale("de"));
+    expect(mocks.voice.unavailableHint).toBe(
+      "Diktat ist auf Mac Studio eingestellt, das nicht verbunden ist.",
+    );
+    expect(mocks.voice.state.error).toBe(
+      "Diktat ist auf Mac Studio eingestellt, das nicht verbunden ist.",
+    );
+  } finally {
+    await act(() => setLocale("en"));
+  }
+
   await page.getByRole("button", { name: "Open voice settings" }).click();
   expect(screen.router?.state.location).toMatchObject({
     pathname: "/settings/voice",
@@ -485,6 +499,67 @@ it("keeps the mic available and links to Voice settings when the chosen environm
   expect(mocks.voice.state.phase).toBe("recording");
   await act(() => mocks.voice.stop());
   expect(mocks.transcribeCalls).toEqual(["env-a"]);
+});
+
+it("shows the disconnected notice after an offline raw recording when switching to a non-audio model", async () => {
+  setup({ destination: "env-a" });
+  mocks.connected.delete("env-a");
+  mocks.knownLabels.set("env-a", "Mac Studio");
+  mocks.bumpPresentations();
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    await using screen = await render(<Probe acceptsAudio showNotice />);
+    // Offline raw recording works and leaves this draft as the shared session's idle target.
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    {
+      using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+      await act(() => mocks.voice.stop());
+    }
+    expect(mocks.voice.state.phase).toBe("idle");
+
+    // Switching to a model without audio input makes dictation target the offline machine.
+    await screen.rerender(<Probe showNotice />);
+    expect(mocks.voice.available).toBe(true);
+    expect(mocks.voice.destinationDisconnected).toBe(true);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state).toMatchObject({
+      phase: "error",
+      errorCode: "destination-disconnected",
+      errorAction: "settings",
+    });
+
+    // Switching back to an audio model clears the notice so returning later starts idle.
+    await screen.rerender(<Probe acceptsAudio showNotice />);
+    expect(mocks.voice.state.phase).toBe("idle");
+    await screen.rerender(<Probe showNotice />);
+    expect(mocks.voice.state.phase).toBe("idle");
+
+    // If a raw recording ends in an error, pressing the mic on a non-audio model cancels it
+    // before showing the disconnected notice so dismissing returns cleanly to idle.
+    await screen.rerender(<Probe acceptsAudio showNotice />);
+    await act(() => mocks.voice.start());
+    {
+      using _fetch = stubGlobal("fetch", async () => {
+        throw new Error("Recording unavailable");
+      });
+      await act(() => mocks.voice.stop());
+    }
+    expect(mocks.voice.state.errorCode).toBe("finish-failed");
+
+    await screen.rerender(<Probe showNotice />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state).toMatchObject({
+      phase: "error",
+      errorCode: "destination-disconnected",
+      errorAction: "settings",
+    });
+    await act(() => mocks.voice.cancel());
+    expect(mocks.voice.state.phase).toBe("idle");
+  } finally {
+    localStorage.removeItem(key);
+  }
 });
 
 it.each([["revoked", null]])(
