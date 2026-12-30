@@ -667,7 +667,14 @@ export const layerBrowserApiCors = Layer.unwrap(
         const withDevCors = devCors ? devCors(httpEffect) : undefined;
         return Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
           const path = request.url.split("?", 1)[0];
-          if (path === MCP_HTTP_PATH || path?.startsWith(`${MCP_HTTP_PATH}/up/`)) return httpEffect;
+          // The society's /mcp/base refuses browser origins itself, like /mcp.
+          if (
+            path === MCP_HTTP_PATH ||
+            path?.startsWith(`${MCP_HTTP_PATH}/up/`) ||
+            path === "/mcp/base"
+          ) {
+            return httpEffect;
+          }
           if (!withDevCors) return withWildcardCors;
           if (request.headers.origin !== undefined) return withDevCors;
           if (request.method === "OPTIONS") {

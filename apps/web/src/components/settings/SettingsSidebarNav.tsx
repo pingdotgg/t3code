@@ -11,8 +11,11 @@ import { flushSync } from "react-dom";
 import {
   CircleAlertIcon,
   ArchiveIcon,
+  CpuIcon,
+  FileTextIcon,
   FlaskConicalIcon,
   BotIcon,
+  NetworkIcon,
   PlugIcon,
   createLucideIcon,
   CalendarClockIcon,
@@ -126,6 +129,9 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
+  "/settings/prompts": FileTextIcon,
+  "/settings/role-models": CpuIcon,
+  "/settings/memory": NetworkIcon,
 };
 
 // Detail pages without a nav entry highlight the page that links to them.

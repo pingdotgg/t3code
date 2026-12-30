@@ -3157,6 +3157,8 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
+  /** Society-of-agents instructions for a thread the society owns; absent for ordinary threads. */
+  readonly societyInstructions?: string | undefined;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3254,6 +3256,7 @@ export function makeClaudeQueryOptions(input: {
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const societyInstructions = input.societyInstructions?.trim();
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3324,6 +3327,9 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
+        ...(societyInstructions !== undefined && societyInstructions.length > 0
+          ? [societyInstructions]
+          : []),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -17619,6 +17625,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
+            ...(mcpSession?.societyInstructions === undefined
+              ? {}
+              : { societyInstructions: mcpSession.societyInstructions }),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({

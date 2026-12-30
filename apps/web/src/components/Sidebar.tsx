@@ -282,6 +282,12 @@ import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
+  SocietyBottomDrawers,
+  SocietyNeedsAttentionSection,
+  SocietySidebarTopNav,
+  useFilterSocietySidebarThreads,
+} from "../society/SidebarSlots";
+import {
   composerDraftHasUserContent,
   DraftId,
   useComposerDraftStore,
@@ -619,8 +625,9 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
+  const sidebarThreads = useFilterSocietySidebarThreads(threads);
   const partition = partitionSidebarThreads({
-    threads,
+    threads: sidebarThreads,
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -3960,6 +3967,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        <SocietySidebarTopNav />
+        <SocietyNeedsAttentionSection />
         <SidebarGroup className="flex-1" role="presentation">
           {showRecentSearches ? (
             <>
@@ -4510,12 +4519,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           break;
                         case "settled-header":
                           items.push(
-                            <SidebarSectionHeader
-                              key="settled-shelf-header"
-                              marker="settled-header"
+                            <SocietyBottomDrawers
+                              key="society-bottom-drawers"
                               className={cn(
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
+                            />,
+                            <SidebarSectionHeader
+                              key="settled-shelf-header"
+                              marker="settled-header"
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
                               dragging={from !== null && projectFolders === null}

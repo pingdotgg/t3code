@@ -1,0 +1,18 @@
+{
+  "name": "@t3tools/society",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./protocol": "./src/protocol/index.ts",
+    "./layout": "./src/layout/board.ts",
+    "./bridge": "./src/bridge.ts",
+    "./core": "./src/core/index.ts"
+  },
+  "scripts": {
+    "test": "vp test run"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

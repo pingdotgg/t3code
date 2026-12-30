@@ -44,6 +44,8 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as HostTimeZone from "./scheduling/HostTimeZone.ts";
 import * as ServerConfig from "./config.ts";
+import * as SocietyHttp from "./society/societyHttp.ts";
+import * as SocietyRuntime from "./society/societyRuntime.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
@@ -991,7 +993,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
+const layerRuntimeDependenciesCore = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
@@ -1032,6 +1034,17 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provide(NetService.layer),
 );
 
+// The society reads the orchestration runtime; the event sink it subscribes to is the one the
+// routes and the runtime share (layers memoize by reference), so it is provided by hand.
+const layerRuntimeDependencies = Layer.merge(
+  layerRuntimeDependenciesCore,
+  SocietyRuntime.layer.pipe(
+    Layer.provide(RuntimeLayer.layerEventSink),
+    Layer.provide(IdAllocator.layer),
+    Layer.provide(layerRuntimeDependenciesCore),
+  ),
+);
+
 const layerCommandReadiness = HttpRouter.middleware(
   (httpEffect) =>
     Effect.flatMap(ServerRuntimeStartup.ServerRuntimeStartup, (startup) =>
@@ -1070,6 +1083,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
+    SocietyHttp.layer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,
@@ -1194,7 +1208,16 @@ export const layerApplication = Layer.unwrap(
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {
-        yield* HttpServer.HttpServer;
+        const httpServer = yield* HttpServer.HttpServer;
+        const society = yield* Effect.serviceOption(SocietyRuntime.SocietyRuntime);
+        if (
+          Option.isSome(society) &&
+          (httpServer.address._tag === "InetAddressV4" ||
+            httpServer.address._tag === "InetAddressV6") &&
+          httpServer.address.port > 0
+        ) {
+          society.value.setBoundPort(httpServer.address.port);
+        }
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* startup.markHttpListening;
       }),

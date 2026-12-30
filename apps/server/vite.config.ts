@@ -34,6 +34,17 @@ const readServerAssets = () =>
       ]),
   );
 
+const societyPromptsDir = NodePath.join(import.meta.dirname, "../../packages/society/prompts");
+const readSocietyPrompts = () =>
+  Object.fromEntries(
+    NodeFS.globSync("*.md", { cwd: societyPromptsDir })
+      .sort()
+      .map((file) => [
+        file.slice(0, -".md".length),
+        NodeFS.readFileSync(NodePath.join(societyPromptsDir, file), "utf8"),
+      ]),
+  );
+
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
@@ -199,6 +210,9 @@ export default mergeConfig(
       define: {
         get __T3CODE_SERVER_ASSETS__() {
           return JSON.stringify(readServerAssets());
+        },
+        get __T3CODE_SOCIETY_PROMPTS__() {
+          return JSON.stringify(readSocietyPrompts());
         },
         get __T3CODE_PI_MCP_EXTENSION__() {
           return JSON.stringify(

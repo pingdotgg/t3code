@@ -84,6 +84,8 @@ export interface McpProviderSessionConfig {
   ) => Effect.Effect<McpProviderSessionConfig>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
+  /** Society-of-agents instructions for a thread the society owns; absent for ordinary threads. */
+  readonly societyInstructions?: string | undefined;
   readonly mcpProject?:
     | {
         readonly id: ProjectId;

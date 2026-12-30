@@ -1,7 +1,12 @@
 import * as NodeUtil from "node:util";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the society session fingerprint hashes synchronously so a turn start can compare it without an effect
+import * as NodeCrypto from "node:crypto";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { ThreadInjection } from "@t3tools/society/core";
+import * as SocietyService from "../society/societyService.ts";
 import {
   CommandId,
   ProviderSessionId,
@@ -919,6 +924,60 @@ export const layerWithOptions = (
           });
         },
       );
+      /** The society's instructions and `/mcp/base` server for a thread it owns, if any. */
+      const readSocietyInjection = Effect.fn("ProviderSessionManager.readSocietyInjection")(
+        function* (threadId: ThreadId) {
+          const society = yield* Effect.serviceOption(SocietyService.SocietyRuntime);
+          if (Option.isNone(society)) return null;
+          return yield* society.value
+            .getThreadInjection(threadId)
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        },
+      );
+      /**
+       * Appends the society's `/mcp/base` server after OAuth routing so it reaches the provider
+       * directly, and folds the instructions and server URL into the tools fingerprint so a live
+       * session refreshes when either changes.
+       */
+      const withSocietySession = (
+        session: McpProviderSessionConfig,
+        tools: McpProviderSessionTools,
+        injection: ThreadInjection | null,
+      ): McpProviderSessionConfig => {
+        const instructions = injection?.instructions;
+        const mcpServer = injection?.mcpServer ?? null;
+        const { societyInstructions: _previous, ...base } = session;
+        if (mcpServer === null) {
+          return {
+            ...base,
+            tools,
+            ...(instructions === undefined ? {} : { societyInstructions: instructions }),
+          };
+        }
+        const servers: ReadonlyArray<ResolvedMcpServer> = [
+          ...tools.servers.filter((server) => server.name !== "base"),
+          {
+            name: McpServerName.make("base"),
+            transport: {
+              type: "http" as const,
+              url: mcpServer.url,
+              headers: [
+                { name: "Authorization", value: mcpServer.authorizationHeader, sensitive: true },
+              ],
+            },
+          },
+        ].toSorted((left, right) => left.name.localeCompare(right.name));
+        const fingerprint = NodeCrypto.createHash("sha256")
+          .update(
+            `${tools.fingerprint}\u0000${instructions ?? ""}\u0000${mcpServer.url}\u0000${mcpServer.authorizationHeader}`,
+          )
+          .digest("hex");
+        return {
+          ...base,
+          tools: { ...tools, servers, fingerprint },
+          ...(instructions === undefined ? {} : { societyInstructions: instructions }),
+        };
+      };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       const gatewayHooks = (threadId: ThreadId, fingerprint: string | undefined) => {
         if (Option.isNone(mcpGateway)) return {};
@@ -933,14 +992,33 @@ export const layerWithOptions = (
             );
             if (!mcpGatewayEnabled || settings === undefined) return session;
             const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const injection = yield* readSocietyInjection(threadId);
+            const nextInstructions = injection?.instructions;
+            const currentBase = session.tools?.servers.find((server) => server.name === "base");
+            const currentBaseUrl =
+              currentBase?.transport.type === "http" ? currentBase.transport.url : null;
+            const currentBaseAuth =
+              currentBase?.transport.type === "http"
+                ? (currentBase.transport.headers.find((header) => header.name === "Authorization")
+                    ?.value ?? null)
+                : null;
+            const nextBaseUrl = injection?.mcpServer?.url ?? null;
+            const nextBaseAuth = injection?.mcpServer?.authorizationHeader ?? null;
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
-            if (configured.fingerprint === fingerprint) return session;
+            if (
+              configured.fingerprint === fingerprint &&
+              session.societyInstructions === nextInstructions &&
+              currentBaseUrl === nextBaseUrl &&
+              currentBaseAuth === nextBaseAuth
+            ) {
+              return session;
+            }
             const tools = yield* withEnvironmentReferences(threadId, configured);
+            const routed = yield* routeThroughGateway(session, tools);
             const updated = {
-              ...session,
+              ...withSocietySession(session, routed, injection),
               mcpProject: mcpProjectFor(settings, thread),
               ...gatewayHooks(threadId, configured.fingerprint),
-              tools: yield* routeThroughGateway(session, tools),
             };
             yield* mcpSessions.set(updated);
             return updated;
@@ -973,6 +1051,7 @@ export const layerWithOptions = (
             } = yield* agentAccessSettings(threadId);
             const routedFingerprint = mcpGatewayEnabled ? configured.fingerprint : undefined;
             const tools = yield* withEnvironmentReferences(threadId, configured);
+            const societyInjection = yield* readSocietyInjection(threadId);
             const capabilities = new Set<import("../mcp/McpInvocationContext.ts").McpCapability>([
               "orchestration",
               "worktree",
@@ -1025,11 +1104,11 @@ export const layerWithOptions = (
                 // secret store, so an interruption before the caller gets the credential
                 // releases the reservation, as during resolution.
                 yield* Effect.gen(function* () {
+                  const routed = yield* routeThroughGateway(existing, tools);
                   yield* mcpSessions.set({
-                    ...existing,
+                    ...withSocietySession(existing, routed, societyInjection),
                     mcpProject,
                     ...gatewayHooks(threadId, routedFingerprint),
-                    tools: yield* routeThroughGateway(existing, tools),
                   });
                 }).pipe(
                   Effect.onInterrupt(() =>
@@ -1059,12 +1138,12 @@ export const layerWithOptions = (
               capabilities,
               subagent,
             });
+            const routedCredentialTools = yield* routeThroughGateway(credential.config, tools);
             yield* mcpSessions.set({
-              ...credential.config,
+              ...withSocietySession(credential.config, routedCredentialTools, societyInjection),
               subagent,
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
-              tools: yield* routeThroughGateway(credential.config, tools),
               hasPendingWake: Effect.gen(function* () {
                 // Before the watches: a command gone from here has already ended its watch.
                 const agentEnds = [

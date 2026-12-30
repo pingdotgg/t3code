@@ -45,7 +45,10 @@ export type SettingsPath =
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
-  | "/settings/archived";
+  | "/settings/archived"
+  | "/settings/prompts"
+  | "/settings/role-models"
+  | "/settings/memory";
 
 export type SettingsSearchScope =
   | "environment"
@@ -135,6 +138,9 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/archived": msg({
     context: "noun, settings page of archived threads",
   })`Archive`,
+  "/settings/prompts": msg("Prompts"),
+  "/settings/role-models": msg("Role models"),
+  "/settings/memory": msg("Memory"),
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -175,6 +181,10 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/devices",
       "/settings/scheduled-tasks",
     ],
+  },
+  {
+    heading: msg("Society"),
+    paths: ["/settings/prompts", "/settings/role-models", "/settings/memory"],
   },
   {
     heading: msg("Code"),
@@ -1832,6 +1842,24 @@ const SETTINGS_ROWS = [
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
+  {
+    id: "society-prompts",
+    title: msg("Prompts"),
+    to: "/settings/prompts",
+    searchTerms: [msg("society agent instructions built-in override edit history restore")],
+  },
+  {
+    id: "society-role-models",
+    title: msg("Role models"),
+    to: "/settings/role-models",
+    searchTerms: [msg("society master project specialist plan compactor model provider")],
+  },
+  {
+    id: "society-memory",
+    title: msg("Memory"),
+    to: "/settings/memory",
+    searchTerms: [msg("society uniichat binary tree notes search compactor")],
+  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_ROWS)[number]["id"];
@@ -2094,6 +2122,9 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/labs": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
+  "/settings/prompts": null,
+  "/settings/role-models": null,
+  "/settings/memory": null,
 };
 
 const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([

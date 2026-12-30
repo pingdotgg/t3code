@@ -115,6 +115,8 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Society-of-agents instructions for a thread the society owns; absent for ordinary threads. */
+  readonly societyInstructions?: string | undefined;
 }
 
 export function t3AcpInstructions(state: T3AcpInstructionState): string {
@@ -132,6 +134,9 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
             : []),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
+      : []),
+    ...(state.societyInstructions !== undefined && state.societyInstructions.trim().length > 0
+      ? [state.societyInstructions.trim()]
       : []),
   ].join("\n\n");
 }
@@ -161,7 +166,8 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    input.previousState.toolExposure === input.state.toolExposure &&
+    input.previousState.societyInstructions === input.state.societyInstructions
   ) {
     return input.prompt;
   }
