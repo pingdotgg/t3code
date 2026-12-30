@@ -1,4 +1,4 @@
-import { type KeybindingRule, KeybindingsConfigError } from "@t3tools/contracts/keybindings";
+import { KeybindingRule, KeybindingsConfigError } from "@t3tools/contracts/keybindings";
 import {
   type ProviderRuntimeModeLimitsResult,
   TelemetryLockedError,
@@ -8,9 +8,11 @@ import { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import {
   compileResolvedKeybindingsConfig,
+  isSameKeybindingRule,
   mergeWithDefaultKeybindings,
   upsertedKeybindingEntries,
 } from "@t3tools/shared/keybindings";
@@ -35,6 +37,8 @@ export interface SettingsOptions {
  * The server's settings and providers as it saves them: a write merges as the server merges it
  * and streams the new settings to every connection, as the server's config stream does.
  */
+const isKeybindingRule = Schema.is(KeybindingRule);
+
 export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   const { host } = ctx;
   // Writes held from `holdWrites` on, each until its own release.
@@ -147,14 +151,37 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
       );
     }
     savedKeybindings = next.values.map((rule) => ({ value: rule, rule }));
-    const keybindings = mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig(next.values));
+    return Effect.succeed(reloadKeybindings());
+  });
+  // The server reloads the file after a write and reports what it still rejects.
+  const reloadKeybindings = () => {
+    const keybindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig(savedKeybindings.map(({ rule }) => rule)),
+    );
+    const issues = host.serverConfig.issues;
     host.serverConfig = { ...host.serverConfig, keybindings };
     host.pushServerConfig({
       version: 1,
       type: "keybindingsUpdated",
-      payload: { keybindings, issues: [] },
+      payload: { keybindings, issues },
     });
-    return Effect.succeed({ keybindings, issues: [] });
+    return { keybindings, issues };
+  };
+  // A rejected entry, which the config's `issues` stand for, goes by the fields written for it.
+  const keybindingRemovals = answer(host, WS_METHODS.serverRemoveKeybinding, (input) => {
+    const target = { key: input.key, command: input.command, when: input.when };
+    if (isKeybindingRule(target)) {
+      savedKeybindings = savedKeybindings.filter(({ rule }) => !isSameKeybindingRule(rule, target));
+    }
+    const issues = host.serverConfig.issues.filter(
+      (issue) =>
+        issue.kind !== "keybindings.invalid-entry" ||
+        issue.entry?.key !== input.key ||
+        issue.entry.command !== input.command ||
+        issue.entry.when !== input.when,
+    );
+    host.serverConfig = { ...host.serverConfig, issues };
+    return Effect.succeed(reloadKeybindings());
   });
   // A text generator's API answers with one model, as a reachable OpenAI-compatible server does.
   const textGeneratorChecks = answer(host, WS_METHODS.serverListTextGeneratorModels, () =>
@@ -168,6 +195,7 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
     providerUpdates,
     runtimeModeLimitReads,
     keybindingWrites,
+    keybindingRemovals,
     /** The next `count` settings writes fail, as a server that can't write its settings file. */
     failWrites: (count: number) => {
       failing = count;

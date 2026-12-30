@@ -371,9 +371,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
           id: "boring-sidebar",
           title: settingTitle("boring-sidebar", m),
           description: m(
-            msg(
-              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-            ),
+            msg`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`,
           ),
           control: Switch(h, {
             checked: client.boringSidebarEnabled,
@@ -388,7 +386,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
                     title: settingTitle("boring-sidebar-multiline", m),
                     description: m(
                       msg(
-                        "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
+                        "Show folder threads on two lines: title on top, Appearance details below.",
                       ),
                     ),
                     control: Switch(h, {

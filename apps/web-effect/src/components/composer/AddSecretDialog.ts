@@ -27,7 +27,8 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import type { SessionGrantsResult } from "../settings/connections/connectionsData.ts";
 import { SecretSourcePicker } from "../settings/SecretSourceInput.ts";
-import { Button, Dialog, Input, Label } from "../../ui/index.ts";
+import { Eye, EyeOff } from "lucide";
+import { Button, Dialog, Input, InputGroup, Label, LucideIcon } from "../../ui/index.ts";
 
 // Port of apps/web's AddSecretDialog: a key added to the message on purpose, typed or read from
 // one of the environment's secret providers, and kept out of chat like a pasted one.
@@ -51,6 +52,7 @@ const AddSecretDialogMessage = UiSchema.TaggedEnum({
   TypedName: { value: Schema.String },
   PickedSource: { provider: Schema.NullOr(SecretProviderId) },
   TypedReference: { value: Schema.String },
+  ToggledReveal: {},
   Submitted: {},
   RequestedClose: {},
 });
@@ -94,6 +96,8 @@ export const AddSecretDialog = Html.component({
   }),
   model: Schema.Struct({
     value: Schema.Redacted(Schema.String),
+    /** The typed value shows unmasked. */
+    revealed: Schema.Boolean,
     name: Schema.String,
     nameEdited: Schema.Boolean,
     provider: Schema.NullOr(SecretProviderId),
@@ -120,6 +124,7 @@ export const AddSecretDialog = Html.component({
   .make({
     init: () => ({
       value: Redacted.make(""),
+      revealed: false,
       name: "",
       nameEdited: false,
       provider: null,
@@ -136,7 +141,9 @@ export const AddSecretDialog = Html.component({
             : { name: detectPastedSecret(Redacted.value(value))?.name ?? "" }),
         }),
       TypedName: ($, { value }) => $.evolve({ name: value, nameEdited: true }),
-      PickedSource: ($, { provider }) => $.evolve({ provider, referenceError: null }),
+      PickedSource: ($, { provider }) =>
+        $.evolve({ provider, revealed: false, referenceError: null }),
+      ToggledReveal: ($) => $.evolve({ revealed: (revealed) => !revealed }),
       TypedReference: ($, { value }) => $.evolve({ reference: value, referenceError: null }),
       Submitted: ($) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -164,26 +171,48 @@ export const AddSecretDialog = Html.component({
       const source = pickedSource(sources, model.provider, m);
       const name = model.name.trim();
       const problem = name === "" ? null : pastedSecretNameProblem(name, h.props.takenNames);
+      const valueLabel = m(msg({ context: "noun, the secret's value" })`Value`);
       const valueField =
         source === undefined
-          ? Input(h, {
-              value: Redacted.value(model.value),
-              onUpdate: (value) =>
-                AddSecretDialogMessage.TypedValue({ value: Redacted.make(value) }),
-            })
+          ? InputGroup.Root(h)
               .key("value")
-              .attr("id", `${FORM_ID}-value`)
-              .attr("type", "password")
-              .attr("autofocus", "")
-              .attr("maxlength", "4096")
-              .attr("autocomplete", "off")
-              .attr("autocorrect", "off")
-              .attr("autocapitalize", "off")
-              .attr("spellcheck", "false")
-              .attr("data-1p-ignore", "")
-              .attr("data-lpignore", "true")
-              .attr("data-bwignore", "")
-              .attr("placeholder", m(msg("Paste the secret")))
+              .children(
+                InputGroup.Input(h, {
+                  value: Redacted.value(model.value),
+                  onUpdate: (value) =>
+                    AddSecretDialogMessage.TypedValue({ value: Redacted.make(value) }),
+                })
+                  .attr("id", `${FORM_ID}-value`)
+                  // A CSS-masked text field still exposes its value to screen readers.
+                  .attr("type", model.revealed ? "text" : "password")
+                  .attr("autofocus", "")
+                  .attr("maxlength", "4096")
+                  .attr("autocomplete", "off")
+                  .attr("autocorrect", "off")
+                  .attr("autocapitalize", "off")
+                  .attr("spellcheck", "false")
+                  .attr("data-1p-ignore", "")
+                  .attr("data-lpignore", "true")
+                  .attr("data-bwignore", "")
+                  // Edge adds its own reveal button to password inputs; this field has its own.
+                  .class("[&::-ms-reveal]:hidden")
+                  .attr("placeholder", m(msg("Paste the secret"))),
+                InputGroup.Addon(h, { align: "end" }).children(
+                  Button(h, {
+                    variant: "ghost",
+                    size: "icon-xs",
+                    type: "button",
+                    onPress: AddSecretDialogMessage.ToggledReveal(),
+                  })
+                    .attr("aria-label", m(msg`Show ${{ label: valueLabel }}`))
+                    .attr("aria-pressed", model.revealed ? "true" : "false")
+                    // Keep focus, and the caret, in the input.
+                    .on("pointerdown", () => undefined, { preventDefault: "always" })
+                    .children(
+                      LucideIcon(h, model.revealed ? EyeOff : Eye).attr("aria-hidden", "true"),
+                    ),
+                ),
+              )
           : Input(h, {
               value: model.reference,
               invalid: model.referenceError !== null,
@@ -230,7 +259,7 @@ export const AddSecretDialog = Html.component({
                               key: "source",
                               props: {
                                 sources,
-                                label: m(msg({ context: "noun, the secret's value" })`Value`),
+                                label: valueLabel,
                                 provider: source === undefined ? null : source.id,
                               },
                               onEmit: ({ provider }) =>

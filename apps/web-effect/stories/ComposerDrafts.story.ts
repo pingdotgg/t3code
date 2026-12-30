@@ -608,8 +608,19 @@ it.effect(
       const add = HtmlLocator.role("button", { name: "Add to message" });
       yield* play.expect(add).toBeDisabled();
       // A pasted `NAME=value` line names the key, and saves only the value.
-      yield* play.type(HtmlLocator.label("Value"), `OPENROUTER_API_KEY=${key}`);
+      const value = HtmlLocator.label("Value");
+      yield* play.type(value, `OPENROUTER_API_KEY=${key}`);
       yield* play.expect(HtmlLocator.label("Name")).toHaveValue("OPENROUTER_API_KEY");
+      // The value is masked until its reveal button is pressed.
+      const reveal = HtmlLocator.role("button", { name: "Show Value" });
+      yield* play.expect(value).toHaveAttribute("type", "password");
+      yield* play.click(reveal);
+      yield* play.expect(reveal).toHaveAttribute("aria-pressed", "true");
+      yield* play.expect(value).toHaveAttribute("type", "text");
+      yield* play.click(reveal);
+      yield* play.expect(reveal).toHaveAttribute("aria-pressed", "false");
+      yield* play.expect(value).toHaveAttribute("type", "password");
+      yield* play.expect(value).toHaveValue(`OPENROUTER_API_KEY=${key}`);
       yield* play.click(add);
       yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toBeAbsent();
       yield* expectDraft(

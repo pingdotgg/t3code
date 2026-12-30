@@ -18,6 +18,11 @@ import {
   omitUnsetWhenConditions,
   unsetWhenCondition,
 } from "@t3tools/client-runtime/keybinding-when";
+import {
+  keybindingIssueReason,
+  removableKeybindingIssueTarget,
+} from "@t3tools/client-runtime/keybinding-issues";
+import type { ServerConfigIssue } from "@t3tools/contracts/server";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -150,6 +155,8 @@ const KeybindingsSettingsMessage = UiSchema.TaggedEnum({
   PressedReset: { rowId: Schema.String },
   PressedUnassign: { rowId: Schema.String },
   PressedRemove: { rowId: Schema.String },
+  /** Remove on a rejected entry in Needs attention, by its place in the server's issues. */
+  PressedRemoveIssue: { index: Schema.Number },
   PressedAdd: {},
   RequestedOpenCommandMenu: {},
   RequestedCloseCommandMenu: {},
@@ -181,7 +188,6 @@ const SaveKeybindingInput = Schema.Struct({
 });
 
 const decodeSaveKeybindingInput = Schema.decodeUnknownEffect(SaveKeybindingInput);
-const decodeRemoveKeybindingInput = Schema.decodeUnknownEffect(RemoveKeybindingInput);
 
 class SaveKeybinding extends Command.Service<SaveKeybinding>()("t3/settingsCore/SaveKeybinding", {
   args: {
@@ -218,12 +224,10 @@ class RemoveKeybinding extends Command.Service<RemoveKeybinding>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
+      // Not decoded as a valid rule, so an entry the server rejected can be removed too.
       return (args) =>
-        decodeRemoveKeybindingInput(args).pipe(
-          Effect.mapError(() => msg("The keybinding was not removed.")),
-          Effect.flatMap((input) =>
-            api.removeKeybinding(input).pipe(Effect.mapError(SettingsCoreApi.coreErrorText)),
-          ),
+        api.removeKeybinding(args).pipe(
+          Effect.mapError(SettingsCoreApi.coreErrorText),
           Effect.match({
             onSuccess: () => KeybindingsSettingsMessage.SucceededSaveKeybinding(),
             onFailure: (message) => KeybindingsSettingsMessage.FailedSaveKeybinding({ message }),
@@ -1136,6 +1140,67 @@ const initialModel: KeybindingsSettingsModel = {
   error: null,
 };
 
+/** apps/web's anchor for the section of Settings → Keybindings that lists rejected entries. */
+const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";
+
+/** apps/web's KeybindingIssuesSection: the entries the server rejected, each removable here. */
+function KeybindingIssuesSection(
+  h: H,
+  m: M,
+  issues: ReadonlyArray<ServerConfigIssue>,
+  removing: boolean,
+) {
+  if (issues.length === 0) return null;
+  return Settings.Section(h, {
+    id: KEYBINDING_ISSUES_ANCHOR_ID,
+    icon: h.span.class("text-warning").children(CoreIcon(h, "triangleAlert", 16)),
+    title: m(msg("Needs attention")),
+    description: issues.some((issue) => issue.kind === "keybindings.invalid-entry")
+      ? m(msg("T3 Code ignores these entries in keybindings.json until they are fixed or removed."))
+      : undefined,
+    children: issues.map((issue, index) => {
+      const entry = issue.kind === "keybindings.invalid-entry" ? issue.entry : undefined;
+      const removable = removableKeybindingIssueTarget(issue) !== null;
+      const name =
+        issue.kind === "keybindings.malformed-config"
+          ? "keybindings.json"
+          : (entry?.command ?? m(msg`Entry ${{ position: issue.index + 1 }}`));
+      return h.div
+        .key(issue.kind === "keybindings.invalid-entry" ? `entry:${issue.index}` : issue.kind)
+        .children(
+          Settings.Row(h, {
+            title: h.span.class("font-mono break-all").children(name),
+            description: [
+              m(keybindingIssueReason(issue)),
+              entry?.when
+                ? h.span
+                    .class("mt-0.5 block")
+                    .children(
+                      m(msg({ context: "heading for keybinding conditions" })`When`),
+                      " ",
+                      h.span.class("font-mono break-all").children(entry.when),
+                    )
+                : null,
+            ],
+            control: h.div.class("flex flex-wrap items-center justify-end gap-2").children(
+              entry?.key ? Kbd(h).children(entry.key) : null,
+              removable
+                ? Button(h, {
+                    size: "sm",
+                    variant: "outline",
+                    disabled: removing,
+                    onPress: KeybindingsSettingsMessage.PressedRemoveIssue({ index }),
+                  })
+                    .attr("aria-label", m(msg`Remove ${{ name }}`))
+                    .children(m(msg({ context: "verb, removes a keybinding" })`Remove`))
+                : null,
+            ),
+          }),
+        );
+    }),
+  });
+}
+
 export const KeybindingsSettings = Html.component({
   name: "KeybindingsSettings",
   /** A project or checkout is picked in the scope sentence: keybindings are environment-wide. */
@@ -1271,6 +1336,12 @@ export const KeybindingsSettings = Html.component({
         return $.evolve({ saving: true, error: null, menuRowId: null }).run(
           RemoveKeybinding.make(rowKeybindingTarget(row)),
         );
+      },
+      PressedRemoveIssue: ($, { index }) => {
+        const issue = $.model.server?.keybindingIssues[index];
+        const target = issue === undefined ? null : removableKeybindingIssueTarget(issue);
+        if (target === null) return $;
+        return $.evolve({ saving: true, error: null }).run(RemoveKeybinding.make(target));
       },
       PressedAdd: ($) =>
         $.evolve({
@@ -1411,13 +1482,11 @@ export const KeybindingsSettings = Html.component({
                 .class("text-xs text-muted-foreground")
                 .children(m(msg("Connect an environment to change keybindings.")))
             : null,
-        model.server && model.server.keybindingIssues.length > 0
-          ? Alert(h, { variant: "error" }).children(model.server.keybindingIssues.join(" "))
-          : null,
         h.div
           .class("flex flex-col gap-8")
           .attr("inert", projectScoped ? "" : undefined)
           .children(
+            KeybindingIssuesSection(h, m, model.server?.keybindingIssues ?? [], model.saving),
             model.draft?.rowId === NEW_ROW_ID
               ? NewKeybindingRow(h, m, model, rows, model.draft, sendShortcut)
               : null,

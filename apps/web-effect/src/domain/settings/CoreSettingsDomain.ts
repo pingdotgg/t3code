@@ -1,6 +1,7 @@
 import { CloudSpeechProvider } from "@t3tools/contracts/speech";
 import { EditorId } from "@t3tools/contracts/editor";
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { ServerConfigIssue } from "@t3tools/contracts/server";
 import { ServerSettings } from "@t3tools/contracts/settings";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
@@ -15,7 +16,8 @@ export const CoreServerState = Schema.Struct({
   settings: ServerSettings,
   keybindings: ResolvedKeybindingsConfig,
   keybindingsConfigPath: Schema.String,
-  keybindingIssues: Schema.Array(Schema.String),
+  /** What the server rejected in keybindings.json. */
+  keybindingIssues: Schema.Array(ServerConfigIssue),
   availableEditors: Schema.Array(EditorId),
   agentFeedback: Schema.Boolean,
   fastWorktreeCheckout: Schema.Boolean,

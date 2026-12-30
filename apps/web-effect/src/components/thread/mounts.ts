@@ -63,6 +63,7 @@ import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isPressMove } from "../../lib/pressPointer.ts";
+import { isEditableTarget } from "../../lib/editableFocus.ts";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
 /** On the timeline while it shows find matches; the find `::highlight` rules match only under it. */
@@ -279,22 +280,6 @@ export const CiteSelectionReport = UiSchema.TaggedEnum({
   PressedCiteShortcut: {},
 });
 type CiteSelectionReport = typeof CiteSelectionReport.Type;
-
-const EDITABLE_SELECTOR = [
-  "input",
-  "textarea",
-  "select",
-  '[contenteditable=""]',
-  '[contenteditable="true"]',
-  '[contenteditable="plaintext-only"]',
-  '[role="textbox"]',
-].join(",");
-
-const isEditableTarget = (target: EventTarget | null) => {
-  let element = target instanceof Element ? target : null;
-  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-  return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
-};
 
 /**
  * apps/web's Cite Selection shortcut: whether a press runs `chat.citeSelection` for a selection,

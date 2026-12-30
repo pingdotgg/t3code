@@ -188,6 +188,72 @@ it.effect(
 );
 
 it.effect(
+  "Keybindings lists the entries the server ignored and removes one, as apps/web (#69216)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const settings = (yield* PlayServers).primary.settings;
+      const section = HtmlLocator.role("region", { name: "Needs attention" });
+      yield* play
+        .expect(
+          Locator.text(
+            "T3 Code ignores these entries in keybindings.json until they are fixed or removed.",
+          ),
+        )
+        .toExist();
+      yield* play
+        .expect(
+          Locator.inside(
+            section,
+            Locator.text("This version of T3 Code has no command with this name."),
+          ),
+        )
+        .toExist();
+      // An entry without a key can only be fixed in the file.
+      yield* play
+        .expect(Locator.text("A keybinding needs both a key and a command.", { exact: false }))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove Entry 2" })).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Remove chat.nope" }));
+      assert.deepStrictEqual(
+        settings.keybindingRemovals.map(({ key, command, when }) => ({ key, command, when })),
+        [{ key: "mod+shift+y", command: "chat.nope", when: undefined }],
+      );
+      yield* play.expect(Locator.text("chat.nope")).toBeAbsent();
+      yield* play.expect(Locator.text("Entry 2")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/keybindings",
+            primary: {
+              serverConfig: {
+                issues: [
+                  {
+                    kind: "keybindings.invalid-entry",
+                    message: "Unknown command chat.nope",
+                    index: 0,
+                    entry: { key: "mod+shift+y", command: "chat.nope" },
+                    invalidField: "command",
+                  },
+                  {
+                    kind: "keybindings.invalid-entry",
+                    message: "Missing key",
+                    index: 1,
+                    entry: {},
+                  },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "a new when condition changes nothing until a variable is picked, as apps/web (#66096)",
   () =>
     Effect.gen(function* () {
