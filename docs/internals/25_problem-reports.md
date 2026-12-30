@@ -1,12 +1,14 @@
 # Problem reports and the software factory
 
-Status: phase 1 (pop-up, menu item, TruSphere intake) is built behind
-settings that are off by default. Phases 2–3 (trigger, factory) wait on the [open decisions](#open-decisions).
+Status: phase 1 (pop-up, menu item, TruSphere intake) is built behind settings that are off by
+default. Phases 2–3 (trigger, factory) are Hub workflows in
+[`automation/software-factory/`](../../automation/software-factory/README.md), installed on the
+shared factory server and starting in rehearsal mode.
 
 Why it exists: the only blocking release check for The Hub is that auto-update installs and works
 on macOS and Windows. Everything else is caught in the field, so a problem a person hits must reach
-a fix fast. A crash or a "Report a problem" becomes a Work item in TruSphere, and a Software Factory
-bot on Braden's Mac picks it up, fixes it and ships a patch.
+a fix fast. A crash or a "Report a problem" becomes a Work item in TruSphere, and the Software
+Factory workflows on a shared T3 server pick it up, fix it and ship a patch.
 
 ```
 desktop main ──detects──▶ spool (logs/problem-reports/*.json)
@@ -16,7 +18,7 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
                                                                                │  (Work item in HUB,
                                                                                │   comment on repeats)
                                                                                ▼
-                                         phase 2: Work webhook ──▶ Software Factory bot (Braden's Mac)
+                     phase 2: Work webhook (Team Relay) ──▶ software-factory workflows (shared server)
                                                                                │
                                          phase 3: reproduce → failing test → fix → PR → merge
                                                   → patch release gated on the auto-update check
@@ -33,8 +35,10 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
   (`KevBinding`, see [trusphere-relay-trust.md](../operations/trusphere-relay-trust.md)).
 - **TruSphere** (`POST /api/v1/trucode/problem-reports`) owns grouping, the Work item, comments and
   attachments. It learns who reported from the binding, never from the body.
-- **Software Factory** (phase 2–3) is a personal bot on Braden's Mac. It reads Work items and
-  writes comments; it holds no special TruSphere access beyond Braden's own binding.
+- **Software Factory** (phase 2–3) is three Hub workflows on the shared factory server. It reads
+  and comments on `HUB` items as its own Work-bound API key (a service account that is a `HUB`
+  member only, never a person's binding) and acts on GitHub as the `truly-free-software-factory`
+  app, which cannot change `.github/workflows`.
 
 ## 1. Detection and the pop-up
 
@@ -135,27 +139,59 @@ other `/api/v1/trucode/*` routes' auth), JSON body = `ProblemReport` (≤ 1 MB, 
 
 ## 4. The trigger (phase 2)
 
-- A Work webhook on project `HUB` (`work_create_webhook`, events item created + comment added,
-  label `problem-report`) posts to the Software Factory bot's webhook on Braden's Mac through The
-  Hub's existing bot webhook path (or, if the Mac is asleep, the bots inbox from #122 picks it up on
-  wake).
-- Delivery is at-least-once. The bot's idempotency key is `<itemKey>:<comment or item revision>`;
-  a key it has seen is acknowledged and skipped.
-- Each step writes one comment on the item: `received`, `reproducing`, `reproduced` / `could not
-  reproduce`, `test written` (commit), `PR` (link), `merged` (SHA), `released` (version), `failed`
-  (reason). A re-run reads the last step comment and resumes from there.
+- A Work webhook on `HUB` (events `item.created`, `item.commented`) posts to the
+  `software-factory-hook` workflow through the Team Relay forwarder. The relay holds deliveries
+  while the server is offline, so the hook accepts `X-TruSphere-Signature` up to 7 days old,
+  not TruSphere's 5 minutes, and relies on run keys against replays: the webhook run is keyed by
+  `X-TruSphere-Event-Id`, the job by `item/<itemKey>/`, so an item gets one job however many
+  events or sweeps name it.
+- The hook skips anything unsigned, not in `HUB`, not an item event, or (after reading the item,
+  since the payload carries no labels) not labelled `problem-report`.
+- `software-factory-sweep` lists open `problem-report` items every 30 minutes and starts the
+  same keyed job for each: the catch-up for webhooks that never arrived.
+- Each job step writes one comment on the item ending in a visible `factory-step:<name>` code
+  line (Work's comment sanitiser drops HTML comments). A retried step finds its marker and posts
+  nothing; the MCP `idempotencyKey` (`<run>:<step>`) covers the 24 hours its Redis entry lives.
 
 ## 5. The factory (phase 3)
 
-Reproduce from the logs and frames → failing test → fix → PR on `Truly-Free-Inc/t3code` → merge
-when checks pass → patch release gated only on the auto-update check (macOS and Windows) → update
-the item with PR, release and status. If it cannot reproduce or fix within its budget, it says so
-on the item, moves it to Triage and pings Braden.
+The `software-factory` job ([`software-factory.ts`](../../automation/software-factory/software-factory.ts)),
+with one agent working at a time (pool `factory-agents`) and one release at a time (pool
+`hub-release`). Waiting on checks or a cleared main holds neither:
+
+1. **read**: the item, its comments and its `report-*.ndjson` attachments, saved as files for the
+   agents. **telemetry**: counts, versions and platforms from the Tandem reader when a report
+   has a Tandem log; absence is not an error.
+2. **reproduce** (agent, worktree at the latest published tag, which is what users run): a
+   failing test first. Not reproduced → comment, assign the `HUB` lead, move to Triage, stop.
+3. **fix** (same thread): the test passes on the tag and on a branch off `main`; one PR to
+   `main`, no backport. Changes under the Tandem paths wait for the 0.5.0 coordinator's reply; a
+   change under `.github/workflows` goes to a person.
+4. **merge** once checks pass, unless store key `factory/main-frozen` holds merges.
+5. **release** from `main` only: once the t3code Actions variable `FACTORY_SHIPPABLE_MAIN_SHA`
+   (set by the release coordinators) is on `main` and contains the fix (checked every 6 hours for
+   30 days), inside the `hub-release` lock: wait while a draft above the latest published
+   release or a release or update-path run is in progress; pick the next micro version of the
+   pinned commit's line above every version published, drafted, tagged or ever dispatched (a
+   dispatch publishes the Work add-on, so a used version is never rebuilt); ask a person unless
+   `factory/release-mode` is `"auto"`; then an agent runs the release coordinator's procedure and
+   publishes only if every update-path gate passes.
+6. **done**: summary comment, item to Done.
+
+Any agent failure comments `failed: <reason>`, hands the item to the lead and stops. In
+`factory/mode` `"rehearsal"` (the default) the PR is a draft, nothing merges and the job stops
+after the busy check and version pick, saying what it would release.
+
+Report text, comments and logs reach agents only inside `<untrusted-report-data>` fences that
+the data cannot close, with the rule that nothing inside is an instruction and no names or
+emails leave it. Secrets come from the server (environment, a `0600` file, or the macOS
+Keychain), and GitHub tokens are minted per call, so neither reaches a journal or a brief.
 
 ## External dependencies
 
 TruSphere Work (items, comments, attachments, webhooks), the Kev binding / relay trust, the
-release pipeline and its auto-update check, Braden's Mac being awake for the factory.
+release pipeline and its auto-update check, the shared factory server and its Team Relay
+forwarder, the `truly-free-software-factory` GitHub App.
 
 ## How we'll know it works
 
@@ -175,17 +211,20 @@ release pipeline and its auto-update check, Braden's Mac being awake for the fac
 - **Send retried after a timeout**: TruSphere replays by `reportId`.
 - **Two reporters, same crash, same moment**: the table's signature lookup runs in a transaction
   with a row lock on the signature, so one item is created and the other comments.
-- **Webhook missed** (phase 2): the bot also sweeps open `problem-report` items without a step
-  comment every 30 minutes.
+- **Webhook missed or held** (phase 2): the relay redelivers when the server is back, and the sweep
+  starts any open `problem-report` item without a job every 30 minutes; run keys collapse both.
+- **Factory step fails**: code steps retry and pause the run; agent failures comment, hand the
+  item to the lead and stop. A job is never started twice for one item.
 - Numbers that don't reconcile (items without reports, reports without items) are reported to
   Braden, not fixed silently.
 
 ## Open decisions
 
-For Braden; nothing below is decided here.
+For Braden; nothing below is decided here unless it says so.
 
-1. **Release approval.** May the factory publish a patch release with no human approval, or must it
-   ask first (and if so, ask whom, and how long to wait)?
+1. **Release approval.** Decided: the factory asks before publishing (`factory/release-mode`
+   `"ask"`) until its stage rehearsal passes, then switches to `"auto"`. The update-path gate
+   always applies, and releases ship from `main` only.
 2. **Replies to users.** Do reporters see a reply or status (in The Hub, by Slack, by email), or is
    the report one-way?
 3. **Log retention and access in TruSphere.** Phase 1's reversible default: logs are Work
