@@ -9,7 +9,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as Prompt from "effect/cli/Prompt";
 
 import * as BootService from "../cloud/bootService.ts";
 import {
@@ -241,6 +245,12 @@ export const uninstallCommand = Command.make("uninstall", {
       const config = yield* resolveCliAuthConfig(flags, logLevel, { prepareDirectories: false });
       return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
         Effect.provide(CliService.layer(config)),
+        // Without a cause, the message is the whole story: print it, not a stack.
+        Effect.catchIf(
+          (error) => error._tag === "CliUninstallError" && error.cause === undefined,
+          (error) =>
+            Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
+        ),
       );
     }),
   ),
@@ -311,8 +321,12 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* service.uninstall;
     yield* Console.log("Removed the background service.");
   }
+  // Check them all before removing any, since an alias stops resolving once its launcher is gone.
+  const owned = yield* Effect.filter(plan.launchers, (launcher) =>
+    ownsLauncher(launcher, plan.versionsDir),
+  );
   for (const launcher of plan.launchers) {
-    if (!(yield* ownsLauncher(launcher, plan.versionsDir))) {
+    if (!owned.includes(launcher)) {
       yield* Console.log(`Left ${launcher}: it no longer runs this t3.`);
       continue;
     }
@@ -331,9 +345,10 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     // Windows refuses to unlink this running executable; a detached shell removes it after exit.
     if (platform === "win32") {
       const runtimeDir = plan.runtimeDir;
-      const notScheduled = () =>
+      const notScheduled = (cause: Error) =>
         new CliUninstallError({
           reason: `Could not schedule removal of ${runtimeDir}. Delete it yourself once this window is closed.`,
+          cause,
         });
       yield* awaitDetachedSpawn(() => spawnWindowsRemoval(environment, runtimeDir)).pipe(
         Effect.mapError(notScheduled),

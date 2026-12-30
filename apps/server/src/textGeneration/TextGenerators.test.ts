@@ -1,12 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  type ManagedPolicySummary,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  TextGeneratorConfig,
-} from "@t3tools/contracts";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -242,5 +239,45 @@ it.effect("accepts null optional model names and content text", () =>
       Effect.provideService(FetchHttpClient.Fetch, upstream),
     );
     expect(result).toEqual({ title: "Fix login" });
+  }),
+);
+
+it.effect.each([
+  {
+    name: "skips gemini and minimax substrings",
+    models: ["gemini-2.5-pro", "minimax-m2.5", "gpt-4o-mini"],
+    expected: "gpt-4o-mini",
+  },
+  {
+    name: "skips words that only contain a small token",
+    models: ["minicpm-v2", "nanobots", "flashlight", "haikus", "gemini-2.5-flash"],
+    expected: "gemini-2.5-flash",
+  },
+  {
+    name: "falls back to the first model",
+    models: ["gemini-2.5-pro", "minimax-m2.5"],
+    expected: "gemini-2.5-pro",
+  },
+])("picks the right automatic test model: $name", ({ models, expected }) =>
+  Effect.gen(function* () {
+    let sentModel: string | undefined;
+    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith("/chat/completions")) {
+        sentModel = JSON.parse(String(init?.body)).model;
+        return Response.json({
+          model: sentModel,
+          choices: [{ finish_reason: "stop", message: { content: "OK" } }],
+        });
+      }
+      return Response.json({ data: models.map((id) => ({ id })) });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const tested = yield* generators
+      .listModels({ id: ID, test: true })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(tested.testedModel).toBe(expected);
+    expect(sentModel).toBe(expected);
   }),
 );
