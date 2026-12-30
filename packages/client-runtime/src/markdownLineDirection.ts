@@ -36,9 +36,7 @@ function lineDirections(lines: ReadonlyArray<string>): Array<TextDirection | und
 const differ = (directions: ReadonlyArray<TextDirection | undefined>) =>
   directions.includes("rtl") && directions.includes("ltr");
 
-/** Whether lines of `text` read in different directions. */
-export function hasMixedLineDirections(text: string): boolean {
-  if (!text.includes("\n") || !hasRightToLeftLetter(text)) return false;
+function hasMixedLineDirections(text: string): boolean {
   return differ(lineDirections(text.split(LINE_ENDING)));
 }
 
@@ -108,10 +106,28 @@ export function lineDirectionEdits(
   });
 }
 
+// A message is prepared again each time its row mounts.
+const MAX_PREPARED = 64;
+const preparedMessages = new Map<string, string>();
+
 /** A sent message's Markdown with `lineDirectionEdits` made in its top-level paragraphs. */
 export function markdownWithLineDirections(markdown: string): string {
-  // Only a mixed message is worth a parse. Inline code does not count, as in the parse.
-  if (!hasMixedLineDirections(markdown.replace(/`[^`\n]*`/g, " "))) return markdown;
+  if (!markdown.includes("\n") || !hasRightToLeftLetter(markdown)) return markdown;
+  let prepared = preparedMessages.get(markdown);
+  if (prepared === undefined) {
+    // Only a mixed message is worth a parse. Inline code does not count, as in the parse.
+    prepared = hasMixedLineDirections(markdown.replace(/`[^`\n]*`/g, " "))
+      ? withLineMarks(markdown)
+      : markdown;
+    if (preparedMessages.size >= MAX_PREPARED) {
+      preparedMessages.delete(preparedMessages.keys().next().value!);
+    }
+    preparedMessages.set(markdown, prepared);
+  }
+  return prepared;
+}
+
+function withLineMarks(markdown: string): string {
   // The parser leaves a leading byte order mark out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);

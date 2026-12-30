@@ -1,4 +1,3 @@
-import { hasMixedLineDirections } from "@t3tools/client-runtime/markdown-line-direction";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
@@ -6,6 +5,12 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  DIRECTION_MARK,
+  markdownLineDirections,
+  textDirection,
+  type TextDirection,
+} from "@t3tools/shared/textDirection";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
@@ -70,6 +75,34 @@ export function withoutAssistantCitations(text: string): string {
   return typed === "" ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : typed + rest;
 }
 
+const FIRST_LETTER = /\p{L}/u;
+
+/**
+ * Plain text as runs of lines that read one way, because a text node has one side for all of its
+ * lines. Null when the whole text reads one way. Nitro's Text cannot be selected, so a mark that
+ * gives a line its direction never reaches a copy.
+ */
+export function plainTextRuns(
+  text: string,
+): ReadonlyArray<{ readonly text: string; readonly direction: TextDirection }> | null {
+  const directions = markdownLineDirections(text);
+  if (directions === null) return null;
+  const runs: Array<{ text: string; direction: TextDirection }> = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    const direction = directions[index] ?? "ltr";
+    const first = FIRST_LETTER.exec(line)?.[0];
+    const marked =
+      (first ? textDirection(first) : "ltr") === direction
+        ? line
+        : DIRECTION_MARK[direction] + line;
+    const run = runs.at(-1);
+    // A space gives an empty line its height at the end of a node.
+    if (run?.direction === direction) run.text += `\n${marked || " "}`;
+    else runs.push({ text: marked || " ", direction });
+  }
+  return runs;
+}
+
 const cache = new Map<string, string>();
 
 /**
@@ -79,10 +112,7 @@ const cache = new Map<string, string>();
  * breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
  */
 export function userMessageMarkdown(source: string, shown: string): string | null {
-  // A plain text node has one side for all of its lines.
-  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown) && !hasMixedLineDirections(shown)) {
-    return null;
-  }
+  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);

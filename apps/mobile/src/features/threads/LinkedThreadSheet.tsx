@@ -22,10 +22,11 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { markdownWithCodexArtifactTemplateNames } from "@t3tools/shared/codexArtifactTemplatesMarkdown";
+import { LETTER, markdownLineDirections, textDirection } from "@t3tools/shared/textDirection";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
-import { AppState, Pressable, ScrollView, View } from "react-native";
+import { AppState, Platform, Pressable, ScrollView, Text as RNText, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -155,6 +156,34 @@ function ActivityRow(props: {
   );
 }
 
+/** A user message as it was typed, each line on the side it had in the composer. */
+function UserMessageText(props: { readonly text: string }) {
+  const { text } = props;
+  const directions = markdownLineDirections(text);
+  // Android gives each line its own direction, but React Native turns every line's alignment
+  // around when the text's first letter disagrees with the layout direction.
+  const direction =
+    directions !== null && Platform.OS === "android"
+      ? textDirection(LETTER.exec(text)?.[0] ?? "")
+      : undefined;
+  return (
+    <Text
+      selectable
+      className="text-sm text-user-bubble-foreground"
+      style={direction ? { direction } : undefined}
+    >
+      {directions === null
+        ? text
+        : text.split(/(?<=\n)/).map((line, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- Lines of one string have no other identity.
+            <RNText key={index} style={{ writingDirection: directions[index] ?? "ltr" }}>
+              {line}
+            </RNText>
+          ))}
+    </Text>
+  );
+}
+
 /**
  * One entry of the thread's feed, as the thread screen's own feed model has it. Only reading
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
@@ -187,9 +216,7 @@ function LinkedThreadEntry(props: {
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
-      <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
-      </Text>
+      <UserMessageText text={entry.message.text} />
     </View>
   ) : (
     <SelectableMarkdownText

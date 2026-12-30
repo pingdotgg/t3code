@@ -124,6 +124,7 @@ import {
   withoutAssistantCitations,
   withSecretNames,
 } from "./userMessageText.ts";
+import { UserPlainText } from "./UserPlainText.tsx";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -612,9 +613,7 @@ function UserMessageBubbleContent(props: {
           reply={props.reply}
         />
       ) : props.text.length > 0 ? (
-        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-          {props.shown}
-        </Text>
+        <UserPlainText text={props.shown} fontSize={16} lineHeight={22} />
       ) : null}
       {props.quotes.map(({ record, start }) => (
         <FileQuoteCard key={start} record={record} />

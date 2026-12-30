@@ -597,9 +597,9 @@ function QueuedMessageText(props: {
     cursor = chip.end;
   }
   parts.push(text.slice(cursor));
-  const lineDirections = markdownLineDirections(
-    parts.map((part) => (typeof part === "string" ? part : " ")).join(""),
-  );
+  const lineDirections = text.includes("\n")
+    ? markdownLineDirections(parts.map((part) => (typeof part === "string" ? part : " ")).join(""))
+    : null;
   if (lineDirections) {
     const lines: ReactNode[][] = [[]];
     for (const part of parts) {

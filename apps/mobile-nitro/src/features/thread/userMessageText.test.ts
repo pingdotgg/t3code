@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 
-import { userMessageMarkdown, withoutAssistantCitations } from "./userMessageText.ts";
+import {
+  plainTextRuns,
+  userMessageMarkdown,
+  withoutAssistantCitations,
+} from "./userMessageText.ts";
 
 const markdown = (text: string) => userMessageMarkdown(text, text);
 
@@ -20,9 +24,14 @@ const citation = (text: string, comment?: string) =>
     ...(comment === undefined ? {} : { comment }),
   })})`;
 
-it("renders plain text as markdown when its lines read in different directions", () => {
-  expect(markdown("مرحبا\nHello")).toBe("مرحبا\nHello");
-  expect(markdown("مرحبا\nشكرا")).toBeNull();
+it("splits plain text into runs of lines that read one way, spacing kept", () => {
+  expect(markdown("مرحبا\nif ok:\n  run()")).toBeNull();
+  expect(plainTextRuns("مرحبا\nif ok:\n  run()\n\nReact مكتبة جميلة\n12:5")).toEqual([
+    { text: "مرحبا", direction: "rtl" },
+    { text: "if ok:\n  run()\n ", direction: "ltr" },
+    { text: "\u200fReact مكتبة جميلة\n\u200f12:5", direction: "rtl" },
+  ]);
+  expect(plainTextRuns("مرحبا\nشكرا")).toBeNull();
 });
 
 describe("withoutAssistantCitations", () => {

@@ -43,6 +43,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { workflowQueryError } from "../workflows/WorkflowStepCard.tsx";
 import { CommandOutputNotice, DetailText } from "./Timeline.tsx";
+import { UserPlainText } from "./UserPlainText.tsx";
 
 function linkedItemAtom(target: LinkedThreadTarget, activity: ThreadFeedActivity) {
   const row = activity.projectedItem;
@@ -207,9 +208,7 @@ function LinkedThreadEntry(props: {
       }}
       style={{ background: theme.userBubble, cornerRadius: 18 }}
     >
-      <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
-        {entry.message.text}
-      </Text>
+      <UserPlainText text={entry.message.text} fontSize={14} />
     </View>
   ) : (
     <Markdown text={markdownWithCodexArtifactTemplateNames(entry.message.text, m)} />
