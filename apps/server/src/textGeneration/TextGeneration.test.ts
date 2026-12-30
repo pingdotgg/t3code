@@ -295,6 +295,19 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     if (primaryState === "exhausted hub") {
+      const noCaption =
+        "Ultrathink:\n![img](t3-context://v1/image/img) [file](t3-context://v1/file/file)";
+      const chips = yield* service
+        .generateThreadTitle({
+          cwd: "/tmp",
+          message: noCaption,
+          modelSelection: selection,
+          threadModelSelection,
+          projectId,
+        })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(chips)).toBe(true);
+      expect(calls).toEqual([threadModelSelection]);
       hubUsedPercent = 35;
       yield* generate;
       expect(calls).toEqual([threadModelSelection, selection]);

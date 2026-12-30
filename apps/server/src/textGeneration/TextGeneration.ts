@@ -16,7 +16,7 @@ import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settin
 import * as DateTime from "effect/DateTime";
 import {
   isAttachmentOnlyBootstrapPrompt,
-  isImageReferencesOnly,
+  replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
@@ -95,7 +95,7 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
-      isBackup?: boolean,
+      backupMessage?: string,
     ) => Effect.Effect<A, TextGenerationError>,
     naming?: Pick<
       BranchNameGenerationInput,
@@ -168,14 +168,15 @@ export const make = Effect.gen(function* () {
 
     const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
       const target = naming?.threadModelSelection;
-      const text = naming?.message.trim();
+      const text = replaceComposerContextReferences(naming?.message ?? "", () => " ")
+        .trim()
+        .replace(/^Ultrathink:\s*/i, "");
       // An explicit provider option can route a shared ACP model to another account.
       if (
         !target ||
         target.instanceId === selection.instanceId ||
         !text ||
         isAttachmentOnlyBootstrapPrompt(text) ||
-        isImageReferencesOnly(text) ||
         naming?.instructions?.trim() ||
         target.options?.some((option) => option.id === "provider")
       )
@@ -200,7 +201,7 @@ export const make = Effect.gen(function* () {
             instanceId: target.instanceId,
             model: target.model,
           },
-          true,
+          text,
         ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
       });
       return yield* installationGate.execute(target.instanceId, backup).pipe(
@@ -290,14 +291,14 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection, isBackup) =>
+        (service, modelSelection, backupMessage) =>
           Deferred.succeed(admitted, undefined).pipe(
             Effect.andThen(
               service.generateBranchName(
-                isBackup
+                backupMessage
                   ? {
                       cwd: input.cwd,
-                      message: input.message,
+                      message: backupMessage,
                       modelSelection,
                       naming: input.naming,
                       responseTimeout: input.responseTimeout,
@@ -335,13 +336,13 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection, isBackup) =>
+        (textGeneration, modelSelection, backupMessage) =>
           Effect.gen(function* () {
             // Fetched issue bodies and other threads’ history can be private to the primary.
-            if (isBackup)
+            if (backupMessage)
               return yield* textGeneration.generateThreadTitle({
                 cwd: input.cwd,
-                message: input.message,
+                message: backupMessage,
                 modelSelection,
               });
             const linkedContext =
