@@ -88,8 +88,6 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
-  DEFAULT_HANDOFF_TOKEN_CAP,
-  handoffTokenCapConfig,
   handoffBudget,
   handoffWindow,
   attachmentTokenAllowance,
@@ -98,6 +96,7 @@ import {
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
+  readHandoffTokenCap,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
@@ -2354,9 +2353,7 @@ export const layer: Layer.Layer<
       ]
         .filter((part) => part !== "")
         .join("\n\n");
-      const tokenCap = yield* handoffTokenCapConfig.pipe(
-        Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
-      );
+      const tokenCap = yield* readHandoffTokenCap;
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const previousSelection =

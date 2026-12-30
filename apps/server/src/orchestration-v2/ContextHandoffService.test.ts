@@ -17,21 +17,33 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
+import { makeProviderThread } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
+import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
-const layerTest = ContextHandoffService.layer.pipe(
-  Layer.provide(IdAllocator.layer),
-  Layer.provide(NodeCrypto.layerSecureRandom),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" })),
-  Layer.provide(NodeServices.layer),
-);
+const makeLayerTest = (env: Record<string, string> = {}) =>
+  Layer.fresh(ContextHandoffService.layer).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-" }),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+      ),
+    ),
+    Layer.provide(NodeCrypto.layerSecureRandom),
+    Layer.provide(NodeServices.layer),
+  );
+
+const layerTest = makeLayerTest();
 
 function importedItem(
   input:
@@ -221,6 +233,106 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       );
       assert.equal(handoff.history?.omittedItems, 0);
     }),
+  );
+
+  it.effect(
+    "retains an 80 KB reply and keeps per-message excerpts deliverable when the token cap is raised",
+    () =>
+      Effect.gen(function* () {
+        const now = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+        const threadId = ThreadId.make("thread:legacy-context");
+        const targetThread = makeProviderThread(
+          threadId,
+          ProviderThreadId.make("provider-thread:target"),
+          now,
+        );
+        const raisedLayer = makeLayerTest({ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "32000" });
+        const prepare = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+          Effect.gen(function* () {
+            const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+            return yield* service.prepareProviderHandoff({
+              threadId,
+              targetRunId: RunId.make("run:handoff-large-cap"),
+              transferId: null,
+              fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+              toProviderThreadId: targetThread.id,
+              fromProviderInstanceId: ProviderInstanceId.make("codex"),
+              toProviderInstanceId: ProviderInstanceId.make("claude"),
+              coveredRunOrdinals: { from: 1, to: 1 },
+              createdAt: now,
+              strategy: "full_thread_summary",
+              items,
+            });
+          });
+
+        const replyText = "Detailed plan.\n".repeat(5_500);
+        const longReplyItems = [
+          importedItem({ role: "user", id: "request", text: "Write a plan", ordinal: 1 }),
+          importedItem({ role: "assistant", id: "oversized-reply", text: replyText, ordinal: 2 }),
+        ];
+
+        const defaultHandoff = yield* prepare(longReplyItems);
+        assert.deepEqual(
+          defaultHandoff.history?.messages.map((message) => message.itemId),
+          [longReplyItems[0]!.id],
+        );
+        assert.equal(defaultHandoff.history?.omittedItems, 1);
+
+        const raisedHandoff = yield* prepare(longReplyItems).pipe(Effect.provide(raisedLayer));
+        assert.deepEqual(
+          raisedHandoff.history?.messages.map((message) => message.itemId),
+          longReplyItems.map((item) => item.id),
+        );
+        assert.equal(raisedHandoff.history?.omittedItems, 0);
+
+        const terminalPrompt = importedItem({
+          role: "user",
+          id: "terminal-excerpt",
+          text: "[Terminal](t3-context://v1/terminal/term) Fix the failure.",
+          ordinal: 1,
+        });
+        if (terminalPrompt.type !== "user_message") return assert.fail("Expected a user message");
+        const excerptHandoff = yield* prepare([
+          {
+            ...terminalPrompt,
+            context: {
+              version: 1,
+              records: [
+                {
+                  version: 1,
+                  kind: "terminal",
+                  contextId: ComposerContextId.make("term"),
+                  label: "Terminal",
+                  terminalId: "term-1",
+                  terminalLabel: "zsh",
+                  lineStart: 1,
+                  lineEnd: 1_200,
+                  text: "FAIL cart.test.ts\n".repeat(1_200),
+                },
+              ],
+            },
+          },
+        ]).pipe(Effect.provide(raisedLayer));
+
+        const preparedExcerpt = excerptHandoff.history?.messages[0]?.attachedExcerpts ?? "";
+        assert.isBelow(preparedExcerpt.length, 8_100);
+        assert.isTrue(preparedExcerpt.endsWith("\n[truncated]"));
+        const delivered = yield* deliverContextHandoffs({
+          handoffs: [excerptHandoff],
+          providerThread: targetThread,
+          budget: handoffBudget({
+            tokenCap: 32_000,
+            userText: "Continue",
+            attachments: [],
+            providerThread: targetThread,
+            nativeContextEstimate: 0,
+            modelContextWindow: 32_768,
+          }),
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+        assert.include(delivered.context, "FAIL cart.test.ts");
+      }),
   );
 
   it.effect(
