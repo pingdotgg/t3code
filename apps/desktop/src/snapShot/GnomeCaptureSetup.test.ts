@@ -150,6 +150,29 @@ it("keeps a running damaged extension enabled and never replaces it", async () =
   setup.close();
 });
 
+it("asks for a login once a missing payload is back, as GNOME's error is stale", async () => {
+  await damage(undefined, "extension.js");
+  const { setup } = fixture({ state: 3, version: 3, error: "Missing extension.js" });
+  await setup.perform("install-extension");
+  expect((await setup.state()).status).toBe("restart-required");
+  setup.close();
+});
+
+it("never offers to replace a linked or non-directory installation", async () => {
+  const linked = NodePath.join(dataHome, "linked-extension");
+  await NodeFSP.cp(bundle, linked, { recursive: true });
+  await NodeFSP.rm(NodePath.join(linked, "extension.js"));
+  await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
+  await NodeFSP.symlink(linked, installedPath());
+  const { setup } = fixture({ state: 3, version: 3 });
+  expect((await setup.state()).message).toContain("not a regular directory");
+
+  await NodeFSP.rm(installedPath());
+  await NodeFSP.writeFile(installedPath(), "file");
+  expect((await setup.state()).message).toContain("not a regular directory");
+  setup.close();
+});
+
 it("shows GNOME's error for an intact extension that failed to load", async () => {
   await installGnomeCaptureBundle({ bundle, dataHome });
   const { setup } = fixture({ state: 3, version: 3, error: "boom" });

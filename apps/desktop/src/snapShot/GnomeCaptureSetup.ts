@@ -44,6 +44,11 @@ type SetupPaths = { readonly bundle: string; readonly dataHome: string };
 const installedPath = (dataHome: string) =>
   NodePath.join(dataHome, "gnome-shell", "extensions", GNOME_CAPTURE_UUID);
 
+const NON_DIRECTORY_MESSAGE =
+  "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.";
+const RESTART_MESSAGE =
+  "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting T3 Code alone is not enough.";
+
 function ignoreMissing(error: NodeJS.ErrnoException): undefined {
   if (error.code !== "ENOENT") throw error;
   return undefined;
@@ -54,7 +59,10 @@ async function readInstalledMetadata(dataHome: string) {
   const raw = await NodeFSP.readFile(
     NodePath.join(installedPath(dataHome), "metadata.json"),
     "utf8",
-  ).catch(ignoreMissing);
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOTDIR") throw new Error(NON_DIRECTORY_MESSAGE);
+    return ignoreMissing(error);
+  });
   if (raw === undefined) return undefined;
   const json = Option.getOrUndefined(decodeJson(raw));
   return { complete: isMetadata(json), version: hasVersion(json) ? json.version : undefined };
@@ -69,6 +77,9 @@ async function isPayloadIncomplete(dataHome: string) {
   return files.some((file) => !file?.isFile());
 }
 
+// GNOME keeps reporting the load error it hit on a missing file until the next login.
+let missingPayloadError: string | undefined;
+
 const NEWER_MESSAGE = "A newer extension is installed. Update T3 Code instead of replacing it.";
 
 export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths) {
@@ -80,9 +91,7 @@ export async function installGnomeCaptureBundle({ bundle, dataHome }: SetupPaths
   await NodeFSP.mkdir(parent, { recursive: true });
   const existing = await NodeFSP.lstat(target).catch(ignoreMissing);
   if (existing && (!existing.isDirectory() || existing.isSymbolicLink()))
-    throw new Error(
-      "The extension installation is not a regular directory. Manage it in GNOME Extensions instead.",
-    );
+    throw new Error(NON_DIRECTORY_MESSAGE);
   if (existing) {
     const installed = await readInstalledMetadata(dataHome);
     if ((installed?.version ?? 0) > metadata.version) throw new Error(NEWER_MESSAGE);
@@ -199,14 +208,19 @@ export class GnomeCaptureSetup {
         status: "enabled",
         message: "The T3 Code extension is running. Active-window snapshots are available.",
       } as const;
-      const damaged = () =>
-        Math.max(installed?.version ?? 0, info.version?.value ?? 0) > bundled.version
-          ? ({ status: "error", message: NEWER_MESSAGE } as const)
-          : ({
-              status: "update-required",
-              message:
-                "The installed extension is incomplete or damaged. Reinstall it, then sign out and back in.",
-            } as const);
+      const damaged = async () => {
+        // The installer never replaces a linked directory, so do not offer the reinstall.
+        const target = await NodeFSP.lstat(installedPath(this.paths.dataHome)).catch(ignoreMissing);
+        if (target?.isSymbolicLink())
+          return { status: "error", message: NON_DIRECTORY_MESSAGE } as const;
+        if (Math.max(installed?.version ?? 0, info.version?.value ?? 0) > bundled.version)
+          return { status: "error", message: NEWER_MESSAGE } as const;
+        return {
+          status: "update-required",
+          message:
+            "The installed extension is incomplete or damaged. Reinstall it, then sign out and back in.",
+        } as const;
+      };
       // What GNOME already loaded keeps running until the next login, and can still be disabled.
       if (installed && !installed.complete) return running ? enabled : damaged();
       const installedVersion = installed?.version ?? info.version?.value ?? 0;
@@ -217,11 +231,7 @@ export class GnomeCaptureSetup {
             "A newer extension is bundled with this app. Install it, then sign out and back in to load the update.",
         };
       if (installed && (!info.state || (info.version && installedVersion > info.version.value)))
-        return {
-          status: "restart-required",
-          message:
-            "Installed. Save your work, sign out of GNOME and sign back in, then return here to enable the extension. Restarting T3 Code alone is not enough.",
-        };
+        return { status: "restart-required", message: RESTART_MESSAGE };
       if (!properties.UserExtensionsEnabled.value)
         return {
           status: "extensions-disabled",
@@ -232,7 +242,13 @@ export class GnomeCaptureSetup {
       if (info.state?.value === 3 || info.state?.value === 4) {
         // Settings refreshes on every window focus, so look at the payload only once GNOME has
         // failed to load it.
-        if (await isPayloadIncomplete(this.paths.dataHome)) return damaged();
+        const error = info.error?.value ?? "";
+        if (await isPayloadIncomplete(this.paths.dataHome)) {
+          missingPayloadError = error;
+          return damaged();
+        }
+        if (error === missingPayloadError)
+          return { status: "restart-required", message: RESTART_MESSAGE };
         return {
           status: "error",
           message:
