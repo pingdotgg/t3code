@@ -1537,6 +1537,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("names the CPU feature the downloaded runtime is missing", () =>
+    Effect.gen(function* () {
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const node = yield* HostProcess.ExecutablePath;
+      const agent = `
+        require("node:fs").writeSync(2, "FATAL ERROR: This binary was compiled with pclmul enabled, but this feature is not available on this processor (go/sigill-fail-fast).\\n");
+        process.exit(132);
+      `;
+      const { installation } = yield* makeHarness({
+        platform: "win32",
+        archive: Buffer.from(serverContents),
+        useDefaultValidation: true,
+        spawner: ChildProcessSpawner.make((command) =>
+          nodeSpawner.spawn(
+            ChildProcess.isStandardCommand(command) && command.command.endsWith("agy.exe")
+              ? ChildProcess.make(node, ["-e", agent])
+              : command,
+          ),
+        ),
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "failed",
+        message:
+          'Antigravity requires a CPU feature (pclmul) that this environment does not provide. In a virtual machine, set the CPU type to "host", then fully stop and start the VM.',
+      });
+    }),
+  );
+
   it.effect("publishes a Windows release once a transient EPERM on the release rename clears", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
