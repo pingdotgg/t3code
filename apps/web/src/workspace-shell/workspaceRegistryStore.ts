@@ -36,17 +36,22 @@ interface WorkspaceRegistryState {
   readonly selectedWorkspaceKey: string | null;
   readonly projectOrder: ReadonlyArray<string>;
   readonly collapsedProjectKeys: Record<string, true>;
+  readonly collapsedWorktreeKeys: Record<string, true>;
   readonly subWorkspacesByWorktreeKey: Record<string, ReadonlyArray<PersistedSubWorkspace>>;
   readonly activeSubWorkspaceByWorktreeKey: Record<string, string | null>;
+  readonly threadOrderByWorktreeKey: Record<string, ReadonlyArray<string>>;
   registerWorktree: (entry: Omit<PersistedWorktreeEntry, "key" | "createdAt">) => string;
   consumePendingInitialPrompt: (key: string) => string | null;
   removeWorktreeEntry: (key: string) => void;
   setSelectedWorkspaceKey: (key: string | null) => void;
   reorderProjects: (orderedKeys: ReadonlyArray<string>) => void;
   toggleProjectCollapsed: (projectKey: string) => void;
+  toggleWorktreeCollapsed: (worktreeKey: string) => void;
   addSubWorkspace: (worktreeKey: string, name: string) => string;
   renameSubWorkspace: (worktreeKey: string, subId: string, name: string) => void;
   removeSubWorkspace: (worktreeKey: string, subId: string) => void;
+  reorderSubWorkspaces: (worktreeKey: string, orderedSubIds: ReadonlyArray<string>) => void;
+  reorderStandaloneThreads: (worktreeKey: string, orderedThreadKeys: ReadonlyArray<string>) => void;
   setActiveSubWorkspace: (worktreeKey: string, subId: string | null) => void;
 }
 
@@ -70,8 +75,10 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
       selectedWorkspaceKey: null,
       projectOrder: [],
       collapsedProjectKeys: {},
+      collapsedWorktreeKeys: {},
       subWorkspacesByWorktreeKey: {},
       activeSubWorkspaceByWorktreeKey: {},
+      threadOrderByWorktreeKey: {},
       registerWorktree: (entry) => {
         const key = buildWorktreeRegistryKey(
           entry.environmentId,
@@ -125,6 +132,10 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
             ...state.activeSubWorkspaceByWorktreeKey,
           };
           delete nextActiveSubs[key];
+          const nextCollapsedWorktrees = { ...state.collapsedWorktreeKeys };
+          delete nextCollapsedWorktrees[key];
+          const nextThreadOrder = { ...state.threadOrderByWorktreeKey };
+          delete nextThreadOrder[key];
           return {
             worktrees: nextWorktrees,
             removedKeys: {
@@ -133,6 +144,8 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
             },
             subWorkspacesByWorktreeKey: nextSubs,
             activeSubWorkspaceByWorktreeKey: nextActiveSubs,
+            collapsedWorktreeKeys: nextCollapsedWorktrees,
+            threadOrderByWorktreeKey: nextThreadOrder,
             selectedWorkspaceKey:
               state.selectedWorkspaceKey === key ? null : state.selectedWorkspaceKey,
           };
@@ -148,6 +161,16 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
             next[projectKey] = true;
           }
           return { collapsedProjectKeys: next };
+        }),
+      toggleWorktreeCollapsed: (worktreeKey) =>
+        set((state) => {
+          const next = { ...state.collapsedWorktreeKeys };
+          if (next[worktreeKey]) {
+            delete next[worktreeKey];
+          } else {
+            next[worktreeKey] = true;
+          }
+          return { collapsedWorktreeKeys: next };
         }),
       addSubWorkspace: (worktreeKey, name) => {
         const id = shortSubId();
@@ -207,6 +230,37 @@ export const useWorkspaceRegistryStore = create<WorkspaceRegistryState>()(
           };
         });
       },
+      reorderSubWorkspaces: (worktreeKey, orderedSubIds) =>
+        set((state) => {
+          const existing = state.subWorkspacesByWorktreeKey?.[worktreeKey] ?? [];
+          if (existing.length <= 1) return state;
+          const byId = new Map(existing.map((item) => [item.id, item]));
+          const next: PersistedSubWorkspace[] = [];
+          const seen = new Set<string>();
+          for (const id of orderedSubIds) {
+            const found = byId.get(id);
+            if (found && !seen.has(id)) {
+              seen.add(id);
+              next.push(found);
+            }
+          }
+          for (const item of existing) {
+            if (!seen.has(item.id)) next.push(item);
+          }
+          return {
+            subWorkspacesByWorktreeKey: {
+              ...state.subWorkspacesByWorktreeKey,
+              [worktreeKey]: next,
+            },
+          };
+        }),
+      reorderStandaloneThreads: (worktreeKey, orderedThreadKeys) =>
+        set((state) => ({
+          threadOrderByWorktreeKey: {
+            ...state.threadOrderByWorktreeKey,
+            [worktreeKey]: [...orderedThreadKeys],
+          },
+        })),
       setActiveSubWorkspace: (worktreeKey, subId) =>
         set((state) => ({
           activeSubWorkspaceByWorktreeKey: {

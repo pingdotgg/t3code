@@ -1,3 +1,4 @@
+/* oxlint-disable shadcn/no-unknown-classes, t3code/no-native-title-tooltip, t3code/no-unreasoned-state-sync, t3code/no-untranslated-copy -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
 import { useEffect, type ReactNode } from "react";
 import { LayersIcon } from "lucide-react";
 
@@ -8,8 +9,10 @@ import {
   useWorkspaceGroups,
 } from "./t3Adapter";
 import { setShellUiMode, toggleShellUiMode, useShellUiMode } from "./uiModeStore";
+import { useWorkspaceRegistryStore } from "./workspaceRegistryStore";
 import { WorkspaceDockProvider } from "./WorkspaceDockLayout";
 import { WorkspaceStatusBar } from "./WorkspaceStatusBar";
+import "./dockviewTheme.css";
 
 export { useShellUiMode } from "./uiModeStore";
 export { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -21,11 +24,7 @@ export { WorkspaceSidebar } from "./WorkspaceSidebar";
 export function useWorkspaceShellShortcut() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === "o"
-      ) {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "o") {
         event.preventDefault();
         toggleShellUiMode();
       }
@@ -39,13 +38,33 @@ export function WorkspaceMainChrome({ children }: { children: ReactNode }) {
   const isModalPage = useIsNativeModalPage();
   const isUtilityPage = useIsSidebarUtilityPage();
   const groups = useWorkspaceGroups();
-  const { activeWorkspace } = useActiveWorkspaceSelection(groups);
+  const { activeWorkspace, activeThreadRef } = useActiveWorkspaceSelection(groups);
+  const activeSubId = useWorkspaceRegistryStore((s) => {
+    if (!activeWorkspace) return null;
+    const candidate = s.activeSubWorkspaceByWorktreeKey?.[activeWorkspace.key] ?? null;
+    if (!candidate) return null;
+    const subs = s.subWorkspacesByWorktreeKey?.[activeWorkspace.key] ?? [];
+    return subs.some((sub) => sub.id === candidate) ? candidate : null;
+  });
 
   // Pull Requests, Issues, Workflows, and Project pages render natively as full views.
   if (isUtilityPage) {
     return (
       <div className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&_[data-slot=sidebar-inset]]:h-full! [&_[data-slot=sidebar-inset]]:max-h-full! [&_[data-slot=sidebar-inset]]:min-h-0!">
         {children}
+      </div>
+    );
+  }
+
+  // Top-level worktrees / standalone threads render the native Classic chat view
+  // paired with the shared WorkspaceStatusBar (including % ctx display).
+  if (!activeWorkspace || activeSubId === null) {
+    return (
+      <div className="t3-standalone-shell relative flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="t3-standalone-content relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {children}
+        </div>
+        <WorkspaceStatusBar workspace={activeWorkspace} standaloneThreadRef={activeThreadRef} />
       </div>
     );
   }

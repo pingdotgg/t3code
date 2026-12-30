@@ -78,7 +78,9 @@
 
 .t3-dockview-theme .dv-tab .t3-dock-tab-pill {
   background: transparent;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .t3-dockview-theme .dv-tab:hover .t3-dock-tab-pill {
@@ -102,13 +104,19 @@
 }
 
 /* Crisp insertion indicator when reordering tabs within a tab strip */
-.t3-dockview-theme .dv-tab > .dv-drop-target-dropzone > .dv-drop-target-selection.dv-drop-target-left {
+.t3-dockview-theme
+  .dv-tab
+  > .dv-drop-target-dropzone
+  > .dv-drop-target-selection.dv-drop-target-left {
   background-color: transparent;
   border: none;
   border-left: 2px solid var(--dv-drag-over-border-color);
 }
 
-.t3-dockview-theme .dv-tab > .dv-drop-target-dropzone > .dv-drop-target-selection.dv-drop-target-right {
+.t3-dockview-theme
+  .dv-tab
+  > .dv-drop-target-dropzone
+  > .dv-drop-target-selection.dv-drop-target-right {
   background-color: transparent;
   border: none;
   border-right: 2px solid var(--dv-drag-over-border-color);
@@ -152,5 +160,19 @@
 .t3-dock-chat-pane [data-thread-details-panel],
 .t3-dock-chat-pane [data-thread-details-card],
 .t3-dock-chat-pane [data-workspace-titlebar-controls] {
+  display: none !important;
+}
+
+/* Standalone view inside Workspace UI shares the bottom status bar + ctx badge
+   instead of the floating/inline ThreadDetailsPanel. */
+.t3-standalone-shell > .t3-standalone-content > [data-slot="sidebar-inset"] {
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+}
+
+.t3-standalone-shell [data-thread-panel-toggle],
+.t3-standalone-shell [data-thread-details-panel],
+.t3-standalone-shell [data-thread-details-card] {
   display: none !important;
 }

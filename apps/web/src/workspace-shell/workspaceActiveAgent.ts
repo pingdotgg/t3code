@@ -16,6 +16,7 @@ export interface ActiveWorkspaceAgentTarget {
 interface WorkspaceActiveAgentState {
   readonly activeAgentByWorktreeKey: Record<string, ActiveWorkspaceAgentTarget>;
   readonly layoutThreadKeysByLayoutKey: Record<string, ReadonlyArray<string>>;
+  readonly layoutTerminalIdsByLayoutKey: Record<string, ReadonlyArray<string>>;
   setActiveAgent: (worktreeKey: string, target: ActiveWorkspaceAgentTarget) => void;
   updateActiveAgentTarget: (
     worktreeKey: string,
@@ -25,6 +26,7 @@ interface WorkspaceActiveAgentState {
   clearActiveAgentIfPanel: (worktreeKey: string, panelId: string) => void;
   setLayoutThreadKeys: (layoutKey: string, threadKeys: ReadonlyArray<string>) => void;
   addLayoutThreadKey: (layoutKey: string, threadKey: string) => void;
+  setLayoutTerminalIds: (layoutKey: string, terminalIds: ReadonlyArray<string>) => void;
   clearLayoutThreadKeys: (layoutKey: string) => void;
 }
 
@@ -79,6 +81,53 @@ function readSavedLayoutThreadKeysWithPresence(layoutKey: string): {
 
 export function readSavedLayoutThreadKeys(layoutKey: string): ReadonlyArray<string> {
   return readSavedLayoutThreadKeysWithPresence(layoutKey).keys;
+}
+
+export function readSavedLayoutTerminalIds(layoutKey: string): ReadonlyArray<string> {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(DOCK_STORAGE_PREFIX + layoutKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as {
+      panels?: Record<
+        string,
+        {
+          id?: string;
+          params?: {
+            kind?: string;
+            terminalId?: string;
+          };
+        }
+      >;
+    };
+    if (!parsed?.panels || typeof parsed.panels !== "object") return [];
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const [panelId, panel] of Object.entries(parsed.panels)) {
+      const p = panel?.params;
+      if (p?.kind === "terminal") {
+        const termId = p.terminalId ?? `term-${panel.id ?? panelId}`;
+        if (!seen.has(termId)) {
+          seen.add(termId);
+          ids.push(termId);
+        }
+      }
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+export function resolveSubWorkspaceTerminalIds(
+  worktreeKey: string,
+  subId: string | null,
+  liveMap: Record<string, ReadonlyArray<string>>,
+): ReadonlyArray<string> {
+  const layoutKey = buildWorkspaceLayoutKey(worktreeKey, subId);
+  const live = liveMap[layoutKey];
+  if (live !== undefined) return live;
+  return readSavedLayoutTerminalIds(layoutKey);
 }
 
 export function resolveSubWorkspaceLayoutThreadKeys(
@@ -186,6 +235,7 @@ export function consumePendingFocusAgentThread(
 export const useWorkspaceActiveAgentStore = create<WorkspaceActiveAgentState>((set) => ({
   activeAgentByWorktreeKey: {},
   layoutThreadKeysByLayoutKey: {},
+  layoutTerminalIdsByLayoutKey: {},
   setActiveAgent: (worktreeKey, target) =>
     set((state) => {
       const prev = state.activeAgentByWorktreeKey[worktreeKey];
@@ -262,11 +312,30 @@ export const useWorkspaceActiveAgentStore = create<WorkspaceActiveAgentState>((s
         },
       };
     }),
+  setLayoutTerminalIds: (layoutKey, terminalIds) =>
+    set((state) => {
+      if (sameStringArray(state.layoutTerminalIdsByLayoutKey[layoutKey], terminalIds)) {
+        return state;
+      }
+      return {
+        layoutTerminalIdsByLayoutKey: {
+          ...state.layoutTerminalIdsByLayoutKey,
+          [layoutKey]: terminalIds,
+        },
+      };
+    }),
   clearLayoutThreadKeys: (layoutKey) =>
     set((state) => {
-      if (!(layoutKey in state.layoutThreadKeysByLayoutKey)) return state;
-      const next = { ...state.layoutThreadKeysByLayoutKey };
-      delete next[layoutKey];
-      return { layoutThreadKeysByLayoutKey: next };
+      const hasThreads = layoutKey in state.layoutThreadKeysByLayoutKey;
+      const hasTerminals = layoutKey in state.layoutTerminalIdsByLayoutKey;
+      if (!hasThreads && !hasTerminals) return state;
+      const nextThreads = { ...state.layoutThreadKeysByLayoutKey };
+      delete nextThreads[layoutKey];
+      const nextTerminals = { ...state.layoutTerminalIdsByLayoutKey };
+      delete nextTerminals[layoutKey];
+      return {
+        layoutThreadKeysByLayoutKey: nextThreads,
+        layoutTerminalIdsByLayoutKey: nextTerminals,
+      };
     }),
 }));

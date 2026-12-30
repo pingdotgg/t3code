@@ -6,6 +6,7 @@
  * release changes internal selectors, types, or routing helpers, you only fix this file.
  */
 import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import { parseDiffFromFile } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,6 +34,7 @@ import {
   turnHasChanges,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
   GitRefName,
@@ -98,6 +100,7 @@ import {
   isLegacyPlainWriteAbort,
   terminalInputWriter,
 } from "../components/terminal/terminalInputWriter";
+import { Button } from "../components/ui/button";
 import { ComboboxItem, ComboboxTrigger } from "../components/ui/combobox";
 import {
   Dialog,
@@ -108,6 +111,14 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "../components/ui/menu";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useOpenInPreferredEditor, usePreferredEditor } from "../editorPreferences";
@@ -140,11 +151,13 @@ import {
   useThreadVisibleTurnItems,
   useVisibleThreadShells,
 } from "../state/entities";
+import { environmentAtomList, environmentIdsKey } from "../state/environmentAtomList";
 import { environmentHostPressureAtom } from "../state/presentation";
 import { useIssueList } from "../state/issues";
 import { useCheckpointDiff, useDebouncedValue, usePaginatedBranches } from "../state/queries";
 import { previewEnvironment } from "../state/preview";
 import { reviewEnvironment } from "../state/review";
+import { useEnvironmentsWithScope } from "../state/session";
 import {
   EMPTY_SERVER_PROVIDERS,
   environmentServerConfigsAtom,
@@ -185,9 +198,11 @@ export {
   BackgroundThreadContext,
   BranchPicker as T3BranchPicker,
   BranchPickerRefItem as T3BranchPickerRefItem,
+  Button as T3Button,
   ChatView as T3ChatView,
   ComboboxItem as T3ComboboxItem,
   ComboboxTrigger as T3ComboboxTrigger,
+  DEFAULT_TERMINAL_ID,
   Dialog as T3Dialog,
   DialogDescription as T3DialogDescription,
   DialogFooter as T3DialogFooter,
@@ -201,6 +216,12 @@ export {
   FileBrowserPanel as T3FileBrowserPanel,
   FilePreviewPanel as T3FilePreviewPanel,
   HiddenThreadContext,
+  Menu as T3Menu,
+  MenuItem as T3MenuItem,
+  MenuPopup as T3MenuPopup,
+  MenuSeparator as T3MenuSeparator,
+  MenuShortcut as T3MenuShortcut,
+  MenuTrigger as T3MenuTrigger,
   PreviewPanel as T3PreviewPanel,
   ProjectScriptEditorDialog as T3ProjectScriptEditorDialog,
   PullRequestDetailPanel as T3PullRequestDetailPanel,
@@ -304,6 +325,67 @@ export async function closeWorkspacePreviewTab(input: {
     tabId: input.tabId,
     threadRef,
   });
+}
+
+export interface RunningSubprocessTerminal {
+  readonly environmentId: EnvironmentId;
+  readonly threadKey: string;
+  readonly terminalId: string;
+  readonly cwd: string;
+  readonly worktreePath: string | null;
+}
+
+const runningSubprocessTerminalsFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
+    if (metadata._tag !== "Success") return "[]";
+    const active: Array<RunningSubprocessTerminal> = [];
+    for (const summary of metadata.value) {
+      if (summary.status === "running" && summary.hasRunningSubprocess) {
+        active.push({
+          environmentId,
+          threadKey: scopedThreadKey(
+            scopeThreadRef(environmentId, ThreadId.make(summary.threadId)),
+          ),
+          terminalId: summary.terminalId,
+          cwd: summary.cwd,
+          worktreePath: summary.worktreePath,
+        });
+      }
+    }
+    return JSON.stringify(active);
+  }).pipe(Atom.withLabel(`workspace-running-terminals:${environmentId}`)),
+);
+
+const runningSubprocessTerminalsListAtom = environmentAtomList(
+  "workspace-running-terminals",
+  runningSubprocessTerminalsFamily,
+);
+
+const EMPTY_RUNNING_SUBPROCESS_TERMINALS: ReadonlyArray<RunningSubprocessTerminal> = [];
+
+export function useRunningSubprocessTerminals(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<RunningSubprocessTerminal> {
+  const readable = useEnvironmentsWithScope(
+    environmentIds.map((environmentId) => ({ environmentId })),
+    AuthTerminalReadScope,
+  );
+  const readableIds = environmentIds.filter((environmentId) => readable.has(environmentId));
+  const encoded = useAtomValue(
+    runningSubprocessTerminalsListAtom(environmentIdsKey(readableIds)),
+    (results) => {
+      const all: Array<RunningSubprocessTerminal> = [];
+      for (const raw of results) {
+        const parsed = JSON.parse(raw) as ReadonlyArray<RunningSubprocessTerminal>;
+        for (const item of parsed) all.push(item);
+      }
+      return all.length === 0 ? "" : JSON.stringify(all);
+    },
+  );
+  return encoded === ""
+    ? EMPTY_RUNNING_SUBPROCESS_TERMINALS
+    : (JSON.parse(encoded) as ReadonlyArray<RunningSubprocessTerminal>);
 }
 
 export async function closeWorkspaceTerminalTab(input: {
@@ -1163,6 +1245,7 @@ export interface WorkspaceThreadItem {
   readonly needsAttention: boolean;
   readonly hasFailed: boolean;
   readonly hasUnseenCompletion: boolean;
+  readonly isSettled: boolean;
   readonly status: WorkspaceThreadStatus | null;
   readonly updatedAt: string;
   readonly pullRequestNumber: number | null;
@@ -1228,6 +1311,7 @@ function toThreadItem(
       status?.kind === "approval" || status?.kind === "input" || status?.kind === "plan",
     hasFailed: status?.kind === "failed",
     hasUnseenCompletion: status?.kind === "completed",
+    isSettled: thread.settledOverride === "settled",
     status,
     updatedAt: thread.updatedAt,
     pullRequestNumber: linkedPr?.number ?? fallbackPr?.number ?? null,

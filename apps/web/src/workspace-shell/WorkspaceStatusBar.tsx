@@ -1,3 +1,4 @@
+/* oxlint-disable no-restricted-imports, shadcn/no-arbitrary-values, shadcn/no-raw-colors, t3code/no-native-title-tooltip, t3code/no-sparkles-icon, t3code/no-unreasoned-state-sync, t3code/no-untranslated-copy, unicorn/no-useless-fallback-in-spread -- fork-only workspace-shell stays isolated from upstream i18n and UI rules */
 import { useEffect, useState, useTransition } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -27,15 +28,19 @@ import {
 
 import { cn } from "../lib/utils";
 import {
+  DEFAULT_TERMINAL_ID,
   deriveLocalBranchNameFromRemoteRef,
   editorRequestForScript,
   EMPTY_PROJECT_SCRIPT_INPUT,
+  runTerminalCommandInTab,
   sanitizeNewRefName,
+  scopeThreadRef,
   shouldIncludeBranchPickerItem,
   T3BranchPicker,
   T3BranchPickerRefItem,
   T3ComboboxItem,
   T3ComboboxTrigger,
+  T3ContextWindow,
   T3MachineLoad,
   T3ProjectScriptEditorDialog,
   T3ScriptIcon,
@@ -43,6 +48,8 @@ import {
   trimAsciiWhitespace,
   useOpenWorkspaceInEditor,
   usePaginatedBranches,
+  useRightPanelStore,
+  useThreadContextWindow,
   useWorkspaceActions,
   useWorkspaceEnvironmentInfo,
   useWorkspaceGitActions,
@@ -50,20 +57,20 @@ import {
   useWorkspaceVcsStatus,
   type ProjectScriptEditorRequest,
   type ProjectScriptSubmit,
+  type ScopedThreadRef,
   type WorkspaceScriptEntry,
   type WorktreeWorkspace,
 } from "./t3Adapter";
 import { useWorkspaceDockController } from "./WorkspaceDockLayout";
+import { useWorkspaceActiveAgentStore } from "./workspaceActiveAgent";
 
 export const CLOSE_WORKSPACE_POPOVERS_EVENT = "t3-ws-close-popovers";
 
 export function dispatchCloseWorkspacePopovers(source?: string): void {
-  window.dispatchEvent(
-    new CustomEvent(CLOSE_WORKSPACE_POPOVERS_EVENT, { detail: { source } }),
-  );
+  window.dispatchEvent(new CustomEvent(CLOSE_WORKSPACE_POPOVERS_EVENT, { detail: { source } }));
 }
 
-type StatusPopover = "git" | "scripts" | "usage" | "load" | "customize" | null;
+type StatusPopover = "git" | "scripts" | "context" | "usage" | "load" | "customize" | null;
 
 type StatusBarItemKey =
   | "environment"
@@ -71,6 +78,7 @@ type StatusBarItemKey =
   | "changes"
   | "scripts"
   | "pr"
+  | "context"
   | "editor"
   | "limits"
   | "load"
@@ -85,6 +93,7 @@ const STATUS_BAR_ITEMS: ReadonlyArray<{
   { key: "changes", label: "Changes" },
   { key: "scripts", label: "Actions / Scripts" },
   { key: "pr", label: "Pull Request" },
+  { key: "context", label: "Context Window" },
   { key: "editor", label: "Open in Editor" },
   { key: "limits", label: "Usage Limits" },
   { key: "load", label: "Machine Load" },
@@ -101,9 +110,7 @@ interface StatusBarPrefsState {
 const EMPTY_PINNED_ACTIONS: ReadonlyArray<string> = [];
 
 function getActionPinKey(entry: WorkspaceScriptEntry): string {
-  return entry.fromFile
-    ? `file:${entry.name.trim().toLowerCase()}`
-    : entry.id;
+  return entry.fromFile ? `file:${entry.name.trim().toLowerCase()}` : entry.id;
 }
 
 const useStatusBarPrefsStore = create<StatusBarPrefsState>()(
@@ -115,6 +122,7 @@ const useStatusBarPrefsStore = create<StatusBarPrefsState>()(
         changes: true,
         scripts: true,
         pr: true,
+        context: true,
         editor: true,
         limits: true,
         load: true,
@@ -125,16 +133,14 @@ const useStatusBarPrefsStore = create<StatusBarPrefsState>()(
         set((state) => ({
           visible: {
             ...state.visible,
-            [key]: !state.visible[key],
+            [key]: !(state.visible[key] ?? true),
           },
         })),
       togglePinnedAction: (projectKey, actionKey) =>
         set((state) => {
           const current = state.pinnedActionsByProject?.[projectKey] ?? [];
           const exists = current.includes(actionKey);
-          const next = exists
-            ? current.filter((k) => k !== actionKey)
-            : [...current, actionKey];
+          const next = exists ? current.filter((k) => k !== actionKey) : [...current, actionKey];
           return {
             pinnedActionsByProject: {
               ...(state.pinnedActionsByProject ?? {}),
@@ -159,8 +165,7 @@ function WorkspaceBranchSelector({
   onBranchPickerOpen: () => void;
 }) {
   const cwd = workspace.worktreePath ?? workspace.projectCwd;
-  const { refreshBranches, switchBranch, createBranch } =
-    useWorkspaceGitActions(workspace);
+  const { refreshBranches, switchBranch, createBranch } = useWorkspaceGitActions(workspace);
 
   const [open, setOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
@@ -179,9 +184,7 @@ function WorkspaceBranchSelector({
   const normalizedQuery = trimmedQuery.toLowerCase();
   const hasExactMatch = branchByName.has(sanitizedQuery);
   const createBranchItemValue =
-    trimmedQuery.length > 0 && !hasExactMatch
-      ? `__create_new_branch__:${trimmedQuery}`
-      : null;
+    trimmedQuery.length > 0 && !hasExactMatch ? `__create_new_branch__:${trimmedQuery}` : null;
 
   const items = [
     ...refs.map((r) => r.name),
@@ -200,12 +203,9 @@ function WorkspaceBranchSelector({
         );
 
   const hasNextPage =
-    branchRefState.data?.nextCursor !== null &&
-    branchRefState.data?.nextCursor !== undefined;
+    branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
   const totalCount = branchRefState.data?.totalCount ?? 0;
-  const statusText = hasNextPage
-    ? `Showing ${refs.length} of ${totalCount} refs`
-    : null;
+  const statusText = hasNextPage ? `Showing ${refs.length} of ${totalCount} refs` : null;
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
@@ -235,9 +235,7 @@ function WorkspaceBranchSelector({
     if (ref.current) return;
 
     startTransition(async () => {
-      const target = ref.isRemote
-        ? ref.name
-        : ref.name;
+      const target = ref.isRemote ? ref.name : ref.name;
       await switchBranch(target);
       branchRefState.refresh();
     });
@@ -253,9 +251,7 @@ function WorkspaceBranchSelector({
           value={itemValue}
           onClick={() => handleSelectItem(itemValue)}
         >
-          <span className="truncate">
-            Create new ref &quot;{sanitizedQuery}&quot;
-          </span>
+          <span className="truncate">Create new ref &quot;{sanitizedQuery}&quot;</span>
         </T3ComboboxItem>
       );
     }
@@ -299,9 +295,7 @@ function WorkspaceBranchSelector({
       statusText={statusText}
       isLoadingRefs={branchRefState.isLoadingFirstPage}
       renderItem={renderItem}
-      getItemType={(item) =>
-        item === createBranchItemValue ? "create-branch" : "branch"
-      }
+      getItemType={(item) => (item === createBranchItemValue ? "create-branch" : "branch")}
       popupProps={{
         align: "start",
         side: "top",
@@ -313,7 +307,7 @@ function WorkspaceBranchSelector({
           <button
             type="button"
             disabled={isPending}
-            title={`${cwd} — click to switch or create branch`}
+            title={`${cwd} (click to switch or create branch)`}
             aria-label={`Branch: ${branchLabel}`}
             className="inline-flex max-w-64 cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 transition hover:bg-accent hover:text-foreground disabled:opacity-60"
           />
@@ -329,9 +323,7 @@ function WorkspaceBranchSelector({
           <GitBranchIcon
             className={cn(
               "size-3 shrink-0",
-              workspace.kind === "worktree"
-                ? "text-emerald-500"
-                : "text-muted-foreground",
+              workspace.kind === "worktree" ? "text-emerald-500" : "text-muted-foreground",
             )}
           />
         )}
@@ -348,41 +340,80 @@ function WorkspaceBranchSelector({
 
 export function WorkspaceStatusBar({
   workspace,
+  standaloneThreadRef = null,
 }: {
   workspace: WorktreeWorkspace | null;
+  standaloneThreadRef?: ScopedThreadRef | null;
 }) {
   const dock = useWorkspaceDockController();
+  const activeDockAgent = useWorkspaceActiveAgentStore((s) =>
+    workspace ? (s.activeAgentByWorktreeKey[workspace.key] ?? null) : null,
+  );
+  const contextThreadRef: ScopedThreadRef | null = dock
+    ? activeDockAgent && !activeDockAgent.draftId
+      ? scopeThreadRef(activeDockAgent.environmentId, activeDockAgent.threadId)
+      : null
+    : standaloneThreadRef;
+  const contextWindow = useThreadContextWindow(contextThreadRef);
+  const contextUsedPct =
+    contextWindow &&
+    contextWindow.maxTokens != null &&
+    contextWindow.maxTokens > 0 &&
+    contextWindow.usedPercentage != null
+      ? Math.round(Math.max(0, Math.min(100, contextWindow.usedPercentage)))
+      : null;
   const vcsStatus = useWorkspaceVcsStatus(workspace);
   const { canOpenInEditor, openWorkspace } = useOpenWorkspaceInEditor(workspace);
   const envInfo = useWorkspaceEnvironmentInfo(workspace);
-  const {
-    scripts,
-    projectScripts,
-    keybindings,
-    addScript,
-    updateScript,
-    deleteScript,
-  } = useWorkspaceScripts(workspace);
+  const { scripts, projectScripts, keybindings, addScript, updateScript, deleteScript } =
+    useWorkspaceScripts(workspace);
   const { actionState, runStackedAction } = useWorkspaceGitActions(workspace);
-  const { openRoute } = useWorkspaceActions();
+  const { openRoute, createThreadInWorkspace } = useWorkspaceActions();
+
+  const openSurface = (
+    kind: "agent" | "terminal" | "diff" | "files" | "preview",
+    options?: { readonly title?: string; readonly initialCommand?: string },
+  ) => {
+    if (dock) {
+      dock.openTab(kind, options);
+      return;
+    }
+    if (kind === "agent") {
+      if (workspace) createThreadInWorkspace(workspace);
+      return;
+    }
+    if (!standaloneThreadRef) return;
+    const rp = useRightPanelStore.getState();
+    if (kind === "terminal") {
+      rp.openTerminal(standaloneThreadRef, DEFAULT_TERMINAL_ID);
+      if (options?.initialCommand && workspace) {
+        const cwd = workspace.worktreePath ?? workspace.projectCwd;
+        void runTerminalCommandInTab({
+          environmentId: standaloneThreadRef.environmentId,
+          threadId: standaloneThreadRef.threadId,
+          terminalId: DEFAULT_TERMINAL_ID,
+          cwd,
+          worktreePath: workspace.worktreePath,
+          command: options.initialCommand,
+        });
+      }
+      return;
+    }
+    rp.open(standaloneThreadRef, kind);
+  };
 
   const visible = useStatusBarPrefsStore((s) => s.visible);
   const toggleItem = useStatusBarPrefsStore((s) => s.toggleItem);
-  const projectKey = workspace
-    ? `${workspace.environmentId}:${workspace.projectId}`
-    : "";
+  const projectKey = workspace ? `${workspace.environmentId}:${workspace.projectId}` : "";
   const pinnedActionKeys = useStatusBarPrefsStore((s) =>
     projectKey
       ? (s.pinnedActionsByProject?.[projectKey] ?? EMPTY_PINNED_ACTIONS)
       : EMPTY_PINNED_ACTIONS,
   );
-  const togglePinnedAction = useStatusBarPrefsStore(
-    (s) => s.togglePinnedAction,
-  );
+  const togglePinnedAction = useStatusBarPrefsStore((s) => s.togglePinnedAction);
 
   const [openPopover, setOpenPopover] = useState<StatusPopover>(null);
-  const [editorRequest, setEditorRequest] =
-    useState<ProjectScriptEditorRequest | null>(null);
+  const [editorRequest, setEditorRequest] = useState<ProjectScriptEditorRequest | null>(null);
 
   useEffect(() => {
     const onCloseAll = (e: Event) => {
@@ -414,14 +445,11 @@ export function WorkspaceStatusBar({
   const prUrl = workspace.pullRequestUrl ?? vcsStatus?.pr?.url ?? null;
   const workspaceCwd = workspace.worktreePath ?? workspace.projectCwd;
   const pinnedActionSet = new Set(pinnedActionKeys);
-  const pinnedScripts = scripts.filter((s) =>
-    pinnedActionSet.has(getActionPinKey(s)),
-  );
+  const pinnedScripts = scripts.filter((s) => pinnedActionSet.has(getActionPinKey(s)));
 
   const activeProviders = envInfo.providers.filter(
     (p) =>
-      p.status !== "disabled" &&
-      (p.usageLimits != null || envInfo.usageLimitSources.length > 0),
+      p.status !== "disabled" && (p.usageLimits != null || envInfo.usageLimitSources.length > 0),
   );
   const hasAnyReportedLimits =
     activeProviders.some((p) => (p.usageLimits?.windows?.length ?? 0) > 0) ||
@@ -459,8 +487,7 @@ export function WorkspaceStatusBar({
         command: entry.command,
         icon: entry.icon,
         runOnWorktreeCreate: entry.runOnWorktreeCreate,
-        waitForSetup:
-          fs?.runOnWorktreeCreate === true && fs.async === false,
+        waitForSetup: fs?.runOnWorktreeCreate === true && fs.async === false,
         runOnSettle: fs?.runOnSettle ?? false,
         stopOnSettle: fs?.stopOnSettle ?? false,
         keybinding: null,
@@ -492,10 +519,7 @@ export function WorkspaceStatusBar({
       >
         {/* Backdrop to dismiss open bottom popovers */}
         {openPopover !== null && (
-          <div
-            className="fixed inset-0 z-30"
-            onClick={() => setOpenPopover(null)}
-          />
+          <div className="fixed inset-0 z-30" onClick={() => setOpenPopover(null)} />
         )}
 
         {/* Left: Git Actions (icon-only), Environment, Classic Branch Picker, Changes, Actions/Scripts, Pinned Actions, PR */}
@@ -519,9 +543,7 @@ export function WorkspaceStatusBar({
               {openPopover === "git" && (
                 <div className="absolute bottom-full left-0 z-40 mb-1.5 w-60 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-xl">
                   <div className="mb-1.5 flex items-center justify-between px-1">
-                    <span className="text-[11px] font-semibold text-foreground">
-                      Git Actions
-                    </span>
+                    <span className="text-[11px] font-semibold text-foreground">Git Actions</span>
                     <span className="truncate text-[10px] text-muted-foreground">
                       {branchLabel}
                     </span>
@@ -544,16 +566,12 @@ export function WorkspaceStatusBar({
                       disabled={actionState.isRunning}
                       onClick={() => {
                         setOpenPopover(null);
-                        void runStackedAction(
-                          hasChanges ? "commit_push" : "push",
-                        );
+                        void runStackedAction(hasChanges ? "commit_push" : "push");
                       }}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/70 px-2 py-1 text-xs transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <UploadIcon className="size-3.5 shrink-0" />
-                      <span className="truncate">
-                        {hasChanges ? "Commit & Push" : "Push"}
-                      </span>
+                      <span className="truncate">{hasChanges ? "Commit & Push" : "Push"}</span>
                     </button>
                     <button
                       type="button"
@@ -571,7 +589,7 @@ export function WorkspaceStatusBar({
                       type="button"
                       onClick={() => {
                         setOpenPopover(null);
-                        dock?.openTab("diff");
+                        openSurface("diff");
                       }}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/70 px-2 py-1 text-xs transition hover:bg-accent"
                     >
@@ -608,11 +626,11 @@ export function WorkspaceStatusBar({
           {visible.changes && vcsStatus?.isRepo && (
             <button
               type="button"
-              onClick={() => dock?.openTab("diff")}
+              onClick={() => openSurface("diff")}
               title={
                 hasChanges
-                  ? "Working tree has uncommitted changes — click to open Diff tab"
-                  : "Working tree is clean — click to open Diff tab"
+                  ? "Working tree has uncommitted changes. Click to open Diff."
+                  : "Working tree is clean. Click to open Diff."
               }
               className={cn(
                 "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-accent hover:text-foreground",
@@ -630,10 +648,9 @@ export function WorkspaceStatusBar({
           )}
 
           {/* Divider between git controls and project actions */}
-          {(visible.git || (visible.changes && vcsStatus?.isRepo)) &&
-            visible.scripts && (
-              <span className="mx-0.5 h-3 w-px shrink-0 bg-border/60" />
-            )}
+          {(visible.git || (visible.changes && vcsStatus?.isRepo)) && visible.scripts && (
+            <span className="mx-0.5 h-3 w-px shrink-0 bg-border/60" />
+          )}
 
           {/* Actions / Project scripts popover (uses Classic UI ProjectScriptEditorDialog modal) */}
           {visible.scripts && (
@@ -645,9 +662,7 @@ export function WorkspaceStatusBar({
                 className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-accent hover:text-foreground"
               >
                 <PlayIcon className="size-3" />
-                <span>
-                  Actions{scripts.length > 0 ? ` (${scripts.length})` : ""}
-                </span>
+                <span>Actions{scripts.length > 0 ? ` (${scripts.length})` : ""}</span>
               </button>
 
               {openPopover === "scripts" && (
@@ -668,8 +683,7 @@ export function WorkspaceStatusBar({
 
                   {scripts.length === 0 ? (
                     <div className="px-2 py-3 text-center text-xs text-muted-foreground">
-                      No project actions yet. Click{" "}
-                      <strong>+ Add action</strong> to create one.
+                      No project actions yet. Click <strong>+ Add action</strong> to create one.
                     </div>
                   ) : (
                     <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
@@ -685,7 +699,7 @@ export function WorkspaceStatusBar({
                               type="button"
                               onClick={() => {
                                 setOpenPopover(null);
-                                dock?.openTab("terminal", {
+                                openSurface("terminal", {
                                   title: script.name,
                                   initialCommand: script.command,
                                 });
@@ -726,11 +740,7 @@ export function WorkspaceStatusBar({
                                   ? `Unpin ${script.name} from bottom bar`
                                   : `Pin ${script.name} to bottom bar`
                               }
-                              aria-label={
-                                isPinned
-                                  ? `Unpin ${script.name}`
-                                  : `Pin ${script.name}`
-                              }
+                              aria-label={isPinned ? `Unpin ${script.name}` : `Pin ${script.name}`}
                               aria-pressed={isPinned}
                               className={cn(
                                 "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded transition hover:bg-background/80",
@@ -739,12 +749,7 @@ export function WorkspaceStatusBar({
                                   : "text-muted-foreground hover:text-foreground",
                               )}
                             >
-                              <PinIcon
-                                className={cn(
-                                  "size-3",
-                                  isPinned && "fill-current",
-                                )}
-                              />
+                              <PinIcon className={cn("size-3", isPinned && "fill-current")} />
                             </button>
                             <button
                               type="button"
@@ -779,7 +784,7 @@ export function WorkspaceStatusBar({
                 key={`pinned:${script.id}`}
                 type="button"
                 onClick={() =>
-                  dock?.openTab("terminal", {
+                  openSurface("terminal", {
                     title: script.name,
                     initialCommand: script.command,
                   })
@@ -787,10 +792,7 @@ export function WorkspaceStatusBar({
                 title={`Run "${script.name}": ${script.command}`}
                 className="inline-flex max-w-32 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-accent hover:text-foreground"
               >
-                <T3ScriptIcon
-                  icon={script.icon}
-                  className="size-3 shrink-0"
-                />
+                <T3ScriptIcon icon={script.icon} className="size-3 shrink-0" />
                 <span className="truncate">{script.name}</span>
               </button>
             ))}
@@ -870,6 +872,29 @@ export function WorkspaceStatusBar({
             </div>
           )}
 
+          {/* Context window usage popover (active chat in both Standalone and Workspace modes) */}
+          {visible.context !== false && contextWindow && contextUsedPct !== null && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => togglePopover("context")}
+                title="Context window usage for active chat"
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-accent hover:text-foreground",
+                  contextUsedPct >= 85 && "text-amber-500",
+                )}
+              >
+                <GaugeIcon className="size-3" />
+                <span className="tabular-nums">{contextUsedPct}% ctx</span>
+              </button>
+              {openPopover === "context" && (
+                <div className="absolute right-0 bottom-full z-40 mb-1.5 w-64 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-xl">
+                  <T3ContextWindow usage={contextWindow} />
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Open in Editor (icon-only, between Limits and Machine Load) */}
           {visible.editor && canOpenInEditor && (
             <button
@@ -897,9 +922,7 @@ export function WorkspaceStatusBar({
                   <span
                     className={cn(
                       "size-1.5 rounded-full",
-                      envInfo.hostPressure === "severe"
-                        ? "bg-destructive"
-                        : "bg-amber-500",
+                      envInfo.hostPressure === "severe" ? "bg-destructive" : "bg-amber-500",
                     )}
                   />
                 )}
@@ -912,45 +935,45 @@ export function WorkspaceStatusBar({
             </div>
           )}
 
-          {visible.launchers && dock && (
+          {visible.launchers && (dock || standaloneThreadRef) && (
             <>
               <span className="mx-0.5 h-3 w-px bg-border/60" />
               <button
                 type="button"
-                onClick={() => dock.openTab("agent")}
-                title="New Agent Chat tab"
+                onClick={() => openSurface("agent")}
+                title={dock ? "New Agent Chat tab" : "New standalone chat"}
                 className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded transition hover:bg-accent hover:text-foreground"
               >
                 <MessagesSquareIcon className="size-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => dock.openTab("terminal")}
-                title="New Terminal tab"
+                onClick={() => openSurface("terminal")}
+                title={dock ? "New Terminal tab" : "Open Terminal"}
                 className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded transition hover:bg-accent hover:text-foreground"
               >
                 <TerminalSquareIcon className="size-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => dock.openTab("diff")}
-                title="Open Diff tab"
+                onClick={() => openSurface("diff")}
+                title={dock ? "Open Diff tab" : "Open Diff"}
                 className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded transition hover:bg-accent hover:text-foreground"
               >
                 <FileDiffIcon className="size-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => dock.openTab("files")}
-                title="Open Files explorer tab"
+                onClick={() => openSurface("files")}
+                title={dock ? "Open Files explorer tab" : "Open Files"}
                 className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded transition hover:bg-accent hover:text-foreground"
               >
                 <FilesIcon className="size-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => dock.openTab("preview")}
-                title="Open Browser Preview tab"
+                onClick={() => openSurface("preview")}
+                title={dock ? "Open Browser Preview tab" : "Open Browser Preview"}
                 className="inline-flex size-5.5 cursor-pointer items-center justify-center rounded transition hover:bg-accent hover:text-foreground"
               >
                 <Globe2Icon className="size-3.5" />
@@ -981,7 +1004,7 @@ export function WorkspaceStatusBar({
                     className="flex w-full cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 text-left text-xs transition hover:bg-accent"
                   >
                     <span>{item.label}</span>
-                    {visible[item.key] && (
+                    {(visible[item.key] ?? true) && (
                       <CheckIcon className="size-3 shrink-0 text-primary" />
                     )}
                   </button>

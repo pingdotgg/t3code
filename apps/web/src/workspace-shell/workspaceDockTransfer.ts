@@ -1,8 +1,7 @@
 import { create } from "zustand";
 import type { DockPaneKind, DockPaneParams } from "./WorkspaceDockPanes";
 
-const PENDING_TRANSFERS_STORAGE_KEY =
-  "t3code:workspace-shell:pending-transfers:v1";
+const PENDING_TRANSFERS_STORAGE_KEY = "t3code:workspace-shell:pending-transfers:v1";
 
 export interface TransferredPanelSnapshot {
   readonly id: string;
@@ -19,6 +18,7 @@ export interface DraggingDockTabInfo {
   readonly sourceSubId: string | null;
   readonly panelId: string;
   readonly title: string;
+  readonly canMoveToClassic: boolean;
 }
 
 export interface ActiveDockContextInfo {
@@ -27,10 +27,7 @@ export interface ActiveDockContextInfo {
   readonly activeSubId: string | null;
 }
 
-type MovePanelHandler = (
-  panelId: string,
-  targetSubId: string | null,
-) => boolean;
+type MovePanelHandler = (panelId: string, targetSubId: string | null) => boolean;
 
 interface DockTransferState {
   readonly draggingTab: DraggingDockTabInfo | null;
@@ -39,14 +36,12 @@ interface DockTransferState {
   setActiveContext: (ctx: ActiveDockContextInfo | null) => void;
 }
 
-export const useWorkspaceDockTransferStore = create<DockTransferState>()(
-  (set) => ({
-    draggingTab: null,
-    activeContext: null,
-    setDraggingTab: (draggingTab) => set({ draggingTab }),
-    setActiveContext: (activeContext) => set({ activeContext }),
-  }),
-);
+export const useWorkspaceDockTransferStore = create<DockTransferState>()((set) => ({
+  draggingTab: null,
+  activeContext: null,
+  setDraggingTab: (draggingTab) => set({ draggingTab }),
+  setActiveContext: (activeContext) => set({ activeContext }),
+}));
 
 let activeMoveHandler: {
   worktreeKey: string;
@@ -96,10 +91,7 @@ export function dropDraggedTabOnSubWorkspace(
   return activeMoveHandler.move(dragging.panelId, targetSubId);
 }
 
-export function buildWorkspaceLayoutKey(
-  worktreeKey: string,
-  subId: string | null,
-): string {
+export function buildWorkspaceLayoutKey(worktreeKey: string, subId: string | null): string {
   return subId ? `${worktreeKey}::sub::${subId}` : worktreeKey;
 }
 
@@ -115,17 +107,12 @@ function readPendingMap(): Record<string, Array<TransferredPanelSnapshot>> {
   }
 }
 
-function writePendingMap(
-  map: Record<string, Array<TransferredPanelSnapshot>>,
-): void {
+function writePendingMap(map: Record<string, Array<TransferredPanelSnapshot>>): void {
   try {
     if (Object.keys(map).length === 0) {
       window.localStorage.removeItem(PENDING_TRANSFERS_STORAGE_KEY);
     } else {
-      window.localStorage.setItem(
-        PENDING_TRANSFERS_STORAGE_KEY,
-        JSON.stringify(map),
-      );
+      window.localStorage.setItem(PENDING_TRANSFERS_STORAGE_KEY, JSON.stringify(map));
     }
   } catch {
     // Ignore storage quota errors.

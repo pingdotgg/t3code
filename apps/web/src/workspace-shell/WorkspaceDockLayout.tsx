@@ -28,6 +28,7 @@ import {
   ThreadId,
   useRightPanelStore,
   useShownThreadRouteTarget,
+  useWorkspaceActions,
   type DraftId,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -102,11 +103,27 @@ function extractLayoutThreadKeys(api: DockviewApi): ReadonlyArray<string> {
   return keys;
 }
 
+function extractLayoutTerminalIds(api: DockviewApi): ReadonlyArray<string> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const panel of api.panels) {
+    const p = panel.params as Partial<DockPaneParams> | undefined;
+    if (p?.kind === "terminal") {
+      const termId = p.terminalId ?? `term-${panel.id}`;
+      if (!seen.has(termId)) {
+        seen.add(termId);
+        ids.push(termId);
+      }
+    }
+  }
+  return ids;
+}
+
 function saveLayout(workspaceKey: string, api: DockviewApi): void {
   try {
-    useWorkspaceActiveAgentStore
-      .getState()
-      .setLayoutThreadKeys(workspaceKey, extractLayoutThreadKeys(api));
+    const activeAgentStore = useWorkspaceActiveAgentStore.getState();
+    activeAgentStore.setLayoutThreadKeys(workspaceKey, extractLayoutThreadKeys(api));
+    activeAgentStore.setLayoutTerminalIds(workspaceKey, extractLayoutTerminalIds(api));
     const json = api.toJSON();
     // Strip non-serializable callback functions and one-shot commands before persisting.
     for (const panel of Object.values(json.panels)) {
@@ -181,6 +198,10 @@ export function WorkspaceDockProvider({
   const activeSubIdRef = useRef<string | null>(activeSubId);
   activeSubIdRef.current = activeSubId;
 
+  const { openThread } = useWorkspaceActions();
+  const openThreadRef = useRef(openThread);
+  openThreadRef.current = openThread;
+
   const terminalCounterRef = useRef(1);
 
   const registerLiveApi = useCallback((api: DockviewApi) => {
@@ -221,11 +242,19 @@ export function WorkspaceDockProvider({
         api.onWillDragPanel((event) => {
           const ws = workspaceRef.current;
           if (!ws) return;
+          const p = event.panel.params as Partial<DockPaneParams> | undefined;
+          const canMoveToClassic = Boolean(
+            (p?.kind === "agent" || p?.kind === "side-chat") &&
+            p.environmentId &&
+            p.threadId &&
+            !p.draftId,
+          );
           useWorkspaceDockTransferStore.getState().setDraggingTab({
             worktreeKey: ws.key,
             sourceSubId: activeSubIdRef.current,
             panelId: event.panel.id,
             title: event.panel.title ?? event.panel.id,
+            canMoveToClassic,
           });
         }),
       );
@@ -596,6 +625,24 @@ export function WorkspaceDockProvider({
       const rawParams = panel.params as Partial<DockPaneParams> | undefined;
       if (!rawParams?.kind) return false;
 
+      // Ejecting an agent/side-chat tab to Classic closes it from this workspace without
+      // settling the thread and opens it in the top-level Classic view.
+      if (targetSubId === null) {
+        if (
+          (rawParams.kind !== "agent" && rawParams.kind !== "side-chat") ||
+          !rawParams.environmentId ||
+          !rawParams.threadId ||
+          rawParams.draftId
+        ) {
+          return false;
+        }
+        const ejectedRef = scopeThreadRef(rawParams.environmentId, rawParams.threadId);
+        panel.api.close();
+        useWorkspaceRegistryStore.getState().setActiveSubWorkspace(ws.key, null);
+        openThreadRef.current(ejectedRef);
+        return true;
+      }
+
       const {
         onOpenFile: _f,
         onOpenFileDiff: _fd,
@@ -708,40 +755,11 @@ export function WorkspaceDockProvider({
       }
 
       const pendingPanels = consumePendingTransferredPanels(key);
+      const pendingFocus = consumePendingFocusAgentThread(key);
 
-      if (!restored && pendingPanels.length === 0) {
-        if (!activeSubIdRef.current && ws.threads.length > 0) {
-          for (const thread of ws.threads.slice(0, 4)) {
-            api.addPanel<DockPaneParams>({
-              id: `agent:server:${thread.id}`,
-              component: "agent",
-              title: thread.title,
-              params: attachCallbacks(
-                {
-                  kind: "agent",
-                  environmentId: ws.environmentId,
-                  projectId: ws.projectId,
-                  projectName: ws.projectName,
-                  cwd: ws.projectCwd,
-                  worktreePath: ws.worktreePath,
-                  branch: ws.branch,
-                  workspaceKind: ws.kind,
-                  threadId: thread.id,
-                },
-                (p) => openFileTab(p),
-                (p) => openFileDiffTab(p),
-                (k, opts) => openTab(k, opts),
-              ),
-            });
-          }
-        } else {
-          // Brand new worktree / sub-workspace: seed with a ready-to-use Agent draft
-          // (carrying any pending issue prompt from the Create Worktree modal)
-          const initialPrompt = !activeSubIdRef.current
-            ? useWorkspaceRegistryStore.getState().consumePendingInitialPrompt(ws.key)
-            : null;
-          openTab("agent", { api, initialPrompt });
-        }
+      if (!restored && pendingPanels.length === 0 && !pendingFocus) {
+        // Brand new workspace: seed with a ready-to-use Agent draft.
+        openTab("agent", { api });
       }
 
       if (pendingPanels.length > 0) {
@@ -792,7 +810,6 @@ export function WorkspaceDockProvider({
         saveLayout(key, api);
       }
 
-      const pendingFocus = consumePendingFocusAgentThread(key);
       if (pendingFocus) {
         const existingPanel = api.panels.find((panel) => {
           const p = panel.params as Partial<DockPaneParams> | undefined;
@@ -807,10 +824,10 @@ export function WorkspaceDockProvider({
         }
       }
 
-      // Sync layout thread membership and initial active agent target immediately.
-      useWorkspaceActiveAgentStore
-        .getState()
-        .setLayoutThreadKeys(key, extractLayoutThreadKeys(api));
+      // Sync layout thread/terminal membership and initial active agent target immediately.
+      const activeAgentStore = useWorkspaceActiveAgentStore.getState();
+      activeAgentStore.setLayoutThreadKeys(key, extractLayoutThreadKeys(api));
+      activeAgentStore.setLayoutTerminalIds(key, extractLayoutTerminalIds(api));
       const initialActive = api.activePanel;
       const initialParams = initialActive?.params as Partial<DockPaneParams> | undefined;
       if (

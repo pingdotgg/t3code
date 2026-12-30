@@ -14,8 +14,6 @@ import {
   FileDiffIcon,
   FilesIcon,
   FileTextIcon,
-  GaugeIcon,
-  GitBranchIcon,
   GitPullRequestIcon,
   Globe2Icon,
   LayersIcon,
@@ -66,12 +64,17 @@ import {
   scopedThreadKey,
   scopeThreadRef,
   settleWorkspaceThread,
+  T3Button,
   T3ChatView,
-  T3ContextWindow,
   T3DevicePanel,
   T3DiffPanel,
   T3FileBrowserPanel,
   T3FilePreviewPanel,
+  T3Menu,
+  T3MenuItem,
+  T3MenuPopup,
+  T3MenuShortcut,
+  T3MenuTrigger,
   T3PreviewPanel,
   T3PullRequestDetailPanel,
   T3StyledDiffCodeView,
@@ -84,7 +87,6 @@ import {
   usePromotedDraftRef,
   useQuietThreadShell,
   useRenderedAppearance,
-  useThreadContextWindow,
   useThreadPreviewState,
   useWorkspaceThreadStatus,
   type DraftId,
@@ -366,10 +368,6 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
 
   const isFocusedAgentPane =
     isVisible && (activeAgentPanelId === null || activeAgentPanelId === api.id);
-  const contextWindow = useThreadContextWindow(
-    !hasBeenVisible || isStillDraft ? null : effectiveThreadRef,
-  );
-  const [ctxOpen, setCtxOpen] = useState(false);
 
   const onOpenDiffRef = useRef(params.onOpenDiff);
   onOpenDiffRef.current = params.onOpenDiff;
@@ -400,32 +398,6 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
     [effectiveThreadRef, renderTurnFooter],
   );
 
-  useEffect(() => {
-    const onCloseAll = (e: Event) => {
-      const detail = (e as CustomEvent<{ source?: string }>).detail;
-      if (detail?.source !== `ctx-${params.threadId}`) {
-        setCtxOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCtxOpen(false);
-    };
-    window.addEventListener(CLOSE_WORKSPACE_POPOVERS_EVENT, onCloseAll);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener(CLOSE_WORKSPACE_POPOVERS_EVENT, onCloseAll);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [params.threadId]);
-
-  const usedPct =
-    contextWindow &&
-    contextWindow.maxTokens != null &&
-    contextWindow.maxTokens > 0 &&
-    contextWindow.usedPercentage != null
-      ? Math.round(Math.max(0, Math.min(100, contextWindow.usedPercentage)))
-      : null;
-
   return (
     <div
       ref={paneRef}
@@ -433,38 +405,6 @@ export function AgentDockPane({ api, params }: IDockviewPanelProps<DockPaneParam
       onFocusCapture={claimActiveAgent}
       className="t3-dock-chat-pane relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background"
     >
-      {/* Per-chat context window badge */}
-      {hasBeenVisible && contextWindow && usedPct !== null && (
-        <div className="absolute top-2 right-3 z-20">
-          <button
-            type="button"
-            onClick={() =>
-              setCtxOpen((v) => {
-                const next = !v;
-                if (next) dispatchCloseWorkspacePopovers(`ctx-${params.threadId}`);
-                return next;
-              })
-            }
-            title="Context window usage for this chat"
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground backdrop-blur transition hover:bg-accent hover:text-foreground",
-              usedPct >= 85 && "border-amber-500/50 text-amber-500",
-            )}
-          >
-            <GaugeIcon className="size-3" />
-            <span className="tabular-nums">{usedPct}% ctx</span>
-          </button>
-          {ctxOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setCtxOpen(false)} />
-              <div className="absolute top-full right-0 z-40 mt-1 w-64 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-lg">
-                <T3ContextWindow usage={contextWindow} />
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
       {!hasBeenVisible ? null : (
         <HiddenThreadContext.Provider value={!isVisible}>
           <BackgroundThreadContext.Provider value={!isFocusedAgentPane}>
@@ -1255,13 +1195,6 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
       readonly label: string;
       readonly isRoot: boolean;
     }> = [];
-    if (activeContext.activeSubId !== null) {
-      targets.push({
-        id: null,
-        label: activeContext.worktreeLabel,
-        isRoot: true,
-      });
-    }
     for (const sub of subWorkspaces) {
       if (sub.id !== activeContext.activeSubId) {
         targets.push({
@@ -1271,8 +1204,15 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
         });
       }
     }
+    if (activeContext.activeSubId !== null && isAgentTab && statusThreadRef !== null) {
+      targets.push({
+        id: null,
+        label: "Standalone (Classic)",
+        isRoot: true,
+      });
+    }
     return targets;
-  }, [activeContext, subWorkspaces]);
+  }, [activeContext, isAgentTab, statusThreadRef, subWorkspaces]);
 
   return (
     <>
@@ -1411,7 +1351,7 @@ export function WorkspaceDockTab({ api, params }: IDockviewPanelHeaderProps<Dock
                       className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-accent hover:text-accent-foreground"
                     >
                       {target.isRoot ? (
-                        <GitBranchIcon className="size-3.5 shrink-0 text-emerald-500" />
+                        <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       ) : (
                         <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
@@ -1467,6 +1407,23 @@ export interface GroupAddCallbacks {
 }
 
 export function createGroupRightHeaderActions(callbacks: GroupAddCallbacks) {
+  const items: ReadonlyArray<{
+    readonly kind: Exclude<DockPaneKind, "file" | "file-diff">;
+    readonly label: string;
+    readonly shortcut: string;
+  }> = [
+    { kind: "agent", label: "Agent Chat", shortcut: "A" },
+    { kind: "preview", label: "Browser", shortcut: "B" },
+    { kind: "terminal", label: "Terminal", shortcut: "T" },
+    { kind: "files", label: "Files", shortcut: "F" },
+    { kind: "diff", label: "Diff", shortcut: "D" },
+    { kind: "pull-request", label: "Pull request", shortcut: "P" },
+    { kind: "linked-items", label: "Linked items", shortcut: "L" },
+    { kind: "device", label: "Device", shortcut: "M" },
+    { kind: "subagents", label: "Subagents", shortcut: "U" },
+    { kind: "side-chat", label: "Side chat", shortcut: "S" },
+  ];
+
   return function WorkspaceGroupActions({ group, containerApi }: IDockviewHeaderActionsProps) {
     const [open, setOpen] = useState(false);
 
@@ -1481,73 +1438,65 @@ export function createGroupRightHeaderActions(callbacks: GroupAddCallbacks) {
           setOpen(false);
         }
       };
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") setOpen(false);
-      };
       window.addEventListener(CLOSE_WORKSPACE_POPOVERS_EVENT, onCloseAll);
-      window.addEventListener("keydown", onKeyDown);
       return () => {
         window.removeEventListener(CLOSE_WORKSPACE_POPOVERS_EVENT, onCloseAll);
-        window.removeEventListener("keydown", onKeyDown);
       };
     }, [group.id]);
 
-    const items: ReadonlyArray<{
-      kind: Exclude<DockPaneKind, "file" | "file-diff">;
-      label: string;
-    }> = [
-      { kind: "agent", label: "Agent Chat" },
-      { kind: "preview", label: "Browser" },
-      { kind: "terminal", label: "Terminal" },
-      { kind: "files", label: "Files" },
-      { kind: "diff", label: "Diff" },
-      { kind: "pull-request", label: "Pull request" },
-      { kind: "linked-items", label: "Linked items" },
-      { kind: "device", label: "Device" },
-      { kind: "subagents", label: "Subagents" },
-      { kind: "side-chat", label: "Side chat" },
-    ];
-
     return (
-      <div className="relative flex h-full items-center px-1">
-        <button
-          type="button"
-          onClick={() =>
-            setOpen((v) => {
-              const next = !v;
-              if (next) dispatchCloseWorkspacePopovers(`group-add-${group.id}`);
-              return next;
-            })
-          }
-          title="Add tab to this pane"
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition hover:bg-accent hover:text-foreground"
+      <div className="flex h-full items-center px-1">
+        <T3Menu
+          open={open}
+          onOpenChange={(next) => {
+            if (next) dispatchCloseWorkspacePopovers(`group-add-${group.id}`);
+            setOpen(next);
+          }}
         >
-          <PlusIcon className="size-3.5" />
-        </button>
-
-        {open && (
-          <>
-            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-            <div className="absolute top-full left-0 z-50 mt-1 w-36 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-              {items.map((item) => (
-                <button
-                  key={item.kind}
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    callbacks.onAddInGroup(item.kind, group.id, containerApi);
-                  }}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition hover:bg-accent hover:text-accent-foreground",
-                  )}
-                >
-                  <PaneKindIcon kind={item.kind} />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+          <T3MenuTrigger
+            render={
+              <T3Button
+                aria-label="Add tab to this pane"
+                title="Add tab to this pane"
+                className="shrink-0"
+                size="icon-xs"
+                variant="ghost-muted"
+              />
+            }
+          >
+            <PlusIcon className="size-3.5" />
+          </T3MenuTrigger>
+          <T3MenuPopup
+            align="start"
+            side="bottom"
+            sideOffset={6}
+            onKeyDownCapture={(event) => {
+              if (event.metaKey || event.ctrlKey || event.altKey) return;
+              const pressed = event.key.toUpperCase();
+              const match = items.find((item) => item.shortcut === pressed);
+              if (!match) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              callbacks.onAddInGroup(match.kind, group.id, containerApi);
+            }}
+          >
+            {items.map((item) => (
+              <T3MenuItem
+                key={item.kind}
+                aria-keyshortcuts={item.shortcut}
+                onClick={() => {
+                  setOpen(false);
+                  callbacks.onAddInGroup(item.kind, group.id, containerApi);
+                }}
+              >
+                <PaneKindIcon kind={item.kind} />
+                {item.label}
+                <T3MenuShortcut>{item.shortcut}</T3MenuShortcut>
+              </T3MenuItem>
+            ))}
+          </T3MenuPopup>
+        </T3Menu>
       </div>
     );
   };
