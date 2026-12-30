@@ -324,6 +324,10 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: taskId! }]);
       const offers = yield* Offers;
       yield* Ref.set(offers, []);
+      const answeredBy = {
+        providerInstanceId: ProviderInstanceId.make("claude-there"),
+        model: "claude-sonnet-4-6",
+      };
       const complete = (result: string) =>
         orchestrator.dispatch({
           type: "delegated_task.remote.complete",
@@ -333,6 +337,8 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           status: "completed",
           result,
           stoppedThere: "ran-out",
+          // The thread there was switched to another provider while the task ran.
+          answeredBy,
         });
       yield* complete("All 412 tests pass on the box.");
       // A second report is refused, so the first result stands.
@@ -351,6 +357,16 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         (candidate) => candidate.type === "subagent" && candidate.subagentId === taskId,
       );
       assert.equal(item?.status, "completed");
+      assert.equal(task?.providerInstanceId, answeredBy.providerInstanceId);
+      assert.equal(task?.model, answeredBy.model);
+      assert.deepEqual(task?.modelSelection, {
+        instanceId: answeredBy.providerInstanceId,
+        model: answeredBy.model,
+      });
+      assert.equal(
+        item?.type === "subagent" ? item.providerInstanceId : undefined,
+        answeredBy.providerInstanceId,
+      );
       // The parent's live run is offered the delivery, as for a local child.
       const delivery = projection.runs.find((run) => run.id === parent.runId)?.delegatedCompletion
         ?.delivery;

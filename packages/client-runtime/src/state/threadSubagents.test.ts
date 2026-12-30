@@ -422,50 +422,6 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(derive(false).totalCount).toBe(3);
   });
 
-  it("shows the model a child runs on once it works past its finished task", () => {
-    const claude = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
-    const shell = (id: ThreadId, activityRunStatus: "running" | null) => ({
-      id,
-      status: activityRunStatus ?? "idle",
-      activityRunStatus,
-      activityRunStartedAt: at("2026-06-20T01:00:00.000Z"),
-      modelSelection: claude,
-      lineage: {
-        rootThreadId: parentId,
-        parentThreadId: parentId,
-        relationshipToParent: "subagent",
-      },
-      updatedAt: at("2026-06-20T01:00:00.000Z"),
-      createdAt: at("2026-06-20T00:00:00.000Z"),
-    });
-    const finished = {
-      status: "completed",
-      completedAt: at("2026-06-20T00:10:00.000Z"),
-      executedModel: "gpt-5.4-mini",
-    } as const;
-    const overview = deriveThreadSubagentsOverview({
-      currentThreadId: parentId,
-      projection: {
-        runs: [run("run-1", "completed")],
-        subagents: [
-          subagent({ id: "switched", childThreadId: ThreadId.make("child-switched"), ...finished }),
-          subagent({ id: "picked", childThreadId: ThreadId.make("child-picked"), ...finished }),
-        ],
-      },
-      shells: [
-        shell(ThreadId.make("child-switched"), "running"),
-        // A model picked in the child without sending anything has run nothing yet.
-        shell(ThreadId.make("child-picked"), null),
-      ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>,
-    });
-    const shown = (id: string) => {
-      const row = overview.rows.find((candidate) => candidate.childThreadId === id)!.subagent!;
-      return [row.providerInstanceId, row.model, row.executedModel, row.modelSelection];
-    };
-    expect(shown("child-switched")).toEqual(["claude", "claude-sonnet-4-6", undefined, claude]);
-    expect(shown("child-picked")).toEqual(["codex", "gpt-5.4", "gpt-5.4-mini", undefined]);
-  });
-
   it("keeps an active grandchild under its settled parent", () => {
     const oldChildId = ThreadId.make("child-old");
     const liveGrandchildId = ThreadId.make("grandchild-live");

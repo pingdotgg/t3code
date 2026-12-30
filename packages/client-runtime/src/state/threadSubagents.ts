@@ -320,7 +320,6 @@ export interface SubagentShellTimingSource {
   readonly latestRunStartedAt?: DateTime.Utc | null | undefined;
   readonly latestRunCompletedAt?: DateTime.Utc | null | undefined;
   readonly updatedAt?: DateTime.Utc | null | undefined;
-  readonly modelSelection?: Subagent["modelSelection"];
 }
 
 export function resolveShellReconciledSubagentTiming(
@@ -369,18 +368,8 @@ export function reconcileProjectedSubagentWithShell(
   );
   if (timing === null) return subagent;
   const { progress: _progress, ...rest } = subagent;
-  // The child's later work runs on its thread's model, which its settled task no longer records.
-  const selection = subagent.origin === "app_owned" ? childShell.modelSelection : undefined;
-  if (selection !== undefined) delete rest.executedModel;
   return {
     ...rest,
-    ...(selection === undefined
-      ? {}
-      : {
-          providerInstanceId: selection.instanceId,
-          model: selection.model,
-          modelSelection: selection,
-        }),
     status: timing.status,
     startedAt: timing.startedAt,
     completedAt: timing.completedAt,

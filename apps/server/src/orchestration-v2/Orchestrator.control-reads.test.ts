@@ -2288,15 +2288,34 @@ it.effect("a peer follow-up's question wakes the parent only once the parent joi
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
-it.effect("a delegated task shows the model a live steer or a later run switched it to", () => {
+it.effect.each([
+  { applies: true, name: "applies to the running turn" },
+  { applies: false, name: "leaves for the next turn" },
+])("a delegated task shows the model a live steer $name", ({ applies }) => {
   const quiescence = Quiescence.makeController();
+  const capabilities = {
+    ...CodexProviderCapabilities,
+    turns: { ...CodexProviderCapabilities.turns, activeSteeringAppliesModel: applies },
+  };
+  const steerableAdapter: typeof adapter = {
+    ...liveSessionAdapter,
+    openSession: (input) =>
+      Effect.map(
+        liveSessionAdapter.openSession(input),
+        (runtime) =>
+          ({
+            ...runtime,
+            providerSession: { ...runtime.providerSession, capabilities },
+          }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+      ),
+  };
   const otherInstanceId = ProviderInstanceId.make("claude-other");
   const otherAdapter: typeof adapter = {
     ...adapter,
     instanceId: otherInstanceId,
     driver: ProviderDriverKind.make("claudeAgent"),
   };
-  const layer = makeTestLayer(undefined, liveSessionAdapter, otherAdapter).pipe(
+  const layer = makeTestLayer(undefined, steerableAdapter, otherAdapter).pipe(
     Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
   );
   return Effect.gen(function* () {
@@ -2381,7 +2400,7 @@ it.effect("a delegated task shows the model a live steer or a later run switched
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilities,
+        capabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -2486,6 +2505,15 @@ it.effect("a delegated task shows the model a live steer or a later run switched
       creationSource: "web",
     });
     yield* quiescence.awaitIdle;
+    if (!applies) {
+      // The turn finishes on the model it started with, and so does the task's record.
+      assert.deepEqual((yield* readTask).task, delegated);
+      yield* writeRun("completed", { ...runningRun, status: "completed", completedAt: now });
+      const finished = (yield* readTask).task;
+      assert.deepEqual(finished.modelSelection, modelSelection);
+      assert.equal(finished.model, modelSelection.model);
+      return;
+    }
     const during = yield* readTask;
     assert.equal(during.task.status, "running");
     assert.equal(during.task.model, steered.model);
@@ -2497,26 +2525,28 @@ it.effect("a delegated task shows the model a live steer or a later run switched
     yield* writeRun("stale", runningRun);
     assert.deepEqual((yield* readRun).steeredModelSelection, steered);
 
-    // A later run of the task on another provider instance takes the record over.
+    // The run that answers the task ran on another provider instance.
     const otherSelection = { instanceId: otherInstanceId, model: "claude-sonnet-4-6" };
+    const otherRun = {
+      ...runningRun,
+      id: RunId.make("run:task-model:other"),
+      ordinal: 2,
+      providerInstanceId: otherInstanceId,
+      modelSelection: otherSelection,
+      userMessageId: MessageId.make("message:task-model-other"),
+      activeAttemptId: null,
+      rootNodeId: null,
+    } satisfies OrchestrationV2Run;
     yield* projections.apply({
       ...seed,
       id: EventId.make("event:task-model:other-run"),
       type: "run.created",
-      payload: {
-        ...runningRun,
-        id: RunId.make("run:task-model:other"),
-        ordinal: 2,
-        providerInstanceId: otherInstanceId,
-        modelSelection: otherSelection,
-        userMessageId: MessageId.make("message:task-model-other"),
-        activeAttemptId: null,
-        rootNodeId: null,
-      },
+      payload: otherRun,
     });
     yield* writeRun("completed", { ...runningRun, status: "completed", completedAt: now });
+    assert.deepEqual((yield* readTask).task.modelSelection, steered);
+    yield* writeRun("other-completed", { ...otherRun, status: "completed", completedAt: now });
     const after = yield* readTask;
-    assert.equal(after.task.status, "running");
     assert.deepEqual(after.task.modelSelection, otherSelection);
     assert.equal(after.task.providerInstanceId, otherInstanceId);
     assert.equal(after.task.driver, otherAdapter.driver);

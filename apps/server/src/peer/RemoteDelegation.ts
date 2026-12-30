@@ -597,6 +597,9 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly answeredBy?:
+        | { readonly providerInstanceId: ProviderInstanceId; readonly model: string }
+        | undefined;
     },
   ) {
     const attempt = yield* random.uuidV4();
@@ -612,6 +615,7 @@ const make = Effect.gen(function* () {
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
+        ...(answer?.answeredBy === undefined ? {} : { answeredBy: answer.answeredBy }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -861,7 +865,11 @@ const make = Effect.gen(function* () {
       newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
     const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const answeredBy =
+      run === undefined
+        ? undefined
+        : { providerInstanceId: run.providerInstanceId, model: run.model };
+    if (reply === undefined) return { text: undefined, executedModel, answeredBy };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -880,6 +888,7 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      answeredBy,
     };
   });
 
@@ -1201,7 +1210,14 @@ const make = Effect.gen(function* () {
         const reply =
           owner?.result == null
             ? yield* lastReply(scope, remote, runId, status === "failed", status === "completed")
-            : { text: owner.result, executedModel: owner.executedModel };
+            : {
+                text: owner.result,
+                executedModel: owner.executedModel,
+                answeredBy:
+                  owner.model === null
+                    ? undefined
+                    : { providerInstanceId: owner.providerInstanceId, model: owner.model },
+              };
         yield* complete(
           parentThreadId,
           taskId,
@@ -1209,7 +1225,7 @@ const make = Effect.gen(function* () {
           reply.text ?? noReply,
           "ran-out",
           undefined,
-          { runId, executedModel: reply.executedModel },
+          { runId, executedModel: reply.executedModel, answeredBy: reply.answeredBy },
         );
       }),
     );

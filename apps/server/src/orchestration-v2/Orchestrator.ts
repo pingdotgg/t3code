@@ -8677,9 +8677,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      // The run keeps the selection it started with; a task this run does shows the steer's.
+      // The run keeps the selection it started with; a task this run does shows the steer's,
+      // where the provider switches the running turn to it.
       if (
         steerCarriesSelection &&
+        session.providerSession.capabilities.turns.activeSteeringAppliesModel === true &&
         !providerInstanceChanged &&
         !modelSelectionsEqual(
           targetRun.steeredModelSelection ?? targetRun.modelSelection,
@@ -13427,6 +13429,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // peer or a warning that the stop didn't reach it still needs to wake the parent.
     const cancelledHere = command.status === "cancelled" && command.stoppedThere === "stopped";
     const now = yield* DateTime.now;
+    const answeredBy =
+      command.answeredBy !== undefined &&
+      (command.answeredBy.providerInstanceId !== task.providerInstanceId ||
+        command.answeredBy.model !== task.model)
+        ? command.answeredBy
+        : undefined;
     const updatedTask: OrchestrationV2Subagent = {
       ...(cancelledHere ? cancelledAppOwnedTask(task, now) : task),
       remoteChild,
@@ -13445,6 +13453,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : {}),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      // The thread there can have been switched to another model since the task was sent.
+      ...(answeredBy === undefined
+        ? {}
+        : {
+            providerInstanceId: answeredBy.providerInstanceId,
+            model: answeredBy.model,
+            modelSelection: { instanceId: answeredBy.providerInstanceId, model: answeredBy.model },
+          }),
       completedAt: now,
       updatedAt: now,
     };
@@ -13475,6 +13491,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: {
           ...item,
+          ...(answeredBy === undefined
+            ? {}
+            : { providerInstanceId: answeredBy.providerInstanceId }),
           status: command.status,
           result: command.result,
           completedAt: now,
@@ -19507,29 +19526,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       },
     );
-    const taskIdOf = (run: OrchestrationV2Run) => run.delegatedTaskId ?? forkedFrom.nodeId;
-    const syncRun =
+    // The stored run, not the update's copy of it, has the selection a steer handed it.
+    const modelRun =
       options?.syncRunId === undefined
         ? undefined
         : childControls.runs.find((run) => run.id === options.syncRunId);
-    const task =
-      syncRun === undefined
-        ? undefined
-        : openTasks.find((candidate) => candidate.id === taskIdOf(syncRun));
-    if (syncRun !== undefined && task !== undefined) {
-      // The run that took the task over since, else the one this update is about.
-      const taskRun = childControls.runs.reduce<OrchestrationV2Run | undefined>(
-        (latest, run) =>
-          taskIdOf(run) === task.id &&
-          (run.status === "starting" || run.status === "running" || run.status === "waiting") &&
-          (latest === undefined || run.ordinal > latest.ordinal)
-            ? run
-            : latest,
-        undefined,
-      );
-      const modelRun = taskRun ?? (syncRun.startedAt === null ? undefined : syncRun);
-      if (modelRun !== undefined) {
-        const recorded = yield* recordTaskRunModel(task, modelRun);
+    if (
+      modelRun !== undefined &&
+      modelRun.status !== "queued" &&
+      (modelRun.startedAt !== null || modelRun.status === "starting")
+    ) {
+      const taskId = modelRun.delegatedTaskId ?? forkedFrom.nodeId;
+      const task = openTasks.find((candidate) => candidate.id === taskId);
+      const recorded = task === undefined ? undefined : yield* recordTaskRunModel(task, modelRun);
+      if (recorded !== undefined && recorded !== task) {
         openTasks = openTasks.map((candidate) => (candidate === task ? recorded : candidate));
       }
     }
