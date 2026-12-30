@@ -697,7 +697,10 @@ describe("Regressions: Provider turn startup", () => {
 
   it.effect("a refused resume leaves a read notice, not an attachment only its prompt had", () => {
     const thread = Thread.ref("stopped-agent-message");
-    const attached = { threadId: thread, text: /attached above as t3_message_\w+\.$/ };
+    const attached = {
+      threadId: thread,
+      text: /attached above as t3_message_\w+\. Read the message with t3_thread_read .* only if the attachment is missing\.$/,
+    };
     return Story.make({
       name: "stopped-agent-message",
       providers: { codex: { prefersMessageReferences: true, attachesMessageText: true } },
