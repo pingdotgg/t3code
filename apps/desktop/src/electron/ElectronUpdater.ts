@@ -52,6 +52,10 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+// pkexec exits 126/127 on cancelled/denied auth, so status 1 came from dpkg; other sudo wrappers also exit 1 on auth failure.
+const canRecoverWithAptGet = (cmd: string, status: number | null, stderr: string) =>
+  status === 1 && (cmd === "dpkg" || /pkexec/i.test(cmd) || /^dpkg:/m.test(stderr));
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
@@ -69,7 +73,7 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<{ cmd: string; status: number | null; stderr: string }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
@@ -81,9 +85,8 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
-      updater._logger.error(stderr);
-      reject(new Error(`Command ${cmd} exited with code ${status}`));
+      if (status !== 0) updater._logger.error(stderr);
+      resolve({ cmd, status, stderr });
     });
   });
 };
@@ -113,14 +116,21 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    let result = await runWithSudoInBackground(updater, install!);
+    if (
+      result.status !== 0 &&
+      install![0] === "dpkg" &&
+      canRecoverWithAptGet(result.cmd, result.status, result.stderr)
+    ) {
+      updater._logger.warn(`Command ${result.cmd} exited with code ${result.status}`);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    }
+    if (result.status !== 0) {
+      throw new Error(`Command ${result.cmd} exited with code ${result.status}`);
+    }
   } finally {
     updater.quitAndInstallCalled = false;
   }
