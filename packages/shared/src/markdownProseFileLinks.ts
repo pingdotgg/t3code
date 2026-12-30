@@ -2,7 +2,7 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { absoluteFilePathMatches, mayHaveProseFilePath } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 import { isWindowsDrivePath } from "./path.ts";
@@ -20,7 +20,7 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
   if (
-    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
+    !mayHaveProseFilePath(markdown, windowsDrivePaths) &&
     absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
   )
     return markdown;
