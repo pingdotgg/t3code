@@ -1807,11 +1807,14 @@ function getComposerDraftState(
 /** Where a draft lives now: its thread once promoted, or null once it was discarded. */
 export function resolveLiveComposerDraftTarget(
   target: ComposerThreadTarget,
+  activeTarget?: ComposerThreadTarget,
 ): ComposerThreadTarget | null {
   if (typeof target !== "string") return target;
   const state = composerDraftStore.getState();
   const promoted = state.promotedDraftRedirects[target];
   if (promoted) return promoted;
+  // Clearing the prompt can remove the last stored field while the queued edit stays open.
+  if (target === activeTarget && queuedRunEditThreadRef(target)) return target;
   return state.draftThreadsByThreadKey[target] || state.draftsByThreadKey[target] ? target : null;
 }
 

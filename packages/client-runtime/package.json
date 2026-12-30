@@ -154,6 +154,7 @@
     "./app-store": "./src/appStore.ts",
     "./github-star-prompt": "./src/githubStarPrompt.ts",
     "./environment": "./src/environment/index.ts",
+    "./markdown-selection": "./src/markdownSelection.ts",
     "./markdown-images": "./src/markdownImages.ts",
     "./notebook-images": "./src/notebookImages.ts",
     "./media-reference": "./src/mediaReference.ts",

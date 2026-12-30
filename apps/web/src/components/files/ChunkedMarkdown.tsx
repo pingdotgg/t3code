@@ -4,6 +4,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import { createMarkdownSelectionMatcher } from "@t3tools/client-runtime/markdown-selection";
 import type { Nodes, Root } from "hast";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -17,6 +18,13 @@ import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markdown-links";
 import { serverEnvironment } from "~/state/server";
+import {
+  FileSelectionToolbar,
+  resolveVisibleSelectionPlacement,
+  type FileLineSelectionRange,
+  type ResolvedFileSelection,
+} from "./FileSelectionToolbar";
+import type { ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { countLineBreaks } from "./fullFileText";
@@ -236,6 +244,96 @@ function useSelectedRowIndices(container: HTMLElement | null) {
   return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
 }
 
+function markdownSelection(
+  matchSelection: ReturnType<typeof createMarkdownSelectionMatcher>,
+  container: HTMLElement | null,
+  text: string,
+  loading: boolean,
+): ResolvedFileSelection | null {
+  const selection = container?.ownerDocument.getSelection();
+  if (!container || !selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  if (!container.contains(range.commonAncestorContainer) || !range.toString().trim()) return null;
+  const placement = resolveVisibleSelectionPlacement(
+    container.getBoundingClientRect(),
+    Array.from(range.getClientRects()),
+  );
+  if (!placement) return null;
+
+  // Select All selects the container itself. Its virtualized rows are only a window
+  // into the file, and a download in progress doesn't have the final line yet.
+  if (
+    range.startContainer === container &&
+    range.startOffset === 0 &&
+    range.endContainer === container &&
+    range.endOffset === container.childNodes.length
+  ) {
+    if (loading) return null;
+    const endLine = countLineBreaks(text) + (/[\r\n]$/.test(text) ? 0 : 1);
+    return { range: { startLine: 1, endLine }, placement };
+  }
+
+  const anchor = range.startContainer;
+  const note = (anchor instanceof Element ? anchor : anchor.parentElement)?.closest(
+    "[data-footnotes] li",
+  );
+  const runs: string[] = [];
+  let previousChip: Element | null = null;
+  let first = -1;
+  let last = -1;
+  for (const row of container.querySelectorAll("[data-markdown-find-row]")) {
+    const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const chip = node.parentElement?.closest(".chat-markdown-file-link");
+      if (chip) {
+        if (chip === previousChip || !node.nodeValue?.trim()) continue;
+        const selected = range.intersectsNode(chip);
+        const copy = chip.getAttribute("data-markdown-copy");
+        if (chip.closest("[data-footnotes] li") !== note || !copy?.startsWith("`")) {
+          if (selected) return null;
+          continue;
+        }
+        previousChip = chip;
+        if (selected) {
+          if (first < 0) first = runs.length;
+          last = runs.length;
+        }
+        // The renderer regenerates delimiters and strips padding. Match the path
+        // inside the original span, including unselected chips to disambiguate repeats.
+        runs.push(copy.slice(1, -1).trim());
+        continue;
+      }
+      if (
+        node.parentElement?.closest(
+          'button,svg,style,.sr-only,[aria-hidden="true"],[data-thread-find-ignore],[data-footnote-ref],[data-footnote-backref],[data-markdown-audio]',
+        )
+      )
+        continue;
+      if (node.parentElement?.closest("[data-footnotes] li") !== note) {
+        if (range.intersectsNode(node) && node.nodeValue?.trim()) return null;
+        continue;
+      }
+      for (const match of (node.nodeValue ?? "").matchAll(/[^\r\n]+/g)) {
+        const value = match[0].trim();
+        if (!value) continue;
+        const start = match.index + match[0].indexOf(value);
+        if (
+          range.intersectsNode(node) &&
+          (node !== range.startContainer || range.startOffset < start + value.length) &&
+          (node !== range.endContainer || range.endOffset > start)
+        ) {
+          if (first < 0) first = runs.length;
+          last = runs.length;
+        }
+        runs.push(value);
+      }
+    }
+  }
+  if (first < 0) return null;
+  const match = matchSelection(text, runs, first, last, !!note);
+  return match ? { range: match, placement } : null;
+}
+
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   /** The whole file, which copying all of it copies. */
@@ -247,11 +345,14 @@ export function ChunkedMarkdown(props: {
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
+  readonly onQuoteSelection?: ((selection: ReadOnlySourceQuoteSelection) => void) | undefined;
+  readonly onCommentSelection?: ((range: FileLineSelectionRange) => void) | undefined;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
 }) {
   const { text, pieces } = props;
+  const [matchSelection] = useState(createMarkdownSelectionMatcher);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const selectedRows = useSelectedRowIndices(container);
@@ -433,6 +534,20 @@ export function ChunkedMarkdown(props: {
       }
     >
       {list}
+      {props.onQuoteSelection && (
+        <FileSelectionToolbar
+          container={container}
+          resetKey={text}
+          resolveSelection={() =>
+            markdownSelection(matchSelection, container, text, props.loading === true)
+          }
+          onQuote={(range) => {
+            props.onQuoteSelection?.({ ...range, contents: text });
+            container?.ownerDocument.getSelection()?.removeAllRanges();
+          }}
+          {...(props.onCommentSelection ? { onComment: props.onCommentSelection } : {})}
+        />
+      )}
     </RenderedMarkdownFind>
   );
 }

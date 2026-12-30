@@ -70,6 +70,7 @@ export function InlineAudioPreview(props: {
   return (
     <span
       ref={container}
+      data-markdown-audio=""
       data-markdown-copy={props.copyMarkdown}
       className={props.voiceDuration ? "inline-flex max-w-full" : undefined}
     >

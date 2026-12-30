@@ -856,10 +856,12 @@ export function visitMarkdownLines(
     line: string,
     start: number,
     code: boolean,
-    boundary?: "start" | "around",
+    boundary?: "start" | "around" | "fence",
     containerLine?: number,
+    containerColumns?: number,
   ) => void,
   blankHtmlComments = false,
+  onTableRow?: (start: number, end: number) => void,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
@@ -954,7 +956,7 @@ export function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false, undefined, index);
+        visit(line, start, false, undefined, index, position);
         continue;
       }
       containers.length = matched;
@@ -980,14 +982,14 @@ export function visitMarkdownLines(
           fence = { marker: opener, indented: true };
           visit(line, start, true);
         } else {
-          visit(line, start, !paragraph);
+          visit(line, start, !paragraph, undefined, undefined, position);
         }
         break;
       }
       indentedCode = false;
       if (opener) {
         fence = { marker: opener, indented: false };
-        visit(line, start, true);
+        visit(line, start, true, "fence");
         break;
       }
       if (blankHtmlComments && content.startsWith("<!--")) {
@@ -1061,6 +1063,7 @@ export function visitMarkdownLines(
         false,
         heading ? "around" : paragraph ? undefined : "start",
         containers.length > 0 ? index : undefined,
+        position,
       );
       if (heading) {
         paragraph = false;
@@ -1069,6 +1072,12 @@ export function visitMarkdownLines(
         !closedContainer &&
         (previousTable.header === undefined || isTableDelimiter(previousTable.header, content))
       ) {
+        if (onTableRow) {
+          // The delimiter confirms the preceding header. Later rows are table cells too.
+          if (previousTable.header !== undefined)
+            onTableRow(start - lines[index - 1]!.length - 1, start - 1);
+          else onTableRow(start, start + line.length);
+        }
         table = { depth: containers.length };
         paragraph = false;
       } else {
@@ -1198,6 +1207,7 @@ function visitLinkTails(
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
+  visitComment?: (start: number, end: number) => void,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1226,7 +1236,10 @@ function visitLinkTails(
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
-      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
+      if (end < nextBoundary && markdown.startsWith("-->", end)) {
+        bracket.lastIndex = end + 3;
+        visitComment?.(match.index, bracket.lastIndex);
+      }
     } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
@@ -1274,11 +1287,15 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 /** Where each inline code span starts and ends, including spans that run over line breaks. */
-export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+export function inlineCodeRanges(
+  text: string,
+  onLinkTail?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  onInlineComment?: (start: number, end: number) => void,
+): ReadonlyMap<number, number> {
   const markdown = normalizeLoneCarriageReturns(text);
   const ranges = new Map<number, number>();
   const visitCode = (start: number, end: number) => ranges.set(start, end);
-  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  visitLinkTails(markdown, onLinkTail, visitCode, linkScanSource(markdown, true), onInlineComment);
   return ranges;
 }
 

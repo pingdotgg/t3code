@@ -97,7 +97,12 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  type DraftId,
+  type ComposerThreadTarget,
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import {
   buildFileReviewComment,
   fileLineRange,
@@ -1612,6 +1617,8 @@ function EditableFileSurface({
 
 function RenderedMarkdownSurface({
   environmentId,
+  projectId,
+  composerDraftTarget,
   cwd,
   relativePath,
   contents,
@@ -1622,7 +1629,6 @@ function RenderedMarkdownSurface({
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
-  | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1633,6 +1639,43 @@ function RenderedMarkdownSurface({
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
+  const messages = useMessages();
+  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const [draft, setDraft] = useState<{
+    range: FileLineSelectionRange;
+    contents: string;
+    target: ComposerThreadTarget;
+  } | null>(null);
+  const submit = (
+    range: FileLineSelectionRange,
+    text: string,
+    source: string,
+    target: ComposerThreadTarget,
+  ) => {
+    const live = draft ? resolveLiveComposerDraftTarget(target, composerDraftTarget) : target;
+    if (live === null) {
+      toastManager.add({
+        type: "error",
+        title: messages(msg("This draft is no longer available.")),
+      });
+      return;
+    }
+    addReviewComment(
+      live,
+      buildFileReviewComment({
+        id: nextFileCommentId(),
+        filePath: relativePath,
+        ...range,
+        text,
+        contents: source,
+      }),
+    );
+    setDraft(null);
+  };
+  // Dictation can finish after the queued edit closes or the annotation changes.
+  const submitComment = useStableCallback((original: NonNullable<typeof draft>, text: string) => {
+    if (draft === original) submit(original.range, text, original.contents, original.target);
+  });
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
@@ -1648,15 +1691,42 @@ function RenderedMarkdownSurface({
       };
 
   return (
-    <ChunkedMarkdown
-      text={contents}
-      pieces={markdownPieces(contents, math)}
-      cwd={cwd}
-      relativePath={relativePath}
-      threadRef={threadRef}
-      workspaceMutationId={workspaceMutationId}
-      onTaskListChange={onTaskListChange}
-    />
+    <>
+      <ChunkedMarkdown
+        onQuoteSelection={
+          draft ? undefined : (range) => submit(range, "", contents, composerDraftTarget)
+        }
+        onCommentSelection={
+          readOnly || draft
+            ? undefined
+            : (range) => setDraft({ range, contents, target: composerDraftTarget })
+        }
+        text={contents}
+        pieces={markdownPieces(contents, math)}
+        cwd={cwd}
+        relativePath={relativePath}
+        threadRef={threadRef}
+        workspaceMutationId={workspaceMutationId}
+        onTaskListChange={onTaskListChange}
+      />
+      {draft && (
+        <div className="border-t border-border bg-background">
+          <DiffCommentAnnotation
+            environmentId={environmentId}
+            projectId={projectId}
+            kind="draft"
+            rangeLabel={formatFileCommentRange(
+              draft.range.startLine,
+              draft.range.endLine,
+              messages,
+            )}
+            text=""
+            onCancel={() => setDraft(null)}
+            onComment={(text) => submitComment(draft, text)}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2525,7 +2595,9 @@ function FilePreviewPanelContent({
               </Suspense>
             ) : isMarkdown && renderMarkdown ? (
               <RenderedMarkdownSurface
-                key={relativePath}
+                projectId={projectId}
+                composerDraftTarget={composerDraftTarget}
+                key={`${environmentId}:${threadRef.threadId}:${relativePath}`}
                 environmentId={environmentId}
                 cwd={cwd}
                 relativePath={relativePath}

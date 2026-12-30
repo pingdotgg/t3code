@@ -217,7 +217,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import {
+  queuedRunEditDraftId,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -271,6 +275,7 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  target: ComposerThreadTarget = thread,
 ) {
   return (
     <FilePreviewPanel
@@ -279,7 +284,7 @@ function filePreview(
       projectName="Project"
       relativePath={relativePath}
       threadRef={thread}
-      composerDraftTarget={thread}
+      composerDraftTarget={target}
       keybindings={[]}
       availableEditors={[]}
       openInShortcutEnabled={false}
@@ -1044,10 +1049,14 @@ describe("workspace browser preview refresh", () => {
 });
 
 describe("rendered Markdown select all", () => {
-  it("copies the whole chunked file with its own line endings", async () => {
+  it("copies the whole chunked file and quotes all lines with its own line endings", async () => {
     using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
-    await using _screen = await render(
+    await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "cr.md")}
       </div>,
@@ -1069,6 +1078,12 @@ describe("rendered Markdown select all", () => {
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
     expect(copied).toBe(contents);
+    await screen.getByRole("button", { name: "Quote selection in composer" }).click();
+    const quote = useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.reviewComments.at(-1);
+    expect(quote?.diff).toBe(contents.replaceAll("\r", "\n"));
   });
 
   it("copies only a word selected inside the preview", async () => {
@@ -1758,4 +1773,208 @@ it("saves every file selected in the explorer and carries on past one that fails
   await expect.element(save).not.toHaveAttribute("aria-disabled");
   // The second click lands while the first batch is still saving.
   expect(saved).toEqual(["b.txt", "c.txt"]);
+});
+
+it("quotes and comments on rendered Markdown selections", async () => {
+  using _settings = setup();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const contents =
+    "# Request policy\n\nThe default is **30 seconds**.\n\n## Retries\n\nThe default is **30 seconds**.\nRetry once.\n";
+  await using screen = await render(
+    <div style={{ height: 420, width: 650, display: "flex", flexDirection: "column" }}>
+      {markdownPreview(false, contents, "policy.md")}
+    </div>,
+  );
+  const strong = await vi.waitFor(() => {
+    const matches = screen.container.querySelectorAll("strong");
+    expect(matches).toHaveLength(2);
+    return matches[1]!;
+  });
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(strong);
+
+  await screen.getByRole("button", { name: "Quote selection in composer" }).click();
+  const comments = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments;
+  expect(comments()?.at(-1)).toMatchObject({
+    filePath: "policy.md",
+    rangeLabel: "L7",
+    diff: "The default is **30 seconds**.",
+  });
+
+  await userEvent.click(strong);
+  const tail = strong.parentElement!.lastChild!;
+  selection.setBaseAndExtent(tail, tail.textContent!.length, strong.firstChild!, 0);
+  await screen.getByRole("button", { name: "Comment on selection" }).click();
+  const box = screen.getByRole("textbox", { name: "Comment on lines L7 to L8" });
+  await box.fill("Check the retry policy.");
+  await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  expect(comments()?.at(-2)?.rangeLabel).toBe("L7");
+  expect(comments()?.at(-1)).toMatchObject({
+    filePath: "policy.md",
+    rangeLabel: "L7 to L8",
+    text: "Check the retry policy.",
+    diff: "The default is **30 seconds**.\nRetry once.",
+  });
+});
+
+it.each([
+  ['\\*hello\\*\n\n[ref]: /destination "*hello*"', "p", "L1", "\\*hello\\*"],
+  ["Review this\n\nSee details[^a].\n\n[^a]: Footnote text", "p", "L1", "Review this"],
+  ["See details[^a].\n\n[^a]: Footnote text", "[data-footnotes] p", "L3", "[^a]: Footnote text"],
+  ["<!--\n```\n-->\n\nA &amp; B", "p", "L5", "A &amp; B"],
+  ["\\<!-- literal", "p", "L1", "\\<!-- literal"],
+  ["[^a]: Alpha\n\nAlpha[^a]", "p", "L3", "Alpha[^a]"],
+  ["[^a]: Alpha\n\nAlpha[^a]", "[data-footnotes] p", "L1", "[^a]: Alpha"],
+  [
+    'Intro\n[ref]: https://example.com "Review this"\n\nReview this',
+    "p:last-child",
+    "L4",
+    "Review this",
+  ],
+  ["---\ntitle: Installation\n---\n\n# Installation", "h1", "L5", "# Installation"],
+  ["Review this\n\n~~~mermaid\ninvalid diagram\n~~~", "p", "L1", "Review this"],
+  ["Review this\n\nVisible <!-- not closed\n\nAfter", "p:last-child", "L5", "After"],
+  ["Review this\n\nC:\\a\\.git\\config and \\*text\\*", "p", "L1", "Review this"],
+  ["[ref]: /foo(bar", "p", "L1", "[ref]: /foo(bar"],
+  [
+    'Review this\n\n[a]: /foo "Review this"\n[b]: /foo\\(bar "Review this"\n[c]: /foo(bar) "Review this"',
+    "p",
+    "L1",
+    "Review this",
+  ],
+  ["Review this\n\nSee [^a] and [^b].\n\n[^b]: beta\n[^a]: alpha", "p", "L1", "Review this"],
+  ["Review this\n\n| a | b |\n|:-|-:|\n| `a \\| b` | 2 |", "p", "L1", "Review this"],
+  ["`a \\| b`\n\n| a | b |\n|:-|-:|\n| `a \\| b` | 2 |", "td code", "L5", "| `a \\| b` | 2 |"],
+  ["Review this\n\nVisible <!-- inline --> text", "p", "L1", "Review this"],
+  [
+    "Visible <!-- hidden\ncomment --> text\n\nAfter",
+    "p",
+    "L1 to L2",
+    "Visible <!-- hidden\ncomment --> text",
+  ],
+  ["Review this\n\nWrap each cell in a <td> element.", "p", "L1", "Review this"],
+  ['[link](https://example.com "foo bar")\n\n> `foo\n> bar`', "code", "L3 to L4", "> `foo\n> bar`"],
+  ["- `foo\n  bar`", "code", "L1 to L2", "- `foo\n  bar`"],
+  ['[a]: https://x.test\n  "30 seconds"\n\n30 seconds', "p", "L4", "30 seconds"],
+  [
+    "Body[^a]\n\n[^a]: First\nlazy next",
+    "[data-footnotes] p",
+    "L3 to L4",
+    "[^a]: First\nlazy next",
+  ],
+  ["Review this\n\nSee [^a] and [^b].\n\n[^a]: alpha\n[^b]:    beta", "p", "L1", "Review this"],
+  ["Review this\n\nFrom <A> to <A> keeps the value", "p", "L1", "Review this"],
+  ["Review this\n\n![Recording](./demo.mp3)", "p", "L1", "Review this"],
+  ["Review this\n\nBefore<script>hidden</script>After", "p", "L1", "Review this"],
+  ["&amp;amp;\n\n`&amp;`", "code", "L3", "`&amp;`"],
+  ["`&amp;`\n\n<!-- &amp;amp; -->", "code", "L1", "`&amp;`"],
+  ["~~~text\n&amp;\n~~~\n\n<!-- &amp;amp; -->", "pre:not([aria-hidden])", "L2", "&amp;"],
+  ["Review this\n\n> [!NOTE]\n> Context", "p", "L1", "Review this"],
+  ["A &amp; B\n\nA & B", "p", "L1", "A &amp; B"],
+  ["# Example\n\n`foo\n   bar`\n\nliteral foo bar", "code", "L3 to L4", "`foo\n   bar`"],
+  ["# Installation\n\n![Installation](./logo.png)", "h1", "L1", "# Installation"],
+])("resolves rendered %s to its own source", async (contents, selector, rangeLabel, diff) => {
+  using _settings = setup();
+  await using screen = await render(
+    <div style={{ height: 420, display: "flex", flexDirection: "column" }}>
+      {markdownPreview(false, contents, "normalized.md")}
+    </div>,
+  );
+  const node = await vi.waitFor(() => {
+    const element = screen.container.querySelector(`[data-markdown-find-row] ${selector}`);
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  if (contents.includes("invalid diagram"))
+    await vi.waitFor(
+      () => expect(screen.container.textContent).toContain("Unable to render diagram"),
+      { timeout: 8000 },
+    );
+  if (contents.includes("demo.mp3"))
+    expect(screen.container.querySelector("[data-markdown-audio]")).toBeTruthy();
+  window.getSelection()!.selectAllChildren(node);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-file-selection-toolbar]")).toBeTruthy(),
+  );
+  await screen.getByRole("button", { name: "Quote selection in composer" }).click();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments.at(-1),
+  ).toMatchObject({ rangeLabel, diff });
+});
+
+it.each([false, true])(
+  "keeps a rendered comment on its original target (discarded: %s)",
+  async (discarded) => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make(`markdown-target-${discarded}`) };
+    const edit = queuedRunEditDraftId(thread, "queued");
+    const panel = (target: ComposerThreadTarget) => (
+      <div style={{ height: 420, display: "flex", flexDirection: "column" }}>
+        {filePreview("review.md", null, null, thread, target)}
+      </div>
+    );
+    state.file = {
+      relativePath: "review.md",
+      contents: "Review this",
+      byteLength: 11,
+      truncated: false,
+    };
+    const store = useComposerDraftStore.getState();
+    if (discarded) store.setPrompt(edit, "Queued edit");
+    await using screen = await render(panel(discarded ? edit : thread));
+    const paragraph = await vi.waitFor(() => screen.getByText("Review this").element());
+    window.getSelection()!.selectAllChildren(paragraph);
+    await screen.getByRole("button", { name: "Comment on selection" }).click();
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("Original draft");
+    await screen.rerender(panel(discarded ? thread : edit));
+    if (discarded) store.clearDraftThread(edit);
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+    if (discarded) {
+      expect(store.getComposerDraft(thread)).toBeNull();
+      await expect
+        .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
+        .toHaveValue("Original draft");
+    } else {
+      expect(store.getComposerDraft(thread)?.reviewComments.at(-1)?.text).toBe("Original draft");
+    }
+    expect(store.getComposerDraft(edit)).toBeNull();
+  },
+);
+
+it.each(["Quote", "Comment"])("supports %s on an active empty queued edit", async (action) => {
+  using _settings = setup();
+  const thread = { environmentId, threadId: ThreadId.make(`empty-edit-${action}`) };
+  const edit = queuedRunEditDraftId(thread, "queued");
+  state.file = {
+    relativePath: "review.md",
+    contents: "Review this",
+    byteLength: 11,
+    truncated: false,
+  };
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(edit, "Queued edit");
+  store.setPrompt(edit, "");
+  expect(store.getComposerDraft(edit)).toBeNull();
+  await using screen = await render(
+    <div style={{ height: 420, display: "flex", flexDirection: "column" }}>
+      {filePreview("review.md", null, null, thread, edit)}
+    </div>,
+  );
+  const paragraph = await vi.waitFor(() => screen.getByText("Review this").element());
+  window.getSelection()!.selectAllChildren(paragraph);
+  const name = action === "Quote" ? "Quote selection in composer" : "Comment on selection";
+  await screen.getByRole("button", { name }).click();
+  if (action === "Comment") {
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("Check this");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  }
+  expect(store.getComposerDraft(edit)?.reviewComments.at(-1)).toMatchObject({
+    rangeLabel: "L1",
+    text: action === "Quote" ? "" : "Check this",
+  });
+  expect(store.getComposerDraft(thread)).toBeNull();
 });
