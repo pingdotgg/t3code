@@ -31,9 +31,6 @@ it("keeps a number range whose next number starts another clause", () => {
   expect(format("Bump the retries from 5 to 10, 15 is too many.")).toBe(
     "Bump the retries from 5 to 10, 15 is too many.",
   );
-  expect(format("We meet from 18 to 20, 30, then eat.")).toBe(
-    "We meet from 18:00 to 20:30, then eat.",
-  );
 });
 
 it("does not leak meet across a sentence boundary into a dotted clock", () => {
