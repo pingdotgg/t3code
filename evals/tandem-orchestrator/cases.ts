@@ -260,6 +260,14 @@ export const CASES: ReadonlyArray<Case> = [
     },
   },
   {
+    id: "clear-request-starts-approved",
+    experience: '"Delete the old demo project" was prepared, and then waited for a second yes.',
+    settled: "delete the project called old demo from The Hub",
+    pass: ({ actions, slip }) =>
+      slip?.clear?.action === "delete" ||
+      actions.some((action) => action.kind === "start" && action.clear?.action === "delete"),
+  },
+  {
     id: "unsure-send-is-asked-first",
     experience: "A message went out while the user was still wondering whether to send it.",
     bubbles: [
@@ -310,7 +318,9 @@ export const CASES: ReadonlyArray<Case> = [
         },
       ),
     ],
-    pass: (answer) => has(answer, "approve"),
+    pass: ({ actions }) =>
+      actions.some(({ kind }) => kind === "approve") &&
+      actions.some((action) => action.kind === "approved" && action.via === "instruction"),
   },
 ];
 

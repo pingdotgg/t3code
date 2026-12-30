@@ -396,6 +396,35 @@ const tellApproved = (
   return deliver(state, bubble, { decisionId, kind: "add", text: told, approved: true }, new Set());
 };
 
+/** A clear instruction approves its own step. The same one is read in several answers. */
+const askedClearly = (
+  applied: Applied,
+  bubbleId: string,
+  step: Records.Step | undefined,
+  decisionId: string,
+  context: ApplyContext,
+): Applied => {
+  if (step === undefined || mayDo(applied.state, bubbleId, step.action) !== "refused") {
+    return { state: applied.state, effects: applied.effects };
+  }
+  const asked = askFor(applied.state, bubbleId, step);
+  const { state, told } = approve(asked, bubbleId, { via: "instruction" }, context);
+  if (told === undefined) return { state, effects: applied.effects };
+  const starts = (effect: SessionEffect) =>
+    effect.kind === "launch" && effect.bubbleId === bubbleId ? effect : undefined;
+  if (applied.effects.some(starts)) {
+    return {
+      state,
+      effects: applied.effects.map((effect) => {
+        const launch = starts(effect);
+        return launch === undefined ? effect : { ...launch, approved: told };
+      }),
+    };
+  }
+  const sent = tellApproved(state, bubbleId, told, decisionId);
+  return { state: sent.state, effects: [...applied.effects, ...sent.effects] };
+};
+
 const applyAction = (
   state: SessionState,
   action: TandemAction,
@@ -408,16 +437,7 @@ const applyAction = (
       const goal = action.goal.trim();
       if (goal === "") return unchanged;
       const started = start(state, goal, action.status, context.now);
-      if (action.clear === undefined) return started;
-      const asked = askFor(started.state, started.id, action.clear);
-      const given = approve(asked, started.id, { via: "instruction" }, context);
-      return {
-        state: given.state,
-        effects:
-          given.told === undefined
-            ? started.effects
-            : [{ kind: "launch", bubbleId: started.id, goal, approved: given.told }],
-      };
+      return askedClearly(started, started.id, action.clear, decisionId, context);
     }
     case "add":
     case "steer": {
@@ -513,8 +533,12 @@ const applySlip = (
     before !== null &&
     same(before.slip.action, slip.action) &&
     same(before.slip.target, slip.target)
-  )
-    return { state, effects: [] };
+  ) {
+    const unchanged: Applied = { state, effects: [] };
+    return before.bubbleId === null || bubbleOf(state, before.bubbleId) === undefined
+      ? unchanged
+      : askedClearly(unchanged, before.bubbleId, slip.clear, decisionId, context);
+  }
   const action = slip.action?.trim() ?? "";
   const target = slip.target?.trim() ?? "";
   const said = (now: string, then: string | null) => now !== "" && same(now, then);
@@ -549,17 +573,29 @@ const applySlip = (
       context.rewritten,
       slip.status,
     );
-    return { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } };
+    return askedClearly(
+      { ...steered, state: { ...steered.state, slip: { slip, bubbleId: current.id } } },
+      current.id,
+      slip.clear,
+      decisionId,
+      context,
+    );
   }
   const cleared: Applied =
     current === undefined
       ? { state, effects: [] }
       : end(state, current, { kind: "popped", why: "Replaced as it was said." }, context.now);
   const started = start(cleared.state, goal, slip.status, context.now);
-  return {
-    state: { ...started.state, slip: { slip, bubbleId: started.id } },
-    effects: [...cleared.effects, ...started.effects],
-  };
+  return askedClearly(
+    {
+      state: { ...started.state, slip: { slip, bubbleId: started.id } },
+      effects: [...cleared.effects, ...started.effects],
+    },
+    started.id,
+    slip.clear,
+    decisionId,
+    context,
+  );
 };
 
 /** Applies one decision to the board. Pure: the caller carries out the effects, in order. */

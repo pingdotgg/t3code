@@ -560,6 +560,8 @@ export const make = Effect.gen(function* () {
       if (bubble === undefined) return;
       yield* SubscriptionRef.set(state, TandemBoardLogic.reported(now, bubble.id, text));
       yield* tell(`${bubble.id} (${bubble.goal}) told the user: ${text}`);
+      // It may say that a step is ready, which only the orchestrator can approve or ask about.
+      yield* source.changed(false);
     }, lock.withPermits(1)),
     taskNews: Effect.fn("TandemSession.taskNews")(function* ({ task, threadId, ...said }) {
       const now = yield* nowIso;

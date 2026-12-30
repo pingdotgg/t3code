@@ -164,7 +164,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     running = request.id;
     say({ event: "heard" });
   } else if (request.op === "cancel-act") {
-    if (running !== undefined) say({ id: running, ok: true, results: [], stopped: request.reason });
+    if (running !== undefined) say({ id: running, ok: true, results: [], stopped: "cancelled" });
     running = undefined;
   } else say({ id: request.id, ok: true, listening: seen.join() === "act,cancel-act,pointer-home,act,cancel-act,pointer-home,listening" });
 });

@@ -107,6 +107,8 @@ export const TandemIntentSlip = Schema.Struct({
   action: Schema.NullOr(Schema.String),
   target: Schema.NullOr(Schema.String),
   status: TandemStatusLabel,
+  /** As on `start`. */
+  clear: Schema.optionalKey(TandemIrreversibleStep),
 });
 export type TandemIntentSlip = typeof TandemIntentSlip.Type;
 

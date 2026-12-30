@@ -274,6 +274,25 @@ describe("applyDecision", () => {
     expect(TandemBoard.mayDo(popped, "b3", "send")).toBe("refused");
   });
 
+  it("approves a clear request that starts from the slip, once", () => {
+    const slip = { action: "Delete", target: "the old demo project" };
+    const clear = { action: "delete" as const, what: "The old demo project", to: "The Hub" };
+    const at = (state: TandemBoard.SessionState, id: string, next: TandemDecision["slip"]) =>
+      TandemBoard.applyDecision(state, decision(id, [], next), context());
+    const empty = TandemBoard.emptyState("fallback");
+    expect(at(empty, "d1", { ...slip, clear }).effects).toMatchObject([
+      { kind: "launch", bubbleId: "b1", approved: expect.stringContaining("old demo project") },
+    ]);
+    const started = at(empty, "d1", slip);
+    expect(TandemBoard.mayDo(started.state, "b1", "delete")).toBe("refused");
+    const finished = at(started.state, "d2", { ...slip, clear });
+    expect(TandemBoard.mayDo(finished.state, "b1", "delete")).toBe("approved");
+    expect(at(finished.state, "d3", { ...slip, clear })).toEqual({
+      state: finished.state,
+      effects: [],
+    });
+  });
+
   it("asks nothing for a clear instruction whose words can still change", () => {
     const heard = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),
