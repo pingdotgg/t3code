@@ -25,6 +25,8 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   muse: "muse",
   pi: "pi",
   fx: "fx",
+  githubCopilot: "other",
+  acpRegistry: "other",
 };
 
 /**
@@ -41,6 +43,10 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 /** The retired Grok driver lists no models, so everything it ran goes by its vendor's name. */
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
+
+/** The provider itself, whatever model it ran. Undefined for the id of one the user has removed. */
+export const wrappedProviderFamily = (driver: string | null | undefined) =>
+  driver ? DRIVER_FAMILY[driver] : undefined;
 
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
@@ -269,6 +275,8 @@ interface Task {
 interface SpendItem {
   readonly threadId: string;
   readonly model: WrappedModel | undefined;
+  /** What to compare with a prompt's family. */
+  readonly family: WrappedFamily | undefined;
   readonly usd: number;
 }
 
@@ -708,7 +716,11 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
         const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
         const existing = spendByKey.get(key);
         if (!existing || item.usd > existing.usd) {
-          spendByKey.set(key, { threadId, model: named, usd: item.usd });
+          // An older server sorts prompts by model, and both sides of the comparison have to match.
+          const family =
+            (history.familyByProvider === 1 ? wrappedProviderFamily(item.d) : undefined) ??
+            named?.family;
+          spendByKey.set(key, { threadId, model: named, family, usd: item.usd });
         }
       }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
@@ -751,14 +763,14 @@ function spendReport(
   const byFamily = new Map<WrappedFamily, number>();
   for (const item of items) {
     totalUsd += item.usd;
-    if (!item.model) {
+    if (!item.model || !item.family) {
       unlistedUsd += item.usd;
       continue;
     }
     const existing = byModel.get(item.model.name);
     if (existing) existing.usd += item.usd;
     else byModel.set(item.model.name, { model: item.model, usd: item.usd });
-    byFamily.set(item.model.family, (byFamily.get(item.model.family) ?? 0) + item.usd);
+    byFamily.set(item.family, (byFamily.get(item.family) ?? 0) + item.usd);
   }
   if (totalUsd < MIN_SPEND_USD) return undefined;
   const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);

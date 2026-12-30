@@ -15,6 +15,7 @@ import {
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
+  wrappedProviderFamily,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -167,7 +168,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: familyOf(driver, run.modelSelection.model),
+        f: wrappedProviderFamily(driver) ?? familyOf(driver, run.modelSelection.model),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -198,6 +199,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    familyByProvider: 1,
     ...(isComplete ? { namesRetired: 1 } : {}),
   } satisfies WrappedHistory;
 });

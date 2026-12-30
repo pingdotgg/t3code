@@ -6,7 +6,7 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
-import { wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
+import { wrappedFamilyOf, wrappedProviderFamily } from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -88,12 +88,14 @@ const make = Effect.gen(function* () {
       -- Past the 255 bytes a file name can have, so a path always shows its second slash.
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
-      COALESCE(run.provider, thread.default_provider) AS "driver",
+      COALESCE(ran.driver, run.provider, thread.default_provider) AS "driver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+    LEFT JOIN orchestration_v2_projection_provider_threads AS ran
+      ON ran.provider_thread_id = run.provider_thread_id
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
@@ -171,7 +173,11 @@ const make = Effect.gen(function* () {
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
   ) {
-    const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
+    const listed = yield* providers.getProviders;
+    const resolveModel = makeModelResolver(aliases, listed);
+    const drivers = new Map<string, string>(
+      listed.map(({ instanceId, driver }) => [instanceId, driver]),
+    );
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
       readPrompts.pipe(readOnly, Effect.mapError(readFailed)),
       readSettledThreads.pipe(readOnly, Effect.mapError(readFailed)),
@@ -296,9 +302,10 @@ const make = Effect.gen(function* () {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
           f:
-            named === undefined
+            wrappedProviderFamily(drivers.get(row.driver ?? "") ?? row.driver) ??
+            (named === undefined
               ? wrappedFamilyOf(row.driver, row.model ?? "")
-              : models[named]!.family,
+              : models[named]!.family),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -326,6 +333,7 @@ const make = Effect.gen(function* () {
       models,
       namesRetired: 1,
       countsPaths: 1,
+      familyByProvider: 1,
     } satisfies WrappedHistory;
   });
 

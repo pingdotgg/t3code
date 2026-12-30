@@ -2,7 +2,10 @@ import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-/** Who made a model, or for other labs' models the provider that ran it. */
+/**
+ * Who made a model, or for other labs' models the provider that ran it. A prompt's is the provider
+ * it was sent through, whatever the model.
+ */
 export const WrappedFamily = Schema.Literals([
   "claude",
   "codex",
@@ -95,6 +98,8 @@ export const WrappedHistory = Schema.Struct({
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since a prompt's family is its provider's. A saved year without it is read again. */
+  familyByProvider: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
