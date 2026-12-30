@@ -120,11 +120,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
-import {
-  OPENCODE_PROVIDER,
-  openCodePermissionPrompt,
-  openCodePermissionRequestKind,
-} from "../adapter.ts";
+import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   appNotesText,
   recordAppNotes,
@@ -3580,7 +3576,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         {
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
-          prompt: openCodePermissionPrompt(data.action, data.resources),
+          // MCP tools ask with a bare "*" resource; the action is the tool name.
+          prompt: data.resources.every((resource) => resource === "*")
+            ? data.action
+            : data.resources.join("\n"),
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
