@@ -679,6 +679,8 @@ export const Composer = memo(function Composer(props: {
   readonly run?: {
     readonly controls: ThreadRunControls;
     readonly userInput: ThreadPendingUserInput | null;
+    /** Whether a question waits, even while an approval shows in its place. */
+    readonly questionOpen: boolean;
     /** Approvals a send declines first (none while a question is open). */
     readonly approvals: ReadonlyArray<ThreadPendingApproval>;
     readonly onStop: () => void;
@@ -1060,7 +1062,7 @@ export const Composer = memo(function Composer(props: {
   const canEdit = !uploading && !savingEdit && !handingOff;
   useHardwareKeyboardCommand(EFFORT_COMMANDS, (command) => {
     if (!composerKeyTarget.accepts(editor)) return false;
-    if (!canEdit || props.run?.userInput || picks.selection === null) return;
+    if (!canEdit || props.run?.questionOpen || picks.selection === null) return;
     const step = getReasoningStep({
       descriptors: optionDescriptors(picks.current, picks.selection),
       selection: picks.selection,
