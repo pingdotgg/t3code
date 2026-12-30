@@ -1267,9 +1267,17 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
       });
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
       yield* fileSystem.writeFileString(path.join(cwd, "locked.txt"), "committed\n");
-      yield* git(["add", "locked.txt"]);
+      yield* fileSystem.writeFileString(path.join(cwd, "pipe.txt"), "committed\n");
+      yield* git(["add", "locked.txt", "pipe.txt"]);
       yield* git(["commit", "-m", "locked"]);
       yield* fileSystem.writeFileString(path.join(cwd, "locked.txt"), "changed\n");
+      // Neither a pipe nor a readable name that is not UTF-8 (APFS refuses those) may fail capture.
+      yield* (yield* VcsProcess.VcsProcess).run({
+        operation: "test",
+        command: "sh",
+        cwd,
+        args: ["-c", "rm pipe.txt && mkfifo pipe.txt && { : > \"$(printf 'caf\\351')\" || true; }"],
+      });
       const secret = "drafts/quote'\n\u2028file";
       yield* fileSystem.makeDirectory(path.join(cwd, "drafts"));
       yield* fileSystem.writeFileString(path.join(cwd, secret), "untracked\n");
@@ -1319,6 +1327,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
         const read = (file: string) => fileSystem.readFileString(path.join(cwd, file));
         assert.strictEqual(yield* read("file.txt"), "unstaged\n");
         assert.isFalse(yield* fileSystem.exists(path.join(cwd, "drafts/turn.txt")));
+        assert.strictEqual(yield* read("pipe.txt"), "committed\n");
         assert.strictEqual(yield* read("locked.txt"), "changed\n");
         assert.strictEqual(yield* read(secret), "untracked\n");
         assert.strictEqual(yield* read("drafts/vault [1]/key.txt"), "untracked\n");

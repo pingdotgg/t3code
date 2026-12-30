@@ -873,7 +873,7 @@ const SKIPPED_TRAILER_PATTERN = new RegExp(`^${SKIPPED_TRAILER}: ([^\\n]+)$`, "g
 // The same for a folder Git could not open. Git only warns about those and exits 0.
 const UNOPENED_TRAILER = "T3-Unopened";
 const UNOPENED_TRAILER_PATTERN = new RegExp(`^${UNOPENED_TRAILER}: ([^\\n]+)$`, "gm");
-const UNOPENED_WARNING = /^warning: could not open directory '(.+?)\/?': /gm;
+const UNOPENED_WARNING = /^warning: could not open directory '([^\n]+)': /gm;
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -2901,7 +2901,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   env: commitEnv,
                   maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
                 });
-                if (pending.stdoutTruncated || pending.stdoutInvalidUtf8) return yield* error;
+                if (pending.stdoutTruncated) return yield* error;
                 const paths = splitNullSeparatedGitStdoutPaths(pending);
                 const candidates = paths.filter((entry) => entry.endsWith("/"));
                 if (candidates.length > CHECKPOINT_RECOVERY_MAX_CANDIDATES) return yield* error;
@@ -2932,21 +2932,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     (cause) => cause._tag === "VcsProcessExitError" && cause.exitCode === 1,
                     (cause) => {
                       // Git prints raw names, including quotes and newlines. Match whole paths
-                      // from ls-files -z and refuse an ambiguous or incomplete list.
+                      // from ls-files -z and refuse an ambiguous or incomplete list. Other errors,
+                      // such as for a pipe in place of a file, leave no content to protect.
                       const marker = "error: unable to index file '";
                       const failures = stagingErrors
                         .split("\n")
                         .filter((line) => line.startsWith(marker));
                       const lines = new Set(failures);
-                      skipped = paths
-                        .filter((entry) => {
-                          const line = marker + prefix + entry + "'";
-                          return line.includes("\n")
-                            ? stagingErrors.includes(line + "\n")
-                            : lines.has(line);
-                        })
-                        .map(quoteGitPatchPath);
-                      return skipped.length > 0 && skipped.length === failures.length
+                      const unread = paths.filter((entry) => {
+                        const line = marker + prefix + entry + "'";
+                        return line.includes("\n")
+                          ? stagingErrors.includes(line + "\n")
+                          : lines.has(line);
+                      });
+                      skipped = unread.map(quoteGitPatchPath);
+                      // A name that is not UTF-8 decodes to U+FFFD and could not be found again.
+                      return unread.length === failures.length &&
+                        !unread.some((entry) => entry.includes("\uFFFD"))
                         ? Effect.void
                         : Effect.fail(cause);
                     },
@@ -2963,9 +2965,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         );
 
-        const unopened = Array.from(
-          stagingErrors.matchAll(UNOPENED_WARNING),
-          ([, entry = ""]) => entry,
+        const unopened = Array.from(stagingErrors.matchAll(UNOPENED_WARNING), ([, entry = ""]) =>
+          entry.replace(/\/$/, ""),
         )
           .filter((entry) => entry.startsWith(prefix))
           .map((entry) => quoteGitPatchPath(entry.slice(prefix.length)));
