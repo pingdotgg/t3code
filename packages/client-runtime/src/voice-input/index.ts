@@ -1,4 +1,11 @@
 export {
+  AppleDictationLocale,
+  isAppleDictationLocale,
+  appleDictationChoices,
+  prepareAppleDictationLocale,
+  waitForAppleDictationLocale,
+} from "./appleDictation.ts";
+export {
   VoiceInputController,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,

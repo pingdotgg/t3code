@@ -177,7 +177,13 @@ export const voiceInputAtom = Atom.make((get) => {
       const route = registry.get(voiceRouteAtom);
       if (route) return route.transcriber;
       const transcriber = registry.get(localVoiceTranscriberAtom);
-      return transcriber === "checking" ? null : transcriber;
+      if (transcriber === "checking" || !transcriber) return null;
+      const preferences = registry.get(mobilePreferencesAtom);
+      const appleLocale = AsyncResult.isSuccess(preferences)
+        ? preferences.value.dictationLocale
+        : null;
+      if (Platform.OS !== "ios" || !appleLocale) return transcriber;
+      return { prepare: (options) => transcriber.prepare({ ...options, appleLocale }) };
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
