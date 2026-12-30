@@ -346,4 +346,44 @@ describe("VS Code theme import", () => {
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
     expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
   });
+
+  it("keeps reserved filenames when disambiguating colliding themes", () => {
+    const unnamed = (type: "light" | "dark", bg: string) =>
+      parseVsCodeThemeFile({
+        type,
+        colors: { "editor.background": bg, "editor.foreground": type === "dark" ? "#eee" : "#111" },
+        tokenColors: [],
+      });
+
+    const lightAndDark = resolveThemeLabelCollisions([
+      { theme: unnamed("light", "#ffffff"), sourceName: "Light.json" },
+      { theme: unnamed("dark", "#101014"), sourceName: "Dark.json" },
+    ]);
+    expect(lightAndDark.map((theme) => [theme.id, theme.label])).toEqual([
+      ["light-vscode", "Light"],
+      ["dark-vscode", "Dark"],
+    ]);
+
+    const reservedAndNormal = resolveThemeLabelCollisions([
+      { theme: unnamed("dark", "#0f172a"), sourceName: "ocean.json" },
+      { theme: unnamed("dark", "#102018"), sourceName: "forest.json" },
+      { theme: unnamed("dark", "#18181b"), sourceName: "t3-chat.json" },
+    ]);
+    expect(reservedAndNormal.map((theme) => [theme.id, theme.label])).toEqual([
+      ["ocean-vscode", "ocean"],
+      ["forest", "forest"],
+      ["t3-chat-vscode", "T3 Chat"],
+    ]);
+
+    const duplicateReserved = resolveThemeLabelCollisions([
+      { theme: unnamed("dark", "#0f172a"), sourceName: "ocean.json" },
+      { theme: unnamed("dark", "#1e293b"), sourceName: "ocean.jsonc" },
+      { theme: unnamed("dark", "#334155"), sourceName: "ocean-vscode.json" },
+    ]);
+    expect(duplicateReserved.map((theme) => [theme.id, theme.label])).toEqual([
+      ["ocean-vscode", "ocean"],
+      ["ocean-2", "ocean 2"],
+      ["ocean-vscode-2", "Ocean Vscode 2"],
+    ]);
+  });
 });
