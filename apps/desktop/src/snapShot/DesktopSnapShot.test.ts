@@ -1542,57 +1542,45 @@ it.effect("waits to apply settings while permissions are pending", () => {
   ).pipe(Effect.provide(layer));
 });
 
-it.effect.each([false])(
-  "tests macOS capture without publishing it and cleans up, failure=%s",
-  (fails) => {
-    const active = {
-      platform: "macos",
-      id: 42,
-      title: "Setup",
-      owner: { name: "T3 Code", processId: 123, path: "/Applications/T3 Code.app" },
-      bounds: { x: 0, y: 0, width: 800, height: 600 },
-    };
-    activeWindowMock.mockReset().mockResolvedValue(active);
-    macCaptureMock.mockReset();
-    if (fails) macCaptureMock.mockRejectedValue(new Error("Capture denied"));
-    else
-      macCaptureMock.mockResolvedValue({
-        active,
-        source: { name: "Setup" },
-        png: Buffer.from("png"),
-      });
-    accessibilityProcessReadMock.mockClear();
-    const cleanup = vi.fn();
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const service = yield* DesktopSnapShot.make;
-        if (fails) {
-          const error = yield* service.setup("test-mac-capture").pipe(Effect.flip);
-          assert.equal(error.reason, "setup-failed");
-          assert.equal(
-            error.message,
-            'Could not capture a test snapshot. Capturing the window failed. macOS grants Screen Recording and Accessibility to each app separately. In System Settings, open Privacy & Security and check that "T3 Code (Dev)" is allowed for both.',
-          );
-        } else yield* service.setup("test-mac-capture");
-        assert.equal(macCaptureMock.mock.calls.length, 1);
-        assert.equal(macCaptureMock.mock.calls[0]?.[0], active);
-        assert.equal(macCaptureMock.mock.calls[0]?.[1], "/tmp/setup-test/test.png");
-        assert.equal(cleanup.mock.calls.length, 1);
-        assert.equal(accessibilityProcessReadMock.mock.calls.length, 0);
-        assert.deepEqual(yield* service.listPending, []);
+it.effect("cleans up after testing macOS capture without publishing it", () => {
+  const active = {
+    platform: "macos",
+    id: 42,
+    title: "Setup",
+    owner: { name: "T3 Code", processId: 123, path: "/Applications/T3 Code.app" },
+    bounds: { x: 0, y: 0, width: 800, height: 600 },
+  };
+  activeWindowMock.mockReset().mockResolvedValue(active);
+  macCaptureMock.mockReset();
+  macCaptureMock.mockResolvedValue({
+    active,
+    source: { name: "Setup" },
+    png: Buffer.from("png"),
+  });
+  accessibilityProcessReadMock.mockClear();
+  const cleanup = vi.fn();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      yield* service.setup("test-mac-capture");
+      assert.equal(macCaptureMock.mock.calls.length, 1);
+      assert.equal(macCaptureMock.mock.calls[0]?.[0], active);
+      assert.equal(macCaptureMock.mock.calls[0]?.[1], "/tmp/setup-test/test.png");
+      assert.equal(cleanup.mock.calls.length, 1);
+      assert.equal(accessibilityProcessReadMock.mock.calls.length, 0);
+      assert.deepEqual(yield* service.listPending, []);
+    }),
+  ).pipe(
+    Effect.provide(
+      layerTest("darwin", {
+        makeTempDirectoryScoped: () =>
+          Effect.acquireRelease(Effect.succeed("/tmp/setup-test"), () =>
+            Effect.sync(() => {
+              cleanup();
+            }),
+          ),
+        readDirectory: () => Effect.succeed([]),
       }),
-    ).pipe(
-      Effect.provide(
-        layerTest("darwin", {
-          makeTempDirectoryScoped: () =>
-            Effect.acquireRelease(Effect.succeed("/tmp/setup-test"), () =>
-              Effect.sync(() => {
-                cleanup();
-              }),
-            ),
-          readDirectory: () => Effect.succeed([]),
-        }),
-      ),
-    );
-  },
-);
+    ),
+  );
+});

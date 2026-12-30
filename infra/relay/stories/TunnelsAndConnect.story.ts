@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { and, eq, lt } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
@@ -479,6 +481,141 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       );
     },
   );
+
+  it.effect("adopts the DNS record a cut-off attempt created, and lists records only then", () => {
+    const owner = Story.User.ref("user_dns_cut_off");
+    const box = Story.Host.ref("env-dns-cut-off");
+    const dnsStory = Story.make({
+      name: "dns-cut-off",
+      startTime: TUNNEL_START,
+      recordSpans: true,
+    });
+    const listings = (ctx: Story.StoryState["ctx"]) =>
+      ctx.cloudflare.calls.filter((call) => call.op === "dns.list").length;
+    /** Cloudflare creates the record, but the relay's deadline passes before it answers. */
+    const cutOffDuringCreate = (recordId: string, request: Story.StoryStep) =>
+      Story.do(`Cloudflare creates ${recordId} too late`, (state) =>
+        Effect.gen(function* () {
+          const { cloudflare } = state.ctx;
+          const created = yield* Deferred.make<void>();
+          cloudflare.onDnsOp = (op, hostname) => {
+            if (op !== "dns.create") return undefined;
+            cloudflare.onDnsOp = undefined;
+            const tunnel = Array.from(cloudflare.tunnels.values()).findLast(
+              ({ deletedAt }) => deletedAt === null,
+            )!;
+            cloudflare.dnsRecords.set(recordId, {
+              id: recordId,
+              name: hostname!,
+              content: `${tunnel.id}.cfargotunnel.com`,
+              proxied: true,
+            });
+            return Deferred.succeed(created, undefined).pipe(Effect.andThen(Effect.never));
+          };
+          const response = yield* Effect.forkChild(request.run(state));
+          yield* Deferred.await(created);
+          yield* TestClock.adjust("9 seconds");
+          yield* Fiber.join(response);
+          expect(state.lastResponse?.status).toBe(504);
+        }),
+      );
+    const adoptedAfter = (recordId: string, refusal: string) =>
+      Story.expect(`${recordId} was adopted after "${refusal}"`, (state) => {
+        const { cloudflare, spans } = state.ctx;
+        expect(Array.from(cloudflare.dnsRecords.values())).toMatchObject([
+          {
+            id: recordId,
+            content: `${state.getLinkedHost(box).tunnelId}.cfargotunnel.com`,
+          },
+        ]);
+        const refusals = spans.flatMap((span) => {
+          const text = span.attributes.get("relay.managed_endpoint.dns_create_refusal");
+          return text === undefined
+            ? []
+            : [[text, span.attributes.get("relay.managed_endpoint.dns_record_found")]];
+        });
+        expect(refusals.at(-1)).toEqual([refusal, true]);
+      });
+    return dnsStory(
+      Story.User.link(owner, box),
+      Story.User.unlink(owner, box),
+      Story.expect("a normal link lists nothing", ({ ctx }) => expect(listings(ctx)).toBe(0)),
+
+      // The next link gets a new tunnel, so the leftover record points at the wrong one.
+      Story.User.startLink(owner),
+      Story.ok(),
+      cutOffDuringCreate("dns-old-tunnel", Story.User.completeLink(owner, box)),
+      Story.User.link(owner, box),
+      adoptedAfter("dns-old-tunnel", "BadRequest"),
+
+      // Recovery keeps the tunnel, so the leftover record is identical.
+      Story.do("lose the DNS record outside the relay", ({ ctx }) => {
+        ctx.cloudflare.dnsRecords.clear();
+      }),
+      cutOffDuringCreate("dns-same-tunnel", Story.Host.recoverTunnel(box, { dnsMissing: true })),
+      Story.Host.recoverTunnel(box, { dnsMissing: true }),
+      Story.status(200),
+      adoptedAfter("dns-same-tunnel", "DnsRecordAlreadyExists"),
+    );
+  });
+
+  it.effect("fails a link with Cloudflare's own error when it cannot create the DNS record", () => {
+    const owner = Story.User.ref("user_dns_failure");
+    const box = Story.Host.ref("env-dns-failure");
+    const failsWith = (tag: string, expected: { readonly listings: number }) =>
+      Story.do(`create fails with ${tag}`, ({ ctx }) =>
+        Effect.gen(function* () {
+          const cause = { _tag: tag, message: "no" };
+          const listed = yield* Queue.unbounded<void>();
+          ctx.cloudflare.calls.length = 0;
+          ctx.cloudflare.onDnsOp = (op) =>
+            op === "dns.create"
+              ? Effect.fail(
+                  new ManagedEndpointProvider.ManagedEndpointDnsClientError({
+                    operation: "create-record",
+                    cause,
+                  }),
+                )
+              : Effect.asVoid(Queue.offer(listed, undefined));
+          const provision = yield* Effect.forkChild(
+            Effect.flip(
+              ctx.run(
+                Effect.flatMap(ManagedEndpointProvider.ManagedEndpointProvider, (provider) =>
+                  provider.provision({
+                    userId: owner.userId,
+                    environmentId: box.id,
+                    origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+                  }),
+                ),
+              ),
+            ),
+          );
+          for (let listing = 1; listing < expected.listings; listing++) {
+            yield* Queue.take(listed);
+            yield* TestClock.adjust("200 millis");
+          }
+          expect(yield* Fiber.join(provision)).toMatchObject({
+            stage: "ensure-dns-record",
+            cause: { operation: "create-record", cause },
+          });
+          expect(ctx.cloudflare.calls.filter((call) => call.op === "dns.list")).toHaveLength(
+            expected.listings,
+          );
+        }),
+      );
+    return story(
+      Story.User.exists(owner),
+      // A refusal lists as often as before, in case the record it met is not listed yet.
+      failsWith("BadRequest", { listings: 5 }),
+      ...[
+        "Unauthorized",
+        "Forbidden",
+        "TooManyRequests",
+        "InternalServerError",
+        "TimeoutError",
+      ].map((tag) => failsWith(tag, { listings: 0 })),
+    );
+  });
 
   it.effect(
     "enforces managed tunnel limits under concurrency, raises caps via T3 Chat plans, and honors manual DB overrides",
