@@ -77,17 +77,13 @@ exit 7
   const requests: Array<string> = [];
   const failures: Array<number> = [];
   const server = NodeHttp.createServer((request, response) => {
-    const rawUrl = request.url ?? "";
-    requests.push(rawUrl);
-    const parsed = new URL(rawUrl, "http://127.0.0.1");
+    requests.push(request.url ?? "");
     const failure = failures.shift();
     if (failure !== undefined) {
       response.writeHead(failure).end("upstream timed out");
-    } else if (parsed.searchParams.get("token") !== "secret-abc") {
-      response.writeHead(403).end("forbidden");
-    } else if (parsed.pathname === `/download/v${VERSION}/SHA256SUMS`) {
+    } else if (request.url === `/download/v${VERSION}/SHA256SUMS?token=secret-abc`) {
       response.end(`${checksum}  ${archiveName}\n`);
-    } else if (parsed.pathname === `/download/v${VERSION}/${archiveName}`) {
+    } else if (request.url === `/download/v${VERSION}/${archiveName}?token=secret-abc`) {
       response.writeHead(200, { "Content-Length": archive.length }).end(archive);
     } else {
       response.writeHead(404).end();

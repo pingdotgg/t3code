@@ -8,10 +8,7 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import {
-  CLI_RELEASE_DEFAULT_BASE_URL,
-  cliReleaseDownloadBaseUrl,
-} from "@t3tools/shared/cliRelease";
+import { CLI_RELEASE_DEFAULT_BASE_URL } from "@t3tools/shared/cliRelease";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -695,8 +692,8 @@ if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
-T3_RELEASE_DOWNLOAD_BASE_URL=@@T3_RELEASE_DOWNLOAD_BASE_URL@@
-T3_RELEASE_DOWNLOAD_QUERY=@@T3_RELEASE_DOWNLOAD_QUERY@@
+T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
+T3_RELEASE_QUERY=@@T3_RELEASE_QUERY@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
@@ -737,8 +734,8 @@ if ! t3_runtime_ready; then
       exit 1
     }
   }
-  t3_fetch "$T3_RELEASE_DOWNLOAD_BASE_URL/SHA256SUMS$T3_RELEASE_DOWNLOAD_QUERY" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  t3_fetch "$T3_RELEASE_DOWNLOAD_BASE_URL/$T3_ARCHIVE$T3_RELEASE_DOWNLOAD_QUERY" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
+  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS$T3_RELEASE_QUERY" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
+  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE$T3_RELEASE_QUERY" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
     T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
@@ -1413,46 +1410,17 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
   }
 }
 
-function resolveRemoteReleaseDownloadUrl(
-  archiveVersion: string,
-  configuredBaseUrl: string | null | undefined,
-): {
-  readonly downloadBaseUrl: string;
-  readonly downloadQuery: string;
-  readonly shownBaseUrl: string;
-} {
-  const baseUrl = configuredBaseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL;
-  const shownBaseUrl = redactConfiguredUrl(baseUrl);
-  if (archiveVersion === "") {
-    return { downloadBaseUrl: "", downloadQuery: "", shownBaseUrl };
-  }
-  const parsed = URL.parse(baseUrl);
-  if (parsed === null || !parsed.href.startsWith(`${parsed.protocol}//`)) {
-    // Keep a malformed or scheme-less T3CODE_RELEASE_BASE_URL (such as host:port/path, which
-    // URL.parse treats as an opaque path where pathname assignment is a no-op) from throwing or
-    // dropping the release version during SSH launch.
-    const hashIndex = baseUrl.indexOf("#");
-    const withoutHash = hashIndex === -1 ? baseUrl : baseUrl.slice(0, hashIndex);
-    const queryIndex = withoutHash.indexOf("?");
-    const rawPath = (queryIndex === -1 ? withoutHash : withoutHash.slice(0, queryIndex)).replace(
-      /\/+$/u,
-      "",
-    );
-    const rawQuery = queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
-    return {
-      downloadBaseUrl: `${rawPath}/v${archiveVersion}`,
-      downloadQuery: rawQuery === "?" ? "" : rawQuery,
-      shownBaseUrl,
-    };
-  }
-  const downloadUrl = new URL(cliReleaseDownloadBaseUrl(archiveVersion, baseUrl));
-  const downloadQuery = downloadUrl.search;
-  downloadUrl.search = "";
-  downloadUrl.hash = "";
+/**
+ * Splits a mirror URL so the runner can put release paths before its query, such as a signed
+ * URL's token. Works on the text because curl and wget also accept a mirror without a scheme.
+ */
+function splitReleaseBaseUrl(configured: string | null | undefined) {
+  const url = (configured?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/#.*$/u, "");
+  const queryStart = url.indexOf("?");
+  const path = queryStart === -1 ? url : url.slice(0, queryStart);
   return {
-    downloadBaseUrl: downloadUrl.toString().replace(/\/+$/u, ""),
-    downloadQuery,
-    shownBaseUrl,
+    baseUrl: path.replace(/\/+$/u, ""),
+    query: queryStart === -1 ? "" : url.slice(queryStart),
   };
 }
 
@@ -1465,19 +1433,16 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const { downloadBaseUrl, downloadQuery, shownBaseUrl } = resolveRemoteReleaseDownloadUrl(
-    archiveVersion,
-    input?.releaseBaseUrl,
-  );
+  const release = splitReleaseBaseUrl(input?.releaseBaseUrl);
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      T3_RELEASE_DOWNLOAD_BASE_URL: shellSingleQuote(downloadBaseUrl),
-      T3_RELEASE_DOWNLOAD_QUERY: shellSingleQuote(downloadQuery),
+      T3_RELEASE_BASE_URL: shellSingleQuote(release.baseUrl),
+      T3_RELEASE_QUERY: shellSingleQuote(release.query),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
-      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(shownBaseUrl),
+      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(release.baseUrl)),
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),

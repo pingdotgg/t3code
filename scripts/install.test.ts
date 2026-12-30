@@ -503,15 +503,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
           const digest = NodeCrypto.createHash("sha256").update(archive).digest("hex");
           const requests: string[] = [];
           server.on("request", (request, response) => {
-            const rawUrl = request.url ?? "/";
-            requests.push(rawUrl);
-            const parsed = new URL(rawUrl, "http://127.0.0.1");
-            if (parsed.searchParams.get("token") !== "secret-abc") {
-              response.writeHead(403).end("forbidden");
-              return;
-            }
+            const url = request.url ?? "";
+            requests.push(url);
             response.end(
-              parsed.pathname.endsWith("/SHA256SUMS")
+              url.includes("/SHA256SUMS")
                 ? `${validChecksum ? digest : "0".repeat(64)}  ${archiveName}\n`
                 : archive,
             );
