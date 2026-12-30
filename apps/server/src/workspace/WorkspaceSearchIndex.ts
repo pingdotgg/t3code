@@ -2740,15 +2740,22 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const list: WorkspaceSearchIndex["Service"]["list"] = Effect.fn("WorkspaceSearchIndex.list")(
     function* () {
       const incompleteBeforeQuery = yield* hasIncompleteInitialScan();
-      const result = yield* searchVisible(
-        "",
-        WORKSPACE_INDEX_PAGE_SIZE,
-        "mixedSearch",
-        (pageSize) => finder.mixedSearchAsync("", { pageSize }),
-        mixedItemPath,
+      const [result, symlinks] = yield* Effect.all(
+        [
+          searchVisible(
+            "",
+            WORKSPACE_INDEX_PAGE_SIZE,
+            "mixedSearch",
+            (pageSize) => finder.mixedSearchAsync("", { pageSize }),
+            mixedItemPath,
+          ),
+          listSymlinkEntries(),
+          // Both reads need the full scan, so it starts with them instead of after the query.
+          reloadIgnoredPaths(true),
+        ],
+        { concurrency: "unbounded" },
       );
       const mapped = mapMixedSearchResult(result, WORKSPACE_INDEX_MAX_ENTRIES, hostIsWindows);
-      const symlinks = yield* listSymlinkEntries();
       // fff's watcher can index a link the scan rejected; only accepted links are listed.
       const indexed = mapped.entries.filter((entry) => !symlinks.linkPaths.has(entry.path));
       const sortedEntries = withDirectoryAncestors([...indexed, ...symlinks.entries]).toSorted(
@@ -2844,7 +2851,6 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
   });
 
-  let fillingIgnoredPaths = false;
   const search: WorkspaceSearchIndex["Service"]["search"] = Effect.fn(
     "WorkspaceSearchIndex.search",
   )(function* (rawQuery, limit, kind, imageOnly) {
@@ -2865,10 +2871,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const named = entries.filter((entry) => entry.path.includes("?"));
       mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
-    // The first small search checks its own candidates. Let later queries reuse
-    // the full ignore list once it finishes filling in the index's scope.
-    if (ignoredPathsGeneration < 0 && !fillingIgnoredPaths) {
-      fillingIgnoredPaths = true;
+    // Started only now: next to the first search, the full scan would slow it down.
+    if (ignoredPathsGeneration < 0) {
       yield* reloadIgnoredPaths(true).pipe(Effect.forkIn(indexScope));
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
