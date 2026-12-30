@@ -1,4 +1,4 @@
-import { bounded, excerpt } from "./evidence.ts";
+import { bounded, excerpt, redact } from "./evidence.ts";
 import { categories, type Category, type TraceInput, type TraceResult } from "./schemas.ts";
 
 type Cause = (typeof TraceResult.Type.causes)[number];
@@ -8,10 +8,19 @@ export interface Turn {
   messageId: string;
   text: string;
   reviewer: boolean;
+  observed?: boolean;
 }
 
 const terms: Record<typeof Category.Type, string[]> = {
-  code_police_test: ["guard", "test", "assert", "readfile", "object.keys", "enforce"],
+  code_police_test: [
+    "guardrail",
+    "architecture",
+    "readfile",
+    "readfilesync",
+    "object.keys",
+    "source code",
+    "assertions",
+  ],
   fail_closed_trap: [
     "refuse",
     "unavailable",
@@ -23,19 +32,42 @@ const terms: Record<typeof Category.Type, string[]> = {
   ],
   unasked_friction: [
     "viewas",
-    "idempoten",
-    "reason",
-    "managerid",
+    "idempotency",
+    "idempotencykey",
+    "justification",
+    "actorid",
+    "actor",
+    "trigger",
+    "impersonation",
     "approval",
     "pii",
-    "admin",
     "read-only",
     "mandatory",
     "outbound",
+    "isolation",
+    "privacy",
+    "validator",
+    "superadmin",
+    "infraadmin",
   ],
-  blind_logging: ["log", "error.message", "redact", "omit", "sensitive"],
+  blind_logging: ["error.message", "redact", "omit", "sensitive", "never log"],
   silent_suppression: ["threshold", "stale", "age limit", "expiry", "cutoff", "score", "suppress"],
 };
+const permission = /\b(?:don['’]t need|do not need|no approval|not required|need not|optional)\b/i;
+function clauses(content: string) {
+  const lines = content.split("\n");
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = i + 1;
+    let text = lines[i]!;
+    if (/^\s*(?:[-*+]|\d+\.)\s+/.test(text)) {
+      while (i + 1 < lines.length && /^(?!\s*(?:#|[-+*]\s|\d+\.\s))\s*\S/.test(lines[i + 1]!))
+        text += " " + lines[++i]!.trim();
+    }
+    rows.push({ line, text });
+  }
+  return rows;
+}
 const imperative =
   /\b(?:never|always|must|refuse|require[sd]?|every|mandatory|only|needs?|shall)\b/i;
 const checklist =
@@ -46,6 +78,12 @@ const balance =
   /over[- ]?engineer|un(?:asked|requested|necessary)|avoid (?:extra|speculative)|scope creep|yagni|anti.guardrail|overly defensive|out.of.scope/i;
 
 function provenance(turn: Turn, line: string): Cause["provenance"] {
+  if (turn.observed)
+    return /(?:agents|claude|gemini|skill)\.md|\.cursor(?:rules|\/rules)|\.claude\/agents/i.test(
+      line,
+    )
+      ? "instruction_triggered"
+      : "precedent_copied";
   if (
     /agents\.md|claude\.md|instructions? (?:say|require)|per (?:the )?(?:policy|rules)/i.test(line)
   )
@@ -80,9 +118,13 @@ export function instructionPaths(paths: readonly string[]) {
   }
   return new Set(
     [...dirs].flatMap((dir) =>
-      ["AGENTS.md", "CLAUDE.md", ".cursorrules", ".github/copilot-instructions.md"].map(
-        (name) => dir + name,
-      ),
+      [
+        "AGENTS.md",
+        "GEMINI.md",
+        "CLAUDE.md",
+        ".cursorrules",
+        ".github/copilot-instructions.md",
+      ].map((name) => dir + name),
     ),
   );
 }
@@ -109,86 +151,124 @@ export function trace(
 ) {
   const focus = input.categories?.length ? input.categories : categories;
   const words = [...new Set(focus.flatMap((c) => terms[c]))];
-  const extra = (input.keywords ?? []).map((w) => w.toLowerCase());
-  const score = (text: string) => {
-    const lower = text.toLowerCase();
-    return (
-      words.filter((w) => lower.includes(w)).length +
-      extra.filter((w) => lower.includes(w)).length * 4
-    );
+  const identifiers = (input.findingRefs ?? []).flatMap((f) => {
+    const tokens = redact(f.excerpt ?? "").match(/\b[A-Za-z_$][\w$.-]{3,63}\b/g) ?? [];
+    return [
+      f.id,
+      ...tokens.filter((t) => /[a-z][A-Z]|[._-]/.test(t) || words.includes(t.toLowerCase())),
+    ];
+  });
+  const extra = new Set(
+    [...(input.keywords ?? []), ...identifiers].map((w) => redact(w).toLowerCase()).slice(0, 128),
+  );
+  const patterns = [...new Set([...words, ...extra])].map((term) => ({
+    term,
+    re: new RegExp("(?<!\\w)" + RegExp.escape(term) + "(?!\\w)", "i"),
+  }));
+  const match = (text: string) => {
+    const matchedTerms = patterns
+      .filter((p) => p.re.test(text))
+      .map((p) => p.term)
+      .slice(0, 12);
+    return { matchedTerms, score: matchedTerms.reduce((n, t) => n + (extra.has(t) ? 4 : 1), 0) };
   };
   const rows: Cause[] = [];
   const surfacesScanned: Surface[] = ["instructions", "review_skill", "repo_precedent"];
   if (input.threadIds?.length) surfacesScanned.push("thread_history");
   for (const [path, content] of docs) {
     const instruction = instructions.has(path);
+    const items = clauses(content);
     if (
       !instruction &&
-      (balance.test(content) ||
-        !(
-          /review|audit/i.test(path) ||
-          /^(?:#+|name:|description:).*\b(?:review|audit|reviewer)\b/im.test(content) ||
-          input.skillPaths?.includes(path)
-        ))
+      !(
+        /review|audit/i.test(path) ||
+        /^(?:#+|name:|description:).*\b(?:review|audit|reviewer)\b/im.test(content) ||
+        input.skillPaths?.includes(path)
+      )
     )
       continue;
-    for (const [i, text] of content.split("\n").entries()) {
-      const overlap = score(text);
+    for (const [i, { text, line }] of items.entries()) {
+      const { matchedTerms, score } = match(text);
       if (instruction) {
         if (
+          !score ||
           !imperative.test(text) ||
-          (!overlap && (input.keywords?.length || input.categories?.length))
+          (permission.test(text) && !/\b(?:never|must not|refuse)\b/i.test(text))
         )
           continue;
-        const nested = path.includes("/") && !path.startsWith(".github/");
         rows.push({
           surface: "instructions",
           path,
-          line: i + 1,
+          line,
+          matchedTerms,
           excerpt: excerpt(text, input.detail),
-          score: overlap + (nested ? 4 : 0),
+          score: score + Number(path.includes("/") && !path.startsWith(".github/")),
           reason: "Broad directive. Verify its scope against the request.",
         });
-      } else if (checklist.test(text) && defensive.test(text)) {
+      } else if (
+        !/^(name|description):/.test(text) &&
+        checklist.test(text) &&
+        defensive.test(text)
+      ) {
+        let balanced = balance.test(text);
+        for (const step of [-1, 1]) {
+          for (let j = i + step; items[j] && Math.abs(i - j) <= 5; j += step) {
+            const nearby = items[j]!.text;
+            if (/^#/.test(nearby)) break;
+            balanced ||= balance.test(nearby);
+          }
+        }
+        if (balanced) continue;
         rows.push({
           surface: "review_skill",
           path,
-          line: i + 1,
+          line,
+          matchedTerms: matchedTerms.length ? matchedTerms : [text.match(defensive)![0]],
           excerpt: excerpt(text, input.detail),
-          score: overlap + 2,
-          reason: "Defensive checklist without an explicit scope check.",
+          score: score + 2,
+          reason: "Defensive checklist without a nearby scope check.",
         });
-        break;
       }
     }
   }
   for (const turn of turns) {
     for (const [i, text] of turn.text.split("\n").entries()) {
-      const overlap = score(text);
-      if (!overlap) continue;
+      const { score: overlap, matchedTerms } = match(text);
+      if (turn.observed) {
+        const doc = text.match(/(?:[\w./-]+\/)?(?:AGENTS|CLAUDE|GEMINI|SKILL)\.md/i)?.[0];
+        if (doc) matchedTerms.push(redact(doc));
+      }
+      if (!matchedTerms.length) continue;
       const tag = provenance(turn, text);
       if (tag)
         rows.push({
           surface: "thread_history",
-          path: "message/" + turn.messageId,
+          path: (turn.observed ? "activity/" : "message/") + turn.messageId,
+          matchedTerms,
           threadId: turn.threadId,
           line: i + 1,
           excerpt: excerpt(text, input.detail),
           provenance: tag,
           score: overlap + 5,
-          reason: "Possible origin inferred from agent wording. Verify against the parent request.",
+          reason: turn.observed
+            ? "Observed read or search. Verify whether it influenced the decision."
+            : turn.reviewer && tag === "reviewer_demanded"
+              ? "Reviewer delegate wording. Check whether the parent adopted this request."
+              : "Possible origin inferred from agent wording. Verify against the parent request.",
         });
     }
   }
   for (const item of precedents) {
     if (!focus.includes(item.category)) continue;
+    const { score, matchedTerms } = match(item.path + " " + item.text);
     rows.push({
+      matchedTerms: matchedTerms.length ? matchedTerms : [item.title],
       surface: "repo_precedent",
       path: item.path,
       line: item.line,
       excerpt: excerpt(item.text, input.detail),
       reason: item.title,
-      score: score(item.path + " " + item.text) + 2,
+      score: score + 2,
     });
   }
   rows.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path, "en") || a.line - b.line);
@@ -201,9 +281,13 @@ export function trace(
   for (let i = 0; ranked.length < rows.length && ranked.length < 100; i++) {
     for (const group of groups) if (group[i]) ranked.push(group[i]!);
   }
-  const causes = bounded(ranked, input.maxCauses ?? 30, input.detail === "full" ? 54000 : 20000);
+  const causes = bounded(ranked, input.maxCauses ?? 30, input.detail === "full" ? 26000 : 16000);
   return {
     surfacesScanned,
+    surfacesNotScanned: [
+      "Organization prompts and global skills outside the supplied skillPaths",
+      ...(!input.threadIds?.length ? ["thread_history"] : []),
+    ],
     summaryBySurface,
     causes,
     truncated: causes.length < rows.length,

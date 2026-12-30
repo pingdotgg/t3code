@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
+import { logAuditError } from "../../../guardrails/evidence.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
 import * as GuardrailAuditService from "../../../guardrails/GuardrailAuditService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -30,9 +31,9 @@ const read = <P, A>(
           params,
           caller,
         ).pipe(
+          Effect.tapError(logAuditError),
           Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            (error) => new OrchestratorMcpFailure({ code: error.kind, message: error.message }),
           ),
         );
       }),

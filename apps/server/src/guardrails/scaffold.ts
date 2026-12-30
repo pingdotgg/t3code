@@ -1,5 +1,16 @@
 import { under } from "./evidence.ts";
-import { matchLine, mechanicalRules, type MechanicalRule } from "./mechanical.ts";
+import {
+  mechanicalMatches,
+  mechanicalRules,
+  hasSibling,
+  sourcePath,
+  tokens,
+  binding,
+  readCall,
+  keyPin,
+  assertion,
+  importCall,
+} from "./mechanical.ts";
 import { rules, type ExportInput, type Rule } from "./schemas.ts";
 
 type Name = typeof Rule.Type;
@@ -7,15 +18,23 @@ export function precedent(
   files: Map<string, string>,
   banned: readonly string[],
   selected: readonly Name[] = rules,
+  paths: ReadonlySet<string> = new Set(files.keys()),
 ) {
-  const checks = mechanicalRules(banned);
   const matches = [];
   for (const [path, text] of files) {
     const lines = text.split("\n");
+    const found = mechanicalMatches(text, banned);
     for (const name of selected) {
       if (name === "no-banned-imports" && !banned.length) continue;
-      const rule = checks[name];
-      const index = matchLine(rule, path, lines);
+      const rule = mechanicalRules[name];
+      if (!rule.file.test(path)) continue;
+      const line =
+        name === "no-guard-test-files"
+          ? hasSibling(path, paths)
+            ? undefined
+            : 1
+          : found.get(name)?.values().next().value;
+      const index = (line ?? 0) - 1;
       if (index >= 0)
         matches.push({
           path,
@@ -34,45 +53,101 @@ export function precedent(
 }
 
 const common = String.raw`
-function violation(rule, path, text) {
-  if (!rule.file.test(path) || rule.allowed.has(path)) return false;
-  if (!rule.match) return true;
-  const lines = text.split("\n");
-  return lines.some((line, i) => rule.match.test(line) &&
-    (!rule.context || rule.context.test(lines.slice(Math.max(0, i - 3), i + 4).join("\n"))));
+function applicable(name, rule, path) {
+  if (!rule.file.test(path) || rule.allowed.has(path) || ignored(path)) return false;
+  if (name !== "no-guard-test-files") return true;
+  const sibling = path.replace(/\.(?:dbtest|test|spec)(?=\.[^.]+$)/i, "");
+  return !lstatSync(resolve(root, sibling), { throwIfNoEntry: false })?.isFile();
 }
 `;
 
 const plugin = String.raw`
 const root = fileURLToPath(new URL("./", import.meta.url));
+const key = node => node?.name ?? node?.property?.name ?? node?.property?.value;
+function source(node, context, binding = true) {
+  if (!node) return false;
+  if (node.type === "Literal") return typeof node.value === "string" && sourcePath.test(node.value);
+  if (node.type === "TemplateLiteral") return node.quasis.some(q => sourcePath.test(q.value.raw));
+  if (node.type === "CallExpression" || node.type === "NewExpression")
+    return node.arguments.some(arg => source(arg, context, false));
+  if (node.type !== "Identifier" || !binding) return false;
+  for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+    const variable = scope.set.get(node.name);
+    if (variable) return source(variable.defs[0]?.node?.init, context, false);
+  }
+  return false;
+}
+
 export default {
   rules: Object.fromEntries(Object.entries(checks).map(([name, rule]) => [name, {
     meta: { type: "problem", schema: [] },
     create(context) {
       const path = relative(root, context.filename).split(sep).join("/");
-      if (ignored(path) || path.startsWith("../")) return {};
-      return {
-        Program(node) {
-          if (violation(rule, path, context.sourceCode.text)) {
-            context.report({ node, message: rule.message });
-          }
-        }
+      if (isAbsolute(path) || path === ".." || path.startsWith("../") ||
+          lstatSync(context.filename, { throwIfNoEntry: false })?.isSymbolicLink() ||
+          !applicable(name, rule, path)) return {};
+      const report = node => context.report({ node, message: rule.message });
+      const checkImport = node => {
+        const spec = node.source ?? node.arguments?.[0];
+        if (banned.has(spec?.value)) report(node);
       };
+      switch (name) {
+        case "no-guard-test-files": return { Program: report };
+        case "no-banned-imports": return {
+          ImportDeclaration: checkImport,
+          ImportExpression: checkImport,
+          CallExpression(node) {
+            if (node.callee.name === "require" || node.callee.type === "Import") checkImport(node);
+          }
+        };
+        case "no-source-scraping-tests": return {
+          CallExpression(node) {
+            if (/^(?:readFile|readdir)(?:Sync)?$/.test(key(node.callee)) &&
+                source(node.arguments[0], context)) report(node);
+          }
+        };
+        case "no-exact-api-key-pins": return {
+          CallExpression(node) {
+            const keys = node.callee.object;
+            if (key(node.callee) !== "sort" || node.arguments.length ||
+                keys?.type !== "CallExpression" || key(keys.callee) !== "keys" ||
+                keys.callee.object?.name !== "Object") return;
+            for (let parent = node.parent; parent; parent = parent.parent) {
+              if (parent.type === "CallExpression" &&
+                  (["assert", "expect"].includes(parent.callee.name) ||
+                   parent.callee.object?.name === "assert")) return report(node);
+              if (parent.type === "ExpressionStatement") break;
+            }
+          }
+        };
+      }
     }
   }]))
 };
 `;
 
 const shell = String.raw`
+const root = process.cwd();
 const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."], { encoding: "utf8", maxBuffer: 16777216 });
 for (const path of files.split("\0")) {
-  if (!path || ignored(path) || !Object.values(checks).some(rule => rule.file.test(path))) continue;
-  if (!existsSync(path) || !lstatSync(path).isFile()) continue;
-  const text = readFileSync(path, "utf8");
+  if (!path || !Object.values(checks).some(rule => rule.file.test(path))) continue;
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+  const code = readFileSync(path, "utf8").replace(tokens, token => {
+    const value = token.slice(1, -1);
+    const marker = token.startsWith("/") ? " " : banned.has(value) ? '"BANNED"' : sourcePath.test(value) ? '"SOURCE"' : '"_"';
+    return marker + "\n".repeat(token.split("\n").length - 1);
+  });
+  const bindings = new Set(Array.from(code.matchAll(binding), m => m[1]));
   for (const [name, rule] of Object.entries(checks)) {
-    if (violation(rule, path, text)) {
-      console.error(path + ": " + name + " - " + rule.message);
+    if (!applicable(name, rule, path)) continue;
+    const pattern = patterns[name];
+    for (const match of pattern ? code.matchAll(pattern) : [{ index: 0 }]) {
+      if (name === "no-source-scraping-tests" && match[1] && !bindings.has(match[1])) continue;
+      if (name === "no-exact-api-key-pins" && !assertion.test(code.slice(Math.max(0, match.index - 260), match.index))) continue;
+      const line = code.slice(0, match.index).split("\n").length;
+      console.error(path + ":" + line + ": " + name + " - " + rule.message);
       process.exitCode = 1;
+      break;
     }
   }
 }
@@ -87,9 +162,11 @@ export function scaffold(
   banned: string[],
   ignored: readonly string[],
   files: Map<string, string>,
+  paths: ReadonlySet<string>,
 ) {
   const relative = (path: string) => (scope ? path.slice(scope.length + 1) : path);
-  const matches = input.grandfatherExisting === false ? [] : precedent(files, banned, selected);
+  const matches =
+    input.grandfatherExisting === false ? [] : precedent(files, banned, selected, paths);
   const grandfatheredFilesByRule = Object.fromEntries(
     selected.map((name) => [
       name,
@@ -99,24 +176,18 @@ export function scaffold(
         .sort(),
     ]),
   );
-  const checks = mechanicalRules(banned);
   const definitions = selected.map((name) => {
-    const rule: MechanicalRule = checks[name];
+    const rule = mechanicalRules[name];
     return (
       "  " +
       JSON.stringify(name) +
-      ": {\n" +
-      "    file: " +
+      ": { file: " +
       rule.file +
-      ",\n" +
-      (rule.match ? "    match: " + rule.match + ",\n" : "") +
-      (rule.context ? "    context: " + rule.context + ",\n" : "") +
-      "    message: " +
+      ", message: " +
       JSON.stringify(rule.reason) +
-      ",\n" +
-      "    allowed: new Set(" +
+      ", allowed: new Set(" +
       JSON.stringify(grandfatheredFilesByRule[name]) +
-      ")\n  }"
+      ") }"
     );
   });
   const excludes = ignored
@@ -124,10 +195,32 @@ export function scaffold(
     .filter((p) => !scope || under(p, scope))
     .map(relative);
   const header = eslint
-    ? 'import { fileURLToPath } from "node:url";\nimport { relative, sep } from "node:path";\n'
-    : '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\nnode --input-type=module <<\'GUARDRAIL_NODE\'\nimport { execFileSync } from "node:child_process";\nimport { existsSync, lstatSync, readFileSync } from "node:fs";\n';
+    ? 'import { fileURLToPath } from "node:url";\nimport { relative, sep, isAbsolute } from "node:path";\n'
+    : '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\nnode --input-type=module <<\'GUARDRAIL_NODE\'\nimport { execFileSync } from "node:child_process";\nimport { readFileSync } from "node:fs";\n';
   const content =
     header +
+    'import { lstatSync } from "node:fs";\nimport { resolve } from "node:path";\n' +
+    "const banned = new Set(" +
+    JSON.stringify(banned) +
+    ");\nconst sourcePath = " +
+    sourcePath +
+    ";\n" +
+    (eslint
+      ? ""
+      : "const tokens = " +
+        tokens +
+        ", binding = " +
+        binding +
+        ", assertion = " +
+        assertion +
+        ";\n" +
+        'const patterns = { "no-source-scraping-tests": ' +
+        readCall +
+        ', "no-exact-api-key-pins": ' +
+        keyPin +
+        ', "no-banned-imports": ' +
+        importCall +
+        " };\n") +
     "const checks = {\n" +
     definitions.join(",\n") +
     "\n};\nconst ignored = path => " +
@@ -149,7 +242,7 @@ export function scaffold(
   const testSnippet = eslint ? "npx eslint ." : "sh ./guardrails.sh";
   const truncated =
     Buffer.byteLength(content) + Buffer.byteLength(JSON.stringify(grandfatheredFilesByRule)) >
-    (input.detail === "full" ? 64000 : 24000);
+    (input.detail === "full" ? 28000 : 20000);
   return {
     detectedStack: eslint ? ("eslint" as const) : ("hygiene-sh" as const),
     grandfatheredFilesByRule: truncated ? {} : grandfatheredFilesByRule,

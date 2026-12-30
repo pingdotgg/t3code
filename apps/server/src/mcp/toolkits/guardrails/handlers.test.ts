@@ -1,3 +1,5 @@
+import { Linter, type ESLint } from "eslint";
+import * as NodeURL from "node:url";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -5,6 +7,7 @@ import {
   MessageId,
   NodeId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,6 +21,8 @@ import * as Support from "../../../../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
   makeThread,
+  makeTurnItem,
+  turnItemUpdatedEvent,
   messageUpdatedEvent,
   threadCreatedEvent,
   TEST_PROVIDER_DRIVER,
@@ -127,19 +132,19 @@ it.effect("advertises stable, strict and documented read-only tools only after d
     ).toMatchInlineSnapshot(`
       [
         {
-          "definition": "bb59a613",
+          "definition": "54bbb81e",
           "description": "96b7aeff",
           "name": "guardrails_scan_changes",
           "title": "Scan changes for guardrails",
         },
         {
-          "definition": "3e0838a1",
+          "definition": "b3777c33",
           "description": "ae4d7c55",
           "name": "guardrails_trace_causes",
           "title": "Trace guardrail causes",
         },
         {
-          "definition": "303c5991",
+          "definition": "b3d10400",
           "description": "1bc3579f",
           "name": "guardrails_export_rules",
           "title": "Export guardrail lint rules",
@@ -181,6 +186,7 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
       ".t3/guardrails.json",
       JSON.stringify({
         bannedImports: ["old.lib"],
+        ignorePaths: ["skip.js"],
         extraPatterns: [
           {
             id: "local",
@@ -227,6 +233,14 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", thread),
+        turnItemUpdatedEvent(
+          "observed",
+          makeTurnItem(threadId, TurnItemId.make("activity"), now, {
+            type: "command_execution",
+            input: "cat app/AGENTS.md",
+            exitCode: 0,
+          }),
+        ),
         threadCreatedEvent(
           "child",
           makeThread(child, now, {
@@ -295,16 +309,42 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
       },
     ]);
     expect(result.warnings).toHaveLength(1);
+    yield* sink.write({
+      events: Array.from({ length: 9 }, (_, i) =>
+        messageUpdatedEvent(
+          "update" + i,
+          makeMessage(
+            threadId,
+            MessageId.make("update" + i),
+            DateTime.add(now, { seconds: i + 1 }),
+            { role: "user", text: "Correction " + i },
+          ),
+        ),
+      ),
+    });
+    const corrected = decodeScan(
+      (yield* call("guardrails_scan_changes", { threadIds: [threadId] })).structuredContent,
+    );
+    expect(corrected.threadContext[0]?.userPrompts).toEqual([
+      "Show results. token=[redacted]",
+      ...Array.from({ length: 5 }, (_, i) => "Correction " + (4 + i)),
+    ]);
     const trace = decodeTrace(
       (yield* call("guardrails_trace_causes", {
         ref: "HEAD",
         samplePaths: ["app/index.js"],
+        keywords: ["reason"],
         threadIds: [threadId],
       })).structuredContent,
     );
     expect(trace.causes).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ surface: "instructions", path: "app/AGENTS.md", line: 2 }),
+        expect.objectContaining({
+          surface: "thread_history",
+          path: "activity/activity",
+          provenance: "instruction_triggered",
+        }),
         expect.objectContaining({
           surface: "thread_history",
           threadId: child,
@@ -322,7 +362,6 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
     );
     expect(output.detectedStack).toBe("eslint");
     expect(output.grandfatheredFilesByRule).toEqual({
-      "no-guard-test-files": ["old-guard.test.js"],
       "no-source-scraping-tests": ["old-guard.test.js"],
       "no-banned-imports": ["index.js"],
       "no-exact-api-key-pins": [],
@@ -336,27 +375,117 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
       })).structuredContent,
     );
     expect(strict.grandfatheredFilesByRule).toEqual({ "no-guard-test-files": [] });
+    const allRules = [
+      "no-guard-test-files",
+      "no-source-scraping-tests",
+      "no-exact-api-key-pins",
+      "no-banned-imports",
+    ];
+    const plugin = decodeExport(
+      (yield* call("guardrails_export_rules", {
+        scopePath: "app",
+        rules: allRules,
+        bannedImports: ["other"],
+      })).structuredContent,
+    );
+    expect(plugin.grandfatheredFilesByRule["no-guard-test-files"]).toEqual(["old-guard.test.js"]);
     const shell = decodeExport(
       (yield* call("guardrails_export_rules", {
         scopePath: "app",
         stack: "hygiene-sh",
+        rules: allRules,
         bannedImports: ["other"],
       })).structuredContent,
     );
     expect(yield* git("status", "--porcelain")).toBe(before);
     const file = shell.filesToCreate[0]!;
+    const module = plugin.filesToCreate[0]!;
     yield* write(file.path, file.content);
-    const check = runner.run({ command: "sh", args: [file.path], cwd });
-    expect((yield* check).code).toBe(0);
-    yield* write(
-      "app/new-guard.test.js",
-      "import 'other';\nexpect(Object.keys(x).sort()).toEqual([]);",
+    yield* write(module.path, module.content);
+    const root = yield* fs.realPath(cwd + "/app");
+    const url = NodeURL.pathToFileURL(root + "/guardrails.mjs").href;
+    const generated = yield* Effect.promise(
+      () => import(/* @vite-ignore */ url) as Promise<{ default: ESLint.Plugin }>,
     );
+    const linter = new Linter({ cwd: root });
+    const lint = (name: string, text: string) =>
+      linter
+        .verify(
+          text,
+          [
+            {
+              plugins: { guardrails: generated.default },
+              rules: Object.fromEntries(allRules.map((r) => ["guardrails/" + r, "error"])),
+            },
+          ],
+          { filename: root + "/" + name },
+        )
+        .map((m) => [m.ruleId, m.line]);
+    const check = runner.run({ command: "sh", args: [file.path], cwd });
+    for (const [name, source] of [
+      ["old-guard.test.js", "readFileSync('src/foo.js');"],
+      ["index.js", "import 'old.lib';"],
+      ["real-guard.js", "export const ok=true;"],
+      [
+        "real-guard.test.js",
+        `import "./real-guard.js";
+// require("other")
+/* readFileSync('src/foo.js') */
+const text = "expect(Object.keys(x).sort()).toEqual([]);";
+readFileSync("fixtures/a.json");`,
+      ],
+    ] as const) {
+      yield* write("app/" + name, source);
+      expect(lint(name, source)).toEqual([]);
+    }
+    const clean = yield* check;
+    expect(clean.code, clean.stderr).toBe(0);
+    const fixtures = [
+      ["new-guard.test.js", "const ok = true;", 1, "no-guard-test-files"],
+      [
+        "read.test.js",
+        "const file='src/a.ts';\nfs.promises.readFile(\n file\n);",
+        2,
+        "no-source-scraping-tests",
+      ],
+      [
+        "pin.test.js",
+        "expect(\n Object.keys(x)\n .sort()).toEqual([]);",
+        2,
+        "no-exact-api-key-pins",
+      ],
+      [
+        "sql.test.js",
+        "sql.match(/`[^`]+`/g);\nassert.equal(Object.keys(fields).sort(), []);",
+        2,
+        "no-exact-api-key-pins",
+      ],
+      ["import.js", "\nimport {\n  foo\n} from 'other';", 2, "no-banned-imports"],
+      ["dynamic.js", "\nimport(\n 'other'\n);", 2, "no-banned-imports"],
+      ["required.js", "\nrequire('old.lib');", 2, "no-banned-imports"],
+    ] as const;
+    for (const [name, source, line, rule] of fixtures) {
+      yield* write("app/" + name, source);
+      expect(lint(name, source), name).toEqual([["guardrails/" + rule, line]]);
+    }
     const failure = yield* check;
     expect(failure.code).toBe(1);
-    expect(failure.stderr).toContain("no-banned-imports");
-    expect(failure.stderr).toContain("no-exact-api-key-pins");
-    expect(failure.stderr).toContain("no-guard-test-files");
+    for (const [name, , line, rule] of fixtures)
+      expect(failure.stderr).toContain(name + ":" + line + ": " + rule);
+    yield* write(".t3/guardrails.json", JSON.stringify({ ignorePaths: ["app"] }));
+    yield* write("skip.js", "blockInput();");
+    yield* write("app/untracked.js", "blockInput();\n");
+    yield* fs.writeFile(cwd + "/app/binary.test.js", new Uint8Array([0xff, 0, 0x80]));
+    yield* fs.symlink("untracked.js", cwd + "/app/linked.js");
+    const local = decodeScan((yield* call("guardrails_scan_changes", {})).structuredContent);
+    expect(local.findings.some((f) => f.id === "local" && f.path === "app/untracked.js")).toBe(
+      true,
+    );
+    expect(local.ignoredFiles).toBe(1);
+    expect(local.warnings.join(" ")).toMatch(/guardrails.json changed/);
+    expect(local.warnings.join(" ")).toMatch(/symlink, binary/);
+    expect(local.findings.some((f) => f.path === "app/linked.js")).toBe(false);
+    yield* git("add", ".t3/guardrails.json", "app/binary.test.js");
     yield* git("commit", "-qm", "staged");
     const range = decodeScan(
       (yield* call("guardrails_scan_changes", { baseRef: "HEAD~1", mergeBase: true }))
@@ -364,6 +493,32 @@ it.live("audits Git snapshots, thread prompts and delegates through the register
     );
     expect(range.diffSpec).toBe("HEAD~1...HEAD");
     expect(range.findings.map((f) => f.id)).toEqual(["local"]);
+    expect(range.warnings.join(" ")).toContain("base configuration");
+    yield* git("rm", "-q", ".t3/guardrails.json");
+    yield* git("commit", "-qm", "no config");
+    const partial = decodeTrace(
+      (yield* call("guardrails_trace_causes", {
+        ref: "HEAD",
+        samplePaths: ["app/index.js"],
+        keywords: ["reason"],
+      })).structuredContent,
+    );
+    expect(partial.truncated).toBe(true);
+    expect(partial.causes.map((c) => c.path)).toEqual(
+      expect.arrayContaining(["app/AGENTS.md", "app/old-guard.test.js"]),
+    );
+    expect((yield* call("guardrails_export_rules", { ref: "HEAD" })).isError).toBe(true);
+    const scoped = decodeTrace(
+      (yield* call("guardrails_trace_causes", { ref: "HEAD", categories: ["blind_logging"] }))
+        .structuredContent,
+    );
+    expect(scoped.truncated).toBe(false);
+    for (const scopePath of ["../other", "C:/outside", "./D:escape"]) {
+      const rejected = yield* call("guardrails_export_rules", { scopePath });
+      expect(JSON.stringify(rejected.content)).toContain("invalid_request");
+    }
+    const gitFailure = yield* call("guardrails_scan_changes", { baseRef: "missing-branch" });
+    expect(JSON.stringify(gitFailure.content)).toContain("orchestration_error");
     const invalid = yield* call("guardrails_scan_changes", { headRef: "HEAD" });
     expect(invalid.isError).toBe(true);
     expect(JSON.stringify(invalid.content)).toContain("baseRef");
@@ -379,6 +534,7 @@ it.effect(
         expect(invalid.isError).toBe(true);
         expect(JSON.stringify(invalid.content)).toContain("invalid_request");
         expect(JSON.stringify(invalid.content)).not.toContain("private-example");
+        if ("maxFindings" in args) expect(JSON.stringify(invalid.content)).toContain("maxFindings");
       }
       const denied = yield* Effect.flip(
         call(

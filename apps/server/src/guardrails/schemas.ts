@@ -121,6 +121,27 @@ export const TraceInput = Schema.Struct({
         'Extra skill files, e.g. ["review/SKILL.md"]. Relative paths use ref, absolute paths read local Markdown.',
     }),
   ),
+  findingRefs: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        path: value.annotate({ description: "Repository-relative finding path, e.g. src/api.ts." }),
+        line: Schema.Int.check(Schema.isGreaterThan(0)).annotate({
+          description: "One-based starting line, e.g. 42.",
+        }),
+        id: value.annotate({ description: "Detector identifier, e.g. partial-read." }),
+        excerpt: Schema.optionalKey(
+          Schema.String.check(Schema.isMaxLength(1024)).annotate({
+            description: "Short matching code, e.g. if (roster.truncated).",
+          }),
+        ),
+      }),
+    )
+      .check(Schema.isMaxLength(50))
+      .annotate({
+        description:
+          "Up to 50 scan findings projected to path, line, id and optional excerpt, e.g. a partial-read hit. Extracts related terms.",
+      }),
+  ),
   maxCauses: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })).annotate({
       description: "Maximum evidence rows, 1 to 100, e.g. 20. Defaults to 30.",
@@ -145,7 +166,7 @@ export const ExportInput = Schema.Struct({
   rules: Schema.optionalKey(
     Schema.Array(Rule).check(Schema.isMinLength(1), Schema.isMaxLength(4)).annotate({
       description:
-        'Mechanical rules, e.g. ["no-guard-test-files"]. Defaults to all applicable rules.',
+        'Mechanical rules, e.g. ["no-guard-test-files"]. Defaults to applicable rules except guard filenames, which are opt-in.',
     }),
   ),
   bannedImports: Schema.optionalKey(
@@ -166,6 +187,7 @@ const evidence = { path: Schema.String, line: Schema.Int, excerpt: Schema.String
 export const ScanResult = Schema.Struct({
   ...result,
   diffSpec: Schema.String,
+  ignoredFiles: Schema.Int,
   filesScanned: Schema.Int,
   addedLines: Schema.Int,
   defensiveLineRatio: Schema.Number,
@@ -173,6 +195,9 @@ export const ScanResult = Schema.Struct({
   findings: Schema.Array(
     Schema.Struct({
       ...evidence,
+      endLine: Schema.Int,
+      occurrences: Schema.Int,
+      confidence: Schema.Literals(["high", "low"]),
       category: Category,
       id: Schema.String,
       title: Schema.String,
@@ -182,6 +207,7 @@ export const ScanResult = Schema.Struct({
   protectedHits: Schema.Array(
     Schema.Struct({
       ...evidence,
+      change: Schema.Literals(["added", "removed"]),
       disposition: Schema.Literal("keep_verify"),
       reason: Schema.String,
     }),
@@ -207,11 +233,13 @@ const Surface = Schema.Literals([
 export const TraceResult = Schema.Struct({
   ...result,
   ref: Schema.String,
+  surfacesNotScanned: strings,
   surfacesScanned: Schema.Array(Surface),
   causes: Schema.Array(
     Schema.Struct({
       ...evidence,
       surface: Surface,
+      matchedTerms: strings,
       score: Schema.Int,
       reason: Schema.String,
       provenance: Schema.optionalKey(

@@ -592,12 +592,15 @@ const withAudit =
 
 /** Schema failures occur before the toolkit handler can spend its budget or log the call. */
 export const auditedInvalidArguments = Effect.fn("McpToolAccess.auditedInvalidArguments")(
-  function* (name: string) {
+  function* (name: string, fields: string[]) {
     const failure = new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
         "Invalid arguments for " +
         name +
+        (fields.length
+          ? " in " + fields.join(", ")
+          : " (unknown field or invalid argument shape)") +
         ". Check the advertised parameter names, types and limits, then retry.",
     });
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);

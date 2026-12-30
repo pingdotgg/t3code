@@ -1871,8 +1871,13 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
                   ? (payload) =>
                       options.handle(payload).pipe(
                         Effect.catchTags({
-                          InvalidParams: () =>
-                            McpToolAccess.auditedInvalidArguments(tool.name).pipe(
+                          InvalidParams: (error) =>
+                            McpToolAccess.auditedInvalidArguments(
+                              tool.name,
+                              Object.keys(advertisedJsonSchema(tool).properties ?? {}).filter(
+                                (field) => error.message.includes('["' + field + '"]'),
+                              ),
+                            ).pipe(
                               Effect.map(
                                 (failure) =>
                                   new McpSchema.CallToolResult({

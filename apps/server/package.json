@@ -118,6 +118,7 @@
     "@types/yauzl": "^3.4.0",
     "effect-acp": "workspace:*",
     "effect-codex-app-server": "workspace:*",
+    "eslint": "10.17.0",
     "graphql": "16.14.1",
     "vite-plus": "catalog:"
   },
