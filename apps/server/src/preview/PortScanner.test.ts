@@ -1236,12 +1236,17 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const terminalThread = ThreadId.make("thread-terminal");
     let reused = false;
     let portReads = 0;
-    let failedRead = 0;
+    let failedReads: ReadonlyArray<number> = [];
+    let failedExit = 0;
+    const failedOutput = () => ({
+      ...processOutput(""),
+      code: ChildProcessSpawner.ExitCode(failedExit),
+    });
     let reuseOnSecondRead = false;
     const readPorts = <A>(output: A, failed: A) => {
       portReads += 1;
       if (reuseOnSecondRead && portReads === 2) reused = true;
-      return Effect.as(Effect.yieldNow, portReads === failedRead ? failed : output);
+      return Effect.as(Effect.yieldNow, failedReads.includes(portReads) ? failed : output);
     };
     // Ports: 43130 = A87A (shared by threadA, threadB, and unowned PID 4500),
     // 43131 = A87B (agent CLI), 43132 = A87C (terminal).
@@ -1328,11 +1333,11 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               if (input.command === "netstat.exe") {
                 if (input.args.includes("tcpv6")) {
                   return Effect.succeed(
-                    processOutput(
-                      portReads === failedRead
-                        ? ""
-                        : "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n",
-                    ),
+                    failedReads.includes(portReads)
+                      ? failedOutput()
+                      : processOutput(
+                          "  TCP    [::1]:43130            [::]:0                 LISTENING       4243\r\n",
+                        ),
                   );
                 }
                 return readPorts(
@@ -1342,7 +1347,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                       "  TCP    127.0.0.1:43131        0.0.0.0:0              LISTENING       4300\r\n" +
                       "  TCP    127.0.0.1:43132        0.0.0.0:0              LISTENING       4400\r\n",
                   ),
-                  processOutput(""),
+                  failedOutput(),
                 );
               }
               if (input.command.endsWith("powershell.exe")) {
@@ -1370,7 +1375,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                       "p4300\ncclaude\nn127.0.0.1:43131\n" +
                       "p4400\ncvite\nn127.0.0.1:43132\n",
                   ),
-                  processOutput(""),
+                  failedOutput(),
                 );
               }
               return Effect.succeed(
@@ -1426,19 +1431,25 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
 
       // Threads that start together share scans begun after they asked. Thread A's server exits
       // after the first scan, so that scan cannot answer the threads that asked while it ran.
-      const together = Effect.fnUntraced(function* (failed: number) {
-        [reused, reuseOnSecondRead, portReads, failedRead] = [false, true, 0, failed];
+      const together = Effect.fnUntraced(function* (failed: ReadonlyArray<number>) {
+        [reused, reuseOnSecondRead, portReads, failedReads] = [false, true, 0, failed];
         return yield* Effect.forEach(
           [threadA, threadB, threadA, threadB, threadA, threadB],
           (threadId) => scanner.hasAgentServerForThreads(new Set([threadId])),
           { concurrency: "unbounded" },
         );
       });
-      expect(yield* together(0)).toEqual([true, true, false, true, false, true]);
+      expect(yield* together([])).toEqual([true, true, false, true, false, true]);
       expect(portReads).toBe(3);
-      // A scan that fails answers "no server" only to the caller that ran it.
-      expect(yield* together(2)).toEqual([true, false, false, true, false, true]);
+      // A scan that quietly misses a server answers "no server" only to the caller that ran it.
+      expect(yield* together([2])).toEqual([true, false, false, true, false, true]);
       expect(portReads).toBe(3);
+      // A command that reports its failure is never shared, however often it fails in a row.
+      if (mode !== "linux-proc") {
+        failedExit = 1;
+        expect(yield* together([2, 3])).toEqual([true, false, false, true, false, true]);
+        expect(portReads).toBe(5);
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(layer),
