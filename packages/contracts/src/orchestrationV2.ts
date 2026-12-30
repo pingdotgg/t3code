@@ -1017,6 +1017,8 @@ export const OrchestrationV2Run = Schema.Struct({
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
+  /** A restart cut this continuation after its agent had acted, so the agent knows the lost work it was told of. */
+  restartNoteRead: Schema.optional(Schema.Literal(true)),
   sourcePlanRef: Schema.optional(
     Schema.Struct({
       threadId: ThreadId,
@@ -1234,6 +1236,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
+  /** Questions a linked task left open when its run ended. Their answers start new work. */
+  openQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -1886,6 +1890,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -2622,7 +2627,7 @@ const OrchestrationV2EventBase = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   rawEventId: Schema.optional(RawEventId),
   // Ends runtime state no work is driving (restart recovery, Stop on something stale): the
-  // records change, the thread's activity time does not.
+  // records change, the thread's activity time and active provider thread do not.
   cleanup: Schema.optional(Schema.Literal(true)),
   occurredAt: Schema.DateTimeUtc,
 });
@@ -2959,8 +2964,7 @@ export const latestResultCompletedAt = (
     OrchestrationV2ThreadShell,
     "latestRunQuiet" | "lastResultAt" | "latestRunCompletedAt"
   >,
-) =>
-  (shell.latestRunQuiet === true ? shell.lastResultAt : null) ?? shell.latestRunCompletedAt ?? null;
+) => (shell.latestRunQuiet === true ? shell.lastResultAt : shell.latestRunCompletedAt) ?? null;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
@@ -4460,6 +4464,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
     remoteResultRunId: Schema.optional(RunId),
+    openQuestionRequestIds: OrchestrationV2Subagent.fields.openQuestionRequestIds,
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either
      * sets `remoteChild.stoppedThere` on a task this report completes. On a task already

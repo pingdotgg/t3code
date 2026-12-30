@@ -8,7 +8,7 @@ import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
-import { openSettings, pushSettingsPage } from "../settings-navigation";
+import { openSettings, pushSettingsPage, selectedSettingsRowTarget } from "../settings-navigation";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
@@ -45,7 +45,8 @@ export function SettingsRow(props: {
     }
   };
   if (sidebar) {
-    const selected = props.target !== undefined && props.target === sidebar.selected;
+    const selected =
+      props.target !== undefined && props.target === selectedSettingsRowTarget(sidebar.selected);
     return (
       <RowPressable
         accessibilityRole="button"
