@@ -2230,6 +2230,7 @@ interface ActiveAcpTurn {
   backgroundFinalizeGeneration: number;
   commandHoldGeneration: number;
   commandHoldWake: Queue.Queue<void> | undefined;
+  readonly commandAwaitEpochs: Map<string, number>;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
@@ -12096,10 +12097,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               let quietSince = initialQuietSince;
               let baselinedAt = quietSince;
               const lastProgress = new Map<string, AcpCommandProgress>();
+              const lastProgressEpoch = new Map<string, number>();
+              const currentAwaitEpoch = (toolCallId: string) =>
+                context.commandAwaitEpochs.get(toolCallId) ?? 0;
               const hasUnbaselinedRunningCommand = () => {
                 if (hold.readCommandProgress === undefined) return false;
                 for (const tool of context.tools.values()) {
-                  if (isRunningCommand(tool) && !lastProgress.has(tool.toolCallId)) return true;
+                  if (
+                    isRunningCommand(tool) &&
+                    lastProgressEpoch.get(tool.toolCallId) !== currentAwaitEpoch(tool.toolCallId)
+                  ) {
+                    return true;
+                  }
                 }
                 return false;
               };
@@ -12112,22 +12121,35 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runningIds.add(tool.toolCallId);
                 }
                 for (const toolCallId of runningIds) {
+                  const epoch = currentAwaitEpoch(toolCallId);
+                  if (lastProgressEpoch.get(toolCallId) !== epoch) {
+                    lastProgress.delete(toolCallId);
+                    lastProgressEpoch.delete(toolCallId);
+                  }
                   const wasBaselined = lastProgress.has(toolCallId);
                   const sample = yield* readHeldCommandProgress(context.nativeThreadId, toolCallId);
                   if (!stillSettledHold()) return false;
-                  if (context.unawaitedToolCallIds.has(toolCallId)) {
+                  if (
+                    context.unawaitedToolCallIds.has(toolCallId) ||
+                    currentAwaitEpoch(toolCallId) !== epoch
+                  ) {
                     lastProgress.delete(toolCallId);
+                    lastProgressEpoch.delete(toolCallId);
                     continue;
                   }
                   if (recordCommandProgressSample(lastProgress, toolCallId, sample)) {
                     advanced = true;
                   }
+                  lastProgressEpoch.set(toolCallId, epoch);
                   if (!wasBaselined) {
                     yield* options.testHooks?.onCommandHoldBaselined?.(toolCallId) ?? Effect.void;
                   }
                 }
                 for (const toolCallId of lastProgress.keys()) {
-                  if (!runningIds.has(toolCallId)) lastProgress.delete(toolCallId);
+                  if (!runningIds.has(toolCallId)) {
+                    lastProgress.delete(toolCallId);
+                    lastProgressEpoch.delete(toolCallId);
+                  }
                 }
                 return advanced;
               });
@@ -13348,6 +13370,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               backgroundFinalizeGeneration: 0,
               commandHoldGeneration: 0,
               commandHoldWake: undefined,
+              commandAwaitEpochs: new Map(),
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
@@ -14528,6 +14551,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     let restored = false;
                     for (const tool of runningOutliving) {
                       if (context.unawaitedToolCallIds.delete(tool.toolCallId)) {
+                        context.commandAwaitEpochs.set(
+                          tool.toolCallId,
+                          (context.commandAwaitEpochs.get(tool.toolCallId) ?? 0) + 1,
+                        );
                         restored = true;
                       }
                     }
@@ -14542,6 +14569,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (held.length === 0) return { matched: matchedDetached };
                   for (const tool of held) {
                     context.unawaitedToolCallIds.add(tool.toolCallId);
+                    context.commandAwaitEpochs.set(
+                      tool.toolCallId,
+                      (context.commandAwaitEpochs.get(tool.toolCallId) ?? 0) + 1,
+                    );
                   }
                   yield* rearmDeferredFinalize(context);
                   yield* scheduleUnsettledReplyVerification(context);
