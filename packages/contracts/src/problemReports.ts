@@ -38,6 +38,8 @@ export const ProblemReportSubmitInput = Schema.Struct({
   reportId: Schema.String.check(Schema.isUUID()),
   note: Schema.String.check(Schema.isMaxLength(PROBLEM_NOTE_MAX_CHARS)),
   detected: Schema.NullOr(DetectedProblem),
+  /** What the problem is about, when the person said so. The server adds that area's own log. */
+  area: Schema.optionalKey(Schema.Literals(["tandem"])),
 });
 export type ProblemReportSubmitInput = typeof ProblemReportSubmitInput.Type;
 

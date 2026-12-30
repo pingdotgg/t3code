@@ -15,6 +15,7 @@ import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import {
   ClickFinder,
   layer,
@@ -299,6 +300,41 @@ describe("ClickFinder routing", () => {
         code = "NOT_FOUND";
         expect(yield* reason).toContain("not turned on");
       }).pipe(Effect.provide(withTruSphere(signedLayer)));
+    }),
+  );
+
+  it.effect("records how a click went, never what was asked for or the answer's words", () =>
+    Effect.gen(function* () {
+      const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+      const answers = ['{"x": 1, "y": 2}', "I cannot see Alex's button"];
+      const signedLayer = makeSignedClient(Option.some("https://api.trusphere.test"), () =>
+        Effect.succeed({
+          status: 200,
+          headers: {},
+          body: encoder.encode(
+            JSON.stringify({ choices: [{ message: { content: answers.shift() ?? "" } }] }),
+          ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const finder = yield* ClickFinder;
+        yield* finder.locate(SAMPLE_FRAME, "Alex's button");
+        yield* finder.locate(SAMPLE_FRAME, "Alex's button").pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          withTruSphere(signedLayer).pipe(Layer.provide(TandemTelemetry.layerTest(events))),
+        ),
+      );
+      expect(events).toEqual([
+        {
+          event: "tandem.click_finder",
+          properties: { via: "trusphere", outcome: "found", ms: 0 },
+        },
+        {
+          event: "tandem.click_finder",
+          properties: { via: "trusphere", outcome: "failed", reason: "not-found", ms: 0 },
+        },
+      ]);
     }),
   );
 

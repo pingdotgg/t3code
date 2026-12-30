@@ -5,6 +5,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
 
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import { makeReplyVoice } from "./TandemReplyVoice.ts";
 import type * as TandemVoice from "./TandemVoice.ts";
 
@@ -17,13 +18,14 @@ const setup = (
   Effect.gen(function* () {
     const played: Array<{ sample: number; first: boolean }> = [];
     const spoken: Array<string> = [];
+    const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
     const reply = yield* makeReplyVoice({
       speaker: () => Effect.succeed(speaker),
       kokoro: (text) => kokoro(text),
       play: (pcm, _rate, first) => Effect.sync(() => void played.push({ sample: pcm[0]!, first })),
       speak: (text) => Effect.sync(() => void spoken.push(text)),
-    });
-    return { reply, played, spoken };
+    }).pipe(Effect.provide(TandemTelemetry.layerTest(events)));
+    return { reply, played, spoken, events };
   });
 
 it.effect("stays silent when nobody should read the reply", () =>
@@ -36,9 +38,12 @@ it.effect("stays silent when nobody should read the reply", () =>
 
 it.effect("hands Apple the whole reply", () =>
   Effect.gen(function* () {
-    const { reply, spoken } = yield* setup({ engine: "apple" }, () => Stream.empty);
+    const { reply, spoken, events } = yield* setup({ engine: "apple" }, () => Stream.empty);
     expect(yield* reply.say("Which calendar?", true)).toEqual({ spoken: true });
     expect(spoken).toEqual(["Which calendar?"]);
+    expect(events).toEqual([
+      { event: "tandem.reply", properties: { engine: "apple", outcome: "spoken" } },
+    ]);
   }),
 );
 
@@ -82,10 +87,14 @@ it.effect("a new reply stops the rest of the one before", () =>
 
 it.effect("reports nothing spoken when Kokoro fails before its first sound", () =>
   Effect.gen(function* () {
-    const { reply, played } = yield* setup({ engine: "kokoro", voice: "af_heart", speed: 1 }, () =>
-      Stream.fail(new SpeechSynthesisError({ provider: "local", reason: "unavailable" })),
+    const { reply, played, events } = yield* setup(
+      { engine: "kokoro", voice: "af_heart", speed: 1 },
+      () => Stream.fail(new SpeechSynthesisError({ provider: "local", reason: "unavailable" })),
     );
     expect(yield* reply.say("Hi.", false)).toEqual({ spoken: false });
     expect(played).toEqual([]);
+    expect(events).toEqual([
+      { event: "tandem.reply", properties: { engine: "kokoro", outcome: "failed" } },
+    ]);
   }),
 );
