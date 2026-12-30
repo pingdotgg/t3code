@@ -293,6 +293,59 @@ describe("applyDecision", () => {
     });
   });
 
+  it("approves the step an instruction names, and leaves the others asked about", () => {
+    const send = { action: "send" as const, what: "Late", to: "Sam" };
+    const remove = { action: "delete" as const, what: "Project X", to: "The Hub" };
+    const asked = TandemBoard.applyDecision(
+      running(true),
+      decision("d2", [
+        { kind: "approve", bubbleId: "b1", ...send },
+        { kind: "approve", bubbleId: "b1", ...remove },
+      ]),
+      context(),
+    ).state;
+    const { state } = TandemBoard.applyDecision(
+      asked,
+      decision("d3", [
+        { kind: "approve", bubbleId: "b1", ...send },
+        { kind: "approved", bubbleId: "b1", via: "instruction" },
+      ]),
+      context(),
+    );
+    expect(TandemBoard.mayDo(state, "b1", "send")).toBe("approved");
+    expect(TandemBoard.mayDo(state, "b1", "delete")).toBe("refused");
+    expect(state.board.bubbles[0]?.approval).toMatchObject(remove);
+  });
+
+  it("keeps an approval out of new work when a finished bubble is part of a merge", () => {
+    const clear = { action: "send" as const, what: "The report", to: "Sam" };
+    const two = TandemBoard.applyDecision(
+      TandemBoard.emptyState("fallback"),
+      decision("d1", [
+        { kind: "start", goal: "Send the report", clear },
+        { kind: "start", goal: "Check refunds" },
+        { kind: "approve", bubbleId: "b1", action: "delete", what: "The draft", to: "Docs" },
+      ]),
+      context(),
+    ).state;
+    const done = TandemBoard.landed(
+      TandemBoard.launched(two, "b1", thread("b1")).state,
+      "b1",
+      "Done",
+    );
+    const merged = (from: string, into: string) =>
+      TandemBoard.applyDecision(done, decision("d2", [{ kind: "merge", from, into }]), context());
+    for (const [from, into] of [
+      ["b1", "b2"],
+      ["b2", "b1"],
+    ] as const) {
+      const { state, effects } = merged(from, into);
+      expect(TandemBoard.mayDo(state, into, "send")).toBe("refused");
+      expect(JSON.stringify(effects)).not.toContain("[Approved by the user]");
+      expect(state.board.bubbles[0]?.approval).toMatchObject({ what: "The draft" });
+    }
+  });
+
   it("asks nothing for a clear instruction whose words can still change", () => {
     const heard = TandemBoard.applyDecision(
       TandemBoard.emptyState("fallback"),

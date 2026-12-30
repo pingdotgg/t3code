@@ -61,8 +61,8 @@ export class TandemBubbleError extends Schema.TaggedError<TandemBubbleError>()(
 }
 
 export type BubbleEvent =
-  /** A run began, whoever asked for it. */
-  | { readonly kind: "started"; readonly threadId: ThreadId }
+  /** A run began; `own` when a message from here asked for it. */
+  | { readonly kind: "started"; readonly threadId: ThreadId; readonly own: boolean }
   /** It edited files that are neither scratch files nor its agent's own, which makes it lasting work. */
   | { readonly kind: "changed-code"; readonly threadId: ThreadId }
   | { readonly kind: "promoted"; readonly threadId: ThreadId }
@@ -452,8 +452,13 @@ const make = Effect.gen(function* () {
     events: orchestrator.streamDomainEvents.pipe(
       Stream.flatMap((event): Stream.Stream<BubbleEvent> => {
         switch (event.type) {
-          case "run.created":
-            return Stream.succeed({ kind: "started", threadId: event.payload.threadId });
+          case "run.created": {
+            const { threadId, userMessageId } = event.payload;
+            const own = [TANDEM_MESSAGE_ID_PREFIX, TANDEM_DRAFT_MESSAGE_ID_PREFIX].some((prefix) =>
+              userMessageId.startsWith(prefix),
+            );
+            return Stream.succeed({ kind: "started", threadId, own });
+          }
           case "run.updated": {
             const { id: runId, threadId, status } = event.payload;
             return Stream.succeed({ kind: "run", threadId, runId, status });

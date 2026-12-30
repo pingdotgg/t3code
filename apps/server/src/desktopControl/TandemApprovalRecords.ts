@@ -29,20 +29,23 @@ type Records = ReadonlyArray<ApprovalRecord>;
 const isPending = ({ approval }: ApprovalRecord) => approval.approved === undefined;
 const stepOf = ({ action, what, to }: Step): Step => ({ action, what, to });
 
-/** Asks about a step, or tells that the one being asked about changed. */
+/** Asks about a step. The same action with another recipient or other content is its next version. */
 export const ask = (records: Records, bubbleId: string, step: Step, newId: string): Records => {
   const pending = records.filter(isPending);
   const known =
     pending.find(({ approval }) => approval.action === step.action && approval.to === step.to) ??
-    (pending.length === 1 ? pending[0] : undefined);
+    pending.find(({ approval }) => approval.action === step.action && approval.what === step.what);
   if (known === undefined) {
     const approval = { id: newId, bubbleId, version: 1, ...stepOf(step) };
     return [...records, { approval, versions: [stepOf(step)] }];
   }
   const { action, what, to, version } = known.approval;
   if (action === step.action && what === step.what && to === step.to) return records;
+  const { held, ...asked } = known;
   const changed: ApprovalRecord = {
-    ...known,
+    ...asked,
+    // A yes is for the version they saw; an instruction being said is for what it ends up as.
+    ...(held?.via === "spoken-yes" ? { held } : {}),
     approval: { ...known.approval, ...stepOf(step), version: version + 1 },
     versions: [...known.versions, stepOf(step)],
   };
@@ -77,20 +80,44 @@ const count = (
   told: approvedText(record.versions, version),
 });
 
-/**
- * An approval was given. `seen` is the version on screen as the user said yes. With `words` it rests
- * on words that can still change, and counts once they no longer can.
- */
+const isFor =
+  (step: Step) =>
+  ({ approval }: ApprovalRecord) =>
+    approval.action === step.action && approval.what === step.what && approval.to === step.to;
+
+/** Without the instructions still being heard that this one, for the same request, took over from. */
+export const withoutReplaced = (records: Records, step: Step): Records => {
+  const left = records.filter(
+    (record) =>
+      record.held?.via !== "instruction" ||
+      record.approval.action !== step.action ||
+      isFor(step)(record),
+  );
+  return left.length === records.length ? records : left;
+};
+
+/** What a yes or an instruction rests on. */
+export interface Grounds {
+  /** The version on screen as the user said yes. */
+  readonly seen?: (approvalId: string) => number | undefined;
+  /** Words up to here can still change, and it counts once they no longer can. */
+  readonly unsettled?: number | undefined;
+}
+
+/** An approval was given; an instruction may name the step it is for. */
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  seen: (approvalId: string) => number | undefined,
-  words?: number,
+  { seen, unsettled: words }: Grounds,
+  step?: Step,
 ): Approved => {
-  const record = via === "instruction" ? records.findLast(isPending) : asking(records);
+  const record =
+    via === "spoken-yes"
+      ? asking(records)
+      : records.findLast((one) => isPending(one) && (step === undefined || isFor(step)(one)));
   if (record === undefined || record.held !== undefined) return { records, told: undefined };
   const { id, version: current } = record.approval;
-  const version = via === "instruction" ? current : (seen(id) ?? current);
+  const version = via === "instruction" ? current : (seen?.(id) ?? current);
   if (words === undefined) return count(records, record, via, version);
   return {
     records: records.map((one) =>
@@ -100,26 +127,45 @@ export const approve = (
   };
 };
 
-/**
- * The words moved on: `settled` of them can't change any more, and from `changedFrom` on they did.
- * A yes that was rewritten was none.
- */
+/** An instruction that was none leaves nothing to ask about; a yes that was none leaves its question. */
+const dropped = ({ held, ...asked }: ApprovalRecord): Records =>
+  held?.via === "instruction" ? [] : [asked];
+
+/** What was still being heard never counts. */
+export const withdraw = (records: Records): Records =>
+  records.flatMap((record) => (record.held === undefined ? [record] : dropped(record)));
+
+export interface Hearing {
+  /** This many words can't change any more. */
+  readonly settled: number;
+  /** From here on they did change. */
+  readonly changedFrom: number | null;
+  /** How far the model has read, where the user has said more since. */
+  readonly readTo?: number | undefined;
+  /** No more words are coming, so whatever has not settled is dropped. */
+  readonly over?: boolean;
+}
+
+/** The words moved on. A yes that was rewritten was none. */
 export const settle = (
   records: Records,
-  { settled, changedFrom }: { readonly settled: number; readonly changedFrom: number | null },
+  { settled, changedFrom, readTo, over = false }: Hearing,
 ): Approved => {
   let next = records;
   const told: Array<string> = [];
   for (const record of records) {
     if (record.held === undefined) continue;
     const { via, version, words } = record.held;
+    // More may belong to an instruction, until the model read on and left it as it was.
+    const whole = via === "spoken-yes" || over || readTo === undefined || readTo > words;
     if (changedFrom !== null && changedFrom < words) {
-      const { held: _, ...asked } = record;
-      next = next.flatMap((one) => (one !== record ? [one] : via === "instruction" ? [] : [asked]));
-    } else if (settled >= words) {
+      next = next.flatMap((one) => (one === record ? dropped(record) : [one]));
+    } else if (settled >= words && whole) {
       const counted = count(next, record, via, version);
       next = counted.records;
       if (counted.told !== undefined) told.push(counted.told);
+    } else if (over) {
+      next = next.flatMap((one) => (one === record ? dropped(record) : [one]));
     }
   }
   return { records: next, told: told.length === 0 ? undefined : told.join("\n\n") };

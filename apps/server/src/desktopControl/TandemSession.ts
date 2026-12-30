@@ -153,6 +153,8 @@ export const make = Effect.gen(function* () {
   >(undefined);
   const decisions = yield* Ref.make<ReadonlyArray<MadeDecision>>([]);
   const decisionCount = yield* Ref.make(0);
+  /** Bubbles whose thread the board has not heard of yet. */
+  const launching = yield* SubscriptionRef.make(0);
   // Decisions, thread events and commands change the board one at a time.
   const lock = yield* Semaphore.make(1);
 
@@ -199,6 +201,7 @@ export const make = Effect.gen(function* () {
   ): Effect.fn.Return<void> {
     switch (effect.kind) {
       case "launch": {
+        yield* SubscriptionRef.update(launching, (count) => count + 1);
         // Forked, so the next decision never waits for a thread to start.
         yield* bubbles
           .launch({
@@ -240,6 +243,7 @@ export const make = Effect.gen(function* () {
                   Effect.asVoid,
                 ),
             }),
+            Effect.ensuring(SubscriptionRef.update(launching, (count) => count - 1)),
             Effect.forkIn(scope),
           );
         return;
@@ -336,23 +340,19 @@ export const make = Effect.gen(function* () {
     return choice === "addition" ? { ...action, kind: "add" as const } : action;
   });
 
-  /** What a yes in this answer rests on: when it was said, and which of its words can still change. */
+  /** What a spoken yes rests on: when it was said, and which of its words can still change. */
   const yesOf = Effect.fn("TandemSession.yesOf")(function* (
-    actions: ReadonlyArray<TandemAction>,
-    basis: { readonly heard: TandemHeard; readonly words: number } | undefined,
+    { words: quoted }: { readonly words?: string | undefined },
+    basis: { readonly heard: TandemHeard; readonly words: number },
   ) {
-    const words = yield* Ref.get(transcript);
-    const quoted = actions.flatMap((action) =>
-      action.kind === "approved" && action.words !== undefined ? [action.words] : [],
-    )[0];
-    const heard = basis?.heard ?? TandemTranscript.heardOf(words, startedAt);
-    const read = basis?.words ?? TandemTranscript.wordCount(words);
-    const said = quoted === undefined ? undefined : TandemTranscript.endOf(words, quoted, read);
-    const upTo = said?.words ?? read;
+    const said =
+      quoted === undefined
+        ? undefined
+        : TandemTranscript.endOf(yield* Ref.get(transcript), quoted, basis.words);
+    const upTo = said?.words ?? basis.words;
     return {
-      seen: yield* approvals.seenAt(said?.at ?? startedAt + heard.audioMs),
-      upTo,
-      settled: upTo <= heard.settled,
+      seen: yield* approvals.seenAt(said?.at ?? startedAt + basis.heard.audioMs),
+      ...(upTo <= basis.heard.settled ? {} : { unsettled: upTo }),
     };
   });
 
@@ -361,33 +361,50 @@ export const make = Effect.gen(function* () {
     const now = yield* SubscriptionRef.get(state);
     if (!TandemBoardLogic.hasHeld(now)) return;
     const { settled } = TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt);
-    const applied = TandemBoardLogic.settle(now, { settled, changedFrom });
+    const read = (yield* Ref.get(decisions)).findLast(({ rewritten }) => !rewritten);
+    const applied = TandemBoardLogic.settle(now, {
+      settled,
+      changedFrom,
+      readTo: (yield* Ref.get(unread)) === undefined ? undefined : (read?.words ?? 0),
+      over: now.board.listening === "sleeping" || now.board.path === "thread",
+    });
     yield* SubscriptionRef.set(state, applied.state);
     yield* carryOut(applied.effects, false);
   });
 
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const basis = yield* Ref.get(asked);
+    const words = yield* Ref.get(transcript);
+    const read = {
+      heard: basis?.heard ?? TandemTranscript.heardOf(words, startedAt),
+      words: basis?.words ?? TandemTranscript.wordCount(words),
+    };
     if (basis !== undefined && basis.heard.rev >= (yield* Ref.get(worth)).rev) {
       yield* Ref.set(unread, undefined);
     }
     const actions = yield* Effect.forEach(input.actions, judged);
     const id = `d${yield* Ref.updateAndGet(decisionCount, (count) => count + 1)}`;
     const made = yield* Ref.get(decisions);
-    const yes = yield* yesOf(actions, basis);
+    const yeses = new Map<TandemAction, Effect.Success<ReturnType<typeof yesOf>>>();
+    for (const action of actions) {
+      if (action.kind === "approved" && action.via === "spoken-yes")
+        yeses.set(action, yield* yesOf(action, read));
+    }
+    // An instruction rests on all that was read, and on what was said since, as it may go on.
+    const settled = read.words <= read.heard.settled && (yield* Ref.get(unread)) === undefined;
     const applied = TandemBoardLogic.applyDecision(
       yield* SubscriptionRef.get(state),
       {
         id,
-        heard: basis?.heard ?? TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt),
+        heard: read.heard,
         actions,
         ...(input.slip === undefined ? {} : { slip: input.slip }),
       },
       {
         now: yield* nowIso,
         rewritten: new Set(made.filter((one) => one.rewritten).map((one) => one.id)),
-        seen: yes.seen,
-        ...(yes.settled ? {} : { unsettled: yes.upTo }),
+        yes: (action) => yeses.get(action),
+        ...(settled ? {} : { unsettled: read.words }),
       },
     );
     yield* Ref.set(decisions, [
@@ -439,15 +456,17 @@ export const make = Effect.gen(function* () {
         one === undefined ? one : { ...one, changedFrom: Math.min(one.changedFrom ?? from, from) },
       );
     }
+    const asks =
+      from !== null &&
+      (words.typed || !TandemRelevance.skips(lastTold, { ...said, fresh: heard.fresh }));
+    if (asks) yield* Ref.set(worth, { id: words.id, rev: heard.transcript.rev });
+    yield* Ref.update(unread, (waiting) => (asks || waiting?.id === words.id ? words : waiting));
+    // An approval must see that there is more to read, so this comes after `unread`.
     if (TandemBoardLogic.hasHeld(yield* SubscriptionRef.get(state))) {
       // Forked: a decision can hold the board for a moment, and listening never waits for it.
       yield* settleHeld(from).pipe(lock.withPermits(1), Effect.forkIn(scope));
     }
-    if (
-      from === null ||
-      (!words.typed && TandemRelevance.skips(lastTold, { ...said, fresh: heard.fresh }))
-    ) {
-      yield* Ref.update(unread, (waiting) => (waiting?.id === words.id ? words : waiting));
+    if (!asks) {
       const last = (yield* Ref.get(asked))?.heard;
       const { id, rev } = yield* Ref.get(worth);
       // The model may have waited for these words to settle, and no more are coming.
@@ -456,8 +475,6 @@ export const make = Effect.gen(function* () {
       }
       return true;
     }
-    yield* Ref.set(worth, { id: words.id, rev: heard.transcript.rev });
-    yield* Ref.set(unread, words);
     yield* Ref.set(typed, words.typed);
     yield* source.changed(heard.correction || words.typed);
     return true;
@@ -472,7 +489,10 @@ export const make = Effect.gen(function* () {
       yield* PubSub.publish(outputs, { kind: "listen", state: "listening" });
       return;
     }
-    yield* edit((now) => TandemBoardLogic.withPath(now, "thread"));
+    yield* edit((now) => TandemBoardLogic.withPath(now, "thread")).pipe(
+      Effect.andThen(settleHeld(null)),
+      lock.withPermits(1),
+    );
     const words = yield* Ref.getAndSet(unread, undefined);
     // Words still being said reach the thread whole, as its own draft or finished request.
     if (words?.final === true) {
@@ -496,7 +516,7 @@ export const make = Effect.gen(function* () {
             }
             return;
           case "started":
-            yield* SubscriptionRef.set(state, TandemBoardLogic.resumed(now, bubble));
+            yield* SubscriptionRef.set(state, TandemBoardLogic.resumed(now, bubble, event.own));
             return;
           case "changed-code":
             yield* bubbles.promote(event.threadId).pipe(warnPromote(event.threadId));
@@ -544,14 +564,31 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
+  /** A bubble can act before the board has heard that its thread exists. */
+  const recorded = (threadId: ThreadId) =>
+    Effect.raceFirst(
+      SubscriptionRef.changes(state).pipe(
+        Stream.filter((now) => TandemBoardLogic.bubbleOfThread(now, threadId) !== undefined),
+        Stream.runHead,
+      ),
+      SubscriptionRef.changes(launching).pipe(
+        Stream.filter((count) => count === 0),
+        Stream.runHead,
+      ),
+    );
+
   yield* approvals.serve({
     declined: (approvalId) => edit((now) => TandemBoardLogic.declined(now, approvalId)),
     check: Effect.fn("TandemSession.mayStep")(function* (call) {
       if (!(yield* on)) return "free";
-      const now = yield* SubscriptionRef.get(state);
+      let now = yield* SubscriptionRef.get(state);
+      if (TandemBoardLogic.bubbleOfThread(now, call.threadId) === undefined) {
+        if (!(yield* bubbles.isBubble(call.threadId))) return "free";
+        yield* recorded(call.threadId);
+        now = yield* SubscriptionRef.get(state);
+      }
       const bubble = TandemBoardLogic.bubbleOfThread(now, call.threadId);
-      if (bubble === undefined)
-        return (yield* bubbles.isBubble(call.threadId)) ? "refused" : "free";
+      if (bubble === undefined) return "off-board";
       if (!TandemBoardLogic.isOwned(bubble)) return "free";
       const answer = TandemBoardLogic.mayDo(now, bubble.id, call.action);
       if (answer === "approved") return "approved";
@@ -605,6 +642,7 @@ export const make = Effect.gen(function* () {
       const before = (yield* SubscriptionRef.get(state)).board.listening;
       yield* edit((now) => TandemBoardLogic.withListening(now, listening));
       if (listening === before) return;
+      if (listening === "sleeping") yield* settleHeld(null).pipe(lock.withPermits(1));
       if (listening === "listening") yield* tell(CALLED_BACK);
       if (listening === "off")
         yield* tell("The person closed the microphone: they are done talking.");
@@ -648,7 +686,10 @@ export const make = Effect.gen(function* () {
       yield* source.stop;
       const working = yield* workingBubbles;
       yield* edit((now) =>
-        working.reduce((next, bubble) => TandemBoardLogic.landed(next, bubble.id, "Stopped"), now),
+        working.reduce(
+          (next, bubble) => TandemBoardLogic.landed(next, bubble.id, "Stopped"),
+          TandemBoardLogic.withdrawHeld(now),
+        ),
       );
       yield* Effect.forEach(threadsOf(working), (threadId) => queue.drop(threadId, "stopped"), {
         discard: true,

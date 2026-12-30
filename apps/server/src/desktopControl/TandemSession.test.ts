@@ -28,7 +28,11 @@ const THREAD = ThreadId.make("thread:bubble");
 const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
 
 /** A session whose model, bubbles and decision engine are played by the test. */
-const makeSession = (choice?: "conflict" | "addition") =>
+const makeSession = (
+  choice?: "conflict" | "addition",
+  /** Threads wait for this before the board hears of them. */
+  mayLaunch: Effect.Effect<void> = Effect.void,
+) =>
   Effect.gen(function* () {
     const decider = yield* Deferred.make<(answer: Answer) => Effect.Effect<void>>();
     const events = yield* Queue.unbounded<SourceEvent>();
@@ -36,6 +40,7 @@ const makeSession = (choice?: "conflict" | "addition") =>
     const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
     const logged = yield* Queue.unbounded<TandemSessionLogEntry>();
     const sent = yield* Queue.unbounded<{ readonly text: string; readonly restart: boolean }>();
+    const launches = yield* Queue.unbounded<{ readonly approved?: string }>();
     const approvals = yield* TandemApprovals.TandemApprovals;
     const queue = yield* TandemQueue.TandemQueue;
     const session = yield* TandemSession.make.pipe(
@@ -46,10 +51,11 @@ const makeSession = (choice?: "conflict" | "addition") =>
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
           Layer.succeed(TandemBubbles.TandemBubbles, {
             warm: Effect.void,
-            launch: () => Effect.succeed(THREAD),
+            launch: (input) =>
+              Queue.offer(launches, input).pipe(Effect.andThen(mayLaunch), Effect.as(THREAD)),
             send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),
             interrupt: () => Effect.void,
-            isBubble: () => Effect.succeed(false),
+            isBubble: () => Effect.succeed(true),
             end: () => Effect.void,
             promote: (threadId) =>
               Queue.offer(threadEvents, { kind: "promoted", threadId }).pipe(Effect.asVoid),
@@ -96,6 +102,7 @@ const makeSession = (choice?: "conflict" | "addition") =>
       decide: yield* Deferred.await(decider),
       events,
       sent,
+      launches,
       reads,
       threadEvents,
       logged,
@@ -385,6 +392,192 @@ it.effect(
       assert.match(text, /^\[Approved by the user\] send \(Sam\): Running late\n/);
       assert.include(text, "changed since to: send (Sam): Running late, sorry");
     }).pipe(Effect.scoped),
+);
+
+const clearly = (bubbleId: string, what: string = SEND_SAM.what): Answer => ({
+  actions: [
+    { kind: "approve", bubbleId, ...SEND_SAM, what },
+    { kind: "approved", bubbleId, via: "instruction" },
+  ],
+});
+/** What a late approval would have reached the bubble with, once the board has nothing left to do. */
+const lateNews = Effect.fnUntraced(function* (
+  decide: (answer: Answer) => Effect.Effect<void>,
+  sent: Queue.Dequeue<{ readonly text: string }>,
+) {
+  yield* decide({ actions: [] });
+  return (yield* Queue.size(sent)) === 0
+    ? []
+    : (yield* Queue.takeAll(sent)).map(({ text }) => text);
+});
+
+it.effect("a yes approves the step it was for, not another one asked before it was applied", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM }] });
+    yield* approvals.shown((yield* session.board).bubbles[0]!.approval!.id, 1);
+    yield* session.hear({ ...said("yes", true), id: "u2" });
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, action: "delete", what: "Project X", to: "The Hub" },
+        { kind: "approved", bubbleId, via: "spoken-yes", words: "yes" },
+      ],
+    });
+    assert.include((yield* Queue.take(sent)).text, "send (Sam): Running late");
+    assert.strictEqual(yield* mayStep(approvals), "approved");
+    assert.strictEqual(
+      yield* approvals.check({
+        threadId: THREAD,
+        action: "delete",
+        tool: "t3_project_delete",
+        input: {},
+      }),
+      "refused",
+    );
+    assert.strictEqual((yield* session.board).bubbles[0]?.approval?.what, "Project X");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a settled yes leaves an instruction in the same answer waiting for its own words", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, launches } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* Queue.take(launches);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...SEND_SAM }] });
+    yield* session.hear({ ...said("yes", true), id: "u2" });
+    yield* session.hear({ ...said("delete the project spring"), id: "u3" });
+    yield* decide({
+      actions: [
+        { kind: "approved", bubbleId, via: "spoken-yes", words: "yes" },
+        {
+          kind: "start",
+          goal: "Delete the project spring",
+          clear: { action: "delete", what: "Spring", to: "The Hub" },
+        },
+      ],
+    });
+    assert.include((yield* Queue.take(sent)).text, "send (Sam)");
+    assert.isUndefined((yield* Queue.take(launches)).approved);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an instruction that grows while it is heard is approved as it ended", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    const say = (text: string, final = false) => session.hear({ ...said(text, final), id: "u2" });
+    yield* say("send Sam the spring");
+    yield* decide(clearly(bubbleId, "The spring"));
+    // The first words settle before the model has read the last one.
+    yield* say("send Sam the spring notes");
+    yield* say("send Sam the spring notes");
+    yield* say("send Sam the spring notes");
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    yield* decide(clearly(bubbleId, "The spring notes"));
+    yield* say("send Sam the spring notes", true);
+    assert.strictEqual(
+      (yield* Queue.take(sent)).text,
+      "[Approved by the user] send (Sam): The spring notes",
+    );
+    assert.strictEqual(yield* mayStep(approvals), "approved");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("stop calls off an approval that was still being heard", () =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* session.hear({ ...said("send it to Sam"), id: "u2" });
+    yield* decide(clearly(bubbleId));
+    yield* session.stop;
+    yield* session.hear({ ...said("what's the weather", true), id: "u3" });
+    assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+    assert.strictEqual(yield* mayStep(approvals), "refused");
+    assert.strictEqual((yield* session.board).bubbles[0]?.status, "Stopped");
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["sleeps", "loses its model"] as const)(
+  "an approval still being heard never counts later: Tandem %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { session, decide, events, sent, approvals } = yield* makeSession();
+      const bubbleId = yield* started(session, decide);
+      yield* session.hear({ ...said("send it to Sam"), id: "u2" });
+      yield* decide(clearly(bubbleId));
+      if (how === "sleeps") {
+        yield* decide({ actions: [{ kind: "listen", state: "sleeping" }] });
+      } else {
+        yield* Queue.offer(events, { kind: "failed", reason: "The model is away." });
+        yield* session.boards.pipe(
+          Stream.filter(({ path }) => path === "thread"),
+          Stream.runHead,
+        );
+        yield* session.opened;
+      }
+      yield* TestClock.adjust("2 hours");
+      yield* session.listens("listening");
+      yield* session.hear({ ...said("what's the weather", true), id: "u3" });
+      assert.deepStrictEqual(yield* lateNews(decide, sent), []);
+      assert.strictEqual(yield* mayStep(approvals), "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("a used approval ends with its work, unless the next run is the session's own", () =>
+  Effect.gen(function* () {
+    const { session, decide, threadEvents, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    yield* session.hear({ ...said("send it to Sam", true), id: "u2" });
+    yield* decide(clearly(bubbleId));
+    yield* Queue.take(sent);
+    const finishThenStart = Effect.fnUntraced(function* (own: boolean) {
+      const statuses = yield* session.boards.pipe(
+        Stream.map(({ bubbles }) => bubbles[0]?.status),
+        Stream.dropWhile((status) => status !== "Done"),
+        Stream.filter((status) => status === "Working"),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Queue.offer(threadEvents, {
+        kind: "run",
+        threadId: THREAD,
+        runId: RunId.make("run:1"),
+        status: "completed",
+      });
+      yield* Queue.offer(threadEvents, { kind: "started", threadId: THREAD, own });
+      yield* Fiber.join(statuses);
+      return yield* mayStep(approvals);
+    });
+    assert.strictEqual(yield* finishThenStart(true), "approved");
+    assert.strictEqual(yield* finishThenStart(false), "refused");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a bubble's first step waits until the board knows its thread", () =>
+  Effect.gen(function* () {
+    const recorded = yield* Deferred.make<void>();
+    const { decide, launches, reads, approvals } = yield* makeSession(
+      undefined,
+      Deferred.await(recorded),
+    );
+    yield* decide({ actions: [{ kind: "start", goal: "Text Sam", clear: SEND_SAM }] });
+    yield* Queue.take(launches);
+    const early = yield* mayStep(approvals).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.succeed(recorded, undefined);
+    assert.strictEqual(yield* Fiber.join(early), "approved");
+    assert.strictEqual(yield* Queue.size(reads), 0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("tells a bubble from before a restart that nobody will be asked", () =>
+  Effect.gen(function* () {
+    const { reads, approvals } = yield* makeSession();
+    const verdict = yield* mayStep(approvals);
+    assert.strictEqual(yield* Queue.size(reads), 0);
+    assert.notInclude(TandemApprovals.refusal(verdict) ?? "", "asks them");
+    assert.include(TandemApprovals.refusal(verdict) ?? "", "Not done");
+  }).pipe(Effect.scoped),
 );
 
 it.effect("calls off a corrected bubble's desktop work before its next message goes out", () =>
