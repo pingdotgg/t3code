@@ -2256,6 +2256,12 @@ interface ActiveAcpTurn {
   readonly launchNotices: Map<MessageId, Effect.Effect<boolean> | "read">;
 }
 
+function noteAgentSpoke(context: ActiveAcpTurn, text: string): void {
+  if (context.declineResume !== undefined && text.trim().length > 0) {
+    context.declineResume = undefined;
+  }
+}
+
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
 /** Bounds `readPromptBackgroundActivity`; send and steer hold runtime permits while it runs. */
 const PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT = Duration.seconds(5);
@@ -8714,7 +8720,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             case "agent_message_chunk": {
               const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
-                if (text.trim().length > 0) context.declineResume = undefined;
+                noteAgentSpoke(context, text);
                 yield* appendText(context, "assistant", text, update.messageId);
               }
               break;
@@ -8722,7 +8728,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             case "agent_thought_chunk": {
               const text = acpContentBlockFullText(update.content);
               if (text !== undefined) {
-                if (text.trim().length > 0) context.declineResume = undefined;
+                noteAgentSpoke(context, text);
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
               break;
@@ -8746,9 +8752,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return shown.length === 0 ? [] : [shown];
                 })
                 .join("\n");
-              if (update.sessionUpdate !== "user_message" && text.trim().length > 0) {
-                context.declineResume = undefined;
-              }
+              if (update.sessionUpdate !== "user_message") noteAgentSpoke(context, text);
               yield* replaceText(
                 context,
                 update.sessionUpdate === "user_message"
