@@ -152,10 +152,9 @@ export async function confirmAlert(input: {
 
 export async function showCameraError(title: string, error: unknown): Promise<void> {
   native ??= new T3UIKit();
-  const message = String(error);
-  const microphoneDenied = message.includes("Microphone access was denied.");
-  const cameraPermission = microphoneDenied ? undefined : native.cameraPermission();
-  if (microphoneDenied || cameraPermission === "denied") {
+  const microphoneDenied = String(error).includes("Microphone access was denied.");
+  const permission = microphoneDenied ? undefined : native.cameraPermission();
+  if (microphoneDenied || permission === "denied") {
     const open = await confirmAlert({
       title: microphoneDenied ? m(msg("Microphone access")) : m(msg("Camera access needed")),
       message: microphoneDenied
@@ -166,9 +165,7 @@ export async function showCameraError(title: string, error: unknown): Promise<vo
     if (open) t3Platform().openAppSettings();
     return;
   }
-  if (cameraPermission === "undetermined" && message.includes("Camera access was denied.")) {
-    return;
-  }
+  if (permission === "undetermined" && String(error).includes("Camera access was denied.")) return;
   alert(title, m(msg("Could not open the camera.")));
 }
 
