@@ -78,6 +78,8 @@ export function LabsScreen() {
   return (
     <SettingsPage>
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
+      {/* First, so opening Labs with the search phrase shows it without scrolling. */}
+      <HiddenSettingsSection key="hidden" />
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"
@@ -138,7 +140,6 @@ export function LabsScreen() {
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
-      <HiddenSettingsSection key="hidden" />
     </SettingsPage>
   );
 }

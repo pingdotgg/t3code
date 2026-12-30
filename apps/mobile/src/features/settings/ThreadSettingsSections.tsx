@@ -67,6 +67,29 @@ export function SettingsLabsRouteScreen() {
             onDismiss={() => void savePreferences({ labsWarningAccepted: true })}
           />
         )}
+        {/* First, so opening Labs with the search phrase shows it without scrolling. */}
+        {hiddenSettingsVisible(hiddenSettings) ? (
+          <View className="gap-3">
+            <SettingsSection title={m(hiddenSettingsTitle)}>
+              <SettingsSwitchRow
+                icon="text.bubble"
+                label={gt`Fold background updates`}
+                value={hiddenSettings.foldBackgroundUpdates}
+                onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
+              />
+            </SettingsSection>
+            <Text className="px-2 text-sm text-foreground-muted">
+              {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
+            </Text>
+            {hiddenSettingInUse(hiddenSettings) ? null : (
+              <Button
+                label={gt`Hide again`}
+                tone="secondary"
+                onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
+              />
+            )}
+          </View>
+        ) : null}
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -91,28 +114,6 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        {hiddenSettingsVisible(hiddenSettings) ? (
-          <View className="gap-3">
-            <SettingsSection title={m(hiddenSettingsTitle)}>
-              <SettingsSwitchRow
-                icon="text.bubble"
-                label={gt`Fold background updates`}
-                value={hiddenSettings.foldBackgroundUpdates}
-                onValueChange={(value) => void savePreferences({ foldBackgroundUpdates: value })}
-              />
-            </SettingsSection>
-            <Text className="px-2 text-sm text-foreground-muted">
-              {gt`Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.`}
-            </Text>
-            {hiddenSettingInUse(hiddenSettings) ? null : (
-              <Button
-                label={gt`Hide again`}
-                tone="secondary"
-                onPress={() => void savePreferences({ hiddenSettingsUnlocked: false })}
-              />
-            )}
-          </View>
-        ) : null}
       </ScrollView>
     </SettingsScreen>
   );
