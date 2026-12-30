@@ -113,6 +113,12 @@ const ConnectionFailureFields = {
   httpStatus: Schema.optionalKey(Schema.Number),
 };
 
+/**
+ * Failed attempts, about half an hour of them, after which a host whose tunnel T3 Connect still
+ * reports down is taken to be switched off rather than failing.
+ */
+export const TUNNEL_DOWN_LONG_AFTER_FAILURES = 14;
+
 export class ConnectionTransientError extends Schema.TaggedError<ConnectionTransientError>()(
   "ConnectionTransientError",
   {

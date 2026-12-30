@@ -114,6 +114,7 @@ export function EnvironmentListRow(props: {
                 phase,
                 error: environment.connectionError,
                 awaitingApproval: presentation?.connection.awaitingApproval,
+                expectedOffline: presentation?.connection.expectedOffline,
               },
             },
             access.route,

@@ -82,7 +82,8 @@ function sameConnection(
     left.phase === right.phase &&
     left.error === right.error &&
     left.traceId === right.traceId &&
-    left.signInMissing === right.signInMissing
+    left.signInMissing === right.signInMissing &&
+    left.expectedOffline === right.expectedOffline
   );
 }
 
@@ -139,7 +140,10 @@ export function createEnvironmentPresentationAtoms<E>(input: {
           ? { phase: "unsupported", error: entry.unsupportedReason, traceId: null }
           : state === AVAILABLE_CONNECTION_STATE && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
-            : presentConnectionState(state);
+            : presentConnectionState(
+                state,
+                get(input.serverConfigValueAtom(environmentId))?.environment.alwaysOn,
+              );
       const next = {
         entry,
         connection:

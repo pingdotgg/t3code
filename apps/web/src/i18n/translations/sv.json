@@ -4005,6 +4005,7 @@
   "a01dd5f8cb988636": ["Sparat på: ", ["environments"]],
   "7dd7ebedf9658ef7": "Ansluten på den här enheten",
   "1825aab22014131b": ["Ansluten via ", ["route"]],
+  "09cbe0d6e18dec7e": ["Offline · kontrolleras igen om ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Kan inte ansluta · nytt försök om ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Används inte",
   "aaef714545c093db": "Initierar repo",

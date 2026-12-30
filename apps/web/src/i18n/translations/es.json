@@ -4247,6 +4247,7 @@
   "a01dd5f8cb988636": ["Guardado en: ", ["environments"]],
   "7dd7ebedf9658ef7": "Conectado en este dispositivo",
   "1825aab22014131b": ["Conectado por ", ["route"]],
+  "09cbe0d6e18dec7e": ["Sin conexión · próxima comprobación en ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Sin conexión · reintento en ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Sin usar",
   "aaef714545c093db": "Inicializando el repositorio",

@@ -183,9 +183,10 @@ function ConnectedCloudRow({ presentation }: { readonly presentation: Environmen
   const connection = presentation.connection;
   const live = status.enabled || status.unsupported;
   const awaitingApproval = status.enabled && connection.awaitingApproval === true;
+  const expectedOffline = status.enabled && connection.expectedOffline === true;
   const statusText = !live
     ? m(msg({ context: "environment is switched off" })`Off`)
-    : status.diagnosis !== null
+    : status.diagnosis !== null && !expectedOffline
       ? status.diagnosis.headline
       : environmentStatusText(
           {
@@ -201,9 +202,13 @@ function ConnectedCloudRow({ presentation }: { readonly presentation: Environmen
       phase={live ? connection.phase : "available"}
       statusText={statusText}
       failed={
-        live && connection.error !== null && connection.phase !== "unsupported" && !awaitingApproval
+        live &&
+        connection.error !== null &&
+        connection.phase !== "unsupported" &&
+        !awaitingApproval &&
+        !expectedOffline
       }
-      traceId={status.enabled ? connection.traceId : null}
+      traceId={status.enabled && !expectedOffline ? connection.traceId : null}
       value={status.enabled}
       disabled={status.unsupported && !status.canRetry}
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}

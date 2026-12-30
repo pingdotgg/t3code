@@ -52,6 +52,7 @@ interface EnvironmentStatusInput {
   readonly entry: Pick<ConnectionCatalogEntry, "enabled">;
   readonly connection: Pick<EnvironmentPresentation["connection"], "phase" | "error"> & {
     readonly awaitingApproval?: boolean | undefined;
+    readonly expectedOffline?: boolean | undefined;
   };
 }
 
@@ -71,7 +72,11 @@ export function environmentListLine(
       tone: "muted",
     };
   }
-  const failed = entry.enabled && connection.error !== null && connection.awaitingApproval !== true;
+  const failed =
+    entry.enabled &&
+    connection.error !== null &&
+    connection.awaitingApproval !== true &&
+    connection.expectedOffline !== true;
   return {
     text: connectionListStatus(connection, entry.enabled, resolve),
     tone: failed || connection.phase === "unsupported" ? "danger" : "muted",
@@ -101,6 +106,15 @@ export function environmentPageLine(
     };
   }
   const line = environmentListLine(presentation, null, resolve);
+  if (
+    entry.enabled &&
+    connection.expectedOffline === true &&
+    retryInSeconds !== null &&
+    retryInSeconds > 0
+  ) {
+    const minutes = Math.ceil(retryInSeconds / 60);
+    return { ...line, text: resolve(msg`Offline · checks again in ${{ minutes }} min`) };
+  }
   return retryInSeconds === null || retryInSeconds <= 0 || line.tone !== "danger"
     ? line
     : {

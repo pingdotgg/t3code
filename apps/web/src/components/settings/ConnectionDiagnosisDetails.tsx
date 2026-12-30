@@ -86,34 +86,58 @@ function RetryCountdownTicker({ retryAt }: { readonly retryAt: number }) {
   return <>{seconds > 0 ? gt`retrying in ${{ seconds }}s` : gt`retrying`}</>;
 }
 
-/** The collapsed failure: the full headline, then the retry state and a Details toggle. */
+function NextCheckTicker({ retryAt }: { readonly retryAt: number }) {
+  const gt = useGT();
+  const minutes = Math.max(1, Math.ceil((retryAt - useNowSecond()) / 60_000));
+  return gt`Offline · checks again in ${{ minutes }} min`;
+}
+
+/**
+ * The collapsed failure: the full headline, then the retry state and a Details toggle. A machine
+ * that is expected to be offline has not failed, so it says that on one plain line.
+ */
 export function ConnectionDiagnosisSummary({
   diagnosis,
+  expectedOffline,
   retryAt,
   attempt,
   expanded,
   onToggle,
 }: {
   readonly diagnosis: ConnectionDiagnosis;
+  readonly expectedOffline: boolean;
   readonly retryAt: number | null;
   readonly attempt: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
 }) {
+  const gt = useGT();
   return (
     <div className="text-xs">
-      <p className="text-destructive">{diagnosis.headline}</p>
+      {expectedOffline ? null : <p className="text-destructive">{diagnosis.headline}</p>}
       <p className="flex flex-wrap items-center gap-1 text-muted-foreground">
-        {retryAt !== null ? <RetryCountdown retryAt={retryAt} /> : null}
-        {retryAt !== null && attempt > 0 ? <span aria-hidden>·</span> : null}
-        {attempt > 0 ? (
+        {expectedOffline ? (
           <span>
-            <T>
-              attempt <Var>{attempt}</Var>
-            </T>
+            {retryAt !== null ? (
+              <NextCheckTicker retryAt={retryAt} />
+            ) : (
+              gt({ context: "connection status" })`Offline`
+            )}
           </span>
-        ) : null}
-        {retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
+        ) : (
+          <>
+            {retryAt !== null ? <RetryCountdown retryAt={retryAt} /> : null}
+            {retryAt !== null && attempt > 0 ? <span aria-hidden>·</span> : null}
+            {attempt > 0 ? (
+              <span>
+                <T>
+                  attempt <Var>{attempt}</Var>
+                </T>
+              </span>
+            ) : null}
+          </>
+        )}
+        {expectedOffline || retryAt !== null || attempt > 0 ? <span aria-hidden>·</span> : null}
         <button
           type="button"
           aria-expanded={expanded}

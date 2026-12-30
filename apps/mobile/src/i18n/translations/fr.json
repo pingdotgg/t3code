@@ -2981,6 +2981,7 @@
   "a01dd5f8cb988636": ["Enregistré sur : ", ["environments"]],
   "7dd7ebedf9658ef7": "Connecté sur cet appareil",
   "1825aab22014131b": ["Connecté via ", ["route"]],
+  "09cbe0d6e18dec7e": ["Hors ligne · nouvelle vérification dans ", ["minutes"], " min"],
   "936b3b33d7e0c544": ["Connexion impossible · nouvel essai dans ", ["seconds"], " s"],
   "9f8126f4ba0d14c7": "Non utilisé",
   "a279312cbf1d834e": "En attente dans le fil d'origine",

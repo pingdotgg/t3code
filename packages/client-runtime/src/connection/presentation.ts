@@ -6,7 +6,11 @@ import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
-import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
+import {
+  type ConnectionTarget,
+  type SupervisorConnectionState,
+  TUNNEL_DOWN_LONG_AFTER_FAILURES,
+} from "./model.ts";
 import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 
 export type EnvironmentConnectionPhase =
@@ -30,6 +34,8 @@ export interface EnvironmentConnectionPresentation {
    */
   readonly awaitingApproval?: true;
   readonly signInMissing?: true;
+  /** Set while reconnecting to a machine that is most likely switched off. `error` is then normal. */
+  readonly expectedOffline?: true;
 }
 
 /**
@@ -58,8 +64,21 @@ function failureError(
   };
 }
 
+/**
+ * T3 Connect itself says the machine's tunnel is down, and the machine is often offline
+ * (`alwaysOn: false`) or has been gone for long. Any other failure still needs attention.
+ */
+function isExpectedOffline(state: SupervisorConnectionState, alwaysOn: boolean | undefined) {
+  return (
+    state.lastFailure?.failureCause === "tunnel_down" &&
+    (alwaysOn === false || state.attempt > TUNNEL_DOWN_LONG_AFTER_FAILURES)
+  );
+}
+
 export function presentConnectionState(
   state: SupervisorConnectionState,
+  /** The host's `alwaysOn`, from its last connection. */
+  alwaysOn?: boolean,
 ): EnvironmentConnectionPresentation {
   if (
     (state.phase === "connecting" || state.phase === "backoff") &&
@@ -80,6 +99,7 @@ export function presentConnectionState(
       return {
         phase: state.attempt <= 1 && state.lastFailure === null ? "connecting" : "reconnecting",
         ...failureError(state.lastFailure),
+        ...(isExpectedOffline(state, alwaysOn) ? { expectedOffline: true } : {}),
       };
     case "connected":
       return { phase: "connected", error: null, traceId: null };
@@ -87,6 +107,7 @@ export function presentConnectionState(
       return {
         phase: "reconnecting",
         ...failureError(state.lastFailure),
+        ...(isExpectedOffline(state, alwaysOn) ? { expectedOffline: true } : {}),
       };
     case "blocked":
       return {
@@ -123,6 +144,9 @@ export function connectionStatusText(
       if (connection.awaitingApproval) {
         return error ?? resolve(msg("Waiting for approval on the host"));
       }
+      if (connection.expectedOffline) {
+        return resolve(msg({ context: "connection status" })`Offline`);
+      }
       return error
         ? resolve(msg`Failed to connect. Reconnecting... Reason: ${{ error }}`)
         : resolve(msg("Reconnecting..."));
@@ -144,7 +168,7 @@ export function connectionStatusTitle(
   if (connection.awaitingApproval) {
     return resolve(msg("Waiting for approval"));
   }
-  if (connection.phase === "reconnecting" && connection.error) {
+  if (connection.phase === "reconnecting" && connection.error && !connection.expectedOffline) {
     return resolve(msg("Failed to connect. Reconnecting..."));
   }
   return connectionStatusText({ ...connection, error: null }, resolve);
@@ -155,12 +179,16 @@ export function connectionListStatus(
   connection: Pick<EnvironmentConnectionPresentation, "phase"> & {
     readonly error: string | null;
     readonly awaitingApproval?: boolean | undefined;
+    readonly expectedOffline?: boolean | undefined;
   },
   enabled: boolean,
   resolve: M = mSource,
 ): string {
   if (!enabled && connection.phase !== "unsupported") {
     return resolve(msg({ context: "environment is switched off" })`Off`);
+  }
+  if (connection.expectedOffline === true) {
+    return resolve(msg({ context: "connection status" })`Offline`);
   }
   if (connection.error !== null && connection.awaitingApproval !== true) {
     if (connection.phase === "connecting" || connection.phase === "reconnecting") {

@@ -33,6 +33,7 @@ import {
   NO_REFUSED_ROUTES,
   type PreparedConnection,
   type SupervisorConnectionState,
+  TUNNEL_DOWN_LONG_AFTER_FAILURES,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
@@ -55,10 +56,9 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
-// Once T3 Connect has reported the host's tunnel down for about half an hour, the machine is
-// probably off. Discovery reconnects it as soon as a check, such as on refocus, finds it online.
+// For a machine that is probably off. Discovery reconnects it as soon as a check, such as on
+// refocus, finds its tunnel online. It checks no other route, so a host with one keeps the lower cap.
 const TUNNEL_DOWN_RETRY_MAX_DELAY_MS = 1_800_000;
-const TUNNEL_DOWN_LONG_AFTER_FAILURES = 14;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -2033,7 +2033,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
       const maxDelayMs =
-        error.failureCause === "tunnel_down" && backoffFailures > TUNNEL_DOWN_LONG_AFTER_FAILURES
+        error.failureCause === "tunnel_down" &&
+        backoffFailures > TUNNEL_DOWN_LONG_AFTER_FAILURES &&
+        connectionRoutes(yield* Ref.get(currentEntry)).every(
+          (route) => route.target._tag === "RelayConnectionTarget",
+        )
           ? TUNNEL_DOWN_RETRY_MAX_DELAY_MS
           : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
