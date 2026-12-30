@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -719,7 +719,8 @@ export function markThreadUnread(thread: Thread) {
     if (result._tag === "Success") return;
     alert(
       m(msg("Could not mark thread unread")),
-      failureText(result.cause, m(msg("The thread could not be marked unread."))),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+        m(msg("The thread could not be marked unread.")),
     );
   });
 }

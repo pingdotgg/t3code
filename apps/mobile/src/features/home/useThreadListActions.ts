@@ -1531,9 +1531,8 @@ export function useThreadListActions(): {
           input: { threadId: thread.id },
         });
         if (result._tag === "Failure") {
-          const error = squashAtomCommandFailure(result);
           failures.push(
-            (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
               m(msg("The thread could not be marked unread.")),
           );
           return;
