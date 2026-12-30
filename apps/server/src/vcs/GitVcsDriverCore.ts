@@ -12714,6 +12714,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const scopedArgs = [
       "fetch",
       "--quiet",
+      // Only this ref's commit is needed, and Git exits non-zero for a submodule it cannot fetch.
+      "--no-recurse-submodules",
       "--no-tags",
       "--",
       input.remoteName,
