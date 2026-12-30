@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 // Replays what the pill's microphone and speech engine reported, in time, through VoiceEndpointer.
@@ -266,6 +267,31 @@ signal.begin(generation: first)
 expectStop(signal, "steer", "a batch chosen before the newest request stops at once")
 signal.begin(generation: second)
 expectStop(signal, nil, "a batch chosen after reading the newest request runs")
+
+// RequestLines: a cancel reaches a running batch, and stops nothing sent after it.
+let lineSignal = StopSignal()
+let lines = RequestLines(stopping: lineSignal)
+lines.add(#"{"id":1,"op":"act"}"#)
+lines.add(#"{"id":2,"op":"type","text":"cancel-act"}"#)
+let begun = lines.next()!
+lineSignal.begin(generation: 0, line: begun.number)
+expectStop(lineSignal, nil, "a request that mentions cancel-act stops nothing")
+lines.add(#"{"op":"cancel-act"}"#)
+expectStop(lineSignal, "cancelled", "a cancel stops the batch that runs")
+let queued = lines.next()!
+lineSignal.begin(generation: 0, line: queued.number)
+expectStop(lineSignal, "cancelled", "a cancel stops a batch read before it that had not begun")
+lines.add(#"{"id":3,"op":"act"}"#)
+let later = lines.next()!
+lineSignal.begin(generation: 0, line: later.number)
+expectStop(lineSignal, nil, "a batch sent after the cancel runs")
+lines.close()
+if begun.text.contains("act"), queued.text.contains("type"), later.text.contains(":3"), lines.next() == nil {
+  print("ok - requests come in order and the end comes last")
+} else {
+  failures += 1
+  print("FAIL - requests come in order and the end comes last")
+}
 
 // Timing log: voiceEnd follows the microphone's last loud sound, not a late transcript arrival.
 var timed = VoiceEndpointer(careful: false)
@@ -739,6 +765,62 @@ do {
       && !isCovered(spot, of: 1, by: [window(2, view, layer: 20), window(3, view, pid: 5), mine], own: 5)
       && !isCovered(spot, of: 1, by: [mine, window(2, view)], own: 5))
 }
+do {
+  // Everything plays into memory here: no speaker, no microphone.
+  func silentEngine() -> AVAudioEngine {
+    let engine = AVAudioEngine()
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    try! engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4_096)
+    return engine
+  }
+  func render(_ engine: AVAudioEngine, _ frames: Int) -> [Float] {
+    voiceAudioQueue.sync {
+      let out = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4_096)!
+      guard try! engine.renderOffline(AVAudioFrameCount(frames), to: out) == .success else { return [] }
+      return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
+    }
+  }
+  func piece(_ value: Int16, _ frames: Int) -> Data {
+    [Int16](repeating: value, count: frames).withUnsafeBytes { Data($0) }
+  }
+  let own = silentEngine()
+  let microphone = silentEngine()
+  let player = ReplyPlayer(engine: own)
+  player.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  player.play(piece(16_384, 1_000), rate: 24_000, first: false)
+  let before = render(own, 400)
+  voiceAudioQueue.sync {
+    _ = microphone.mainMixerNode
+    try! microphone.start()
+    player.move(to: microphone)
+  }
+  let after = render(microphone, 2_000)
+  // Measured against the first sample: mixing down to one channel lowers all of it.
+  let level = after.first ?? 0
+  let quiet = after.filter { abs($0 - level) < 0.01 }.count
+  let loud = after.filter { abs($0 - 2 * level) < 0.01 }.count
+  check(
+    before.allSatisfy { abs($0 - 0.25) < 0.01 } && level > 0.1 && abs(quiet - 600) <= 2 && abs(loud - 1_000) <= 2,
+    "a reply goes on where it was when the microphone opens, in the microphone's engine")
+
+  player.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  player.talkedOver()
+  player.play(piece(8_192, 1_000), rate: 24_000, first: false)
+  let cut = render(microphone, 500)
+  player.play(piece(8_192, 1_000), rate: 24_000, first: true)
+  let next = render(microphone, 500)
+  check(
+    cut.allSatisfy { $0 == 0 } && next.contains { $0 > 0.1 },
+    "talking over a reply drops the rest of it, and the next one plays")
+
+  var talk = TalkOver()
+  let click = talk.hears(0.5, for: 0.04) || talk.hears(0.02, for: 0.04) || talk.hears(0.5, for: 0.04)
+  let speech = [0.3, 0.3, 0.3, 0.3].map { talk.hears($0, for: 0.04) }
+  check(
+    !click && speech == [false, true, false, false],
+    "about 120 ms of loud talk counts as talking over a reply, once, and a click does not")
+}
+checkTandemCall()
 if failures > 0 {
   print("\(failures) failed")
   exit(1)

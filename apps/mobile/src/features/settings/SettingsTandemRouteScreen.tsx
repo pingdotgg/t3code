@@ -6,6 +6,7 @@ import {
 import { hasTandemBoard } from "@t3tools/client-runtime/tandem-board";
 import {
   formatTandemModelSelection,
+  hasTandemLiveSession,
   hasTandemPill,
   isTandemEnabled,
   tandemActorModelOptions,
@@ -15,6 +16,7 @@ import {
   tandemVoiceProviderDescription,
   tandemVoiceProviderOptions,
   type TandemModelChoice,
+  tandemLiveSessionOnWindows,
 } from "@t3tools/client-runtime/tandem-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
@@ -234,15 +236,21 @@ function TandemMacSettings({
               subtitle={gt`Tandem starts on your words while you speak. Sends wait until you finish.`}
               {...voiceRow("desktopControlRealtimeVoice")}
             />
-            <SettingsSwitchRow
-              icon="mic"
-              label={gt`Live session (experimental)`}
-              subtitle={gt`Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.`}
-              value={settings.tandemLiveSession}
-              disabled={locked("tandemLiveSession")}
-              onValueChange={(value) => void save({ tandemLiveSession: value })}
-            />
           </>
+        ) : null}
+        {hasTandemLiveSession(config) ? (
+          <SettingsSwitchRow
+            icon="mic"
+            label={gt`Live session (experimental)`}
+            subtitle={
+              pill
+                ? gt`Tandem works while you talk, takes corrections and runs several things at once. What you say goes to a fast model on a subscription you're signed in to. On your Mac, press Control twice to start or stop listening, or tap Control and then hold it to talk.`
+                : m(tandemLiveSessionOnWindows())
+            }
+            value={settings.tandemLiveSession}
+            disabled={locked("tandemLiveSession")}
+            onValueChange={(value) => void save({ tandemLiveSession: value })}
+          />
         ) : null}
       </SettingsSection>
       {hasTandemBoard(config) ? (

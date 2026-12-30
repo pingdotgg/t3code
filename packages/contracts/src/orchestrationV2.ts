@@ -661,6 +661,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  /** Indexed by canonical PR key, independent of links since a branch alone can settle a thread. */
+  settleOnMerge: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -1066,6 +1068,8 @@ export const OrchestrationV2Run = Schema.Struct({
   providerSwitchStoppedWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
+  /** A restart cut this continuation after its agent had acted, so the agent knows the lost work it was told of. */
+  restartNoteRead: Schema.optional(Schema.Literal(true)),
   sourcePlanRef: Schema.optional(
     Schema.Struct({
       threadId: ThreadId,
@@ -1935,6 +1939,7 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   multiSelect: Schema.optional(Schema.Boolean),
   /** The fewest options a non-empty multi-select answer may check. */
   minSelections: Schema.optional(PositiveInt),
+  maxSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -2678,7 +2683,7 @@ const OrchestrationV2EventBase = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   rawEventId: Schema.optional(RawEventId),
   // Ends runtime state no work is driving (restart recovery, Stop on something stale): the
-  // records change, the thread's activity time does not.
+  // records change, the thread's activity time and active provider thread do not.
   cleanup: Schema.optional(Schema.Literal(true)),
   occurredAt: Schema.DateTimeUtc,
 });
@@ -4163,7 +4168,12 @@ export const OrchestrationV2Command = Schema.Union([
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
       Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
-      Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
+      Schema.Struct({
+        type: Schema.Literal("restart_active"),
+        targetRunId: RunId,
+        /** The message corrects the turn, so its provider process may stay open. */
+        keepProcess: Schema.optional(Schema.Literal(true)),
+      }),
       Schema.Struct({ type: Schema.Literal("queue_after_active") }),
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
     ]),
@@ -4415,6 +4425,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request.merge-settlement"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    pullRequests: Schema.Array(ThreadPullRequestKey),
+    /** Null: no choice. It drops a `true` left by a canceled auto-merge and keeps a `false`. */
+    settleThread: Schema.NullOr(Schema.Boolean),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

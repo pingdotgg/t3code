@@ -135,8 +135,11 @@ export const make = (
         if (Option.isNone(text)) return false;
         // An answer that can't be read decided nothing. Its text may quote what was said.
         const answer = yield* decodeAnswer(text.value).pipe(Effect.option);
-        if (Option.isNone(answer)) yield* Effect.logWarning("Tandem could not read a decision");
-        else yield* decide(answer.value);
+        if (Option.isSome(answer)) yield* decide(answer.value);
+        else {
+          yield* Effect.logWarning("Tandem could not read a decision");
+          yield* PubSub.publish(events, { kind: "undecided" });
+        }
         return true;
       });
 

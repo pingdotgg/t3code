@@ -230,6 +230,8 @@ export interface ThreadManagementSendInput {
   readonly context?: OrchestrationMessageContext;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
+  /** With `restart`: the message corrects the turn, so its provider process may stay open. */
+  readonly keepProcess?: true;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
@@ -388,6 +390,7 @@ export class ThreadManagementProjectionLoadError extends Schema.TaggedError<Thre
   {
     projectId: ProjectId,
     threadId: ThreadId,
+    afterDispatch: Schema.optionalKey(Schema.Literal(true)),
     cause: Schema.Defect(),
   },
 ) {
@@ -1141,10 +1144,14 @@ const make = Effect.gen(function* () {
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
     if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
-      dispatchMode = {
-        type: mode === "restart" ? "restart_active" : "steer_active",
-        targetRunId: steerableRun.id,
-      };
+      dispatchMode =
+        mode === "restart"
+          ? {
+              type: "restart_active",
+              targetRunId: steerableRun.id,
+              ...(input.keepProcess === undefined ? {} : { keepProcess: input.keepProcess }),
+            }
+          : { type: "steer_active", targetRunId: steerableRun.id };
     } else {
       dispatchMode = {
         type:
@@ -1206,7 +1213,18 @@ const make = Effect.gen(function* () {
       messageIds: [input.messageId],
       runForMessageId: input.messageId,
       firstUserMessageItemForMessageId: input.messageId,
-    });
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "ThreadManagementProjectionLoadError"
+          ? new ThreadManagementProjectionLoadError({
+              projectId: input.projectId,
+              threadId: input.threadId,
+              afterDispatch: true,
+              cause: error,
+            })
+          : error,
+      ),
+    );
     const message = projection.messages.find((candidate) => candidate.id === input.messageId);
     const run =
       message?.runId === null || message?.runId === undefined
@@ -1497,6 +1515,7 @@ const make = Effect.gen(function* () {
     // Set once the wait depends on the answer to a cut run's question.
     let followsAnswers = false;
     // Work counts from the run that answers, so sends queued after it are left out.
+    // Refreshed on each read: a queued run gets a later ordinal when it starts behind a newer one.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     /** The runs, with their continuations, that the answers to a cut run's questions started. */
@@ -1583,9 +1602,9 @@ const make = Effect.gen(function* () {
           chain = yield* readRunsWith([movedTo]);
           current = chain.find((run) => run.id === movedTo) ?? found;
         }
-        anchorRun = current;
       }
       targetRunId = current.id;
+      anchorRun = current;
       // A named wait follows only the continuations that carry on that run's own work.
       const followed = new Set([current.id]);
       const follows = (source: OrchestrationV2Run) =>
@@ -2643,7 +2662,9 @@ const make = Effect.gen(function* () {
         needsUserAction,
       })
       .pipe(
-        Effect.timeout("15 seconds"),
+        Effect.timeout(
+          (input.awaited ? runtime.value.backgroundWaitTimeoutMs : undefined) ?? 15_000,
+        ),
         Effect.mapError(
           (cause) =>
             new ThreadManagementBackgroundWaitError({

@@ -78,8 +78,18 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
   bubbles and ink, and sharing a single window does not, because they are separate windows. The
   agent's own screenshots leave the pill out on purpose (`excludedWindowIDs`); that is unrelated to
   sharing.
-- **Windows.** The Windows helper draws no ink, pill or cards and has no window or element tools, so
-  nothing, approval bubbles included, has a surface there yet.
+- **Windows.** The Windows helper has no windows of its own and no window or element tools, so the
+  desktop app (Electron) draws the pill and cards there and the server reaches it over its own pair
+  of file descriptors (`TandemSurface.ts`). Every card, approvals included, sits near the cursor:
+  nothing on Windows says where a control, another app's window or the text caret is. The agent's
+  own screenshots do show the pill and cards there: Windows can only leave a window out of every
+  capture, which would hide it from screen shares too. Only the window in front has the keyboard on
+  Windows, and the helper's keys go wherever it is. So for a batch that types, the app gives the
+  keyboard to the user's app and takes it back afterwards; what the user types during that batch
+  lands in their app too, which on the Mac it doesn't. The helper fails a key that would still reach
+  one of Tandem's windows, and reports the app behind them as the front one. It knows them by being
+  on top and titled "Tandem", so keep both. A server without the desktop app (`tandemSurface` in its
+  capabilities) has nothing to draw with, and clients hide the live session there.
 
 **Near the cursor:** a card stays where it appeared and does not chase the cursor. It moves only if
 the cursor or caret comes onto it, or the user moves to another display. After getting out of the
@@ -112,7 +122,7 @@ while something moves or scrolls, and four times a second otherwise. Why it work
   screen counts as closed unless it is minimized, hidden with its app or on another Space.
 - **A crash is known only from the report macOS writes** about half a second later; the exit status
   `NSWorkspace` gives is 0 for a crash too. A force quit writes none, so it counts as closed.
-- **Windows** needs its own source for both and a surface to draw on; it has neither today.
+- **Windows** has no source for either yet, so nothing sticks there.
 
 **When the target goes out of view (decided by Braden):**
 
@@ -134,7 +144,7 @@ while something moves or scrolls, and four times a second otherwise. Why it work
 | The bubble board                           | Planned as a client view and on the pill                                      | Each bubble beside its target; the overview near the cursor.                           |
 | Notices about Tandem (`helper.notice`)     | On the pill                                                                   | Near the cursor.                                                                       |
 | First acknowledgement, live transcript     | Planned on the pill                                                           | The hearing-you indicator stays on the pill; the live transcript near the cursor.      |
-| Path indicator (cluster or fallback)       | Planned on the pill                                                           | With the pill's indicators.                                                            |
+| Path indicator (cluster or fallback)       | A green dot on the pill's mark while on the call; a line on the board         | With the pill's indicators.                                                            |
 | Approval bubbles                           | New                                                                           | Beside the action; with no target, near the cursor.                                    |
 | Agent cursor status, ConfirmPill, callouts | Already beside the cursor or target                                           | Unchanged.                                                                             |
 
@@ -191,7 +201,9 @@ speech is the last-resort path, today's Tandem thread, which is kept unchanged.
   (question 10). When it does speak, it must not hear itself
   (echo cancellation first; the text echo filter is a second line) or talk over the user; the Gemini
   Live pill's local barge-in (`LiveVoiceAudio.swift`, ~120 ms of loud input cuts playback) is the
-  existing piece to reuse.
+  existing piece to reuse. With echo cancellation on, macOS turns down everything played outside the
+  microphone's own audio engine, so replies play inside it while it listens (`ReplyPlayer.swift`). The
+  text filter (`TandemRelevance.ts`) is the same rule as the call's `relevance.py`; change both.
 
 ## Irreversible steps and approval (decided)
 
@@ -282,12 +294,15 @@ Decided by Braden:
 and off, and reports every change as a `listening` event, whoever made it; the session's board
 follows. The server sends `sleeping` before it opens the microphone, so no word is taken in between.
 A decision never opens a microphone that is off, because a late one can still rest on words from
-before the user closed it.
+before the user closed it. What it decides about one that is on goes to the helper as a line read at
+once, like the call's: behind a batch, "off" would leave the microphone open, and "sleeping" could
+reach one the user had since turned off and on.
 Asleep, the helper sends no words and the session drops any still on their way. On waking the helper
 starts a new recognizer, because the old one's text still holds what was said while it slept.
 
-**Waking.** The cluster call's `wake` event reaches the session as a decision source's `wake`. The
-fallback has nothing that hears it: until question 27 is answered, the pill's microphone button, a
+**Waking.** Asleep on the cluster call, the microphone's audio still goes to the call, because that is
+the only thing listening for the wake; the call sends back no words, only `wake`. Off, no audio
+leaves the Mac. A session that falls back while asleep has nothing that hears it: until question 27 is answered, the pill's microphone button, a
 double press or a tap-then-hold wakes it.
 
 _Proposal (from the orchestrating thread):_ one session, where only the time the microphone is open
@@ -311,8 +326,10 @@ spoken way back on today (the pill's button or an agent's `tandem_listening` tur
   decides: while listening a double press stops, and from off it turns Tandem back on (decided; a
   double tap still never starts push-to-talk recording). A tap-then-hold while already listening
   changes nothing.
-- **Windows:** the helper's low-level keyboard hook (`hooks.rs`) could read the same gesture, but
-  there is no microphone or pill there yet.
+- **Windows:** the helper's low-level hooks read the same gesture (`gesture.rs`) and the desktop
+  app, which has the microphone, acts on it. Windows doesn't show a low-level hook the keys pressed
+  over a window running as administrator, so the gesture does nothing there. It hides a release too,
+  so during a hold the helper also asks Windows whether the key is still down.
 
 A spike on 2026-12-29 measured hardware, latency and capacity for the cluster path on tf-ai-mini-1
 (M5 Pro, 64 GB). Its numbers are below, p50 / p95 in ms, counted from the moment a pause is sent.
@@ -403,7 +420,8 @@ migrate behind a setting, roll out to a few people, and keep a fallback that nee
   request lane), shows the live transcript and status, and draws. Transcript and actions from the
   call reach the server as helper events. It stops deciding what words mean:
   `VoiceIntent.interrupts` shrinks to an explicit stop (a standalone "stop" or the Stop button).
-  Whether the helper or the server owns the connection is open question 2.
+  The server asks TruSphere for the grant and hands it to the helper, which opens the connection and
+  passes every frame except audio between the call and the session (question 2).
 - **The call (cluster).** Streaming speech-to-text and the orchestrator model on the same box, per
   user. Emits the live transcript and actions. Never touches the screen or a thread.
 - **TruSphere.** Grants each call (the rollout list lives here), relays the one live connection, and
@@ -616,6 +634,23 @@ connection drops, the session runs the earlier design for as long as needed:
 
 Bubbles, the board and the queue do not change between paths. Which path is live is shown on the
 pill and logged.
+
+**Changing paths without losing or repeating words.** The session's transcript is the one record of
+what was heard and how far it has been acted on; neither path keeps its own.
+
+- _Onto the call:_ the fallback starts every session at once and the call takes the microphone only
+  in a pause, when the fallback has no undecided words. So the first sentence is often heard on the
+  Mac even when the cluster is free.
+- _Off the call:_ the helper keeps the audio the call had not settled and replays it into local
+  recognition. The fallback is asked only about words the call had not decided on, and sees the
+  decided ones marked as already acted on.
+- _A decision that arrives after its call has ended_ is dropped, because the fallback now owns those
+  words.
+- _Another account, relay key or TruSphere:_ the call ends before the binding changes, and a grant
+  asked for before that is not used, so nothing is heard under the old identity. The desktop app,
+  which keeps sound until a call can hear it, drops that too.
+- Typed words go to the fallback on either path: the call has no frame for them, so opening the pill
+  to type asks for no call.
 
 ## Bubbles (decided: a bubble kind of thread)
 
@@ -897,8 +932,11 @@ are two states; voice is switched in settings or by telling Tandem; approval bub
 1. **Cluster sizing and model:** one mini holds about 8 people talking at once and about 12 to 16
    callers under 500 ms on 8B. Enough for the first group, when to free mini-4, what bar widens the
    rollout, and which model (Qwen3-8B, Qwen3-4B or the next screen; Qwen4 needs a test window)?
-2. **Who holds the call's connection:** the Mac helper (recommended, as for Gemini Live, so audio
-   stays off the server's request lane; Windows has no pill yet) or the server?
+2. _Closed:_ the Mac helper holds the call's connection, as for Gemini Live, so audio stays off the
+   server's request lane. On Windows the desktop app captures the audio and
+   holds the connection (`TandemMicrophone`), in its main process so the page that captures never
+   has the token. Nothing there hears without a call yet, so a microphone that can't get one says
+   so and turns off instead of looking as if it listens.
 3. **Where Kokoro speaks from:** on the Mac as on `main` today, or on the cluster inside the call's
    audio (which spares the user's machine, as Braden wants for hearing)?
 4. **Fallback hearing:** require local Parakeet (about 0.7 GB) for everyone on the session, or fall

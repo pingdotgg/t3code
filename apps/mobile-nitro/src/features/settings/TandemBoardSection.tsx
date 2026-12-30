@@ -6,6 +6,7 @@ import {
   tandemBubblePopLabel,
   tandemBubbleThreadLabel,
   tandemBubbleThreadToKeep,
+  tandemPathLabel,
 } from "@t3tools/client-runtime/tandem-board";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TandemBubble } from "@t3tools/contracts/tandemSession";
@@ -76,6 +77,7 @@ export function TandemBoardSection(props: {
   };
   return (
     <GroupedSection title={m(msg`Tandem live session on ${{ machine: props.label }}`)}>
+      {board === null ? null : <Note key="path">{m(tandemPathLabel(board.path))}</Note>}
       {result._tag === "Failure" ? (
         <Note key="failed" tone="danger">
           {m(msg("Couldn't reach Tandem's live session."))}

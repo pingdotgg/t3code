@@ -115,6 +115,7 @@ import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-defin
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
+  threadPullRequestKeyOf,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
   legacyThreadPullRequestKey,
@@ -576,6 +577,8 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** The next message corrects this turn, so the provider may keep its process. */
+  readonly keepProcess?: true;
 };
 export type QueuedRunEditCommand = Extract<
   OrchestrationV2Command,
@@ -952,6 +955,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.pull-request.merge-settlement":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -5965,6 +5969,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.metadata.update"
           | "thread.promote"
           | "thread.workspace.move"
+          | "thread.pull-request.merge-settlement"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
           | "thread.pull-request-link.sync"
@@ -6994,6 +6999,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.pull-request.merge-settlement": {
+          const settleOnMerge = { ...thread.settleOnMerge };
+          const keys = command.pullRequests.map(threadPullRequestKeyOf);
+          if (command.settleThread === null) {
+            const stale = keys.filter((key) => settleOnMerge[key] === true);
+            if (stale.length === 0) return thread;
+            for (const key of stale) delete settleOnMerge[key];
+          } else {
+            for (const key of keys) settleOnMerge[key] = command.settleThread;
+          }
+          return { ...thread, settleOnMerge, updatedAt: now };
+        }
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
@@ -7393,7 +7410,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    if (command.type === "thread.pull-request.watch" && updatedThread === thread) return;
+    if (
+      (command.type === "thread.pull-request.watch" ||
+        command.type === "thread.pull-request.merge-settlement") &&
+      updatedThread === thread
+    )
+      return;
     const eventType = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -7435,6 +7457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
+        case "thread.pull-request.merge-settlement":
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request.watch":
@@ -8647,8 +8670,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         };
         const awaitingReceipt =
           messageInput.providerTurnId !== null &&
-          session.reportsSteerAcceptance &&
-          (message.notification === undefined || isLaunchCompletion(message));
+          (isLaunchCompletion(message)
+            ? session.reportsSteerAcceptance || session.reportsLaunchNoticeReads
+            : session.reportsSteerAcceptance && message.notification === undefined);
         const turnItem: OrchestrationV2TurnItem = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -10073,7 +10097,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | {
+          readonly runId: RunId;
+          readonly reason: string;
+          readonly skipsHeldQueue?: true;
+          readonly keepProcess?: true;
+        }
       | undefined;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
@@ -10190,7 +10219,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A provider that can stop a turn but not restart it with new input runs a
     // restart as the next turn: first in the queue, with the running turn stopped.
     if (dispatchMode.type === "restart_active" && !isNativeMaintenanceCommand(command)) {
-      const targetRunId = dispatchMode.targetRunId;
+      const { targetRunId, keepProcess } = dispatchMode;
       const target = projection.runs.find((run) => run.id === targetRunId);
       const providerSessionId = projection.providerThreads.find(
         (candidate) => candidate.id === target?.providerThreadId,
@@ -10214,6 +10243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: target.id,
           reason: "Stopped to send a new message",
           skipsHeldQueue: true,
+          ...(keepProcess === undefined ? {} : { keepProcess }),
         };
         dispatchMode = { type: "queue_after_active" };
       }
@@ -10271,7 +10301,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           session.value.providerSession.capabilities.turns.activeSteeringInterruptsTools !== true &&
           // Only a steer receipt proves the model read a launch notice; elsewhere it queues.
-          (!launchNotice || session.value.reportsSteerAcceptance) &&
+          (!launchNotice ||
+            session.value.reportsSteerAcceptance ||
+            session.value.reportsLaunchNoticeReads) &&
           !(yield* stopReachedRun(command, command.threadId, active.id))
         ) {
           dispatchMode = { type: "steer_active", targetRunId: active.id };
@@ -10910,6 +10942,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRun: run,
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,
+          ...(queuedRunStop.keepProcess === undefined ? {} : { keepProcess: true }),
           now,
         });
       }
@@ -13605,9 +13638,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               runId: command.remoteResultRunId,
             },
           })).subagents[0];
+    // The parent already knows about its own confirmed cancel. A cancellation on the
+    // peer or a warning that the stop didn't reach it still needs to wake the parent.
+    const cancelledHere = command.status === "cancelled" && command.stoppedThere === "stopped";
     const now = yield* DateTime.now;
     const updatedTask: OrchestrationV2Subagent = {
-      ...task,
+      ...(cancelledHere ? cancelledAppOwnedTask(task, now) : task),
       remoteChild,
       status: command.status,
       result: command.result,
@@ -17999,6 +18035,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerThreadId: providerThread.id,
           providerTurnId: providerTurn.id,
           ...interruptScope,
+          ...(command.keepProcess === undefined ? {} : { keepProcess: command.keepProcess }),
         },
       } satisfies PendingOrchestrationEffectV2,
       ...additionalInterrupts.values(),
@@ -18160,6 +18197,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly releasesHold?: boolean;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
+      readonly keepProcess?: true;
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
@@ -18200,6 +18238,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: targetRunId,
             reason: input.reason,
             ...(stoppedBy === undefined ? {} : { stoppedBy }),
+            ...(input.keepProcess === undefined ? {} : { keepProcess: input.keepProcess }),
           },
           interruptEvents,
           interruptEffects,
@@ -20631,6 +20670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.group.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
+      case "thread.pull-request.merge-settlement":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
       case "thread.pull-request-link.sync":
@@ -21180,6 +21220,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Stopping an unlinked or already-stopped watch, or repeating an active watch, changes nothing.
           command.type === "thread.pull-request.watch" ||
+          // Most merges carry no settle choice and have none to clear.
+          command.type === "thread.pull-request.merge-settlement" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||

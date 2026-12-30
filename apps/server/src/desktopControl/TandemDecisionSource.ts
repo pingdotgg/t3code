@@ -18,6 +18,8 @@ export interface Situation {
 export interface Answer {
   readonly actions: ReadonlyArray<TandemAction>;
   readonly slip?: TandemIntentSlip | undefined;
+  /** Set by the cluster call, which counts the versions of the words itself. */
+  readonly from?: { readonly callId: string; readonly id: string; readonly heard: TandemHeard };
 }
 
 export type SourceEvent =
@@ -25,12 +27,16 @@ export type SourceEvent =
   | { readonly kind: "asked"; readonly heard: TandemHeard }
   /** Heard while Tandem slept: the user wants it back. Only a source that hears the audio can tell. */
   | { readonly kind: "wake" }
+  /** It answered, but nothing that can be read, and asks again only when something changes. */
+  | { readonly kind: "undecided" }
+  /** It hears the user now. Only for a source that hears the audio. */
+  | { readonly kind: "live" }
   /** It cannot decide now, so speech goes to the Tandem thread. */
   | { readonly kind: "failed"; readonly reason: string };
 
 /**
- * Who turns words into decisions: the subscription model now, the cluster call later. A source sets
- * its own pace and hands its decisions to the session it was opened by.
+ * Who turns words into decisions: a model on the user's subscription, or the cluster call. A source sets its
+ * own pace and hands its decisions to the session it was opened by.
  */
 export interface DecisionSource {
   readonly path: Exclude<TandemSessionPath, "thread">;

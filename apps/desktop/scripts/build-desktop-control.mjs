@@ -26,6 +26,7 @@ if (hostPlatform !== "darwin") {
   const sources = [
     "DesktopControl.swift",
     "StopSignal.swift",
+    "RequestLines.swift",
     "PointerEngine.swift",
     "CaptureEngine.swift",
     "FrameTiling.swift",
@@ -45,6 +46,10 @@ if (hostPlatform !== "darwin") {
     "VoiceEndpointing.swift",
     "LiveVoiceAudio.swift",
     "LiveVoiceClient.swift",
+    "TandemCall.swift",
+    "TandemCallFormat.swift",
+    "TandemCallHearing.swift",
+    "TandemCallPill.swift",
     "TandemGeometry.swift",
     "TandemCards.swift",
     "TandemCardPanel.swift",

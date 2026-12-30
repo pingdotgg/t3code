@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import type { PillEvent } from "./DesktopControl.ts";
 import { SPOKEN_REPLY_MAX_LENGTH } from "./PillRules.ts";
 import * as TandemBoardLogic from "./TandemBoard.ts";
+import type { CallLine, MicrophoneLine } from "./TandemCallSource.ts";
 import * as TandemSession from "./TandemSession.ts";
 
 /** What only the server knows about the pill; what is left out stays as it is. */
@@ -29,13 +30,31 @@ interface Pill {
   readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
   readonly screen: Effect.Effect<string | undefined>;
+  /** The pill opened, so a request about the screen is coming. */
+  readonly watch: Effect.Effect<void>;
   /** The words reached whoever acts on them, so batches chosen from now on are up to date. */
   readonly reached: (
     event: Extract<PillEvent, { readonly generation: number }>,
   ) => Effect.Effect<void>;
   /** Today's path: the words go to the pill's thread. */
   readonly toThread: (text: string) => Effect.Effect<void>;
+  /** The helper reads these lines at once, even during a batch; absent where there is no pill. */
+  readonly call?:
+    | {
+        readonly send: (line: CallLine | MicrophoneLine) => Effect.Effect<void>;
+        /** The helper ended, and its connection with it. */
+        readonly gone: Stream.Stream<void>;
+      }
+    | undefined;
 }
+
+const wordsOf = (event: Extract<PillEvent, { readonly id: string }>) => ({
+  id: event.id,
+  text: event.text,
+  typed: false,
+  rev: event.kind === "utterance" ? event.rev : undefined,
+  call: event.call,
+});
 
 /** The pill shows the newest of several things. */
 const newest = (board: TandemBoard) =>
@@ -48,11 +67,14 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   const scope = yield* Effect.scope;
   const speaking = yield* Ref.make<string | undefined>(undefined);
 
-  // Forked: the helper answers one request at a time, and an act batch can hold it for a while.
-  const look = pill.screen.pipe(
-    Effect.flatMap((summary) => (summary === undefined ? Effect.void : session.screen(summary))),
-    Effect.forkIn(scope),
-    Effect.asVoid,
+  // The helper answers one request at a time, and an act batch can hold it for a while. Whatever is
+  // heard meanwhile must not wait for that.
+  const aside = (request: Effect.Effect<void>) =>
+    Effect.asVoid(Effect.forkIn(request, scope, { startImmediately: true }));
+  const look = aside(
+    Effect.flatMap(pill.screen, (summary) =>
+      summary === undefined ? Effect.void : session.screen(summary),
+    ),
   );
   const status = Effect.fn("TandemSessionPill.status")(function* (board: TandemBoard) {
     if (board.path === "thread" || !(yield* session.on)) return;
@@ -61,6 +83,10 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
   });
 
   const listen = Effect.fn("TandemSessionPill.listen")(function* (state: TandemListeningState) {
+    if (state === "off" && pill.call !== undefined) {
+      yield* pill.call.send({ microphone: state });
+      return false;
+    }
     // First, so no word is taken between the microphone going on and the pill falling asleep.
     if (state !== "off") yield* pill.mood({ sleeping: state === "sleeping" });
     const listening = yield* pill.listen(state !== "off");
@@ -85,7 +111,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "reply":
           return pill.reply(output.text.slice(0, SPOKEN_REPLY_MAX_LENGTH), output.subjectChanged);
         case "listen":
-          return listen(output.state).pipe(Effect.ignore);
+          return Effect.void;
         case "decided":
           return Effect.flatMap(session.board, status);
         case "last-resort":
@@ -94,6 +120,25 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
     }),
     Effect.forkScoped,
   );
+
+  // On its own, as a reply waits for a batch and the microphone must not.
+  yield* session.outputs.pipe(
+    Stream.runForEach((output) =>
+      output.kind === "listen" && pill.call !== undefined
+        ? pill.call.send({ microphone: output.state })
+        : Effect.void,
+    ),
+    Effect.forkScoped,
+  );
+
+  const call = pill.call === undefined ? undefined : session.call;
+  if (call !== undefined && pill.call !== undefined) {
+    yield* call.lines.pipe(Stream.runForEach(pill.call.send), Effect.forkScoped);
+    yield* pill.call.gone.pipe(
+      Stream.runForEach(() => call.gone),
+      Effect.forkScoped,
+    );
+  }
 
   return {
     session,
@@ -108,17 +153,22 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
         case "opened":
           yield* session.opened;
           yield* look;
-          return false;
+          yield* aside(pill.watch);
+          return true;
         case "transcript":
           if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) yield* look;
-          yield* session.hear({ id: event.id, text: event.text, final: false, typed: false });
+          yield* session.hear({ ...wordsOf(event), final: false });
+          return true;
+        case "call":
+          if (call !== undefined) yield* call.take(event.said);
           return true;
         case "utterance": {
           // A draft is an early part of the transcript, which the session already has.
           const taken = event.final
-            ? yield* session.hear({ id: event.id, text: event.text, final: true, typed: false })
-            : (yield* session.board).path !== "thread";
-          if (taken) yield* pill.reached(event);
+            ? yield* session.hear({ ...wordsOf(event), final: true })
+            : (yield* session.board).path !== "thread" ||
+              (yield* session.hear({ ...wordsOf(event), final: false }));
+          if (taken) yield* aside(pill.reached(event));
           return taken;
         }
         case "prompt": {
@@ -131,8 +181,8 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
             typed: true,
           });
           if (!taken) return false;
-          yield* pill.reached(event);
-          yield* pill.show(true, newest(yield* session.board)?.status ?? "Thinking");
+          yield* aside(pill.reached(event));
+          yield* aside(pill.show(true, newest(yield* session.board)?.status ?? "Thinking"));
           return true;
         }
         case "closed":

@@ -194,6 +194,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
   it.effect.each([
+    { fds: {}, advertised: undefined },
+    { fds: { desktopTandemFd: 8, desktopTandemControlFd: 9 }, advertised: true },
+  ])("a Windows server has Tandem's pill only with an app to draw it ($advertised)", (app) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* makeServerConfig(yield* fs.makeTempDirectoryScoped());
+      yield* fs.makeDirectory(config.stateDir, { recursive: true });
+      const { capabilities } = yield* ServerEnvironment.ServerEnvironment.pipe(
+        Effect.flatMap((environment) => environment.getDescriptor),
+        Effect.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(layerEmptySecretStore),
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(ServerConfig.layer({ ...config, ...app.fds })),
+          ),
+        ),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+      expect(capabilities.tandemSurface).toBe(app.advertised);
+    }),
+  );
+  it.effect.each([
     { name: "missing", content: undefined },
     { name: "empty", content: "" },
   ])("concurrent initializers recover a $name environment id file", ({ content }) =>

@@ -93,8 +93,8 @@ revision (prefix changed) or a newly spoken stop word does. A new utterance leav
 Server to helper:
 `{"op":"ack","utterance":"u-…","rev":2,"outcome":"dispatched|duplicate|superseded|dropped"}`. Every
 revision gets exactly one terminal ack, including drafts the server coalesced away or dropped.
-Acks are events on the helper's output side, not replies on its one request lane, so they never
-wait behind a running batch. The helper resends an unacknowledged revision, same id and rev,
+An ack is a request like any other, so it waits behind a running batch, on the server's lock. Only
+`cancel-act` passes one ([19_desktop-control.md](19_desktop-control.md#helper-contract)). The helper resends an unacknowledged revision, same id and rev,
 after 2 s. This is at-least-once for as long as the helper process and its pipe live; there is no
 reconnect to the same helper, so a helper or server restart loses the in-flight utterance and the
 pill shows "Couldn't send", as today.
