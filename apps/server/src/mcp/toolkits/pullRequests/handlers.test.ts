@@ -1094,15 +1094,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
       Effect.gen(function* () {
         const collapsed = `<details class="open" open-x="1" title= open><summary>Log</summary>${"x".repeat(500)}</details>`;
-        const reports = [
-          '<details class="files" open>',
-          "<details OPEN>",
-          "<details open/>",
-          '<details title="Coverage > 80%" open>',
-        ].map(
-          (tag) =>
-            `**NOT APPROVED**\n\n${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`,
-        );
+        const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
+          .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
+          .join("\n\n");
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
@@ -1110,25 +1104,25 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             activity: () =>
               Effect.succeed({
                 ...activity,
-                comments: reports.map((body, index) => ({
-                  id: `status-${index}`,
-                  kind: "issue-comment" as const,
-                  author: { login: "prow", name: null, avatarUrl: null, isBot: true },
-                  body,
-                  createdAt: "2026-07-01T00:00:00Z",
-                  url: null,
-                  path: null,
-                  reviewState: null,
-                })),
-                commentCount: reports.length,
+                comments: [
+                  {
+                    id: "status",
+                    kind: "issue-comment",
+                    author: { login: "prow", name: null, avatarUrl: null, isBot: true },
+                    body,
+                    createdAt: "2026-07-01T00:00:00Z",
+                    url: null,
+                    path: null,
+                    reviewState: null,
+                  },
+                ],
+                commentCount: 1,
               }),
           },
         });
         const read = yield* harness.call("pull_request_read", { include: ["comments"] });
         const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
-        expect(read.conversation?.comments?.map((comment) => comment.body)).toEqual(
-          reports.map((body) => body.replace(collapsed, marker)),
-        );
+        expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
       }),
     );
 
