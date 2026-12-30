@@ -22,7 +22,7 @@ export function nextCodeFence(line: string, fence: string | undefined): string |
 
 /** The code blocks the composer draws: fences at the start of a line, closed or not. */
 export function composerCodeBlockRanges(text: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: Array<{ start: number; end: number; open?: true }> = [];
   let open: { fence: string; start: number } | null = null;
   let offset = 0;
   for (const line of text.split("\n")) {
@@ -36,6 +36,6 @@ export function composerCodeBlockRanges(text: string) {
     }
     offset = end + 1;
   }
-  if (open !== null) ranges.push({ start: open.start, end: text.length });
+  if (open !== null) ranges.push({ start: open.start, end: text.length, open: true });
   return ranges;
 }

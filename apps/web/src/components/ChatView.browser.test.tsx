@@ -37,6 +37,7 @@ import {
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
@@ -1554,6 +1555,42 @@ it("a confirmed sidebar rename shows the new title while the server is saving it
   expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
     thread.title,
   );
+});
+
+it("citing two subagents keeps the parent draft and both sources without sending", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-cite", 1);
+  const children = ["first", "second"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: parent.id,
+  }));
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  using _environment = installFakeEnvironment([parent, ...children]);
+  useComposerDraftStore.getState().setPrompt(parentRef, "Compare these findings.");
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveTextContent("Compare these findings.");
+  for (const child of children) {
+    act(() => useRightPanelStore.getState().openThread(parentRef, child.id));
+    const answer = page.getByText(`Answer 0 for ${child.id}.`);
+    await expect.element(answer).toBeVisible();
+    const text = answer.element().firstChild!;
+    window.getSelection()!.setBaseAndExtent(text, 0, text, 6);
+    const cite = page.getByRole("button", { name: "Cite in parent chat" });
+    await expect.element(cite).toBeVisible();
+    await userEvent.click(cite);
+  }
+  const prompt = readComposerDraftPrompt(parentRef)!;
+  expect(prompt.startsWith("Compare these findings. ")).toBe(true);
+  expect(collectAssistantCitations(prompt).map(({ citation }) => citation)).toMatchObject(
+    children.map((child) => ({
+      threadId: child.id,
+      messageId: child.items[1]!.id,
+      text: "Answer",
+    })),
+  );
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
 });
 
 it("/fork in an embedded side chat forks from its last completed response", async () => {

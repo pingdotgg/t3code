@@ -538,7 +538,7 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly canCiteInThread?: boolean;
-  readonly onCiteAssistantText?: (citation: AssistantCitation) => boolean;
+  readonly onCiteAssistantText?: (citation: AssistantCitation, onInserted?: () => void) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
 }
 
@@ -2507,8 +2507,8 @@ function renderFeedEntry(
         citeItemId={props.canCiteInThread ? entry.itemId : undefined}
         onCite={
           props.onCiteAssistantText &&
-          ((text) =>
-            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text)) ?? false)
+          ((text, onInserted) =>
+            props.onCiteAssistantText?.(htmlRenderCitation(props, entry.itemId, text), onInserted))
         }
         environmentId={props.environmentId}
         threadId={props.threadId}

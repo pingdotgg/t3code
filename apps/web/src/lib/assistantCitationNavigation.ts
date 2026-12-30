@@ -6,7 +6,10 @@ import * as Atom from "effect/reactivity/Atom";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   useRouter,
   type AnyRouter,
@@ -28,7 +31,10 @@ import {
   revealThreadPopout,
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
+import { getClientSettings } from "~/hooks/useSettings";
+import { readThreadShell } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
+import { resolveThreadRouteRef } from "../threadRoutes";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -131,6 +137,32 @@ export function assistantCitationRoute(
     hash: assistantCitationHash(citation),
     resetScroll: false,
   };
+}
+
+/**
+ * Opens a quoted read-only subagent as a tab when its parent is the page of the click, and returns
+ * that parent. Runs on the click, so mounted quotes do not subscribe to the route.
+ */
+export function openCitedSubagentTab(
+  router: Pick<AnyRouter, "state">,
+  citation: AssistantCitation,
+): ThreadId | null {
+  const sourceRef = scopeThreadRef(citation.environmentId, citation.threadId);
+  const source = readThreadShell(sourceRef)?.source;
+  const page = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+  if (
+    !source ||
+    !isProviderNativeSubagentThread(source) ||
+    page?.environmentId !== citation.environmentId ||
+    page.threadId !== source.lineage.parentThreadId ||
+    getClientSettings().sideThreadOpenTarget !== "panel" ||
+    isThreadPoppedOut(page) ||
+    isThreadPoppedOut(sourceRef)
+  ) {
+    return null;
+  }
+  useRightPanelStore.getState().openThread(page, citation.threadId);
+  return page.threadId;
 }
 
 /** A fresh activation lets the same link reveal its source again after dismissal. */

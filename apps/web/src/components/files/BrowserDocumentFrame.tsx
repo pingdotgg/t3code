@@ -374,6 +374,7 @@ function FileDocument(props: {
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
+  readonly citesInParent?: boolean | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -691,6 +692,7 @@ export function HtmlRenderDocument(props: {
           }}
           tooLong={!!tooLong}
           onCite={props.onCite && cite}
+          citesInParent={props.citesInParent}
           onAskInSideChat={props.onAskInSideChat && askInSideChat}
           dismiss={() => setSelection(null)}
         />

@@ -1,3 +1,8 @@
+import {
+  appendAssistantCitation,
+  canReceiveParentCitation,
+  subagentCitationParent,
+} from "@t3tools/client-runtime/composer-editor/assistant-citations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -125,6 +130,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -143,7 +149,11 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  readEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -159,7 +169,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -212,7 +226,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages, m as mNow } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -631,17 +645,69 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
-/** Inserts an assistant citation chip into the thread's composer and focuses it. */
-export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
+/**
+ * Inserts an assistant citation chip into the thread's composer and focuses it. A read-only
+ * subagent has no composer, so its quote goes to the parent's draft once the user confirms.
+ * `closeSource` closes the sheet the quote was picked in. It runs after any alert is answered: iOS
+ * drops an alert presented over a closing sheet.
+ */
+export async function insertComposerCitation(
+  ref: ScopedThreadRef,
+  citation: AssistantCitation,
+  closeSource?: () => void,
+): Promise<boolean> {
+  const parent = subagentCitationParent(
+    appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref)),
+  );
+  if (parent) return citeInParent(parent, citation, closeSource);
+  closeSource?.();
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const inserter = citationInserters.get(key);
   if (inserter) return inserter(citation);
-  const current = readComposerDraft(key).text;
-  const prefix = leadingBoundary(current, current.length);
-  const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
-  if (!assistantCitationDraftWithinLimit(next)) return false;
+  const next = appendAssistantCitation(readComposerDraft(key).text, citation);
+  if (next === null) return false;
   setComposerDraftText(key, next);
+  return true;
+}
+
+async function citeInParent(
+  parent: ScopedThreadRef,
+  citation: AssistantCitation,
+  closeSource?: () => void,
+) {
+  const choice = await showAlert(mNow(msg("Cite selection")), "", [
+    { title: mNow(msg("Cancel")), style: "cancel" },
+    { title: mNow(msg("Cite in parent chat")) },
+  ]);
+  if (choice !== 1) return false;
+  const key = draftKeyOf(parent);
+  if (
+    !appAtomRegistry.get(composerDraftsReadyAtom) ||
+    hasQueuedDictationSend(key) ||
+    globalVoiceSession.getSnapshot().ownerKey === key ||
+    !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
+    !canReceiveParentCitation(
+      appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
+    )
+  ) {
+    void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+    return false;
+  }
+  const text = appendAssistantCitation(readComposerDraft(key).text, citation);
+  if (text === null) {
+    void showAlert(
+      mNow(msg("Could not add quote")),
+      mNow(
+        msg(
+          "This quote would make the message too long to send. Shorten the draft or select less text.",
+        ),
+      ),
+    );
+    return false;
+  }
+  closeSource?.();
+  queueComposerDraft(parent, text, "append");
   return true;
 }
 

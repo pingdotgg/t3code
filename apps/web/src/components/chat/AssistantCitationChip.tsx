@@ -5,7 +5,7 @@ import {
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
@@ -23,6 +23,7 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
+  openCitedSubagentTab,
   useSideChatParentId,
 } from "../../lib/assistantCitationNavigation";
 import { isHTMLElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
@@ -42,6 +43,7 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
+  const router = useRouter();
   const parentThreadId = useSideChatParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
@@ -53,7 +55,11 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
         return;
       }
       event.preventDefault();
-      openAssistantCitation(navigate, citation, parentThreadId);
+      openAssistantCitation(
+        navigate,
+        citation,
+        parentThreadId ?? openCitedSubagentTab(router, citation),
+      );
     },
   };
 }

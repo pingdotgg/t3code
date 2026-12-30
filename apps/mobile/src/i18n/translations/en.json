@@ -5375,6 +5375,8 @@
   "53207498f814efe0": "Mixed · Set off",
   "fd569def3acc6750": "Mixed · Set on",
   "8068c7a69e78a089": "Dismiss message",
+  "e3a12b1c915955c7": "Cite selection",
+  "19590583fe9013ce": "Cite in parent chat",
   "95e2dbc011342486": ["Decrease ", ["label"]],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "878dfa56ffa95ed2": ["Increase ", ["label"]],

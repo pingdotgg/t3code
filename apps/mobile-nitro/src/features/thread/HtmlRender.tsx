@@ -90,7 +90,7 @@ function htmlRenderResource(attachmentId: string, title: string) {
  */
 function HtmlRenderFrame(props: {
   readonly uri: string;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string) => Promise<boolean>) | undefined;
   readonly nested: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
@@ -205,7 +205,9 @@ function HtmlRenderFrame(props: {
               );
               return;
             }
-            if (props.onCite?.(selected)) setSelected("");
+            void props.onCite?.(selected).then((inserted) => {
+              if (inserted) setSelected((current) => (current === selected ? "" : current));
+            });
           }}
         >
           <Text color={colors.foreground}>
@@ -414,12 +416,12 @@ export function HtmlRenderScreen() {
           uri={page.uri}
           onCite={
             params.citeItemId && !locked
-              ? (text) => {
-                  const inserted = insertComposerCitation(
+              ? async (text) => {
+                  const inserted = await insertComposerCitation(
                     params,
                     htmlRenderCitation(params, params.citeItemId!, text),
                   );
-                  if (inserted) navigation.goBack();
+                  if (inserted && navigation.isFocused()) navigation.goBack();
                   return inserted;
                 }
               : undefined

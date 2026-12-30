@@ -79,7 +79,7 @@ type CitationSheetTarget =
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly markdown: string;
-      readonly onCite: (citation: AssistantCitation) => void;
+      readonly onCite: (citation: AssistantCitation, closeSheet: () => void) => void;
     };
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
@@ -157,7 +157,7 @@ export function openQuoteAssistantMessageSheet(input: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly markdown: string;
-  readonly onCite: (citation: AssistantCitation) => void;
+  readonly onCite: (citation: AssistantCitation, closeSheet: () => void) => void;
 }): void {
   const session = ++sessions;
   presentCitationSheet({ kind: "pick", session, ...input }, mNow(msg("Quote message")));
@@ -305,10 +305,7 @@ function CitationSheetHost() {
       threadId={target.threadId}
       messageId={target.messageId}
       markdown={target.markdown}
-      onCite={(citation) => {
-        dismissCitationSheet(target.session);
-        target.onCite(citation);
-      }}
+      onCite={(citation) => target.onCite(citation, () => dismissCitationSheet(target.session))}
       onClose={() => dismissCitationSheet(target.session)}
     />
   );

@@ -5,6 +5,10 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
+import {
+  appendAssistantCitation,
+  canReceiveParentCitation,
+} from "@t3tools/client-runtime/composer-editor/assistant-citations";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -269,7 +273,11 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
-import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
+import {
+  backgroundVoiceInput,
+  hasPresentedActiveVoiceInput,
+  hasActiveVoiceInput,
+} from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
@@ -319,6 +327,7 @@ import {
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
   composerTargetKey,
+  readComposerDraftPrompt,
   useComposerDraftStore,
   DraftId,
 } from "../composerDraftStore";
@@ -3043,6 +3052,38 @@ export default function ChatView(props: ChatViewProps) {
     };
   })();
   const openOriginStable = useStableCallback(() => originLink?.open?.());
+  const citationParent = isProviderSubagent && origin?.kind === "subagent" ? origin.ref : null;
+  const parentWritable = useQuietThreadShellSelector(citationParent, canReceiveParentCitation);
+  const canOperateParent = useEnvironmentScope(
+    citationParent?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const canCiteInParent = parentWritable && canOperateParent && canOperateThread;
+  const citeInParent = useStableCallback((citation: AssistantCitation) => {
+    if (!canCiteInParent || !citationParent) return false;
+    const draft = readComposerDraftPrompt(citationParent);
+    if (draft === null || hasActiveVoiceInput(composerTargetKey(citationParent))) {
+      toastManager.add({ type: "warning", title: gt`The composer is not ready` });
+      return false;
+    }
+    const next = appendAssistantCitation(draft, citation);
+    if (next === null) {
+      toastManager.add({
+        type: "warning",
+        title: gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+      });
+      return false;
+    }
+    setComposerDraftPrompt(citationParent, next);
+    if (originLink?.open) {
+      toastManager.add({
+        type: "success",
+        title: gt`Added quote to parent draft`,
+        actionProps: { children: gt`Open draft`, onClick: originLink.open },
+      });
+    }
+    return true;
+  });
   // A fork names its source where it branched off, and a launch in its first message.
   const timelineOriginLink =
     originLink === null || originLink.kind === "fork" || originLink.kind === "launched"
@@ -4348,7 +4389,11 @@ export default function ChatView(props: ChatViewProps) {
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
-                  onCiteAssistantText={citeAssistantTextStable}
+                  {...(!isProviderSubagent
+                    ? { onCiteAssistantText: citeAssistantTextStable }
+                    : canCiteInParent
+                      ? { onCiteAssistantText: citeInParent, citesInParent: true }
+                      : {})}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }

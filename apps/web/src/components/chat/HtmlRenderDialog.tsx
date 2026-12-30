@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly citesInParent?: boolean | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?:
     | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
@@ -80,6 +81,7 @@ export function HtmlRenderDialog(props: {
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
                   onCite={props.onCite}
+                  citesInParent={props.citesInParent}
                   onAskInSideChat={props.onAskInSideChat}
                   onSelectionHandled={props.onClose}
                   onUnhandledEscape={props.onClose}

@@ -330,6 +330,7 @@
     "./provider-clients": "./src/providerClients.ts",
     "./provider-instance-ids": "./src/providerInstanceIds.ts",
     "./pull-request-references": "./src/pullRequestReferences.ts",
+    "./composer-editor/assistant-citations": "./src/composerEditor/assistantCitations.ts",
     "./composer-editor/rich-text": "./src/composerEditor/richText.ts",
     "./composer-editor/rich-text-doc": "./src/composerEditor/richTextDoc.ts",
     "./composer-editor/markdown-source": "./src/composerEditor/markdownSource.ts",

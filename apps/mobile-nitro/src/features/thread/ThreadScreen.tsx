@@ -1,6 +1,11 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canReceiveParentCitation,
+  subagentCitationParent,
+} from "@t3tools/client-runtime/composer-editor/assistant-citations";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -479,6 +484,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
+const NO_CITATION_PARENT = Atom.make(null);
+
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const bottomInset = useBottomInset();
@@ -758,6 +765,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
   const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
+  const citationParent = subagentCitationParent(shell);
+  const canOperateParent = useEnvironmentScope(
+    citationParent?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const parentWritable = useAtomValue(
+    citationParent
+      ? environmentThreadShells.quietThreadShellAtom(citationParent)
+      : NO_CITATION_PARENT,
+    canReceiveParentCitation,
+  );
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
@@ -1451,7 +1469,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           activeWorkStartedAt={activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
-          canQuoteBase={hasComposer && canOperate}
+          canQuoteBase={canOperate && (hasComposer || (canOperateParent && parentWritable))}
           openAgents={openAgents}
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
@@ -2158,7 +2176,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
-      onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onQuote: (citation, closeSource) =>
+        void insertComposerCitation(threadRef, citation, closeSource),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {

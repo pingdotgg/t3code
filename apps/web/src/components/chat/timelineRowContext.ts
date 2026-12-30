@@ -57,6 +57,7 @@ export interface TimelineRowSharedState {
   onCiteAssistantText:
     | ((citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
     | undefined;
+  citesInParent?: boolean | undefined;
   onAskAssistantTextInSideChat: ((citation: AssistantCitation) => boolean) | undefined;
   citationRequest: AssistantCitationTarget | null;
   /** Absent hides "Reply", as in the guest view. */

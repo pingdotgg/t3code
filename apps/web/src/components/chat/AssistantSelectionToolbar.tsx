@@ -41,6 +41,7 @@ export function AssistantSelectionToolbar({
   isWorking,
   threadRef,
   onCite,
+  citesInParent,
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
@@ -49,6 +50,7 @@ export function AssistantSelectionToolbar({
   isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  citesInParent?: boolean | undefined;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
@@ -263,6 +265,7 @@ export function AssistantSelectionToolbar({
       citeButtonRef={citeButtonRef}
       tooLong={tooLong}
       onCite={onCite && cite}
+      citesInParent={citesInParent}
       onAskInSideChat={onAskInSideChat && askInSideChat}
       onRead={readable ? read : undefined}
       dismiss={dismiss}

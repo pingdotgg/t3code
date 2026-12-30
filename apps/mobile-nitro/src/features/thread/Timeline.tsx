@@ -143,7 +143,7 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly canQuoteBase: boolean;
-  readonly onQuote: (citation: AssistantCitation) => void;
+  readonly onQuote: (citation: AssistantCitation, closeSource?: () => void) => void;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
