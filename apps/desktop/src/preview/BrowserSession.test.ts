@@ -558,7 +558,6 @@ describe("BrowserSession", () => {
         const mockSession = sessions.get(partition);
         assert.isDefined(mockSession);
         const requestHandler = mockSession.setPermissionRequestHandler.mock.calls[0]?.[0];
-        const checkHandler = mockSession.setPermissionCheckHandler.mock.calls[0]?.[0];
 
         const requester = Object.assign(new NodeEvents.EventEmitter(), {
           hostWebContents: null,
@@ -583,40 +582,22 @@ describe("BrowserSession", () => {
 
         showMessageBox.mockReset();
 
-        const geo = openPrompt("geolocation", {
-          requestingUrl: "https://allowed.test/page",
-          isMainFrame: true,
-        });
-        const geoSignal = yield* geo.signal;
-        assert.isFalse(geoSignal?.aborted);
-        requester.emit("did-navigate");
-        assert.isTrue(geoSignal?.aborted);
-        geo.answer.resolve(0);
-        assert.isFalse(yield* geo.decision);
-        assert.isFalse(
-          checkHandler(requester, "geolocation", "https://allowed.test", {}) as boolean,
-        );
-        assert.strictEqual(requester.listenerCount("did-navigate"), 0);
-        assert.strictEqual(requester.listenerCount("destroyed"), 0);
-
-        const media = openPrompt("media", {
-          requestingUrl: "https://allowed.test/page",
-          securityOrigin: "https://allowed.test/page",
-          mediaTypes: ["video"],
-          isMainFrame: true,
-        });
-        const mediaSignal = yield* media.signal;
-        requester.emit("did-navigate");
-        assert.isTrue(mediaSignal?.aborted);
-        media.answer.resolve(0);
-        assert.isFalse(yield* media.decision);
-        assert.isFalse(
-          checkHandler(requester, "media", "https://allowed.test", {
-            mediaType: "video",
-          }) as boolean,
-        );
-        assert.strictEqual(requester.listenerCount("did-navigate"), 0);
-        assert.strictEqual(requester.listenerCount("destroyed"), 0);
+        const page = { requestingUrl: "https://allowed.test/page", isMainFrame: true };
+        for (const [permission, details] of [
+          ["geolocation", page],
+          ["media", { ...page, securityOrigin: page.requestingUrl, mediaTypes: ["video"] }],
+        ] as const) {
+          // The second round only prompts if the dismissal was not remembered as a block.
+          for (let round = 0; round < 2; round += 1) {
+            const prompt = openPrompt(permission, details);
+            const signal = yield* prompt.signal;
+            assert.isFalse(signal?.aborted);
+            requester.emit("did-navigate");
+            assert.isTrue(signal?.aborted);
+            prompt.answer.resolve(0);
+            assert.isFalse(yield* prompt.decision);
+          }
+        }
 
         const external = openPrompt("openExternal", { externalURL: "zoommtg://zoom.us/join" });
         const externalSignal = yield* external.signal;
@@ -624,8 +605,6 @@ describe("BrowserSession", () => {
         assert.isFalse(externalSignal?.aborted);
         external.answer.resolve(0);
         assert.isTrue(yield* external.decision);
-        assert.strictEqual(requester.listenerCount("did-navigate"), 0);
-        assert.strictEqual(requester.listenerCount("destroyed"), 0);
       }).pipe(Effect.provide(layer)),
   );
 

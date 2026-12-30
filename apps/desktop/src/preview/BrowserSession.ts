@@ -371,6 +371,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       readonly buttons: readonly [allow: string, deny: string];
       readonly message: string;
       readonly detail?: string;
+      /** Off for deep links: a page often moves on right after it opens one. */
       readonly dismissOnNavigate?: boolean;
     },
     callback: (answer: boolean | undefined) => void,
@@ -383,14 +384,12 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     const dismiss = new AbortController();
     const abandon = () => dismiss.abort();
     requester?.once("destroyed", abandon);
-    if (prompt.dismissOnNavigate) requester?.on("did-navigate", abandon);
+    if (prompt.dismissOnNavigate) requester?.once("did-navigate", abandon);
     const settle = (answer: boolean | undefined) =>
       Effect.sync(() => {
         permissionPromptOpen = false;
-        if (requester && !requester.isDestroyed()) {
-          requester.off("destroyed", abandon);
-          if (prompt.dismissOnNavigate) requester.off("did-navigate", abandon);
-        }
+        requester?.off("destroyed", abandon);
+        requester?.off("did-navigate", abandon);
         callback(dismiss.signal.aborted || requester?.isDestroyed() ? undefined : answer);
       });
     runFork(
