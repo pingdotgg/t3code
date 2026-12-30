@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { readPairingAppLinkPath } from "@t3tools/shared/remote";
 
 /**
  * The Expo dev client launches the app via
@@ -15,6 +16,18 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
     !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
+}
+
+/**
+ * The `t3code://pair?pairingUrl=…` link `t3 pair` prints opens the Add Environment form with only
+ * the pairing URL: the link cannot ask for `autoConnect` or name a saved environment. Direct mode,
+ * because the link is for one host and has nothing to do with a T3 Connect account.
+ */
+export function pairingAppLinkPath(path: string): string {
+  const pairingUrl = readPairingAppLinkPath(path);
+  return pairingUrl
+    ? `connections/new?${new URLSearchParams({ pairingUrl, mode: "direct" })}`
+    : path;
 }
 
 /**

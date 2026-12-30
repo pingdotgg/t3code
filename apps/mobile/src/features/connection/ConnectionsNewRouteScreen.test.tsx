@@ -113,7 +113,6 @@ vi.mock("./environmentSections", () => ({
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
-  pairingLinksAllowed: () => __DEV__,
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
@@ -168,6 +167,30 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("fills the form from a pairing link in release builds and connects only on submit", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.connectPress.mockReset();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!.value;
+
+  try {
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{ params: { pairingUrl: "https://a.example/pair#token=a-code", mode: "direct" } }}
+        />,
+      ),
+    );
+    expect([field("Address"), field("Code")]).toEqual(["https://a.example", "a-code"]);
+    expect(harness.connectPress).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
   }

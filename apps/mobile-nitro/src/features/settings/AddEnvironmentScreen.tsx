@@ -53,7 +53,7 @@ export function AddEnvironmentScreen() {
       mountedRef.current = false;
     };
   }, []);
-  // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
+  // A pairing link (`t3nitro://pair?pairingUrl=…`) fills the form; it never connects.
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);

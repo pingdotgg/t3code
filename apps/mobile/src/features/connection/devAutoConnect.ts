@@ -71,35 +71,39 @@ async function connect(pairingUrl: string) {
 }
 
 /**
- * `routeFor` makes a pairing an "Add route" to a saved environment, which skips the guard against
- * a pairing taking over that environment's id. Only in-app navigation may set it, never a link.
+ * `routeFor` and `linked` make a pairing an "Add route" to a saved environment, which skips the
+ * guard against a pairing taking over that environment's id. Only in-app navigation may set them,
+ * never a link.
  */
 export function withoutPairingTarget(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
   return updateLinkedRoute(state, PAIRING_FORM_ROUTES, (route) => {
-    if (route.params === undefined || !("routeFor" in route.params)) return route;
-    const { routeFor: _routeFor, ...params } = route.params as { readonly routeFor?: unknown };
+    if (!route.params) return route;
+    const {
+      routeFor: _routeFor,
+      linked: _linked,
+      ...params
+    } = route.params as { readonly routeFor?: unknown; readonly linked?: unknown };
     return { ...route, params };
   });
 }
 
 /**
- * Pairing links prefill and auto-connect only in development and in mobile:metrics' release
- * bundles, the one production bundle built with the probe flag; store builds never set it.
+ * A pairing link connects by itself only in development and in mobile:metrics' release bundles,
+ * the one production bundle built with the probe flag; store builds never set it.
  */
-export const pairingLinksAllowed = () =>
-  __DEV__ || process.env.EXPO_PUBLIC_T3_BEHAVIOR_PROBE === "1";
+const autoConnectAllowed = () => __DEV__ || process.env.EXPO_PUBLIC_T3_BEHAVIOR_PROBE === "1";
 
 /**
  * `connections/new?pairingUrl=…&autoConnect=1` (or `settings/environment-new?…`) pairs from the
- * link itself, so a remount of the form never pairs twice. Production builds ignore the flag so
- * a link can never pair with an attacker-chosen host.
+ * link itself, so a remount of the form never pairs twice. Production builds ignore the flag: there
+ * a link only fills the form, so it can never pair with an attacker-chosen host unseen.
  */
 export function startDevAutoConnect(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
-  if (!pairingLinksAllowed()) return state;
+  if (!autoConnectAllowed()) return state;
   const route = findLinkedRoute(state, PAIRING_FORM_ROUTES);
   if (route === undefined) return state;
   const params = (route.params ?? {}) as {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
+import {
+  buildPairingAppLink,
+  readPairingAppLink,
+  readPairingAppLinkPath,
+  resolveRemotePairingTarget,
+} from "./remote.ts";
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -80,5 +85,15 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+  });
+
+  it("reads only the pairing url from an app-relative pair path", () => {
+    const pairingUrl = "https://vps.example.com/pair#token=ABC123";
+    const query = new URLSearchParams({ pairingUrl });
+    expect(readPairingAppLinkPath(`pair?${query}&autoConnect=1&routeFor=env-1`)).toBe(pairingUrl);
+    expect(readPairingAppLinkPath(`/pair/?${query}`)).toBe(pairingUrl);
+    expect(readPairingAppLinkPath("pair?pairingUrl=%20")).toBeNull();
+    expect(readPairingAppLinkPath(`pair/other?${query}`)).toBeNull();
+    expect(readPairingAppLinkPath(`pair#${query}`)).toBeNull();
   });
 });

@@ -183,6 +183,19 @@ describe("parseAppLink", () => {
     ).toEqual({ kind: "settings", screen: { name: "AddEnvironment", pairingUrl } });
   });
 
+  it("fills a direct Add Environment from the pair link of any app scheme", () => {
+    const pairingUrl = "https://box.example/pair#token=abc";
+    const encoded = encodeURIComponent(pairingUrl);
+    for (const scheme of ["t3nitro", "t3nitro-dev", "t3code"]) {
+      expect(parseAppLink(`${scheme}://pair?pairingUrl=${encoded}&autoConnect=1`)).toEqual({
+        kind: "settings",
+        screen: { name: "AddEnvironment", pairingUrl, mode: "direct" },
+      });
+    }
+    expect(parseAppLink(`https://app.t3.codes/pair?pairingUrl=${encoded}`)).toBeNull();
+    expect(parseAppLink("t3nitro://pair")).toBeNull();
+  });
+
   it("ignores parameters in a URL fragment", () => {
     expect(parseAppLink("https://app.t3.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
     expect(parseAppLink("t3nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({

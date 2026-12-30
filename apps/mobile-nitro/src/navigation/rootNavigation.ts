@@ -658,8 +658,8 @@ export function openAppLink(link: AppLink): void {
         container.navigate("Tabs", { screen: "SettingsTab" });
         container.dispatch({
           type: "SET_PARAMS",
-          // A link names its own machine, so it is no longer about the one a route was added to.
-          payload: { params: { ...params, routeFor: undefined } },
+          // SET_PARAMS merges. A link names its own machine, so nothing of the earlier target stays.
+          payload: { params: { mode: undefined, ...params, routeFor: undefined } },
           source: top.key,
           target: stack.key,
         });

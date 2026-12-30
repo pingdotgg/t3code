@@ -202,6 +202,16 @@ export const readPairingAppLink = (value: string): string | null => {
   return url.searchParams.get(PAIRING_APP_LINK_PARAM)?.trim() || null;
 };
 
+/**
+ * Reads the pairing URL from the app-relative `pair?pairingUrl=…` path a mobile link router is left
+ * with once it has stripped the scheme. Other parameters are ignored.
+ */
+export const readPairingAppLinkPath = (appPath: string): string | null => {
+  const match = /^\/?pair\/?(?:\?([^#]*))?(?:#.*)?$/.exec(appPath);
+  if (!match) return null;
+  return new URLSearchParams(match[1] ?? "").get(PAIRING_APP_LINK_PARAM)?.trim() || null;
+};
+
 export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;
