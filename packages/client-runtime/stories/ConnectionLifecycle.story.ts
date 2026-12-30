@@ -847,6 +847,42 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "reconnects over a paired LAN soon after a long host outage while T3 Connect is down [#68967]",
+    () => {
+      const lan = "http://192.168.1.63:3773";
+      const tunnel = "https://tunnel-lan-return.example.test";
+      const box = Story.Host.define("env-lan-return", {
+        label: "LAN Return",
+        httpBaseUrl: lan,
+        aliasOrigins: [tunnel],
+      });
+
+      return Story.make({
+        name: "paired-lan-returns-during-relay-outage",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
+        Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan-return" }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        Story.advance("31 seconds"),
+
+        Auth.setRelay(box, { connectFault: { kind: "silent" } }),
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
+        Story.Host.dropSockets(box),
+        ...Array.from({ length: 60 }, () => Story.advance("10 seconds")),
+        Story.Client.expectPhase(box, "backoff"),
+
+        Connection.setEndpoint(box, { origin: lan, httpSilent: false, socketSilent: false }),
+        ...Array.from({ length: 60 }, () => Story.advance("1 second")),
+        Story.Client.expectConnected(box),
+        Connection.expectState(box, { prepared: { httpBaseUrl: lan } }),
+      );
+    },
+  );
+
+  it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {
       const lan = "http://192.168.1.62:3773";
