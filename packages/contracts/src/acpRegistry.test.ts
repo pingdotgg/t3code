@@ -24,6 +24,17 @@ describe("ACP Registry contracts", () => {
     ).toBe("https://cdn.agentclientprotocol.com/registry/v1/latest/pi-acp.svg");
     expect(
       resolveOfficialAcpRegistryIconUrl(
+        "https://cdn.agentclientprotocol.com/registry/icons/gemini.png",
+      ),
+    ).toBe("https://cdn.agentclientprotocol.com/registry/icons/gemini.png");
+    expect(
+      resolveOfficialAcpRegistryIconUrl("http://cdn.agentclientprotocol.com/icon.png"),
+    ).toBeNull();
+    expect(
+      resolveOfficialAcpRegistryIconUrl("https://cdn.agentclientprotocol.com:8443/icon.png"),
+    ).toBeNull();
+    expect(
+      resolveOfficialAcpRegistryIconUrl(
         "https://cdn.agentclientprotocol.com.evil/registry/v1/latest/pi-acp.svg",
       ),
     ).toBeNull();

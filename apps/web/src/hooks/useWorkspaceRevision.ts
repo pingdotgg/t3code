@@ -159,7 +159,9 @@ function threadChatGitStatusAtom(
           chatGitStatusAtom(
             pending
               ? revisionedQuery(status, undefined, { startedUnder: statusRevision })
-              : revisionedQuery(status, mutationId === null ? undefined : statusRevision),
+              : revisionedQuery(status, mutationId === null ? undefined : statusRevision, {
+                  subscription: true,
+                }),
           ),
         );
       }).pipe(Atom.withEquality(Equal.equals));
