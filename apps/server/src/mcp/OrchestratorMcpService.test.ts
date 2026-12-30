@@ -68,6 +68,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -1430,7 +1431,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
-      const sendAs = (trigger: { readonly id: string; readonly createdBy: "user" | "agent" }) =>
+      const sendAs = (
+        trigger: { readonly id: string; readonly createdBy: "user" | "agent" },
+        verdict: TandemApprovals.Verdict = "free",
+      ) =>
         Effect.gen(function* () {
           const sent = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
           const sender = makeThreadProjection(senderId, {
@@ -1450,6 +1454,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            yield* (yield* TandemApprovals.TandemApprovals).serve({
+              check: () => Effect.succeed(verdict),
+              declined: () => Effect.void,
+            });
             yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
           }).pipe(
             Effect.provide(
@@ -1476,7 +1484,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                         }),
                       ),
                   }),
-              }),
+              }).pipe(Layer.provideMerge(TandemApprovals.layer)),
             ),
           );
           const [input] = yield* Ref.get(sent);
@@ -1495,6 +1503,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         createdBy: "agent",
         senderThreadId: senderId,
       });
+
+      // For a bubble the approval on record decides, whichever words its run began with.
+      const draft = { id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}b1`, createdBy: "user" } as const;
+      assert.deepEqual(yield* sendAs(draft, "approved"), {
+        createdBy: "user",
+        senderThreadId: senderId,
+      });
+      const typed = { id: `${TANDEM_MESSAGE_ID_PREFIX}3`, createdBy: "user" } as const;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(sendAs(typed, "refused"))));
 
       const draftExit = yield* Effect.exit(
         sendAs({ id: `${TANDEM_DRAFT_MESSAGE_ID_PREFIX}u-1:1`, createdBy: "user" }),

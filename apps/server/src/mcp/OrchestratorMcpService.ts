@@ -4,6 +4,7 @@ import { TANDEM_DRAFT_MESSAGE_ID_PREFIX } from "@t3tools/contracts/desktopContro
 import { TANDEM_MESSAGE_ID_PREFIX } from "@t3tools/contracts/desktopControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as TandemApprovals from "../desktopControl/TandemApprovals.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botsFolderRoot } from "../bots/BotWorkspace.ts";
 import { BOT_CREATE_THREADS_TOOL, botToolAllowed } from "../bots/toolPolicy.ts";
@@ -2035,6 +2036,7 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const sql = yield* SqlClient.SqlClient;
   const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
+  const approvals = yield* Effect.serviceOption(TandemApprovals.TandemApprovals);
   const capturedServerConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const capturedPath = yield* Effect.serviceOption(Path.Path);
   const capturedFileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
@@ -5524,10 +5526,26 @@ const make = Effect.gen(function* () {
         operation: "thread-send",
       });
       // Tandem passes on the user's own request once finished, so the target treats it as typed there.
+      const toAnother = target.thread.id !== parent?.thread.id;
+      // A bubble passes something on only once the user approved it, which makes it theirs.
+      const approval =
+        toAnother && parent !== undefined && Option.isSome(approvals)
+          ? yield* approvals.value.check({
+              threadId: parent.thread.id,
+              action: "send",
+              tool: "t3_thread_send",
+              input: { to: target.thread.title, message: input.message },
+            })
+          : ("free" as const);
+      if (approval === "refused") {
+        return yield* failure("invalid_request", TandemApprovals.NOT_APPROVED);
+      }
       const tandem =
-        target.thread.id !== parent?.thread.id
-          ? yield* actsForUserThroughTandem(parent)
-          : ("none" as const);
+        approval === "approved"
+          ? ("final" as const)
+          : toAnother
+            ? yield* actsForUserThroughTandem(parent)
+            : ("none" as const);
       if (tandem === "draft") {
         return yield* failure(
           "invalid_request",
