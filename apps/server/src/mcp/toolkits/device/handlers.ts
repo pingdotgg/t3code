@@ -15,6 +15,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { isAgentDeviceCloseError } from "../../../device/AgentDeviceTarget.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -480,12 +481,20 @@ const handlers = {
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
       const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
-      yield* devices.close({
-        threadId: scope.thread.threadId,
-        ...(hostId === undefined ? {} : { hostId }),
-        ...(deviceId === undefined ? {} : { deviceId }),
-        ...(input.shutdown === undefined ? {} : { shutdown: input.shutdown }),
-      });
+      yield* devices
+        .close({
+          threadId: scope.thread.threadId,
+          ...(hostId === undefined ? {} : { hostId }),
+          ...(deviceId === undefined ? {} : { deviceId }),
+          ...(input.shutdown === undefined ? {} : { shutdown: input.shutdown }),
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "DeviceOperationError" && isAgentDeviceCloseError(error.cause)
+              ? new DeviceToolUnavailableError({ reason: error.cause.message, cause: error })
+              : error,
+          ),
+        );
       return {};
     }).pipe(Effect.mapError(toolError)),
   ),
