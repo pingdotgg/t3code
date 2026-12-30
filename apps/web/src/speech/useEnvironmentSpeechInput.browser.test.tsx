@@ -18,6 +18,7 @@ import type {
 } from "@t3tools/contracts/speech";
 
 import { act, render, stubGlobal } from "../../test/render";
+import { ComposerSpeechNotice } from "../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
@@ -37,6 +38,8 @@ const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
+  knownLabels: new Map<string, string>(),
+  bumpPresentations: () => {},
   voiceCapable: new Set<string>(),
   cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
@@ -90,24 +93,43 @@ vi.mock("../state/environments", () => ({
 }));
 vi.mock("../state/presentation", async () => {
   const { Atom } = await import("effect/reactivity");
+  const listeners = new Set<() => void>();
+  mocks.bumpPresentations = () => {
+    for (const listener of listeners) listener();
+  };
   return {
     environmentPresentations: {
-      presentationAtom: (environmentId: string) =>
-        Atom.make(
-          mocks.connected.has(environmentId)
-            ? {
-                entry: { target: { label: environmentId } },
-                serverConfig: {
-                  environment: {
-                    capabilities: {
-                      voiceTranscription: mocks.voiceCapable.has(environmentId),
-                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-                    },
+      presentationAtom: (environmentId: string) => {
+        const read = () => {
+          if (mocks.connected.has(environmentId)) {
+            return {
+              entry: { target: { label: mocks.knownLabels.get(environmentId) ?? environmentId } },
+              connection: { phase: "connected" },
+              serverConfig: {
+                environment: {
+                  capabilities: {
+                    voiceTranscription: mocks.voiceCapable.has(environmentId),
+                    cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
                   },
                 },
+              },
+            };
+          }
+          return mocks.knownLabels.has(environmentId)
+            ? {
+                entry: { target: { label: mocks.knownLabels.get(environmentId)! } },
+                connection: { phase: "offline" },
+                serverConfig: null,
               }
-            : null,
-        ),
+            : null;
+        };
+        return Atom.make((get) => {
+          const onChange = () => get.setSelf(read());
+          listeners.add(onChange);
+          get.addFinalizer(() => listeners.delete(onChange));
+          return read();
+        });
+      },
     },
   };
 });
@@ -260,9 +282,11 @@ function setup(options: { readonly destination?: string | null } = {}) {
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
+  mocks.knownLabels.clear();
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.cloudVoiceCapable.clear();
   mocks.canDictate = new Set(mocks.voiceCapable);
+  mocks.bumpPresentations();
   mocks.prepared.clear();
   mocks.statusRequests = [];
   mocks.statusUnavailable = false;
@@ -300,6 +324,7 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly showNotice?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly attachStoredAudio?: VoiceInputPersistentDraft["attachStoredAudio"];
@@ -333,18 +358,32 @@ function Probe(props: {
     mocks.voice = value;
     mocks.renders++;
   });
-  return props.showWizard ? (
-    <VoiceInputSetup
-      {...value.setup}
-      environmentId={value.transcriptionEnvironmentId}
-      status={value.status}
-      onOpenChange={value.setup.setOpen}
-      onRetryCatalog={value.setup.retryCatalog}
-      onDownload={value.setup.download}
-      onCancelDownload={value.setup.cancelDownload}
-      onStartRecording={value.setup.startRecording}
-    />
-  ) : null;
+  return (
+    <>
+      {props.showNotice ? (
+        <ComposerSpeechNotice
+          state={value.state}
+          download={null}
+          onStart={() => void value.start()}
+          onCancel={value.cancel}
+          onCancelDownload={() => {}}
+          onSkipPostProcessing={value.skipPostProcessing}
+        />
+      ) : null}
+      {props.showWizard ? (
+        <VoiceInputSetup
+          {...value.setup}
+          environmentId={value.transcriptionEnvironmentId}
+          status={value.status}
+          onOpenChange={value.setup.setOpen}
+          onRetryCatalog={value.setup.retryCatalog}
+          onDownload={value.setup.download}
+          onCancelDownload={value.setup.cancelDownload}
+          onStartRecording={value.setup.startRecording}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function expectNoAudioSent() {
@@ -396,20 +435,57 @@ it.each([true])(
   },
 );
 
-it.each([
-  ["is disconnected", () => mocks.connected.delete("env-a")],
-  ["cannot operate", () => mocks.canDictate.delete("env-a")],
-])(
-  "does not fall back to another environment when the chosen one %s",
-  async (_, breakDestination) => {
-    setup({ destination: "env-a" });
-    breakDestination();
-    await using _screen = await render(<Probe />);
-    await act(() => mocks.voice.start());
-    expectNoAudioSent();
-    expect(mocks.voice.available).toBe(false);
-  },
-);
+it("does not fall back to another environment when the chosen one cannot operate", async () => {
+  setup({ destination: "env-a" });
+  mocks.canDictate.delete("env-a");
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expectNoAudioSent();
+  expect(mocks.voice.available).toBe(false);
+});
+
+it("keeps the mic available and links to Voice settings when the chosen environment is disconnected", async () => {
+  setup({ destination: "env-a" });
+  mocks.connected.delete("env-a");
+  mocks.knownLabels.set("env-a", "Mac Studio");
+  mocks.bumpPresentations();
+  await using screen = await render(<Probe showNotice />);
+  expect(mocks.voice.available).toBe(true);
+  expect(mocks.voice.destinationDisconnected).toBe(true);
+  expect(mocks.voice.unavailableHint).toBe(
+    "Dictation is set to Mac Studio, which isn’t connected.",
+  );
+  expect(mocks.voice.state.phase).toBe("idle");
+
+  await act(() => mocks.voice.start());
+  expectNoAudioSent();
+  expect(mocks.voice.state).toMatchObject({
+    phase: "error",
+    errorCode: "destination-disconnected",
+    errorAction: "settings",
+    error: "Dictation is set to Mac Studio, which isn’t connected.",
+  });
+
+  await page.getByRole("button", { name: "Open voice settings" }).click();
+  expect(screen.router?.state.location).toMatchObject({
+    pathname: "/settings/voice",
+    hash: "voice-transcription-destination",
+  });
+  expect(mocks.voice.state.phase).toBe("idle");
+
+  // Re-open the notice, then verify reconnecting clears it and lets dictation start.
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.errorCode).toBe("destination-disconnected");
+  mocks.connected.add("env-a");
+  mocks.bumpPresentations();
+  await screen.rerender(<Probe showNotice />);
+  expect(mocks.voice.destinationDisconnected).toBe(false);
+  expect(mocks.voice.state.phase).toBe("idle");
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.stop());
+  expect(mocks.transcribeCalls).toEqual(["env-a"]);
+});
 
 it.each([["revoked", null]])(
   "abandons an in-progress recording when consent is %s",

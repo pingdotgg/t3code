@@ -153,7 +153,8 @@ export const dictationEnabledAtom = Atom.make((get) => {
   if (destination.kind === "cloud") {
     const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
     const keys = get(keysAtom);
-    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!AsyncResult.isSuccess(keys) || keys.value === null || keys.value[destination.provider])
+      return true;
     if (!keys.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(keysAtom)));
     return false;
   }
@@ -298,6 +299,21 @@ export const voiceRouteAtom = Atom.make((get) => {
       ),
   };
 }).pipe(Atom.withLabel("nitro:voice-route"));
+
+/** Non-null when a chosen remote transcription environment is not currently connected. */
+export const voiceDestinationDisconnectedAtom = Atom.make(
+  (get): { readonly environmentLabel: string | null } | null => {
+    const grant = get(voiceGrantAtom);
+    if (!grant) return null;
+    const environmentId = grant.destination.environmentId;
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    const connected =
+      presentation?.connection.phase === "connected" &&
+      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
+    if (connected) return null;
+    return { environmentLabel: presentation?.entry.target.label ?? null };
+  },
+).pipe(Atom.withLabel("nitro:voice-destination-disconnected"));
 
 export const voiceStatusAtom = Atom.family((environmentId: EnvironmentId) =>
   connectionAtomRuntime

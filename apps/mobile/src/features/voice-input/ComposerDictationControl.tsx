@@ -25,6 +25,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
@@ -240,7 +241,9 @@ export function ComposerDictationError(props: {
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const closeInspectorSheet = use(InspectorSheetContext);
   const heardNothing = props.error !== null && props.code === "no-speech";
+  const openVoiceSettings = props.code === "destination-disconnected";
   const { session } = useAtomValue(voiceInputAtom);
   const note = heardNothing ? props.error : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
@@ -250,6 +253,13 @@ export function ComposerDictationError(props: {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(note);
   }, [note, session]);
   if (!props.error) return null;
+  const navigateToVoiceSettings = () => {
+    props.onDismiss();
+    const openVoice = () =>
+      whenRootNavigationReady(() => rootNavigationRef.navigate("SettingsVoice"));
+    if (closeInspectorSheet) closeInspectorSheet(openVoice);
+    else openVoice();
+  };
   return (
     <View
       className={cn(
@@ -267,6 +277,17 @@ export function ComposerDictationError(props: {
       >
         {props.error}
       </Text>
+      {openVoiceSettings ? (
+        <Pressable
+          accessibilityLabel={gt`Open voice settings`}
+          accessibilityRole="button"
+          className="shrink-0 rounded-full border border-border px-2.5 py-1 active:opacity-70"
+          hitSlop={6}
+          onPress={navigateToVoiceSettings}
+        >
+          <Text className="text-xs font-medium text-foreground">{gt`Voice settings`}</Text>
+        </Pressable>
+      ) : null}
       {heardNothing ? null : (
         <Pressable
           accessibilityLabel={gt`Dismiss voice input error`}
@@ -304,22 +325,27 @@ export function ComposerDictationButton(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
+  const openVoice = () => navigation.navigate("SettingsVoice");
+  const navigateToVoiceSettings = () => {
+    if (closeInspectorSheet) closeInspectorSheet(openVoice);
+    else openVoice();
+  };
   const phase = props.state.phase;
   if (!props.isAvailable) {
     if (phase !== "error" || props.state.errorCode === "no-speech") return null;
-    const closeInspectorSheet = use(InspectorSheetContext);
-    const openVoice = () => navigation.navigate("SettingsVoice");
     return (
       <VoiceActionButton
         size={props.size}
         accessibilityLabel={gt`Voice`}
         icon="gearshape"
-        onPress={closeInspectorSheet ? () => closeInspectorSheet(openVoice) : openVoice}
+        onPress={navigateToVoiceSettings}
       />
     );
   }
 
   const openSettings = phase === "error" && props.state.errorAction === "settings";
+  const openVoiceSettings = openSettings && props.state.errorCode === "destination-disconnected";
   const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
   const recording = phase === "recording";
 
@@ -331,11 +357,13 @@ export function ComposerDictationButton(props: {
           ? (props.statusLabel ?? gt`Preparing voice input`)
           : recording
             ? gt`Stop voice input`
-            : openSettings
-              ? gt`Open microphone settings`
-              : props.rawAudio
-                ? gt`Raw audio`
-                : gt`Start dictation`
+            : openVoiceSettings
+              ? gt`Open voice settings`
+              : openSettings
+                ? gt`Open microphone settings`
+                : props.rawAudio
+                  ? gt`Raw audio`
+                  : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
@@ -348,7 +376,8 @@ export function ComposerDictationButton(props: {
           : openSettings
             ? () => {
                 props.onCancel();
-                void Linking.openSettings();
+                if (openVoiceSettings) navigateToVoiceSettings();
+                else void Linking.openSettings();
               }
             : props.onStart
       }

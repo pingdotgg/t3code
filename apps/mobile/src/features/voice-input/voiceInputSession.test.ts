@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { PreparedVoiceTranscription } from "@t3tools/client-runtime/voice-input";
+import {
+  disconnectedVoiceDestinationFailure,
+  type PreparedVoiceTranscription,
+} from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../../packages/client-runtime/src/voice-input/controller";
 import {
   acquireAudioSession,
@@ -30,7 +33,14 @@ function createSession(
   overrides?: Partial<
     Pick<
       VoiceInputSessionDependencies,
-      "canStart" | "configureRecording" | "deleteRecording" | "releaseRecording" | "sampleRecording"
+      | "canStart"
+      | "configureRecording"
+      | "deleteRecording"
+      | "getTranscriber"
+      | "getUnavailableFailure"
+      | "releaseRecording"
+      | "requestPermission"
+      | "sampleRecording"
     >
   >,
 ) {
@@ -495,5 +505,28 @@ describe("global voice input", () => {
     expect(recorder.record).toHaveBeenCalledOnce();
     expect(transcribe).toHaveBeenCalledTimes(2);
     expect(commit).toHaveBeenCalledOnce();
+  });
+
+  it("reports a disconnected remote transcription destination without requesting microphone access", async () => {
+    const requestPermission = vi.fn(async () => ({ granted: true, canAskAgain: true }));
+    const { session, recorder } = createSession({
+      getTranscriber: () => null,
+      getUnavailableFailure: () => ({
+        failure: disconnectedVoiceDestinationFailure("Studio Mac"),
+        errorAction: "settings",
+      }),
+      requestPermission,
+    });
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(recorder.prepareToRecordAsync).not.toHaveBeenCalled();
+    expect(recorder.record).not.toHaveBeenCalled();
+    expect(session.getSnapshot().state).toMatchObject({
+      phase: "error",
+      errorCode: "destination-disconnected",
+      errorAction: "settings",
+      error: "Dictation is set to Studio Mac, which isn’t connected.",
+    });
   });
 });

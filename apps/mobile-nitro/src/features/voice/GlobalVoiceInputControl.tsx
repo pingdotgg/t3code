@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
@@ -23,6 +24,7 @@ export function GlobalVoiceInputControl() {
 
   const phase = voice.state.phase;
   const openSettings = phase === "error" && voice.state.errorAction === "settings";
+  const openVoiceSettings = openSettings && voice.state.errorCode === "destination-disconnected";
   const label = voice.label ?? m(msg({ context: "noun, the draft being dictated into" })`Draft`);
   const statusLabel =
     voice.rawAudio && phase === "transcribing"
@@ -55,13 +57,24 @@ export function GlobalVoiceInputControl() {
       onRetry: () => {
         if (openSettings) {
           session.cancel();
-          t3Platform().openAppSettings();
+          if (openVoiceSettings) openAppLink({ kind: "settings", screen: { name: "Voice" } });
+          else t3Platform().openAppSettings();
           return;
         }
         void session.retry();
       },
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, session]);
+  }, [
+    visible,
+    phase,
+    label,
+    statusLabel,
+    elapsedText,
+    retryable,
+    openSettings,
+    openVoiceSettings,
+    session,
+  ]);
 
   useEffect(
     () => () => {

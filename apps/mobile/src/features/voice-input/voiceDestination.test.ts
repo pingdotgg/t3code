@@ -2,7 +2,12 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  voiceDestinationDisconnectedAtom,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -45,6 +50,7 @@ vi.mock("../../state/presentation", () => ({
     presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
       return Atom.make({
+        entry: { target: { label: id === "offline" ? "Studio Mac" : id } },
         connection: { phase: id === "offline" ? "offline" : "connected" },
         serverConfig: {
           environment: {
@@ -125,11 +131,21 @@ it("keeps local as the default and never reuses consent for an offline or resele
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
   try {
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
+    expect(appAtomRegistry.get(voiceDestinationDisconnectedAtom)).toBeNull();
     expect(mocks.probe).not.toHaveBeenCalled();
     chooseVoiceDestination(EnvironmentId.make("offline"));
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    expect(appAtomRegistry.get(voiceDestinationDisconnectedAtom)).toEqual({
+      environmentLabel: "Studio Mac",
+    });
+    chooseVoiceDestination(EnvironmentId.make("offline"), "openai");
+    expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
+    expect(appAtomRegistry.get(voiceDestinationDisconnectedAtom)).toEqual({
+      environmentLabel: "Studio Mac",
+    });
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
+    expect(appAtomRegistry.get(voiceDestinationDisconnectedAtom)).toBeNull();
     const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
     expect(first).toBeTruthy();
     chooseVoiceDestination(null);

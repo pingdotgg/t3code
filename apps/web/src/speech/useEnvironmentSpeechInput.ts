@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   cancelEnvironmentSpeechModelDownload,
+  disconnectedVoiceDestinationState,
   downloadEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   getSpeechModelDownloadOutcome,
   prewarmEnvironmentSpeech,
+  resolveVoiceInputState,
   selectEnvironmentSpeechModel,
   speechModelDownloadErrorDetail,
   VoiceTranscriptionError,
@@ -181,6 +183,10 @@ export function useVoiceTranscriptionDestination() {
     environmentPresentationAtom,
     (presentation) => presentation?.entry.target.label ?? null,
   );
+  const environmentPhase = useAtomValue(
+    environmentPresentationAtom,
+    (presentation) => presentation?.connection?.phase,
+  );
   const clientHost = useIsClientHostEnvironment(environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryIsClientHost = useIsClientHostEnvironment(primaryEnvironmentId);
@@ -196,6 +202,11 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const incompleteOpenRouter = provider === "openrouter" && !model;
+  const disconnected =
+    environmentId !== null &&
+    !incompleteOpenRouter &&
+    (connection === null || (environmentPhase !== undefined && environmentPhase !== "connected"));
   const supported = useAtomValue(
     environmentPresentationAtom,
     (presentation) =>
@@ -211,6 +222,8 @@ export function useVoiceTranscriptionDestination() {
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
     environmentId,
+    environmentLabel,
+    ...(disconnected ? { disconnected: true } : {}),
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
@@ -220,7 +233,7 @@ export function useVoiceTranscriptionDestination() {
       : provider && environmentLabel !== null
         ? gt`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`
         : environmentLabel,
-    prepared: supported && canDictate ? connection : null,
+    prepared: supported && canDictate && !disconnected ? connection : null,
   };
 }
 
@@ -252,18 +265,33 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
-  const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
+  const [disconnectedNotice, setDisconnectedNotice] = useState(false);
+  const [previousDestination, setPreviousDestination] = useState({
+    prepared,
+    grantId,
+    disconnected: destination.disconnected === true,
+  });
   const [previousOwner, setPreviousOwner] = useState({
     key: input.ownerKey,
     disabled: input.disabled,
   });
-  if (previousDestination.prepared !== prepared || previousDestination.grantId !== grantId) {
-    setPreviousDestination({ prepared, grantId });
+  if (
+    previousDestination.prepared !== prepared ||
+    previousDestination.grantId !== grantId ||
+    previousDestination.disconnected !== (destination.disconnected === true)
+  ) {
+    setPreviousDestination({
+      prepared,
+      grantId,
+      disconnected: destination.disconnected === true,
+    });
     setSetup(INITIAL_SETUP);
+    setDisconnectedNotice(false);
   }
   if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
     setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
     setSetup(INITIAL_SETUP);
+    setDisconnectedNotice(false);
   }
 
   const { session, destinationSession } = useRetainedVoiceInputSession({
@@ -285,16 +313,24 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     input.ownerKey,
     selectLevel,
   );
-  const state = owns ? snapshot.state : IDLE_VOICE_STATE;
+  const sessionState = owns ? snapshot.state : IDLE_VOICE_STATE;
   const retryingDictation =
-    state.phase === "error" &&
-    state.errorCode === "transcription-failed" &&
+    sessionState.phase === "error" &&
+    sessionState.errorCode === "transcription-failed" &&
     !snapshot.target?.attachRecording;
-  const rawAudio = voiceInputBlocksSubmission(state)
+  const rawAudio = voiceInputBlocksSubmission(sessionState)
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
+  const destinationDisconnected = !rawAudio && destination.disconnected === true;
+  const disconnectedState = destinationDisconnected
+    ? resolveVoiceInputState(disconnectedVoiceDestinationState(destination.environmentLabel), m)
+    : null;
+  const state =
+    owns || !disconnectedNotice || !disconnectedState || busyElsewhere
+      ? sessionState
+      : disconnectedState;
 
   const startRequestRef = useRef(0);
   const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
@@ -639,6 +675,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
+    if (destination.disconnected) {
+      setDisconnectedNotice(true);
+      return;
+    }
     if (!destinationSession) return;
     if (rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
@@ -738,6 +778,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       ? Boolean(destination.localDefaultEnvironmentId) ||
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
+        destination.disconnected === true ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
@@ -749,6 +790,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof AudioWorkletNode !== "undefined",
+    destinationDisconnected,
+    unavailableHint: disconnectedState?.error ?? null,
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
@@ -822,6 +865,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     }),
     cancel: useStableCallback(() => {
       dropGrantedPress();
+      setDisconnectedNotice(false);
       if (!rawAudio) {
         startRequestRef.current += 1;
         setSetup(INITIAL_SETUP);

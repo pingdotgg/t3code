@@ -293,3 +293,18 @@ export const voiceRouteAtom = Atom.make((get) => {
       ),
   };
 });
+
+/** Non-null when a chosen remote transcription environment is not currently connected. */
+export const voiceDestinationDisconnectedAtom = Atom.make(
+  (get): { readonly environmentLabel: string | null } | null => {
+    const grant = get(voiceGrantAtom);
+    if (!grant) return null;
+    const environmentId = grant.destination.environmentId;
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    const connected =
+      presentation?.connection.phase === "connected" &&
+      Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
+    if (connected) return null;
+    return { environmentLabel: presentation?.entry.target.label ?? null };
+  },
+);

@@ -81,6 +81,8 @@ type SpeechControlsProps = {
   state: VoiceInputState;
   rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
+  /** Shown in the mic tooltip when the chosen destination cannot transcribe right now. */
+  unavailableHint?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
@@ -162,6 +164,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
+          {idle && props.unavailableHint ? <div>{props.unavailableHint}</div> : null}
         </>
       }
     >

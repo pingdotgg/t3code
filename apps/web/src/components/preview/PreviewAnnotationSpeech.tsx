@@ -160,7 +160,12 @@ export function PreviewAnnotationSpeech({
               break;
             case "settings":
               value.cancel();
-              void navigate({ to: "/settings/voice" });
+              void navigate({
+                to: "/settings/voice",
+                ...(value.state.errorCode === "destination-disconnected"
+                  ? { hash: "voice-transcription-destination" }
+                  : {}),
+              });
               break;
             case "skip":
               value.skipPostProcessing();

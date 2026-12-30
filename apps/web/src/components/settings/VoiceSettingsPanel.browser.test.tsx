@@ -157,6 +157,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
     await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
       () => ({
         environmentId: prepared.environmentId,
+        environmentLabel: prepared.label,
         label: prepared.label,
         grantId: "test",
         prepared,
@@ -292,11 +293,19 @@ it("tests the selected model after download and preserves its transcript across 
   const transcript = "Keep this transcript.";
   using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      environmentLabel: target.label,
+      label: target.label,
+      grantId: "test",
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
+          destinationDisconnected: false,
+          unavailableHint: null,
           rawAudio: false,
           status,
           transcriptionEnvironmentId: target.environmentId,
@@ -454,13 +463,21 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     errorCode: "no-speech",
   } as const;
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      environmentId: target.environmentId,
+      environmentLabel: target.label,
+      label: target.label,
+      grantId: "test",
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         () => {
           const [state, setState] = useState<VoiceInputState>(idle);
           return {
             available: true,
+            destinationDisconnected: false,
+            unavailableHint: null,
             rawAudio: false,
             status,
             transcriptionEnvironmentId: target.environmentId,
@@ -590,6 +607,7 @@ it("loads relay models using the server tier", async () => {
   // Restored even when an assertion fails, unlike `withImplementation`.
   using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
     environmentId: target.environmentId,
+    environmentLabel: target.label,
     label: target.label,
     grantId: "test",
     prepared,

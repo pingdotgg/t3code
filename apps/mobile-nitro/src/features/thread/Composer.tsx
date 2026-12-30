@@ -486,6 +486,8 @@ function ComposerNotice(props: {
   readonly text: string;
   readonly detail?: string;
   readonly tone?: "danger";
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
@@ -512,6 +514,27 @@ function ComposerNotice(props: {
           </Text>
         ) : null}
       </View>
+      {props.actionLabel && props.onAction ? (
+        <Pressable
+          onPress={props.onAction}
+          accessibilityTitle={props.actionLabel}
+          layout={{
+            height: 28,
+            justifyContent: "center",
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderWidth: 1,
+          }}
+          style={{
+            cornerRadius: 14,
+            borderColor: theme.secondaryFillBorder,
+          }}
+        >
+          <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            {props.actionLabel}
+          </Text>
+        </Pressable>
+      ) : null}
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
@@ -1181,8 +1204,17 @@ export const Composer = memo(function Composer(props: {
   });
   const showingAudioHint = useRef(false);
   const startVoiceInput = async () => {
+    if (
+      dictation.state.phase === "error" &&
+      dictation.state.errorCode === "destination-disconnected"
+    ) {
+      dictation.cancel();
+      openAppLink({ kind: "settings", screen: { name: "Voice" } });
+      return;
+    }
     if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== null) return dictation.start();
+    if (dictation.destinationDisconnected || !acceptsAudio || rawAudioEnabled !== null)
+      return dictation.start();
     showingAudioHint.current = true;
     try {
       void savePreferences({ rawAudioEnabled: false }).catch(() => {});
@@ -1876,7 +1908,9 @@ export const Composer = memo(function Composer(props: {
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
+                : phase === "error" && dictation.state.errorCode === "destination-disconnected"
+                  ? m(msg("Open voice settings"))
+                  : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
@@ -2085,6 +2119,15 @@ export const Composer = memo(function Composer(props: {
             icon="exclamationmark.circle"
             text={dictation.state.error}
             tone="danger"
+            {...(dictation.state.errorCode === "destination-disconnected"
+              ? {
+                  actionLabel: m(msg("Voice settings")),
+                  onAction: () => {
+                    dictation.cancel();
+                    openAppLink({ kind: "settings", screen: { name: "Voice" } });
+                  },
+                }
+              : {})}
             onDismiss={dictation.cancel}
           />
         )

@@ -9,6 +9,7 @@ import { FullWindowOverlay } from "react-native-screens";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
@@ -53,6 +54,7 @@ function EdgeDictationPill() {
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
+  const openVoiceSettings = openSettings && voice.state.errorCode === "destination-disconnected";
   const label = voice.label ?? gt({ context: "noun, the draft being dictated into" })`Draft`;
 
   const bottom =
@@ -115,11 +117,13 @@ function EdgeDictationPill() {
             {voice.canRetry || openSettings ? (
               <Pressable
                 accessibilityLabel={
-                  openSettings
-                    ? gt`Open microphone settings`
-                    : voice.rawAudio
-                      ? gt`Retry`
-                      : gt`Retry dictation`
+                  openVoiceSettings
+                    ? gt`Open voice settings`
+                    : openSettings
+                      ? gt`Open microphone settings`
+                      : voice.rawAudio
+                        ? gt`Retry`
+                        : gt`Retry dictation`
                 }
                 accessibilityRole="button"
                 className="size-[30px] items-center justify-center active:opacity-70"
@@ -129,10 +133,18 @@ function EdgeDictationPill() {
                     return;
                   }
                   voice.cancel();
-                  void Linking.openSettings();
+                  if (openVoiceSettings) {
+                    whenRootNavigationReady(() => rootNavigationRef.navigate("SettingsVoice"));
+                  } else {
+                    void Linking.openSettings();
+                  }
                 }}
               >
-                <SymbolView name="mic" size={16} tintColorClassName="accent-icon" />
+                <SymbolView
+                  name={openVoiceSettings ? "gearshape" : "mic"}
+                  size={16}
+                  tintColorClassName="accent-icon"
+                />
               </Pressable>
             ) : null}
           </>

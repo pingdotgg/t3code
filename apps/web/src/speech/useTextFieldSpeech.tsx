@@ -87,6 +87,7 @@ export function TextFieldSpeechControls({
           size="compact"
           state={speech.state}
           shortcutLabel={speech.shortcutLabel}
+          unavailableHint={speech.unavailableHint}
           disabled={disabled}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}

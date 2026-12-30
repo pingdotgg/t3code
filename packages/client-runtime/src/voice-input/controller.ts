@@ -59,7 +59,8 @@ export type VoiceInputErrorCode =
   | "draft-changed"
   | "no-speech"
   | "microphone-failed"
-  | "microphone-disconnected";
+  | "microphone-disconnected"
+  | "destination-disconnected";
 
 export type VoiceInputState = {
   readonly phase: VoiceInputPhase;
@@ -120,6 +121,11 @@ export type VoiceInputControllerDependencies = {
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
+  /** Specific failure reported when `getTranscriber()` returns null and no recording handler applies. */
+  readonly getUnavailableFailure?: () => {
+    readonly failure: VoiceInputFailure;
+    readonly errorAction: VoiceInputState["errorAction"];
+  } | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly canAskAgain: boolean;
@@ -472,7 +478,12 @@ export class VoiceInputController {
       }
       const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
       if (!transcriber && !this.recordingHandler) {
-        this.setError(msg("Voice transcription is not available."), null, "unavailable");
+        const unavailable = this.dependencies.getUnavailableFailure?.();
+        if (unavailable) {
+          this.setFailure(unavailable.failure, unavailable.errorAction);
+        } else {
+          this.setError(msg("Voice transcription is not available."), null, "unavailable");
+        }
         return;
       }
 

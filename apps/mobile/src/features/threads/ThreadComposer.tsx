@@ -600,7 +600,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    if (voiceInput.destinationDisconnected || !acceptsAudio || rawAudioEnabled !== undefined)
+      return voiceInput.start();
     showingAudioHint.current = true;
     const dismiss = () => {
       showingAudioHint.current = false;

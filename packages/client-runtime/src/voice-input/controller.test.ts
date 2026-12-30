@@ -11,6 +11,7 @@ import {
 } from "./controller.ts";
 import { msg, mSource } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import { disconnectedVoiceDestinationFailure } from "./destination.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
 
 function deferred<T>() {
@@ -612,5 +613,28 @@ describe("VoiceInputController", () => {
     expect(signal.aborted).toBe(true);
     expect(harness.controller.currentState.error).toBe("Audio route changed");
     expect(harness.deleted).toEqual(["file:///voice.m4a", "file:///reset-empty.m4a"]);
+  });
+
+  it("reports a disconnected destination without requesting microphone access", async () => {
+    const requestPermission = vi.fn(async () => ({ granted: true, canAskAgain: true }));
+    const harness = createHarness({
+      getTranscriber: () => null,
+      getUnavailableFailure: () => ({
+        failure: disconnectedVoiceDestinationFailure("Mac Studio"),
+        errorAction: "settings",
+      }),
+      requestPermission,
+    });
+    await harness.controller.start();
+
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(harness.recorder.prepareToRecordAsync).not.toHaveBeenCalled();
+    expect(harness.recorder.record).not.toHaveBeenCalled();
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "destination-disconnected",
+      errorAction: "settings",
+      error: "Dictation is set to Mac Studio, which isn’t connected.",
+    });
   });
 });

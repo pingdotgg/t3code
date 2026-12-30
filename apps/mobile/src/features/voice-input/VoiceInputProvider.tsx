@@ -23,6 +23,7 @@ import { createVoiceRecorder } from "../../native/voiceRecorder";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { getNativeShowcaseScene } from "../showcase/nativeShowcaseScene";
 import {
+  disconnectedVoiceDestinationFailure,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
@@ -33,6 +34,7 @@ import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
   cloudVoiceKeysAtom,
+  voiceDestinationDisconnectedAtom,
   voiceGrantAtom,
   voiceRouteAtom,
   voiceSpeechStatusAtom,
@@ -99,7 +101,8 @@ const dictationEnabledAtom = Atom.make((get) => {
   if (destination.kind === "cloud") {
     const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
     const keys = get(keysAtom);
-    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!AsyncResult.isSuccess(keys) || keys.value === null || keys.value[destination.provider])
+      return true;
     if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
     return false;
   }
@@ -115,7 +118,7 @@ export const voiceInputAvailableAtom = Atom.make((get) => {
   if (!get(dictationEnabledAtom)) return false;
   if (getNativeShowcaseScene() !== null) return true;
   const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
+  if (route) return route.transcriber !== null || get(voiceDestinationDisconnectedAtom) !== null;
   const transcriber = get(localVoiceTranscriberAtom);
   return transcriber !== null && transcriber !== "checking";
 });
@@ -178,6 +181,15 @@ export const voiceInputAtom = Atom.make((get) => {
       if (route) return route.transcriber;
       const transcriber = registry.get(localVoiceTranscriberAtom);
       return transcriber === "checking" ? null : transcriber;
+    },
+    getUnavailableFailure: () => {
+      const disconnected = registry.get(voiceDestinationDisconnectedAtom);
+      return disconnected
+        ? {
+            failure: disconnectedVoiceDestinationFailure(disconnected.environmentLabel),
+            errorAction: "settings" as const,
+          }
+        : null;
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
@@ -250,6 +262,7 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const destinationDisconnected = useAtomValue(voiceDestinationDisconnectedAtom) !== null;
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const m = useMessages();
   return {
@@ -257,7 +270,8 @@ export function useGlobalVoiceInput() {
     state: resolveVoiceInputState(snapshot.state, m),
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
     isAvailable: isTranscriberAvailable,
-    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
+    destinationDisconnected,
+    canRetry: !snapshot.rawAudio && isTranscriberAvailable && !destinationDisconnected,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

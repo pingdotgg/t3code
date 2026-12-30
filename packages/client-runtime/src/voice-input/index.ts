@@ -44,6 +44,8 @@ export {
   AudioChoice,
   AudioDestination,
   AudioGrant,
+  disconnectedVoiceDestinationFailure,
+  disconnectedVoiceDestinationState,
   pendingAudioGrant,
   VOICE_AUDIO_GRANT_STORAGE_KEY,
   voiceAudioGrantSavedKey,

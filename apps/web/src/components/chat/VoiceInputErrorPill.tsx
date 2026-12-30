@@ -23,6 +23,7 @@ const VOICE_ERROR_LABELS: Readonly<Record<VoiceInputErrorCode, string>> = {
   "no-speech": msg("No speech heard"),
   "microphone-failed": msg("Mic failed"),
   "microphone-disconnected": msg("Mic disconnected"),
+  "destination-disconnected": msg("Environment offline"),
 };
 
 export function VoiceInputErrorPill(props: {
@@ -97,7 +98,12 @@ export function VoiceInputErrorPill(props: {
           onClick={() => {
             if (openSettings) {
               props.onDismiss();
-              void navigate({ to: "/settings/voice" });
+              void navigate({
+                to: "/settings/voice",
+                ...(props.errorCode === "destination-disconnected"
+                  ? { hash: "voice-transcription-destination" }
+                  : {}),
+              });
             } else {
               props.onRetry();
             }

@@ -145,6 +145,7 @@ export function useVoiceInputController(input: {
   return {
     dictationEdit: session.dictationEditFor(input.ownerKey),
     isAvailable,
+    destinationDisconnected: !input.recordingHandler && global.destinationDisconnected,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,

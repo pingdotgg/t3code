@@ -2636,6 +2636,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             download={speechDownload}
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
+            unavailableHint={speechInput.unavailableHint}
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}

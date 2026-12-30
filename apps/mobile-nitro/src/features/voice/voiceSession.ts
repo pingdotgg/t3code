@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  disconnectedVoiceDestinationFailure,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -25,7 +26,12 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceDestinationDisconnectedAtom,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -314,6 +320,15 @@ class GlobalVoiceSession {
         if (route !== null) return route.transcriber;
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
+      getUnavailableFailure: () => {
+        const disconnected = appAtomRegistry.get(voiceDestinationDisconnectedAtom);
+        return disconnected
+          ? {
+              failure: disconnectedVoiceDestinationFailure(disconnected.environmentLabel),
+              errorAction: "settings" as const,
+            }
+          : null;
+      },
       requestPermission: async () => {
         const voice = getNativeVoice();
         const current = voice.microphonePermission();
@@ -520,6 +535,7 @@ export function useLocalSpeechAvailable(): boolean {
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
+  const disconnected = useAtomValue(voiceDestinationDisconnectedAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
@@ -527,12 +543,15 @@ export function useGlobalVoiceInput() {
   );
   const m = useMessages();
   const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
+  const isAvailable =
+    enabled && (route !== null ? route.transcriber !== null || disconnected !== null : localSpeech);
+  const destinationDisconnected = disconnected !== null;
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
-    canRetry: !snapshot.rawAudio && isAvailable,
+    destinationDisconnected,
+    canRetry: !snapshot.rawAudio && isAvailable && !destinationDisconnected,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),

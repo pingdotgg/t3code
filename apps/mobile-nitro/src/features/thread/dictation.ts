@@ -20,6 +20,7 @@ const EMPTY_LEVELS: ReadonlyArray<number> = [];
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly destinationDisconnected: boolean;
   readonly rawAudio: boolean;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
@@ -66,6 +67,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
   return {
     state,
     isAvailable,
+    destinationDisconnected: !draft.recordingHandler && global.destinationDisconnected,
     rawAudio: isOwner && global.rawAudio,
     levels: isOwner ? global.levels : EMPTY_LEVELS,
     start: () => {

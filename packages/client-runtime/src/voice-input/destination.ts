@@ -1,5 +1,9 @@
 import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
+import { msg } from "gt-i18n";
+
+import { translatableMessage } from "../errors/translatable.ts";
+import type { VoiceInputFailure, VoiceInputState } from "./controller.ts";
 
 /** Where this device's microphone audio may go: the consent grant every web client stores. */
 export const VOICE_AUDIO_GRANT_STORAGE_KEY = "t3code:voice-audio-grant:v1";
@@ -44,4 +48,34 @@ export function activeAudioChoice(
   // Only a confirmed missing marker means the previous grant still applies.
   if (marker === null) return choice.previous;
   return marker === "true" ? choice.pending : "off";
+}
+
+/**
+ * Failure reported when dictation targets a chosen remote environment that is not connected.
+ * Audio never falls back to another machine or on-device speech.
+ */
+export function disconnectedVoiceDestinationFailure(
+  environmentLabel: string | null,
+): VoiceInputFailure {
+  return {
+    ...translatableMessage(
+      environmentLabel
+        ? msg`Dictation is set to ${{ environment: environmentLabel }}, which isn’t connected.`
+        : msg("Your chosen transcription environment isn’t connected."),
+    ),
+    code: "destination-disconnected",
+  };
+}
+
+export function disconnectedVoiceDestinationState(
+  environmentLabel: string | null,
+): VoiceInputState {
+  const failure = disconnectedVoiceDestinationFailure(environmentLabel);
+  return {
+    phase: "error",
+    error: failure.message,
+    ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
+    errorAction: "settings",
+    errorCode: "destination-disconnected",
+  };
 }
