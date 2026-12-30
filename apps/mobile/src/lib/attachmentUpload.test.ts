@@ -532,19 +532,50 @@ describe("prepareTurnAttachments", () => {
   );
 
   it.effect.each([
+    { exists: false, readable: false },
+    { exists: true, readable: false },
+  ])(
+    "fails without invoking native upload when the local file is missing or unreadable (exists: $exists, readable: $readable)",
+    ({ exists, readable }) =>
+      Effect.gen(function* () {
+        mocks.fileExists = exists;
+        mocks.fileReadable = readable;
+        const failure = yield* Effect.flip(
+          prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
+        );
+        expect(mocks.upload).not.toHaveBeenCalled();
+        expect(failure.message).toBe(
+          "This attachment is no longer available. Attach the file again.",
+        );
+        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(false);
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+        expect(mocks.deleteFile).not.toHaveBeenCalled();
+        expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+          expect.anything(),
+          mocks.checkHttpOrigin,
+          expect.anything(),
+          expect.anything(),
+        );
+      }),
+  );
+
+  it.effect.each([
     { exists: true, readable: true, retry: true },
     { exists: true, readable: false, retry: false },
     { exists: false, readable: false, retry: false },
   ])(
-    "retries a native transfer failure only while the local file is readable (exists: $exists, readable: $readable)",
+    "retries a native transfer failure only while the local file remains readable (exists: $exists, readable: $readable)",
     ({ exists, readable, retry }) =>
       Effect.gen(function* () {
-        mocks.fileExists = exists;
-        mocks.fileReadable = readable;
-        mocks.upload.mockRejectedValueOnce(new Error("Unable to upload a file: Connection reset"));
+        mocks.upload.mockImplementationOnce(async () => {
+          mocks.fileExists = exists;
+          mocks.fileReadable = readable;
+          throw new Error("Unable to upload a file: Connection reset");
+        });
         const failure = yield* Effect.flip(
           prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
         );
+        expect(mocks.upload).toHaveBeenCalledOnce();
         expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
         expect(removeCallsFor(MINTED_ID)).toBe(1);
         expect(mocks.deleteFile).not.toHaveBeenCalled();

@@ -237,6 +237,21 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
+    const isFileReadable = () => {
+      try {
+        if (!file.exists) return false;
+        file.open(FileMode.ReadOnly).close();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // iOS background uploadTask(with:fromFile:) raises an uncaught NSException on missing or unreadable files.
+    if (!isFileReadable()) {
+      throw translatableError(
+        msg("This attachment is no longer available. Attach the file again."),
+      );
+    }
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const armStallCheck = () => {
@@ -262,13 +277,7 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (signal.aborted || !file.exists) throw cause;
-      // A file that exists but cannot be read fails the same way on every attempt.
-      try {
-        file.open(FileMode.ReadOnly).close();
-      } catch {
-        throw cause;
-      }
+      if (signal.aborted || !isFileReadable()) throw cause;
       onTransportFailure?.();
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
       throw new ConnectionTransientError({
