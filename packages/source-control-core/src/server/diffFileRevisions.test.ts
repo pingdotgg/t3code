@@ -126,6 +126,8 @@ describe("parseDiffFilePaths", () => {
         "+++ b/src/a.ts",
         "@@ -1 +1 @@",
         "--- a/not/a/header.ts",
+        "@@ -20 +20 @@",
+        "+++ b/not/a/header.ts",
         "diff --git a/added.md b/added.md",
         "new file mode 100644",
         "--- /dev/null",
