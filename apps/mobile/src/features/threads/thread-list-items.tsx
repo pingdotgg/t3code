@@ -24,6 +24,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -147,6 +148,8 @@ import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
   canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
+  promptSuggestionMenuAction,
+  resolvePromptSuggestionMenuSelection,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
   resolveThreadListSnoozeGateExpiryMs,
@@ -1703,6 +1706,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const showPromptSuggestions = useAtomValue(environmentServerConfigsAtom, (configs) =>
     canTogglePromptSuggestions(configs.get(thread.environmentId)),
   );
+  const suggestionAction = useQuietThreadShellSelector(
+    showPromptSuggestions && props.canOperateThread && !props.preview
+      ? { environmentId: thread.environmentId, threadId: thread.id }
+      : null,
+    promptSuggestionMenuAction,
+  );
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
@@ -2051,16 +2060,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const promptSuggestions: MenuAction[] =
-      showPromptSuggestions && canOperateThread
-        ? [
-            {
-              id: "prompt-suggestions",
-              title: gt`Suggest next prompt`,
-              state: thread.promptSuggestionsDisabled ? "off" : "on",
-            },
-          ]
-        : [];
+    const promptSuggestions: MenuAction[] = suggestionAction
+      ? [
+          {
+            id: suggestionAction.id,
+            title: gt`Suggest next prompt`,
+            state: suggestionAction.on ? "on" : "off",
+          },
+        ]
+      : [];
     const trailingWithArchive = [
       ...copyActions,
       ...promptSuggestions,
@@ -2143,9 +2151,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
-    canOperateThread,
-    showPromptSuggestions,
-    thread.promptSuggestionsDisabled,
+    suggestionAction,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -2187,12 +2193,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
-      if (nativeEvent.event === "prompt-suggestions") {
+      const suggestionsEnabled = resolvePromptSuggestionMenuSelection(nativeEvent.event);
+      if (suggestionsEnabled !== undefined) {
         void updateMetadata({
           environmentId: thread.environmentId,
           input: {
             threadId: thread.id,
-            promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
+            promptSuggestionsDisabled: !suggestionsEnabled,
           },
         }).then((result) => {
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;

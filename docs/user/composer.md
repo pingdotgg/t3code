@@ -58,6 +58,8 @@ Use Tab or Right Arrow to accept a suggested prompt (space on mobile) or Escape 
 
 To turn suggestions off or back on for one conversation, toggle **Suggest next prompt** in the menu beside the thread title. On mobile, long-press the thread in the list. Your choice follows the thread across devices.
 
+If the session started with suggestions off, some agents need a restart before they can suggest a prompt. After turning suggestions on, choose **Restart agent session** from the command palette if they don’t appear.
+
 Turn off **Settings → Threads → Suggest next prompt** to stop requests for the whole environment. This hides the thread option and preserves your choices.
 
 ## Switch providers

@@ -20,6 +20,8 @@ import type {
 import {
   canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
+  promptSuggestionMenuAction,
+  resolvePromptSuggestionMenuSelection,
   resolveThreadListProviderDrivers,
   resolveThreadListRowStatus,
   resolveThreadListSnoozeGateExpiryMs,
@@ -1334,6 +1336,11 @@ function ThreadListRowView(props: ThreadRowData) {
     id: string,
     displayedPresets: RowSnoozePresets,
   ): void | Promise<boolean> => {
+    const suggestionsEnabled = resolvePromptSuggestionMenuSelection(id);
+    if (suggestionsEnabled !== undefined) {
+      void Actions.setThreadPromptSuggestions(thread, suggestionsEnabled);
+      return;
+    }
     switch (id) {
       case "select":
         context.onStartMultiSelect(thread);
@@ -1376,9 +1383,6 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "unpin":
         void Actions.unpinThread(thread);
-        return;
-      case "prompt-suggestions":
-        void Actions.setThreadPromptSuggestions(thread, !!thread.promptSuggestionsDisabled);
         return;
       case "auto-settle:enabled":
         void Actions.setThreadAutoSettle(thread, true);
@@ -1506,6 +1510,15 @@ function ThreadListRowView(props: ThreadRowData) {
       ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
       : [];
     const snoozeEntries = showSnoozeMenu("menu", resolveSnoozeMenu(swipeActions));
+    const suggestionThread =
+      canOperate && canTogglePromptSuggestions(config)
+        ? appAtomRegistry.get(
+            environmentThreadShells.threadShellAtom({
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            }),
+          )
+        : null;
     const menu = threadRowMenu({
       thread,
       variant,
@@ -1524,7 +1537,7 @@ function ThreadListRowView(props: ThreadRowData) {
         thread.worktreePath !== null &&
         project?.isScratch === true &&
         config?.environment.capabilities.threadProjectFromScratch === true,
-      canToggleSuggestions: canOperate && canTogglePromptSuggestions(config),
+      suggestionAction: promptSuggestionMenuAction(suggestionThread),
       canGroupThreads,
       threadGroups,
       resolve: m,
@@ -2007,7 +2020,7 @@ function threadRowMenu(input: {
   readonly canMoveWorkspace: boolean;
   readonly canContinueElsewhere: boolean;
   readonly canTurnIntoProject: boolean;
-  readonly canToggleSuggestions: boolean;
+  readonly suggestionAction: ReturnType<typeof promptSuggestionMenuAction>;
   readonly canGroupThreads: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
@@ -2197,14 +2210,8 @@ function threadRowMenu(input: {
     handOff,
     destructive: [DELETE],
   };
-  const promptSuggestions: RowMenuAction[] = input.canToggleSuggestions
-    ? [
-        {
-          id: "prompt-suggestions",
-          title: m(msg("Suggest next prompt")),
-          on: !thread.promptSuggestionsDisabled,
-        },
-      ]
+  const promptSuggestions: RowMenuAction[] = input.suggestionAction
+    ? [{ ...input.suggestionAction, title: m(msg("Suggest next prompt")) }]
     : [];
   const trailingWithArchive = [...copy, ...promptSuggestions, ...autoSettle, ARCHIVE];
   const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
