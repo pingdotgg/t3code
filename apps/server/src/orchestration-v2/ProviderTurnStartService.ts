@@ -1846,6 +1846,61 @@ export const layer: Layer.Layer<
         );
         providerTurns = providerTurns.map((turn) => repairedTurns.get(turn.id) ?? turn);
       }
+      const currentSessionId = yield* providerSessions.currentSessionId({
+        providerSessionId,
+        instanceId: run.providerInstanceId,
+      });
+      if (currentSessionId !== providerSessionId) {
+        // The old process must let go of the conversation before another one resumes it.
+        const detached = yield* Effect.result(
+          providerSessions.detach({
+            providerSessionId,
+            threadId: projection.thread.id,
+            detail: "The provider's settings changed.",
+            handoffProviderThread: providerThread,
+            noteLostWork: true,
+          }),
+        );
+        if (detached._tag === "Failure") {
+          if (input.willRetry === true) return yield* detached.failure;
+          yield* settleStartFailure({
+            signal: "provider-session-replace-failure",
+            title: "Provider session failed to open",
+            error: detached.failure,
+          });
+          return;
+        }
+        // The detach can have ended background tasks this thread listed.
+        const { providerThreads } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerThreads"],
+          { providerThreadIds: [providerThread.id] },
+        );
+        const current = providerThreads.find(({ id }) => id === providerThread.id);
+        const updatedAt = yield* DateTime.now;
+        const moved = yield* eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "provider-thread.updated",
+              threadId: projection.thread.id,
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              occurredAt: updatedAt,
+              payload: {
+                ...(current ?? providerThread),
+                providerSessionId: currentSessionId,
+                updatedAt,
+              },
+            },
+          ],
+        });
+        return moved.committed ? CUT_TURN_SETTLED : undefined;
+      }
       if (admissionValid && !(yield* admissionValid)) return RETRY_ADMISSION;
       const sourceOrdinalWithinScope = yield* findBaselineSourceOrdinal(
         projection.runs,
@@ -4280,8 +4335,8 @@ export const layer: Layer.Layer<
               nativeFork,
             );
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
-            // stopped turn, follows an earlier turn's reported end or uses up a prepared
-            // compaction, so the thread's turns bound it.
+            // stopped turn, follows an earlier turn's reported end, uses up a prepared compaction,
+            // or moves off edited settings, so the thread's turns bound it.
             const startSettled = Effect.gen(function* () {
               let started = yield* startAttempt;
               while (started === EARLIER_TURN_ENDED || started === CUT_TURN_SETTLED) {

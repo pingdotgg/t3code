@@ -111,7 +111,7 @@ const layerFailingReleaseEventSink = Layer.effect(
 ).pipe(Layer.provide(layerTestEventSink));
 
 interface FlakyReleaseWrites {
-  readonly failing: Ref.Ref<"none" | "session" | "session-and-requests">;
+  readonly failing: Ref.Ref<"none" | "session" | "session-and-requests" | "lost-work-note">;
   readonly failures: Queue.Queue<void>;
   readonly pauseRequestWrites?: {
     readonly paused: Deferred.Deferred<void>;
@@ -131,7 +131,7 @@ const layerFlakyReleaseEventSink = (flaky: FlakyReleaseWrites) =>
             const failing = yield* Ref.get(flaky.failing);
             const fails = input.events.some(
               (event) =>
-                (failing !== "none" &&
+                ((failing === "session" || failing === "session-and-requests") &&
                   event.type === "provider-session.updated" &&
                   (event.payload.status === "stopped" || event.payload.status === "error")) ||
                 (failing === "session-and-requests" && event.type === "runtime-request.updated"),
@@ -145,6 +145,16 @@ const layerFlakyReleaseEventSink = (flaky: FlakyReleaseWrites) =>
               yield* Deferred.await(pause.resume);
             }
             if (!fails) return yield* delegate.write(input);
+            yield* Queue.offer(flaky.failures, undefined);
+            return yield* Effect.die(new Error("simulated commit failure"));
+          }),
+        writeWithEffects: (input) =>
+          Effect.gen(function* () {
+            const failing = yield* Ref.get(flaky.failing);
+            const fails =
+              failing === "lost-work-note" &&
+              input.events.some((event) => event.type === "run.background-work-cancelled");
+            if (!fails) return yield* delegate.writeWithEffects(input);
             yield* Queue.offer(flaky.failures, undefined);
             return yield* Effect.die(new Error("simulated commit failure"));
           }),
@@ -740,7 +750,7 @@ function layerTest(input: {
   readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly runtime?: Partial<ProviderAdapter.ProviderAdapterSessionRuntime>;
   readonly retired?: Deferred.Deferred<void>;
-  readonly superseded?: Deferred.Deferred<void>;
+  readonly superseded?: Deferred.Deferred<"catalog" | "settings">;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
@@ -1510,12 +1520,16 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
   }),
 );
 
-it.effect.each([false, true])(
-  "a superseded adapter's session finishes its turn, then the next turn reopens (dev server listening: %s)",
-  (listening) =>
+it.effect.each([
+  { edit: "catalog", listening: false },
+  { edit: "catalog", listening: true },
+  { edit: "settings", listening: true },
+] as const)(
+  "after a $edit edit a session finishes its turn, then the next turn reopens (dev server listening: $listening)",
+  ({ edit, listening }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const superseded = yield* Deferred.make<void>();
+      const superseded = yield* Deferred.make<"catalog" | "settings">();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -1541,15 +1555,15 @@ it.effect.each([false, true])(
         yield* manager.holdForTurnStart(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           Effect.gen(function* () {
-            yield* Deferred.succeed(superseded, undefined);
+            yield* Deferred.succeed(superseded, edit);
             assert.isTrue(yield* manager.isLive(providerSessionId));
           }),
         );
-        if (!listening) {
+        if (!listening || edit === "settings") {
           assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
           assert.isFalse(yield* manager.isLive(providerSessionId));
         }
-        // A listening dev server pins the session, but the next turn still opens on the new catalog.
+        // After a catalog edit a listening dev server pins the session, but the next turn still opens on the new catalog.
         assert.notStrictEqual(yield* manager.open(input), runtime);
       }).pipe(
         Effect.provide(
@@ -4314,5 +4328,109 @@ it.effect(
           { kind: "shell", label: "node verify.mjs", id: itemId, awaited: true, runId },
         ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 detach preserves lost-work note across retry after roster cleanup commits",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const failing = yield* Ref.make<
+        "none" | "session" | "session-and-requests" | "lost-work-note"
+      >("lost-work-note");
+      const failures = yield* Queue.unbounded<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const eventStore = yield* EventStore.EventStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-detach-lost-work-retry");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const providerThread = {
+          ...makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId: "native-detach-lost-work-retry",
+          }),
+          pendingBackgroundTasks: [
+            { taskId: "build", kind: "command" as const, awaited: true as const },
+          ],
+          contextUsage: null,
+          nativeMetadata: null,
+          goal: null,
+        };
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: providerThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              driver: CODEX_DRIVER,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: makeRun(threadId, runId, now, {
+                status: "completed",
+                providerThreadId: providerThread.id,
+                startedAt: now,
+              }),
+            },
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const first = yield* Effect.exit(
+          manager.detach({ providerSessionId, threadId, noteLostWork: true }),
+        );
+        assert.isTrue(Exit.isFailure(first));
+        yield* Queue.take(failures);
+
+        // Roster cleanup committed before the note failed, so a naive retry cannot rediscover the task.
+        const afterFailure = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepEqual(afterFailure.providerThreads[0]?.pendingBackgroundTasks, []);
+        assert.isUndefined(afterFailure.runs[0]?.restartCancelledBackgroundWork);
+
+        yield* Ref.set(failing, "none");
+        yield* manager.detach({ providerSessionId, threadId, noteLostWork: true });
+        yield* manager.detach({ providerSessionId, threadId, noteLostWork: true });
+
+        const afterRetry = yield* projectionStore.getThreadProjection(threadId);
+        assert.deepEqual(
+          afterRetry.runs[0]?.restartCancelledBackgroundWork?.map((work) => work.label),
+          ["build"],
+        );
+        const events = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+        assert.equal(
+          events.filter(({ event }) => event.type === "run.background-work-cancelled").length,
+          1,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            backgroundTasksEndWithProcess: true,
+            flakyReleaseWrites: { failing, failures },
+          }),
+        ),
+        Effect.scoped,
+      );
     }),
 );
