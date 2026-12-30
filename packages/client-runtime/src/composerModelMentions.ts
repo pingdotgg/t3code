@@ -167,7 +167,7 @@ export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string 
   const known = [...sources]
     .sort((a, b) => b.length - a.length)
     .map((source) => {
-      // A curly quote that opens a mention closes it too, so matching slugs cannot consume that closing quote.
+      // The collector ends a mention at the curly quote that opened it, so a slug holding that quote can't match there.
       const guard =
         (source.includes("”") ? `(?<!“${DIRECTION_MARK}{0,8})` : "") +
         (source.includes("’") ? `(?<!‘${DIRECTION_MARK}{0,8})` : "");

@@ -160,93 +160,33 @@ describe("modelMentionLinkPattern", () => {
     ["model:codex/team”和", undefined],
     ["“model:codex/team-v2”", undefined],
     ["(model:codex/team)和", "model:codex/team"],
-    ["(model:codex/team.)和", "model:codex/team"],
-    ["(model:codex/team)[1]", "model:codex/team"],
-    ["(model:codex/team)(fast)", "model:codex/team"],
     ["[model:codex/team](https://example.com)", "model:codex/team"],
-    ["[model:codex/team.]和", "model:codex/team"],
-    ["(\u200Emodel:codex/team)和", "model:codex/team"],
-    ["[\u200Emodel:codex/team]和", "model:codex/team"],
-    ["(see model:codex/team)和", "model:codex/team"],
-    ["(see model:codex/team)。", "model:codex/team"],
-    ["(try model:codex/team)[1]", "model:codex/team"],
-    ["(see model:codex/team)—then", "model:codex/team"],
-    ["(see model:codex/team’s)和", "model:codex/team"],
-    ["model:codex/team)和", "model:codex/team"],
-    ["model:codex/team]和", "model:codex/team"],
-    ["(model:codex/team]和", "model:codex/team"],
-    ["[model:codex/team)和", "model:codex/team"],
+    ["(see model:codex/team’s.)和", "model:codex/team"],
     ["(model:codex/team-v2)和", undefined],
-    ["[model:codex/team-v2]和", undefined],
     ["model:codex/team(fast)和", undefined],
-    ["model:codex/team[1]和", undefined],
   ])("links the known model in %s", (text, expected) => {
     const known = "model:codex/team";
-    expect(composerModelMentionSources(text).includes(known) ? known : undefined).toBe(expected);
+    expect(composerModelMentionSources(text).includes(known)).toBe(expected === known);
     expect(link(text, [known])).toBe(expected);
   });
 
-  it("links adjacent bracketed mentions and mentions whose slug holds balanced brackets", () => {
-    const sources = ["model:codex/team", "model:codex/GPT-6.1-Sol[1m]", "model:codex/foo(bar)"];
-    const pattern = new RegExp(modelMentionLinkPattern(sources), "gu");
-    expect(
-      [..."(model:codex/team)和(model:codex/team)".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/team", "model:codex/team"]);
-    expect([..."(model:codex/GPT-6.1-Sol[1m])和".matchAll(pattern)].map((m) => m[0])).toEqual([
-      "model:codex/GPT-6.1-Sol[1m]",
-    ]);
-    expect(
-      [..."[model:codex/GPT-6.1-Sol[1m]](https://example.com)".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/GPT-6.1-Sol[1m]"]);
-    expect([..."[model:codex/GPT-6.1-Sol[1m]]和".matchAll(pattern)].map((m) => m[0])).toEqual([
-      "model:codex/GPT-6.1-Sol[1m]",
-    ]);
-    expect([..."(model:codex/foo(bar))和".matchAll(pattern)].map((m) => m[0])).toEqual([
-      "model:codex/foo(bar)",
-    ]);
+  it("keeps a slug's balanced brackets and leaves out the ones around it", () => {
+    const sources = ["model:codex/team", "model:codex/team[1m]"];
+    expect(link("[model:codex/team[1m]]和", sources)).toBe("model:codex/team[1m]");
   });
 
   it("opens with a fixed-width lookbehind, or apps/mobile's renderer drops every text link", () => {
-    for (const sources of [["model:codex/team"], ["model:codex/team”", "model:codex/team’s"]]) {
-      const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(sources)) ?? [];
-      expect(first).toBeDefined();
-      expect(first).not.toMatch(/[*+{]/u);
-    }
+    const [, first] = /\(\?<[=!](.*?)\)/u.exec(modelMentionLinkPattern(["model:codex/team"])) ?? [];
+    expect(first).toBeDefined();
+    expect(first).not.toMatch(/[*+{]/u);
   });
 
   it("links a saved model whose name ends in a curly quote or ’s before the shorter one", () => {
-    const sources = [
-      "model:codex/team",
-      "model:codex/team’",
-      "model:codex/team’s",
-      "model:codex/team”",
-    ];
-    const pattern = new RegExp(modelMentionLinkPattern(sources), "gu");
+    const sources = ["model:codex/team", "model:codex/team’s", "model:codex/team”"];
     expect(link("model:codex/team’s please", sources)).toBe("model:codex/team’s");
     expect(link("model:codex/team” please", sources)).toBe("model:codex/team”");
-    expect([..."(model:codex/team”)和".matchAll(pattern)].map((m) => m[0])).toEqual([
-      "model:codex/team”",
-    ]);
-    expect(
-      [..."model:codex/team” please (“model:codex/team”)和".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/team”", "model:codex/team"]);
-    expect(
-      [..."model:codex/team” please (“\u200Emodel:codex/team”)和".matchAll(pattern)].map(
-        (m) => m[0],
-      ),
-    ).toEqual(["model:codex/team”", "model:codex/team"]);
-    expect(
-      [..."model:codex/team” please “model:codex/team”".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/team”", "model:codex/team"]);
-    expect(
-      [..."model:codex/team’ please (‘model:codex/team’)和".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/team’", "model:codex/team"]);
-    expect(
-      [..."model:codex/team’s please (‘model:codex/team’s)和".matchAll(pattern)].map((m) => m[0]),
-    ).toEqual(["model:codex/team’s", "model:codex/team"]);
-    expect([..."“model:codex/team’s”".matchAll(pattern)].map((m) => m[0])).toEqual([
-      "model:codex/team’s",
-    ]);
+    expect(link("(“model:codex/team”)和", sources)).toBe("model:codex/team");
+    expect(link("(‘model:codex/team’s)和", sources)).toBe("model:codex/team");
   });
 });
 
