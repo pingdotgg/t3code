@@ -57,9 +57,16 @@ export function extractDevinSubagentUpdate(
 }
 
 // Devin invokes skills as `/name`; T3 composers insert `$name`.
-export function rewriteDevinSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
-  return replaceSkillMentionsOutsideCode(text, (name) =>
-    skillNames.has(name) ? `/${name}` : undefined,
+export function rewriteDevinSkillMentions(
+  text: string,
+  skillNames: ReadonlySet<string>,
+  /** Leading inline handoff history, which stays as written. */
+  from = 0,
+): string {
+  return replaceSkillMentionsOutsideCode(
+    text,
+    (name) => (skillNames.has(name) ? `/${name}` : undefined),
+    from,
   );
 }
 

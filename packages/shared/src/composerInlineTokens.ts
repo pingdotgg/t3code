@@ -1,7 +1,7 @@
-import { composerCodeBlockRanges, nextCodeFence } from "./composerCodeFence.ts";
+import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { inlineCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { blankMarkdownCode, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 
 // A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
@@ -316,40 +316,56 @@ export function composerMathRanges(
   }));
 }
 
-// A `$name` in a fenced code block or a code span is a variable of that code, not a skill.
-// Code is only looked for where it could hold a name: a fence or backtick before one, and for a
-// code span a backtick after one too. Any other text is matched as before.
-function skillsOutsideCode(text: string, pattern: RegExp) {
-  if (!/\p{Sc}/u.test(text)) return [];
-  const skills = Array.from(text.matchAll(pattern), (match) => {
+// Where Markdown code can start: a fence, a code span, a comment, or a line indented as code.
+const MAYBE_MARKDOWN_CODE = /`|~~~|<!--|^(?: {0,3}\t| {4})/m;
+
+/**
+ * The items, in source order, that do not start in the text's Markdown code: fenced and indented
+ * blocks, code spans and HTML comments. The text is only read when code could come before an item.
+ */
+export function outsideMarkdownCode<T extends { readonly start: number }>(
+  text: string,
+  items: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const last = items.at(-1);
+  if (!last) return items;
+  const firstCode = text.search(MAYBE_MARKDOWN_CODE);
+  if (firstCode < 0 || firstCode > last.start) return items;
+  const prose = blankMarkdownCode(text);
+  return items.filter((item) => prose[item.start] === text[item.start]);
+}
+
+// A `$name` in the text's code is a variable of that code, not a skill.
+function skillsOutsideCode(text: string, pattern: RegExp, from = 0) {
+  const own = from > 0 ? text.slice(from) : text;
+  if (!/\p{Sc}/u.test(own)) return [];
+  const skills = Array.from(own.matchAll(pattern), (match) => {
     const start = match.index + (match[1] ?? "").length;
     return { value: match[2] ?? "", start, end: match.index + match[0].length };
   });
-  const first = skills[0];
-  const last = skills.at(-1);
-  if (!first || !last) return skills;
-  const firstCode = text.search(/`|~~~/);
-  if (firstCode < 0 || firstCode > last.start) return skills;
-  const spans =
-    text.lastIndexOf("`") >= first.end
-      ? Array.from(inlineCodeRanges(text), ([start, end]) => ({ start, end }))
-      : [];
-  return excludeOverlappingRanges(skills, [...composerCodeBlockRanges(text), ...spans]);
+  const outside = outsideMarkdownCode(own, skills);
+  return from > 0
+    ? outside.map(({ value, start, end }) => ({ value, start: start + from, end: end + from }))
+    : outside;
 }
 
-/** Each `$name` a message names a skill with, leaving out variables in its code. */
-export function skillMentionsOutsideCode(text: string) {
-  return skillsOutsideCode(text, SKILL_MENTION_PATTERN);
+/**
+ * Each `$name` a message names a skill with, leaving out variables in its code. Text before
+ * `from`, such as inline handoff history, is neither matched nor read for code.
+ */
+export function skillMentionsOutsideCode(text: string, from = 0) {
+  return skillsOutsideCode(text, SKILL_MENTION_PATTERN, from);
 }
 
 /** Rewrites those mentions; `replace` returns the new mention, or `undefined` to keep it. */
 export function replaceSkillMentionsOutsideCode(
   text: string,
   replace: (name: string) => string | undefined,
+  from = 0,
 ): string {
   let result = "";
   let cursor = 0;
-  for (const { value, start, end } of skillMentionsOutsideCode(text)) {
+  for (const { value, start, end } of skillMentionsOutsideCode(text, from)) {
     const replacement = replace(value);
     if (replacement === undefined) continue;
     result += text.slice(cursor, start) + replacement;

@@ -26,6 +26,16 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
+  it("[#69300] runs the user's skill after handoff history that ends inside a code block", () => {
+    const history = "Earlier conversation:\nAgent:\n```sh\ncat README.md\n\nUser message:\n";
+    expect(planClaudeSkillDispatch(`${history}$review the change`, SKILLS, history.length)).toEqual(
+      {
+        leadingText: `${history}/review the change`,
+        commandText: "/review the change",
+      },
+    );
+  });
+
   it("keeps the whole request ahead of a mid-prompt slash command", () => {
     expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({
       leadingText: "ok, now /implement all the tickets",

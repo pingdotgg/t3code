@@ -1015,12 +1015,6 @@ describe("Pi skill references", () => {
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
       const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
-      const besideCode = await hook(
-        { text: "`echo $alpha now` and an open ` then\n\n```sh\necho $alpha\n```\n$beta it" },
-        { ui: { notify: assert.fail } },
-      );
-      assert.include(besideCode?.text ?? "", "BETA_INSTRUCTIONS");
-      assert.notInclude(besideCode?.text ?? "", "ALPHA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
@@ -1053,6 +1047,16 @@ describe("Pi skill references", () => {
       assert.include(changed?.text, "Instructions for skill:review");
       const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
       assert.include(later?.text, "Instructions for skill:review");
+
+      // T3 names the offsets of the variables in the prompt's code; the same name in prose loads.
+      const code = "Why does `echo $deploy now` fail? $review it, then $deploy.";
+      await hook.setInlineContext(`0 ${code.length} ${code.indexOf("$")}`);
+      const besideCode = await hook({ text: code }, ctx);
+      assert.include(besideCode?.text, "Instructions for skill:review");
+      assert.include(besideCode?.text, "Instructions for skill:deploy");
+      const onlyCode = "Why does `echo $deploy now` fail?";
+      await hook.setInlineContext(`0 ${onlyCode.length} ${onlyCode.indexOf("$")}`);
+      assert.isUndefined(await hook({ text: onlyCode }, ctx));
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
@@ -1069,10 +1073,6 @@ describe("Pi skill references", () => {
       "$missing",
       "Use ($alpha)",
       "Use the formula $alpha$ here.",
-      "Why does `echo $alpha now` fail?",
-      "Why does ``echo ` $alpha now`` fail?",
-      "This prints nothing:\n```sh\necho $alpha now\n```",
-      "Still typing:\n~~~\necho $alpha now",
     ]) {
       assert.isUndefined(await hook({ text }, { ui: { notify: assert.fail } }));
     }

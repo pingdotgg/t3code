@@ -115,6 +115,7 @@ import {
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  piSkillNamesInCode,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -784,12 +785,22 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
-        if (prompt.inlineContextLength !== undefined) {
+        const message = String(prompt.record["message"]);
+        // A `$name` in the prompt's code is a variable, which the extension cannot tell by itself.
+        const namesInCode = message.startsWith("/")
+          ? []
+          : piSkillNamesInCode(message, prompt.inlineContextLength);
+        if (prompt.inlineContextLength !== undefined || namesInCode.length > 0) {
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
             type: "prompt",
             id: `${id}-inline-context`,
-            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${String(prompt.record["message"]).length}`,
+            message: [
+              `/${PI_T3_INLINE_CONTEXT_COMMAND}`,
+              prompt.inlineContextLength ?? 0,
+              message.length,
+              ...(namesInCode.length > 0 ? [namesInCode.join(",")] : []),
+            ].join(" "),
           });
         }
         yield* connection.send({ ...prompt.record, id });

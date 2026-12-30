@@ -1200,6 +1200,24 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "[#69300] tells Pi which names are variables in the prompt's code",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      // The closing fence is indented and the backticks around `to` are escaped: both are prose.
+      const text =
+        "`echo $deploy now`\n```sh\necho $deploy\n  ```\nFrom \\` to \\` $review and $deploy it.";
+      yield* thread.startTurn(text);
+      const command = yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${text.indexOf("$")},${text.indexOf("$", 20)}`,
+      );
+      assert.equal(prompt["message"], text);
+    }),
+  );
+
+  piTest(
     "tracks the session file a user extension switches to during a turn",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

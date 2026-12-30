@@ -38,11 +38,12 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = skillMentionsOutsideCode(prompt).flatMap(({ value: name, start, end }) => {
-    const skill = skills.get(name);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end }];
-  });
+  const mentions = skillMentionsOutsideCode(prompt, mentionsFrom).flatMap(
+    ({ value: name, start, end }) => {
+      const skill = skills.get(name);
+      return skill ? [{ name, skill, start, end }] : [];
+    },
+  );
   const last = mentions.at(-1);
   if (!last) {
     return undefined;

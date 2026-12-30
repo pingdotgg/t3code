@@ -425,6 +425,28 @@ describe("replaceSkillMentionsOutsideCode", () => {
     expect(replaceSkillMentionsOutsideCode(code, slash)).toBe(code);
     expect(skillMentionsOutsideCode(code)).toEqual([]);
   });
+
+  it.each([
+    "Example:\n```sh\necho 1\n  ```\nPlease $review now.",
+    "> ```sh\n> echo 1\n> ```\nPlease $review now.",
+    "Change the delimiter from \\` to ~. $review the handling of \\` in strings.",
+    "  run: echo $review now\n  shell: bash",
+  ])("[#69300] keeps a skill named in prose beside code: %s", (text) => {
+    expect(skillMentionsOutsideCode(text).map((skill) => skill.value)).toEqual(["review"]);
+    expect(collectComposerInlineTokens(`${text} `).map((token) => token.value)).toEqual(["review"]);
+  });
+
+  it("[#69300] reads no code in the text before `from`", () => {
+    const history = "Earlier conversation:\nAgent:\n```sh\ncat $deploy\n\nUser message:\n";
+    const text = `${history}$review the change`;
+    expect(skillMentionsOutsideCode(text)).toEqual([]);
+    expect(skillMentionsOutsideCode(text, history.length)).toEqual([
+      { value: "review", start: history.length, end: history.length + 7 },
+    ]);
+    expect(replaceSkillMentionsOutsideCode(text, () => "/x", history.length)).toBe(
+      `${history}/x the change`,
+    );
+  });
 });
 
 describe("composerFileLinksToPlainText", () => {

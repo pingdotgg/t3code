@@ -369,7 +369,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             ),
           ...(isDevin
             ? {
-                rewriteUserText: (text) =>
+                rewriteUserText: (text, turnInput) =>
                   runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
                     Effect.map(
                       Option.match({
@@ -378,6 +378,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                           rewriteDevinSkillMentions(
                             text,
                             new Set(skills.map((skill) => skill.name)),
+                            turnInput.inlineContextLength,
                           ),
                       }),
                     ),

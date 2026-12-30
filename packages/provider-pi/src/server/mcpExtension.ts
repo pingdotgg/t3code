@@ -18,63 +18,6 @@ const ANTHROPIC_FAST_MODE_MODELS = new Set<string>(piMcpConfig.ANTHROPIC_FAST_MO
 const PI_SKILL_MENTION_PATTERN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(piMcpConfig.SKILL_TRAILING_PUNCTUATION);
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
-
-// A `$name` in a fenced code block or a code span is a variable of that code, not a skill. Pi runs
-// this file alone, so it follows T3's shared matcher by hand: fences at the start of a line, and
-// a run of backticks closed by the next run of that length in its paragraph. In source order.
-function codeRanges(text: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
-  if (!text.includes("`") && !text.includes("~~~")) return ranges;
-  let runs: Array<{ start: number; end: number }> = [];
-  const endParagraph = () => {
-    const sameLength = new Map<number, { runs: number[]; next: number }>();
-    for (const [index, run] of runs.entries()) {
-      const same = sameLength.get(run.end - run.start) ?? { runs: [], next: 0 };
-      same.runs.push(index);
-      sameLength.set(run.end - run.start, same);
-    }
-    for (let index = 0; index < runs.length; index++) {
-      const open = runs[index]!;
-      const same = sameLength.get(open.end - open.start)!;
-      while ((same.runs[same.next] ?? Infinity) <= index) same.next++;
-      const close = same.runs[same.next];
-      if (close === undefined) continue;
-      ranges.push({ start: open.start, end: runs[close]!.end });
-      index = close;
-    }
-    runs = [];
-  };
-  let fence: { marker: string; start: number } | undefined;
-  let offset = 0;
-  for (const line of text.split("\n")) {
-    const marker = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
-    if (fence !== undefined) {
-      if (
-        marker !== undefined &&
-        marker[0] === fence.marker[0] &&
-        marker.length >= fence.marker.length &&
-        /^[ \t]*\r?$/.test(line.slice(marker.length))
-      ) {
-        ranges.push({ start: fence.start, end: offset + line.length });
-        fence = undefined;
-      }
-    } else if (marker !== undefined && !(marker[0] === "`" && line.includes("`", marker.length))) {
-      endParagraph();
-      fence = { marker, start: offset };
-    } else if (line.trim() === "") {
-      endParagraph();
-    } else {
-      for (const run of line.matchAll(/`+/g)) {
-        runs.push({ start: offset + run.index, end: offset + run.index + run[0].length });
-      }
-    }
-    offset += line.length + 1;
-  }
-  endParagraph();
-  if (fence !== undefined) ranges.push({ start: fence.start, end: text.length });
-  return ranges;
-}
-
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
@@ -410,31 +353,34 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   // Mentions in inline handoff history are history, not this turn's skill. The boundary is for the
   // next input only, and only if no other extension changed its length, or it could hide a skill.
-  let inlineContext: { length: number; promptLength: number } | undefined;
+  // `code` holds the offsets of names in the prompt's code, which T3 finds with its Markdown parser.
+  let inlineContext: { length: number; promptLength: number; code: Set<number> } | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
-    description: "Tell T3 Code's skill loader how much of the next prompt is earlier conversation",
+    description:
+      "Tell T3 Code's skill loader how much of the next prompt is earlier conversation or code",
     handler: async (args) => {
-      const [length = 0, promptLength = 0] = args.trim().split(" ").map(Number);
-      inlineContext = { length, promptLength };
+      const [length = "0", promptLength = "0", code = ""] = args.trim().split(" ");
+      inlineContext = {
+        length: Number(length),
+        promptLength: Number(promptLength),
+        code: new Set(code === "" ? [] : code.split(",").map(Number)),
+      };
     },
   });
 
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    const context = inlineContext;
+    const context = inlineContext?.promptLength === event.text.length ? inlineContext : undefined;
     inlineContext = undefined;
-    const ownText =
-      context?.promptLength === event.text.length ? event.text.slice(context.length) : event.text;
+    const ownText = context === undefined ? event.text : event.text.slice(context.length);
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    // Code is only looked for once a name in the text is an installed skill.
-    let code: ReturnType<typeof codeRanges> | undefined;
-    let codeIndex = 0;
     for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      if (context?.code.has(context.length + match.index)) continue;
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
@@ -443,9 +389,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
-      code ??= codeRanges(ownText);
-      while ((code[codeIndex]?.end ?? Infinity) <= match.index) codeIndex++;
-      if ((code[codeIndex]?.start ?? Infinity) <= match.index) continue;
       seen.add(name);
       const path = command.sourceInfo.path;
       try {

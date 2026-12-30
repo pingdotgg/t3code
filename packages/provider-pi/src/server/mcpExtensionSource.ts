@@ -6,7 +6,10 @@ import {
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
-import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
+import {
+  outsideMarkdownCode,
+  SKILL_TRAILING_PUNCTUATION,
+} from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
@@ -122,6 +125,19 @@ export const piMcpConfig = {
   SKILL_TRAILING_PUNCTUATION: [...SKILL_TRAILING_PUNCTUATION],
   FILE_CHANGE_TOOLS: PI_FILE_CHANGE_TOOLS,
 };
+
+const SKILL_MENTION = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
+
+/** Where the extension would find a skill name in `message`'s code, past its first `from` characters. */
+export function piSkillNamesInCode(message: string, from = 0): ReadonlyArray<number> {
+  const own = message.slice(from);
+  if (!/\p{Sc}/u.test(own)) return [];
+  const names = Array.from(own.matchAll(SKILL_MENTION), (match) => ({ start: match.index }));
+  const outside = outsideMarkdownCode(own, names);
+  if (outside === names) return [];
+  const kept = new Set(outside);
+  return names.flatMap((name) => (kept.has(name) ? [] : [name.start + from]));
+}
 
 declare const __T3CODE_PI_MCP_EXTENSION__: string;
 
