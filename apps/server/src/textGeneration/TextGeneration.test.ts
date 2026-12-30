@@ -118,6 +118,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
+    const refusal = primaryState === "sharing limit" || primaryState === "ambiguous throttle";
     const selection = {
       instanceId: primary,
       model: "chat-model",
@@ -129,8 +130,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const refusal = primaryState === "sharing limit" || primaryState === "ambiguous throttle";
-    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
+    const ids = refusal
+      ? [primary, ProviderInstanceId.make("claudeAgent"), fallback]
+      : [primary, fallback];
+    const instances: ProviderInstance[] = ids.map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
       const snapshot: ServerProvider = {
         instanceId,
@@ -231,18 +234,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ).pipe(Layer.provideMerge(settingsLayer)),
       ),
     );
-    const generated = yield* service
-      .generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection:
-          primaryState === "disabled, thread default model cannot generate text"
-            ? threadDefault
-            : selection,
-        projectId,
-      })
-      .pipe(Effect.exit);
+    const generate = service.generateThreadTitle({
+      threadProviderInstanceId: fallback,
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection:
+        primaryState === "disabled, thread default model cannot generate text"
+          ? threadDefault
+          : selection,
+      projectId,
+    });
+    const generated = yield* Effect.exit(generate);
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);

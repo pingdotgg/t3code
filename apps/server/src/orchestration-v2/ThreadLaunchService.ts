@@ -161,6 +161,7 @@ type PreparationInput = Pick<
   | "commandId"
   | "projectId"
   | "workspaceStrategy"
+  | "modelSelection"
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
@@ -803,6 +804,7 @@ const make = Effect.gen(function* () {
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
             projectId: input.projectId,
+            threadProviderInstanceId: input.modelSelection.instanceId,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },
@@ -1940,6 +1942,7 @@ const make = Effect.gen(function* () {
           yield* schedulePreparation(
             {
               ...preparation,
+              modelSelection: acceptedRun?.modelSelection ?? committedThread.modelSelection,
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
@@ -2056,6 +2059,7 @@ const make = Effect.gen(function* () {
       {
         commandId: input.commandId,
         projectId: thread.projectId,
+        modelSelection: run.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
