@@ -871,7 +871,7 @@ function paragraphText(node: ProseMirrorNode): string {
 }
 
 /** Rebuilding from Markdown merges adjacent lists of one type whose markers share a delimiter. */
-function joinCompatibleLists(tr: Transaction, pos: number): void {
+export function joinCompatibleLists(tr: Transaction, pos: number): void {
   const $pos = tr.doc.resolve(pos);
   const before = $pos.nodeBefore;
   const after = $pos.nodeAfter;
@@ -1605,8 +1605,8 @@ function appendInlineRuns(
   }
 }
 
-const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
-const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
+export const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
+export const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
 
 // Tiptap leaves indent and marker attributes unchanged when moving items; rebuilding would undo the move.
 function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
@@ -1831,8 +1831,12 @@ function backspaceAcrossList(editor: Editor): boolean {
   const itemType = listItemTypeAt($from);
   if (itemType && $from.index(-1) === 0) {
     const lift: Command = ({ commands, tr }) => {
+      const before = tr.selection.$from;
       const moved = commands.liftListItem(itemType);
-      if (moved) alignListItemWithSiblings(tr, itemType);
+      if (moved) {
+        alignListItemWithSiblings(tr, itemType);
+        if (before.depth > tr.selection.$from.depth) renumberAdoptedOrderedList(tr, before);
+      }
       return moved;
     };
     // can() skips the schema check and can accept tasks with no parent list to lift into.
