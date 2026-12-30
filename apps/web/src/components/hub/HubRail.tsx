@@ -265,12 +265,13 @@ export function HubRail() {
         isElectron && "drag-region",
       )}
     >
-      {/* macOS draws the window buttons over the top of the rail. */}
+      {/* Reaches down to the first section's tile, so the mark sits midway in the space above it.
+          macOS draws the window buttons over the top of the rail. */}
       <div
         aria-hidden
-        className="grid h-(--workspace-topbar-height) w-full shrink-0 place-items-center text-hub-rail-accent in-[[data-hub-window-buttons]]:mt-8"
+        className="-mb-3.5 grid h-[calc(var(--workspace-topbar-height)+--spacing(3.5))] w-full shrink-0 place-items-center text-hub-rail-accent in-[[data-hub-window-buttons]]:mt-8"
       >
-        <T3Wordmark className="mt-1 w-9" />
+        <T3Wordmark className="w-9" />
       </div>
       <div
         ref={setSlot}
