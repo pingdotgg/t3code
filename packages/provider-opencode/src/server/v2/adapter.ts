@@ -2566,12 +2566,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...(target === undefined
                 ? {
                     recoveredRunId:
-                      owner.providerThread.lastRunOrdinal === null
+                      marked?.runId ??
+                      (owner.providerThread.lastRunOrdinal === null
                         ? null
                         : idAllocator.derive.run({
                             threadId: owner.providerThread.appThreadId ?? input.threadId,
                             ordinal: owner.providerThread.lastRunOrdinal,
-                          }),
+                          })),
                   }
                 : {
                     turn: target.turn,
@@ -2602,7 +2603,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
-              if (shell.serverExited === true && lost !== undefined) root.lostTasks.push(lost);
+              if (shell.serverExited === true && lost !== undefined) {
+                // A new session first sees a recovered shell on the turn that resumed it.
+                const runId = shell.recoveredRunId ?? null;
+                root.lostTasks.push(runId === null ? lost : { ...lost, runId });
+              }
               return;
             }
             shell.serverExited = false;
