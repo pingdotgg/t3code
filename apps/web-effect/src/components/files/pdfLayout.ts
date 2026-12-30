@@ -211,6 +211,10 @@ function foldPdfFindGroup(parts: ReadonlyArray<PdfFindPart>) {
   });
 }
 
+// pdf.js already drops a glyph that is only a soft hyphen, so a word wrapped at one reaches here as
+// two words. This covers the ones it keeps, inside a longer glyph mapping, and those in a pasted query.
+const SOFT_HYPHEN = /\u00ad/g;
+
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
@@ -226,6 +230,7 @@ function pdfFindText(runs: readonly string[]) {
   });
   let text = "";
   let last = "";
+  let lastBase = "";
   const owner: Array<ReadonlyArray<number>> = [];
   for (let index = 0; index < chars.length; index++) {
     const entry = chars[index];
@@ -238,43 +243,50 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
+        lastBase = " ";
         owner.push(owners);
       }
     } else if (
       char === "-" &&
       chars[index + 1]?.char === "\n" &&
-      /\p{L}/u.test(last) &&
+      /\p{L}/u.test(lastBase) &&
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
     } else {
       text += char;
       last = char;
+      if (!/\p{M}/u.test(char)) lastBase = char;
       for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
   return { text, owner };
 }
 
+function foldPdfFindQuery(query: string) {
+  return foldPdfFindCharacters(query.replace(SOFT_HYPHEN, "")).replace(/\s+/g, " ");
+}
+
 /** Whether a page's text holds the query, under the same rules as `pdfFindMatchRuns`, without
  * mapping characters back to runs: the page scan checks every page on each query. */
 export function pdfFindIncludes(text: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return false;
   if (!needle.includes(" ") && !/[^\x00-\x7f]/.test(text) && !text.includes("-\n")) {
     return text.toLowerCase().includes(needle);
   }
-  return foldPdfFindCharacters(text.replace(COMPOUND_WRAP, ""))
-    .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+  return foldPdfFindCharacters(text.replace(SOFT_HYPHEN, "").replace(COMPOUND_WRAP, ""))
     .replace(CJK_WRAP, "$1")
+    .replace(/(?<=\p{L}\p{M}*)-\n(?=\p{L})/gu, "")
     .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ")
     .includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
-export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+export function pdfFindMatchRuns(textRuns: readonly string[], query: string) {
+  const runs = textRuns.map((run) => run.replace(SOFT_HYPHEN, ""));
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return runs.map(() => false);
   const page = runs.join("");
   if (!needle.includes(" ")) {
