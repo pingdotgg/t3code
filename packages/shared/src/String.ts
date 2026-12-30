@@ -148,7 +148,6 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
 
 /** Cuts `text` to at most `maxLength` UTF-16 code units without splitting a grapheme. */
 export function sliceCodeUnits(text: string, maxLength: number): string {
-  if (!(maxLength > 0)) return "";
   if (text.length <= maxLength) return text;
   const characters: string[] = [];
   let units = 0;
@@ -166,7 +165,6 @@ export function sliceCodeUnits(text: string, maxLength: number): string {
 /** Trims `text` and cuts it to at most `maxLength` UTF-16 code units without splitting a grapheme. */
 export function trimToCodeUnits(text: string, maxLength: number): string {
   const trimmed = text.trim();
-  if (!(maxLength > 0)) return "";
   if (trimmed.length <= maxLength) return trimmed;
   const prefix = sliceCodeUnits(trimmed, maxLength);
   return trimCutPrefix(prefix, trimmed.slice(prefix.length));

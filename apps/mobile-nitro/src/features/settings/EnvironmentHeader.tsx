@@ -12,16 +12,8 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
-import {
-  Text,
-  TextInput,
-  type TextInputChange,
-  type TextInputEdit,
-  type TextInputRef,
-  View,
-  type ViewRef,
-} from "nitro-ui-renderer";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { Text, TextInput, View, type ViewRef } from "nitro-ui-renderer";
+import { useLayoutEffect, useRef } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -187,32 +179,8 @@ function NameField({ environmentId }: { readonly environmentId: EnvironmentId })
   const m = useMessages();
   const theme = useTheme();
   const [name, setName] = useAtom(environmentDraftAtom(environmentId, "name"));
-  const inputRef = useRef<TextInputRef | null>(null);
-  const selectionRef = useRef<{
-    readonly text: string;
-    readonly selection: { readonly start: number; readonly end: number };
-  } | null>(null);
-  useLayoutEffect(() => {
-    const view = inputRef.current;
-    if (view === null) return;
-    view.focus();
-    const range = view.selectedTextRange;
-    selectionRef.current = range === undefined ? null : { text: view.text, selection: range };
-  }, []);
-  const trackSelection = useCallback((change: TextInputChange) => {
-    if (change.markedTextRange !== undefined) return;
-    selectionRef.current =
-      change.selectedTextRange === undefined
-        ? null
-        : { text: change.text, selection: change.selectedTextRange };
-  }, []);
-  const handleBeforeTextChange = useCallback((edit: TextInputEdit) => {
-    const cached =
-      selectionRef.current?.text === edit.text ? selectionRef.current.selection : undefined;
-    const selection =
-      edit.replacement !== undefined ? (inputRef.current?.selectedTextRange ?? cached) : cached;
-    return resolveEnvironmentNameEdit(selection === undefined ? edit : { ...edit, selection });
-  }, []);
+  const focus = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => focus.current?.(), []);
   return (
     <View
       layout={{ ...FILL, left: 16, right: 16, paddingLeft: 12, paddingRight: 12 }}
@@ -220,16 +188,14 @@ function NameField({ environmentId }: { readonly environmentId: EnvironmentId })
     >
       <TextInput
         {...NAME_TEXT}
-        ref={inputRef}
+        ref={(view) => {
+          focus.current = view === null ? null : () => void view.focus();
+        }}
         defaultValue={name ?? ""}
         // An empty name gives the environment its machine's name back.
         placeholder={m(msg("Machine name"))}
-        onBeforeTextChange={handleBeforeTextChange}
-        onTextChanged={(change) => {
-          trackSelection(change);
-          setName(change.text);
-        }}
-        onSelectionChanged={trackSelection}
+        onBeforeTextChange={resolveEnvironmentNameEdit}
+        onTextChanged={({ text }) => setName(text)}
         layout={{ height: "100%" }}
       />
     </View>
