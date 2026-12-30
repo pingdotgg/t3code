@@ -745,225 +745,72 @@ describe("watchAntigravityPromptOutcome", () => {
 });
 
 describe("readAntigravityTurnUsage", () => {
-  it.effect(
-    "dedupes retries, chains continuation cursors, marks unfinished planner steps partial, tolerates large non-usage steps, and fails closed on corrupt or unanchored logs",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const profileDirectory = yield* fs.makeTempDirectoryScoped();
-        const sessionId = "d2e5c1f0-4a83-4b92-8e1a-7c9f0b2d3e4f";
-        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
-        yield* fs.makeDirectory(conversations, { recursive: true });
-        const dbPath = path.join(conversations, `${sessionId}.db`);
+  it.effect("sums each request once, from where the last read ended, or reports nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const sessionId = "d2e5c1f0-4a83-4b92-8e1a-7c9f0b2d3e4f";
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
 
-        const varint = (value: number) => {
-          const bytes: number[] = [];
-          let remaining = value;
-          do {
-            let byte = remaining & 0x7f;
-            remaining >>>= 7;
-            if (remaining > 0) byte |= 0x80;
-            bytes.push(byte);
-          } while (remaining > 0);
-          return Buffer.from(bytes);
-        };
-        const varintField = (field: number, value: number) =>
-          Buffer.concat([varint(field << 3), varint(value)]);
-        const bytesField = (field: number, body: Uint8Array) =>
-          Buffer.concat([varint((field << 3) | 2), varint(body.length), body]);
-        const usageProto = (u: {
-          readonly uncachedInput?: number;
-          readonly output?: number;
-          readonly cacheCreation?: number;
-          readonly cachedRead?: number;
-          readonly reasoning?: number;
-          readonly responseOutput?: number;
-          readonly responseId?: string;
-        }) =>
-          Buffer.concat([
-            ...(u.uncachedInput === undefined ? [] : [varintField(2, u.uncachedInput)]),
-            ...(u.output === undefined ? [] : [varintField(3, u.output)]),
-            ...(u.cacheCreation === undefined ? [] : [varintField(4, u.cacheCreation)]),
-            ...(u.cachedRead === undefined ? [] : [varintField(5, u.cachedRead)]),
-            ...(u.reasoning === undefined ? [] : [varintField(9, u.reasoning)]),
-            ...(u.responseOutput === undefined ? [] : [varintField(10, u.responseOutput)]),
-            ...(u.responseId === undefined ? [] : [bytesField(11, Buffer.from(u.responseId))]),
-          ]);
-        const stepMetadata = (
-          primary: Parameters<typeof usageProto>[0],
-          retries: ReadonlyArray<Parameters<typeof usageProto>[0]> = [],
-        ) =>
-          Buffer.concat([
-            bytesField(9, usageProto(primary)),
-            ...retries.map((retry) => bytesField(28, bytesField(2, usageProto(retry)))),
-          ]);
-
-        let nextIndex = 0;
-        const append = (rows: ReadonlyArray<readonly [number, Uint8Array | null]>) => {
-          const db = new NodeSqlite.DatabaseSync(dbPath);
-          try {
-            db.exec(
-              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)",
-            );
-            const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?)");
-            for (const [stepType, metadata] of rows) insert.run(nextIndex++, stepType, metadata);
-          } finally {
-            db.close();
-          }
-        };
-
-        // Turn 1 starts before the conversation DB exists, dedupes a retry repeating field 9's
-        // request ID (taking per-counter max), sums a distinct retry, and skips an oversized
-        // (>128 KiB) non-usage command metadata row.
-        const baseline1 = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-        const oversizedCommandMetadata = bytesField(4, Buffer.alloc(200 * 1024, 0x61));
-        append([
-          [USER_INPUT, null],
-          [132, oversizedCommandMetadata],
-          [
-            PLANNER_RESPONSE,
-            stepMetadata(
-              {
-                uncachedInput: 100,
-                cachedRead: 200,
-                cacheCreation: 50,
-                output: 40,
-                reasoning: 15,
-                responseId: "req-1",
-              },
-              [
-                // Duplicate of req-1 (field 28 repeats field 9): must not double-count, only max.
-                {
-                  uncachedInput: 100,
-                  cachedRead: 200,
-                  cacheCreation: 50,
-                  output: 40,
-                  reasoning: 15,
-                  responseId: "req-1",
-                },
-                // Distinct retry attempt: summed.
-                {
-                  uncachedInput: 20,
-                  cachedRead: 10,
-                  output: 5,
-                  reasoning: 2,
-                  responseId: "req-1-retry",
-                },
-              ],
-            ),
-          ],
-          [
-            PLANNER_RESPONSE,
-            stepMetadata({
-              uncachedInput: 30,
-              cachedRead: 40,
-              reasoning: 6,
-              responseOutput: 9,
-              responseId: "req-2",
-            }),
-          ],
+      const varint = (value: number): number[] =>
+        value < 0x80 ? [value] : [(value & 0x7f) | 0x80, ...varint(value >>> 7)];
+      const bytesField = (field: number, body: Uint8Array) =>
+        Buffer.concat([Buffer.from([...varint((field << 3) | 2), ...varint(body.length)]), body]);
+      const usage = (id: string, counters: Record<number, number>) =>
+        Buffer.concat([
+          Buffer.from(
+            Object.entries(counters).flatMap(([field, value]) => [
+              ...varint(Number(field) << 3),
+              ...varint(value),
+            ]),
+          ),
+          bytesField(11, Buffer.from(id)),
         ]);
-        const result1 = yield* readAntigravityTurnUsage(profileDirectory, {
-          sessionId,
-          baseline: baseline1,
-          previousCursor: undefined,
-          readUsage: true,
-        });
-        assert.deepEqual(result1?.usage, {
-          inputTokens: 200,
-          cachedReadTokens: 250,
+      const retry = (body: Uint8Array) => bytesField(28, bytesField(2, body));
+
+      const db = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`))),
+        (database) => Effect.sync(() => database.close()),
+      );
+      db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB)");
+      const insert = db.prepare("INSERT INTO steps (step_type, metadata) VALUES (?, ?)");
+
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("earlier", { 2: 999, 3: 999 })));
+      const start = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+      const first = usage("first", { 2: 100, 3: 40, 4: 50, 5: 200, 9: 15 });
+      insert.run(USER_INPUT, null);
+      insert.run(132, bytesField(4, Buffer.alloc(600 * 1024)));
+      insert.run(
+        PLANNER_RESPONSE,
+        Buffer.concat([
+          bytesField(9, first),
+          retry(first),
+          retry(usage("second", { 2: 20, 3: 5, 5: 10, 9: 2 })),
+        ]),
+      );
+      const turn = yield* readAntigravityTurnUsage(start);
+      assert.deepInclude(turn, {
+        usage: {
+          inputTokens: 170,
+          cachedReadTokens: 210,
           cachedWriteTokens: 50,
-          outputTokens: 60,
-          thoughtTokens: 23,
-          totalTokens: 510,
-        });
-        assert.isUndefined(result1?.partial);
-        assert.isDefined(result1?.cursor);
+          outputTokens: 45,
+          thoughtTokens: 17,
+          totalTokens: 425,
+        },
+        partial: false,
+      });
 
-        // Turn 2 (normal wire usage already present) only advances the cursor without reading blobs.
-        const baseline2 = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-        append([
-          [PLANNER_RESPONSE, stepMetadata({ uncachedInput: 999, cachedRead: 999, output: 999 })],
-        ]);
-        const result2 = yield* readAntigravityTurnUsage(profileDirectory, {
-          sessionId,
-          baseline: baseline2,
-          previousCursor: undefined,
-          readUsage: false,
-        });
-        assert.isUndefined(result2?.usage);
-        assert.isDefined(result2?.cursor);
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
+      insert.run(PLANNER_RESPONSE, null);
+      const continuation = yield* readAntigravityTurnUsage(turn!.end);
+      assert.equal(continuation?.usage.totalTokens, 19);
+      assert.isTrue(continuation?.partial);
 
-        // Turn 3 (continuation) reads only steps written after Turn 2's cursor, never earlier turns.
-        append([
-          [
-            PLANNER_RESPONSE,
-            stepMetadata({ uncachedInput: 12, cachedRead: 88, output: 7, reasoning: 3 }),
-          ],
-        ]);
-        const result3 = yield* readAntigravityTurnUsage(profileDirectory, {
-          sessionId,
-          baseline: undefined,
-          previousCursor: result2?.cursor,
-          readUsage: true,
-        });
-        assert.deepEqual(result3?.usage, {
-          inputTokens: 12,
-          cachedReadTokens: 88,
-          cachedWriteTokens: 0,
-          outputTokens: 7,
-          thoughtTokens: 3,
-          totalTokens: 107,
-        });
-        assert.isUndefined(result3?.partial);
-
-        // An unfinished planner step (no usage recorded yet) marks the turn partial, not complete.
-        const baselinePartial = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-        append([
-          [PLANNER_RESPONSE, stepMetadata({ uncachedInput: 10, output: 4 })],
-          [PLANNER_RESPONSE, null],
-        ]);
-        const resultPartial = yield* readAntigravityTurnUsage(profileDirectory, {
-          sessionId,
-          baseline: baselinePartial,
-          previousCursor: undefined,
-          readUsage: true,
-        });
-        assert.deepEqual(resultPartial?.usage, {
-          inputTokens: 10,
-          cachedReadTokens: 0,
-          cachedWriteTokens: 0,
-          outputTokens: 4,
-          thoughtTokens: 0,
-          totalTokens: 14,
-        });
-        assert.isTrue(resultPartial?.partial);
-
-        // A continuation with no prior cursor fails closed so old history is never re-attributed.
-        assert.isUndefined(
-          yield* readAntigravityTurnUsage(profileDirectory, {
-            sessionId,
-            baseline: undefined,
-            previousCursor: undefined,
-            readUsage: true,
-          }),
-        );
-
-        // Malformed metadata fails closed instead of reporting a truncated total as complete.
-        const baselineCorrupt = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
-        append([
-          [PLANNER_RESPONSE, stepMetadata({ uncachedInput: 50, output: 10 })],
-          [PLANNER_RESPONSE, Buffer.from([0x4a, 0xff])],
-        ]);
-        const resultCorrupt = yield* readAntigravityTurnUsage(profileDirectory, {
-          sessionId,
-          baseline: baselineCorrupt,
-          previousCursor: undefined,
-          readUsage: true,
-        });
-        assert.isUndefined(resultCorrupt?.usage);
-        assert.isDefined(resultCorrupt?.cursor);
-      }).pipe(Effect.provide(NodeServices.layer)),
+      insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
+      assert.isUndefined(yield* readAntigravityTurnUsage(start));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

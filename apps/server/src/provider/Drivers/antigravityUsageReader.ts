@@ -302,64 +302,39 @@ export function decodeAntigravityStepMetadataUsage(
   return entries;
 }
 
-/** Deduplicates Antigravity usage entries by request keys (11/12/7) with per-counter max, then sums them. */
-export function summarizeAntigravityUsageEntries(
+/** Sums usage entries, counting entries that share a request key once with per-counter max. */
+export function sumAntigravityUsageEntries(
   entries: readonly AntigravityStepUsageEntry[],
 ): UsageTokenTotals | undefined {
-  if (entries.length === 0) return undefined;
-  const identities = new Map<string, number>();
-  const groups: Array<{ totals: UsageTokenTotals; parent: number; size: number }> = [];
-  const find = (index: number): number => {
-    let root = index;
-    while (groups[root]!.parent !== root) root = groups[root]!.parent;
-    while (index !== root) {
-      const parent = groups[index]!.parent;
-      groups[index]!.parent = root;
-      index = parent;
-    }
-    return root;
-  };
-  const merge = (left: number, right: number): number => {
-    let a = find(left);
-    let b = find(right);
-    if (a === b) return a;
-    if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
-    const target = groups[a]!;
-    const source = groups[b]!;
-    target.totals = maxUsageTotals(target.totals, source.totals);
-    target.size += source.size;
-    source.parent = a;
-    return a;
-  };
+  const requests = new Set<AntigravityStepUsageEntry>();
+  const requestByKey = new Map<string, AntigravityStepUsageEntry>();
   for (const entry of entries) {
-    const index = groups.length;
-    groups.push({ totals: entry.totals, parent: index, size: 1 });
+    let request = entry;
     for (const key of entry.keys) {
-      const existing = identities.get(key);
-      if (existing !== undefined) merge(index, existing);
-      identities.set(key, index);
+      const known = requestByKey.get(key);
+      if (known === undefined || !requests.delete(known)) continue;
+      request = {
+        totals: maxUsageTotals(known.totals, request.totals),
+        keys: [...known.keys, ...request.keys],
+      };
     }
+    requests.add(request);
+    for (const key of request.keys) requestByKey.set(key, request);
   }
-  let uncachedInputTokens = 0;
-  let cachedInputTokens = 0;
-  let cacheCreationTokens = 0;
-  let outputTokens = 0;
-  let reasoningTokens = 0;
-  for (const [index, group] of groups.entries()) {
-    if (group.parent !== index) continue;
-    uncachedInputTokens += group.totals.uncachedInputTokens;
-    cachedInputTokens += group.totals.cachedInputTokens;
-    cacheCreationTokens += group.totals.cacheCreationTokens;
-    outputTokens += group.totals.outputTokens;
-    reasoningTokens += group.totals.reasoningTokens;
+  let sum: UsageTokenTotals | undefined;
+  for (const { totals } of requests) {
+    sum =
+      sum === undefined
+        ? totals
+        : {
+            uncachedInputTokens: sum.uncachedInputTokens + totals.uncachedInputTokens,
+            cachedInputTokens: sum.cachedInputTokens + totals.cachedInputTokens,
+            cacheCreationTokens: sum.cacheCreationTokens + totals.cacheCreationTokens,
+            outputTokens: sum.outputTokens + totals.outputTokens,
+            reasoningTokens: sum.reasoningTokens + totals.reasoningTokens,
+          };
   }
-  return {
-    uncachedInputTokens,
-    cachedInputTokens,
-    cacheCreationTokens,
-    outputTokens,
-    reasoningTokens,
-  };
+  return sum;
 }
 
 function metadata(bytes: Uint8Array, step: boolean): Metadata {

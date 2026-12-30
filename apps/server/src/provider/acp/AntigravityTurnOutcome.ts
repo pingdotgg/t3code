@@ -14,7 +14,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
   decodeAntigravityStepMetadataUsage,
-  summarizeAntigravityUsageEntries,
+  sumAntigravityUsageEntries,
   type AntigravityStepUsageEntry,
 } from "../Drivers/antigravityUsageReader.ts";
 import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
@@ -32,9 +32,7 @@ const DONE_STEP_STATUS = 3;
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 // Match AntigravityChildWork's per-step cap when inspecting a planner response for tool calls.
 const MAX_PLANNER_PAYLOAD_BYTES = 1024 * 1024;
-// Stream blobs up to 128 KiB inline; fetch larger rows alone by rowid up to 4 MiB (e.g.
-// run_command metadata > 512 KiB) and fail closed once a turn's scan exceeds 16 MiB.
-const INLINE_STEP_METADATA_BYTES = 128 * 1024;
+// A run_command step's metadata can pass 512 KiB. Beyond these caps the turn's usage stays unknown.
 const MAX_STEP_METADATA_BYTES = 4 * 1024 * 1024;
 const MAX_TURN_METADATA_BYTES = 16 * 1024 * 1024;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
@@ -454,20 +452,18 @@ type PromptOutcomeCheck = (
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
-  readonly profileDirectory: string;
   readonly root: string;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
 }
 
-// Where each check's prompt started, so a prompt-steer or turn-usage fallback can read the whole turn.
-const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
-// Opaque step-index cursors handed back to AcpAdapter between turns on one native session.
-const turnUsageCursors = new WeakMap<object, PromptBaseline>();
+// Where each check's prompt started, so a prompt-steer or a usage read can cover the whole turn.
+// A usage read adds the token for where it ended.
+const promptBaselines = new WeakMap<object, PromptBaseline>();
 
 /** The same file as before the prompt, or one this prompt created, still unlinked. */
-const sameSessionLogEntry = Effect.fnUntraced(function* ({
+const sameSessionLog = Effect.fnUntraced(function* ({
   root,
   sessionId,
   identity,
@@ -482,12 +478,8 @@ const sameSessionLogEntry = Effect.fnUntraced(function* ({
     : undefined;
 });
 
-const sameSessionLog = (input: Pick<PromptBaseline, "root" | "sessionId" | "identity">) =>
-  sameSessionLogEntry(input).pipe(Effect.map((after) => after?.path));
-
-function toAcpUsage(totals: UsageTokenTotals): EffectAcpSchema.Usage {
-  // AcpAdapter with geminiPromptUsage adds cachedReadTokens onto inputTokens; cacheCreationTokens
-  // stays inside inputTokens so inputTokens = uncached + cacheCreation + cachedRead.
+// The adapter's Gemini mapping adds cache reads to `inputTokens` itself.
+const toAcpUsage = (totals: UsageTokenTotals): EffectAcpSchema.Usage => {
   const inputTokens = totals.uncachedInputTokens + totals.cacheCreationTokens;
   return {
     inputTokens,
@@ -497,177 +489,60 @@ function toAcpUsage(totals: UsageTokenTotals): EffectAcpSchema.Usage {
     thoughtTokens: totals.reasoningTokens,
     totalTokens: inputTokens + totals.cachedInputTokens + totals.outputTokens,
   };
-}
+};
 
-const readStepUsageAfter =
-  (startIndex: number) =>
-  (
-    database: NodeSqlite.DatabaseSync,
-  ): {
-    readonly endIndex: number;
-    readonly usage: EffectAcpSchema.Usage | undefined;
-    readonly partial: boolean;
-  } => {
-    const columns = new Set(
-      database
-        .prepare("SELECT name FROM pragma_table_info('steps')")
-        .all()
-        .flatMap((column) => (typeof column.name === "string" ? [column.name] : [])),
-    );
-    if (!columns.has("metadata")) {
-      return { endIndex: lastStepIndex(database), usage: undefined, partial: false };
-    }
-    const entries: AntigravityStepUsageEntry[] = [];
-    let endIndex = startIndex;
-    let scannedBytes = 0;
-    let unreadable = false;
-    let partial = false;
-    let oversizedLookup: NodeSqlite.StatementSync | undefined;
-    const rows = database
-      .prepare(
-        `SELECT rowid AS row_id, idx, step_type,
-           CASE typeof(metadata)
-             WHEN 'null' THEN NULL
-             WHEN 'blob' THEN CASE WHEN length(metadata) > ? THEN 1 ELSE metadata END
-             ELSE 0
-           END AS data,
-           CASE WHEN typeof(metadata) = 'blob' THEN length(metadata) ELSE 0 END AS data_bytes
-         FROM steps WHERE idx > ? ORDER BY idx ASC`,
-      )
-      .iterate(INLINE_STEP_METADATA_BYTES, startIndex);
-    try {
-      for (const row of rows) {
-        if (typeof row.idx !== "number") {
-          unreadable = true;
-          break;
-        }
-        if (row.idx > endIndex) endIndex = row.idx;
-        if (row.data === null) {
-          if (row.step_type === PLANNER_RESPONSE_STEP_TYPE) partial = true;
-          continue;
-        }
-        let blob: Uint8Array;
-        if (row.data instanceof Uint8Array) {
-          blob = row.data;
-        } else if (row.data === 1 && typeof row.data_bytes === "number") {
-          if (
-            row.data_bytes > MAX_STEP_METADATA_BYTES ||
-            scannedBytes + row.data_bytes > MAX_TURN_METADATA_BYTES
-          ) {
-            unreadable = true;
-            break;
-          }
-          oversizedLookup ??= database.prepare(
-            "SELECT metadata AS data FROM steps WHERE rowid = ?",
-          );
-          const fetched = oversizedLookup.get(
-            typeof row.row_id === "number" ? row.row_id : null,
-          )?.data;
-          if (!(fetched instanceof Uint8Array)) {
-            unreadable = true;
-            break;
-          }
-          blob = fetched;
-        } else {
-          unreadable = true;
-          break;
-        }
-        scannedBytes += blob.byteLength;
-        if (scannedBytes > MAX_TURN_METADATA_BYTES) {
-          unreadable = true;
-          break;
-        }
-        try {
-          const stepEntries = decodeAntigravityStepMetadataUsage(blob);
-          if (row.step_type === PLANNER_RESPONSE_STEP_TYPE && stepEntries.length === 0) {
-            partial = true;
-          } else {
-            entries.push(...stepEntries);
-          }
-        } catch {
-          unreadable = true;
-          break;
-        }
+/** Throws on a row it cannot read, so a truncated total never passes for the turn's usage. */
+const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSync) => {
+  const entries: AntigravityStepUsageEntry[] = [];
+  let endIndex = startIndex;
+  let scannedBytes = 0;
+  let partial = false;
+  const rows = database
+    .prepare(
+      `SELECT idx, step_type AS type, metadata IS NULL AS missing,
+         CASE WHEN length(metadata) <= ? THEN metadata END AS metadata
+       FROM steps WHERE idx > ? ORDER BY idx`,
+    )
+    .iterate(MAX_STEP_METADATA_BYTES, startIndex);
+  for (const row of rows) {
+    if (typeof row.idx !== "number") throw new Error("Unexpected Antigravity step index");
+    endIndex = row.idx;
+    let used: readonly AntigravityStepUsageEntry[] = [];
+    if (row.missing === 0) {
+      if (!(row.metadata instanceof Uint8Array)) {
+        throw new Error("Unreadable Antigravity step metadata");
       }
-    } finally {
-      rows.return?.();
+      scannedBytes += row.metadata.byteLength;
+      if (scannedBytes > MAX_TURN_METADATA_BYTES) {
+        throw new Error("Antigravity turn metadata is too large");
+      }
+      used = decodeAntigravityStepMetadataUsage(row.metadata);
     }
-    if (unreadable) {
-      return { endIndex: lastStepIndex(database), usage: undefined, partial: false };
-    }
-    const totals = summarizeAntigravityUsageEntries(entries);
-    const usage = totals === undefined ? undefined : toAcpUsage(totals);
-    return { endIndex, usage, partial: usage !== undefined && partial };
-  };
+    // A model step without usage has not finished recording.
+    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) partial = true;
+    entries.push(...used);
+  }
+  const totals = sumAntigravityUsageEntries(entries);
+  return totals === undefined ? undefined : { endIndex, usage: toAcpUsage(totals), partial };
+};
 
-/**
- * Reads per-turn usage from `steps.metadata` when a turn settles without complete wire
- * `PromptResponse.usage` (detached background commands, retired silent prompts, deferred
- * post-settle replies, or continuation turns) and advances the cursor for later continuations.
- */
+/** Sums the usage agy logged since `start`: a prompt's outcome check, or the `end` of an earlier read. */
 export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTurnUsage")(
-  function* (
-    profileDirectory: string,
-    input: {
-      readonly sessionId: string;
-      readonly baseline: PromptOutcomeCheck | undefined;
-      readonly previousCursor: unknown;
-      readonly readUsage: boolean;
-    },
-  ) {
-    if (!NATIVE_SESSION_ID.test(input.sessionId)) return undefined;
-    let start: PromptBaseline | undefined;
-    if (input.baseline !== undefined) {
-      const baseline = promptBaselines.get(input.baseline);
-      if (
-        baseline !== undefined &&
-        baseline.profileDirectory === profileDirectory &&
-        baseline.sessionId === input.sessionId
-      ) {
-        start = baseline;
-      }
-    } else if (typeof input.previousCursor === "object" && input.previousCursor !== null) {
-      const prior = turnUsageCursors.get(input.previousCursor);
-      if (
-        prior !== undefined &&
-        prior.profileDirectory === profileDirectory &&
-        prior.sessionId === input.sessionId
-      ) {
-        start = prior;
-      }
-    }
-    if (start === undefined) return undefined;
-    const after = yield* sameSessionLogEntry(start);
-    if (after === undefined) return undefined;
-    const makeCursor = (index: number) => {
-      const token = {};
-      turnUsageCursors.set(token, {
-        profileDirectory,
-        root: start.root,
-        sessionId: input.sessionId,
-        identity: after.info,
-        startIndex: index,
-      });
-      return token;
-    };
-    if (!input.readUsage) {
-      const endIndex = yield* readSteps(after.path, lastStepIndex).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
-      return endIndex === undefined ? undefined : { cursor: makeCursor(endIndex) };
-    }
-    const result = yield* readSteps(after.path, readStepUsageAfter(start.startIndex)).pipe(
-      Effect.tapError(() =>
-        Effect.logWarning("Could not read Antigravity step usage after the turn."),
+  function* (start: object) {
+    const baseline = promptBaselines.get(start);
+    if (baseline === undefined) return undefined;
+    const log = yield* sameSessionLog(baseline);
+    if (log === undefined) return undefined;
+    const read = yield* readSteps(log.path, stepUsageAfter(baseline.startIndex)).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Could not read the Antigravity turn's usage.", { cause: error }),
       ),
       Effect.orElseSucceed(() => undefined),
     );
-    if (result === undefined) return undefined;
-    return {
-      ...(result.usage === undefined ? {} : { usage: result.usage }),
-      ...(result.partial ? { partial: true } : {}),
-      cursor: makeCursor(result.endIndex),
-    };
+    if (read === undefined) return undefined;
+    const end = {};
+    promptBaselines.set(end, { ...baseline, identity: log.info, startIndex: read.endIndex });
+    return { usage: read.usage, partial: read.partial, end };
   },
 );
 
@@ -679,11 +554,11 @@ export function antigravitySteerWasRead(check: PromptOutcomeCheck, text: string)
   const baseline = promptBaselines.get(check);
   if (baseline === undefined) return undefined;
   return sameSessionLog(baseline).pipe(
-    Effect.flatMap((file) =>
-      file === undefined
+    Effect.flatMap((log) =>
+      log === undefined
         ? Effect.succeed(false)
         : readSteps(
-            file,
+            log.path,
             (database) =>
               database
                 .prepare(
@@ -772,7 +647,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-    const file = yield* sameSessionLog({ ...before, sessionId });
+    const file = (yield* sameSessionLog({ ...before, sessionId }))?.path;
     const step =
       file !== undefined
         ? yield* readSteps(
@@ -795,7 +670,6 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
   promptBaselines.set(check, {
-    profileDirectory,
     root: before.root,
     sessionId,
     identity: before.identity,
