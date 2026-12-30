@@ -58,7 +58,7 @@ type Held = ApprovalRecord["held"];
 
 /** It counts once its sentence has ended, where an instruction that brings its own step starts. */
 export const isAnswer = (held: Held) => held?.via === "spoken-yes" || held?.answers === true;
-export const isBeingSaid = ({ held }: ApprovalRecord) => held !== undefined && !isAnswer(held);
+const isBeingSaid = ({ held }: ApprovalRecord) => held !== undefined && !isAnswer(held);
 
 export const isPending = ({ approval }: ApprovalRecord) => approval.approved === undefined;
 const stepOf = ({ action, what, to }: Step): Step => ({ action, what, to });
