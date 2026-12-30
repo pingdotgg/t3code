@@ -485,8 +485,8 @@ function correctingNo(
   const paired = sameValueKind(old, replacement);
   if (predicted && words[cue]!.endsWith(","))
     return to > cue + 1 || paired || (continues && NAME.test(old) && NAME.test(replacement));
-  // "at 3, no at 4". With a noun after it, "no" negates: "errors on Monday, no errors on Tuesday".
-  return to === cue + 2 && afterPreposition && paired;
+  // Only "at 3, no at 4": in "errors on Monday, no on Tuesday" the "no" can be an answer.
+  return to === cue + 2 && norm(words[from - 1]!) === "at" && paired;
 }
 
 /**
@@ -498,7 +498,8 @@ function alignCorrections(words: ReadonlyArray<string>, states: number[]) {
   const correctingNos = new Set<number>();
   let restored = 0;
   // Quoted text can be a literal to keep, so only the tagger edits it.
-  if (words.some((word) => containsAny(word, '"“”`'))) return { correctingNos, restored };
+  if (words.some((word) => containsAny(word, '"“”`') || startsWithAny(word, "'‘")))
+    return { correctingNos, restored };
   for (let cue = 2; cue + 1 < words.length; cue += 1) {
     if (!/^(?:sorry|no),?$/i.test(words[cue]!)) continue;
     const predicted = states[cue] === CUE_START;

@@ -30,6 +30,7 @@ it.each<[text: string, states: number[] | undefined, expected: string]>([
 
 it.each<[text: string, states?: number[]]>([
   ["We had errors on Monday, no errors on Tuesday."],
+  ["We had errors on Monday, no on Tuesday."],
   ["We had errors on Monday, no errors on Tuesday.", [0, 0, 0, 11, 12, 13, 0, 0, 0]],
   ["We got 401, no 403 errors.", [0, 0, 11, 13, 0, 0]],
   ["Mark yes for Monday, no for Tuesday."],
