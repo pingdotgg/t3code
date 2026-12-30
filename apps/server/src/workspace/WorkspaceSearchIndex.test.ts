@@ -627,6 +627,41 @@ it.live("finds plain whole-word phrase hits past the line preview", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("keeps a bare type: in field searches alongside file filters", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped();
+    yield* fileSystem.writeFileString(
+      path.join(cwd, "fields.ts"),
+      "type: string;\nname: string;\n",
+    );
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content");
+    for (const options of [
+      { query: "type: string" },
+      { query: "type:ts type: string", caseSensitive: true },
+      { query: "TYPE: string", wholeWord: true },
+      { query: "type: str.ng", useRegex: true },
+    ]) {
+      const result = yield* index.searchContents({
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+        ...options,
+      });
+      expect(result.matches).toEqual([
+        {
+          path: "fields.ts",
+          lineNumber: 1,
+          lineContent: "type: string;",
+          matchRanges: [{ start: 0, end: 12 }],
+        },
+      ]);
+    }
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("finds non-ASCII capitals as typed with match case off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

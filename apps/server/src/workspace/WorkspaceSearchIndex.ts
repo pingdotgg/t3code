@@ -422,11 +422,11 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
+  if (wordCount === 1 || /^type:$/i.test(word) || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
-function foldCaseForFffLiteralQuery(query: string): string {
+function encodeFffLiteralQuery(query: string, caseSensitive: boolean): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
   let result = "";
@@ -435,7 +435,10 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
+    const literal = caseSensitive
+      ? escapeRegExp(raw).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(raw);
+    const encoded = literal.replace(/\p{White_Space}/gu, (character) => {
       const codePoint = character.codePointAt(0)!;
       return codePoint <= 0x7f
         ? `\\x${codePoint.toString(16).padStart(2, "0")}`
@@ -453,14 +456,10 @@ function foldCaseForFffLiteralQuery(query: string): string {
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
     if (isPlainGrepFilterWord(word, wordCount)) {
-      // Lowercased as in plain mode: fff matches path globs and non-ASCII exclusions by case.
-      if (runStart >= 0) {
-        const separatorStart = wordStart - 1;
-        flushRun(separatorStart);
-        result += query.slice(separatorStart, wordEnd).toLowerCase();
-      } else {
-        result += query.slice(index, wordEnd).toLowerCase();
-      }
+      const filterStart = runStart >= 0 ? wordStart - 1 : index;
+      if (runStart >= 0) flushRun(filterStart);
+      const filter = query.slice(filterStart, wordEnd);
+      result += caseSensitive ? filter : filter.toLowerCase();
       index = wordEnd;
       continue;
     }
@@ -485,14 +484,23 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   readonly regexMode: boolean;
 } {
   if (input.useRegex) {
-    const query = preserveRegexWhitespace(input.query);
+    const query = preserveRegexWhitespace(
+      input.query.replace(/(?<!\P{White_Space})type:(?!\P{White_Space})/gu, "\\x74ype:"),
+    );
     return {
       searchQuery: insertRegexFlags(query, input.caseSensitive ? "(?R)" : "(?Ri)"),
       regexMode: true,
     };
   }
-  if (!input.caseSensitive && foldsCase(input.query)) {
-    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  // fff consumes even an empty type: filter. Encode the literal run so it keeps the field name.
+  if (
+    /(?:^|\p{White_Space})type:(?=\p{White_Space}|$)/iu.test(input.query) ||
+    (!input.caseSensitive && foldsCase(input.query))
+  ) {
+    return {
+      searchQuery: encodeFffLiteralQuery(input.query, input.caseSensitive),
+      regexMode: true,
+    };
   }
   const lone = input.query.trim();
   // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
