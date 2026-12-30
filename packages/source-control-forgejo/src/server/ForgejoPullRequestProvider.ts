@@ -1,13 +1,15 @@
-import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestAction,
+  type PullRequestCapabilities,
+  type PullRequestMergeMethod,
+  type PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
-import type {
-  PullRequestAction,
-  PullRequestCapabilities,
-  PullRequestMergeMethod,
-  PullRequestViewerPermissions,
-} from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as ForgejoCli from "./ForgejoCli.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
@@ -34,6 +36,7 @@ import {
   forgejoAutoMergeScheduled,
   forgejoChangeRequest,
   forgejoActor,
+  forgejoTeamActor,
   forgejoComment,
   forgejoReview,
   forgejoReviewThread,
@@ -41,6 +44,13 @@ import {
   forgejoChecks,
   forgejoReactions,
 } from "./forgejoPullRequestJson.ts";
+import {
+  addForgejoWipPrefix,
+  exceedsForgejoTitleByteLimit,
+  FORGEJO_TITLE_MAX_BYTES,
+  isForgejoWipTitle,
+  stripForgejoWipPrefix,
+} from "./forgejoPullRequests.ts";
 import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoRequiredChecks.ts";
 import { definition } from "../shared/definition.ts";
 
@@ -58,7 +68,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   mentions: true,
   referenceSigils: [],
   labels: true,
-  // Forgejo's public API has no thread replies/resolution or draft conversion endpoint.
+  // Forgejo's public API has no thread replies or resolution endpoint.
   review: {
     inlineComment: true,
     reply: false,
@@ -105,12 +115,10 @@ const reviewCommentId = (review: typeof ForgejoReview.Type) =>
 
 const decodePullRequest = decodeJsonResult(ForgejoPullRequest);
 
-/** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
-function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
-  const decoded = decodePullRequest(stdout);
-  if (Result.isFailure(decoded)) return undefined;
-  const pr = decoded.success;
-  // A state PATCH does not recompute conflicts, so "unknown" there would hide a known conflict.
+function forgejoActionSummaryFromPullRequest(
+  pr: typeof ForgejoPullRequest.Type,
+): ProviderChangeRequestSummary {
+  // A state or title PATCH does not recompute conflicts, so "unknown" there would hide a known conflict.
   const { mergeability, ...summary } = forgejoChangeRequest(pr);
   return {
     ...summary,
@@ -119,6 +127,13 @@ function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | un
     deletions: pr.deletions ?? undefined,
     ...(pr.head.sha.trim() === "" ? {} : { headSha: pr.head.sha }),
   };
+}
+
+/** Only the PATCH reply carries the pull request; merge and update reply with an empty body. */
+function forgejoActionSummary(stdout: string): ProviderChangeRequestSummary | undefined {
+  const decoded = decodePullRequest(stdout);
+  if (Result.isFailure(decoded)) return undefined;
+  return forgejoActionSummaryFromPullRequest(decoded.success);
 }
 
 export const make = Effect.gen(function* () {
@@ -260,7 +275,7 @@ export const make = Effect.gen(function* () {
       [getRepo(input), getPull(input), getViewer(input)],
       { concurrency: 3 },
     );
-    return permissions(repo, pr, viewer);
+    return { ...permissions(repo, pr, viewer), headSha: pr.head.sha };
   });
   const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
     input: ProviderRepositoryRef,
@@ -372,6 +387,85 @@ export const make = Effect.gen(function* () {
     const orgIds = new Set(org.items.map((label) => label.id));
     return { items, all, orgIds, truncated: repo.truncated || org.truncated };
   });
+  const patchPullTitle = (
+    input: ProviderRepositoryRef & { readonly number: number },
+    title: string,
+  ) =>
+    request({ ...input, path: pullPath(input), method: "PATCH", body: { title } }).pipe(
+      Effect.flatMap((result) => {
+        const decoded = decodePullRequest(result.stdout);
+        return Result.isSuccess(decoded) ? Effect.succeed(decoded.success) : getPull(input);
+      }),
+    );
+  /** Forgejo has no draft API flag; a title starting with a WIP prefix is the draft. */
+  const setDraft = Effect.fn("ForgejoPullRequestProvider.setDraft")(function* (
+    input: ProviderRepositoryRef & { readonly number: number },
+    draft: boolean,
+  ) {
+    const pr = yield* getPull(input);
+    const isDraft = pr.draft ?? isForgejoWipTitle(pr.title);
+    if (draft) {
+      if (isDraft) return forgejoActionSummaryFromPullRequest(pr);
+      if (isForgejoWipTitle(pr.title)) {
+        return yield* failure(
+          "draft",
+          "This Forgejo server does not treat the WIP title prefix as a draft.",
+        );
+      }
+      const title = addForgejoWipPrefix(pr.title);
+      if (exceedsForgejoTitleByteLimit(title)) {
+        return yield* failure(
+          "draft",
+          `Adding the WIP prefix would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and truncate the title. Shorten the pull request title first.`,
+        );
+      }
+      const updated = yield* patchPullTitle(input, title);
+      if (!(updated.draft ?? isForgejoWipTitle(updated.title))) {
+        return yield* failure(
+          "draft",
+          updated.draft === false && isForgejoWipTitle(updated.title)
+            ? "This Forgejo server does not treat the WIP title prefix as a draft. Remove the added WIP prefix from the pull request title if unwanted."
+            : "Forgejo did not mark this pull request as a draft.",
+        );
+      }
+      return forgejoActionSummaryFromPullRequest(updated);
+    }
+    let current = pr;
+    let patched = false;
+    while (current.draft ?? isForgejoWipTitle(current.title)) {
+      const title = stripForgejoWipPrefix(current.title);
+      if (title === current.title) {
+        return yield* failure(
+          "ready",
+          patched
+            ? "Forgejo still marks this pull request as a draft after removing the WIP prefix. Edit the pull request title to remove any remaining server WIP prefix."
+            : "Forgejo marks this pull request as a draft with a prefix T3 Code does not recognize. Edit the pull request title to remove the server's WIP prefix.",
+        );
+      }
+      if (title.trim() === "") {
+        return yield* failure(
+          "ready",
+          "Removing the WIP prefix would leave the pull request title empty. Edit the pull request title instead.",
+        );
+      }
+      const updated = yield* patchPullTitle(input, title);
+      patched = true;
+      if (
+        updated.title !== title &&
+        updated.title !== title.trim() &&
+        (updated.draft ?? isForgejoWipTitle(updated.title))
+      ) {
+        return yield* failure(
+          "ready",
+          updated.title === current.title
+            ? "Forgejo did not update the pull request title when removing the WIP prefix."
+            : "The pull request title changed while removing the WIP prefix and is still a draft. Try again.",
+        );
+      }
+      current = updated;
+    }
+    return forgejoActionSummaryFromPullRequest(current);
+  });
   const unsupported = (operation: string) =>
     Effect.fail(failure(operation, `Forgejo does not expose ${operation} through its API.`));
   const provider: PullRequestProviderApi = {
@@ -476,10 +570,10 @@ export const make = Effect.gen(function* () {
         mergedBy: forgejoActor(pr.merged_by),
         body: pr.body ?? "",
         changedFiles: pr.changed_files ?? 0,
-        reviewers: (pr.requested_reviewers ?? []).flatMap((user) => {
-          const actor = forgejoActor(user);
-          return actor ? [actor] : [];
-        }),
+        reviewers: [
+          ...(pr.requested_reviewers ?? []).map(forgejoActor),
+          ...(pr.requested_reviewers_teams ?? []).map(forgejoTeamActor),
+        ].filter((actor) => actor !== null),
         checks,
         baseComparison: !pr.merge_base
           ? "unknown"
@@ -571,10 +665,26 @@ export const make = Effect.gen(function* () {
           commentCount: timeline.length,
           commentsTruncated:
             comments.truncated || reviews.truncated || allInline.length > inline.length,
-          reviewThreads: inline.map((comment) => ({
-            ...forgejoReviewThread(comment),
-            comments: [byId.get(String(comment.id)) ?? forgejoComment(comment)],
-          })),
+          // Forgejo groups a review's comments by side and last line, and resolves only the first.
+          reviewThreads: reviewComments.flatMap((review) =>
+            Object.values(
+              Arr.groupBy(
+                review.filter((comment) => byId.has(String(comment.id))),
+                (comment) =>
+                  JSON.stringify([
+                    comment.path,
+                    comment.position === 0,
+                    // Only the commented side has a line; the other is 0.
+                    comment.position + comment.original_position + (comment.extra_lines_count ?? 0),
+                  ]),
+              ),
+            ).map((conversation) => ({
+              ...forgejoReviewThread(conversation[0]),
+              comments: conversation.map(
+                (comment) => byId.get(String(comment.id)) ?? forgejoComment(comment),
+              ),
+            })),
+          ),
           commits: commits.items.map(forgejoCommit),
           reactions: forgejoReactions(reactions.items, viewer),
         };
@@ -649,6 +759,10 @@ export const make = Effect.gen(function* () {
           return merge(input, true);
         case "disable-auto-merge":
           return write({ ...input, path: `${pullPath(input)}/merge`, method: "DELETE" });
+        case "draft":
+          return setDraft(input, true);
+        case "ready":
+          return setDraft(input, false);
         case "close":
         case "reopen":
           return request({

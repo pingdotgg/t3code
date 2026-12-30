@@ -1,6 +1,9 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import { findSameRepositoryFolderProject } from "@t3tools/client-runtime/state/project-grouping";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -18,12 +21,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
-import {
-  ConnectionDiagnosisDetails,
-  reconnectEnvironment,
-  setEnvironmentPinned,
-} from "../settings/EnvironmentRows.tsx";
+import { ConnectionDiagnosisDetails } from "../settings/ConnectionDiagnosisDetails.tsx";
+import { reconnectEnvironment, setEnvironmentPinned } from "../settings/environmentActions.ts";
 import {
   connectionDiagnosis,
   connectionState,
@@ -74,9 +73,7 @@ function EnvironmentRow(props: {
         >
           <Icon
             name={
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)
-              ]
+              MACHINE_SYMBOLS[resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)]
             }
             size={20}
             color={theme.iconMuted}
@@ -108,12 +105,22 @@ function EnvironmentRow(props: {
         </Pressable>
         <Pressable
           onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
+          accessibilityTitle={
+            props.pinned
+              ? m(msg`Unpin ${{ title: props.title }}`)
+              : m(msg`Pin ${{ title: props.title }}`)
+          }
           layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name="pin" size={14} color={props.pinned ? theme.foreground : theme.iconMuted} />
         </Pressable>
         <Pressable
           onPress={() => setExpanded(!expanded)}
+          accessibilityTitle={
+            expanded
+              ? m(msg`Collapse details for ${{ environment: props.title }}`)
+              : m(msg`Expand details for ${{ environment: props.title }}`)
+          }
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
           <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />
@@ -154,10 +161,11 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   );
   const select = (chosen: EnvironmentId) => {
     if (chosen !== environmentId) {
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen && entry.title === project?.title,
-      );
+      // An open project at the same folder of the repository on the other machine, else the same title.
+      const onChosen = allProjects.filter((entry) => entry.environmentId === chosen);
+      const match =
+        (project ? findSameRepositoryFolderProject(project, onChosen) : undefined) ??
+        onChosen.find((entry) => entry.title === project?.title);
       // A base picked for a new worktree goes along; one the destination lacks falls back below.
       const base =
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"

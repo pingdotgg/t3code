@@ -1,7 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
@@ -131,13 +132,13 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
     case "oauth-business":
       return auth.gcpProject && auth.gcpLocation
         ? null
-        : "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.";
+        : "Gemini Enterprise needs a Google Cloud project and region in the Antigravity provider settings.";
     case "gemini-api-key":
       return auth.apiKey ? null : "Enter a Gemini API key in the Antigravity provider settings.";
     case "agent-platform":
       return auth.apiKey || (auth.gcpProject && auth.gcpLocation)
         ? null
-        : "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.";
+        : "Agent Platform needs an API key, or a Google Cloud project and region, in the Antigravity provider settings.";
   }
 }
 
@@ -162,8 +163,24 @@ export interface AntigravityAuthorizationUrl {
   readonly state: string;
 }
 
-function authSupportError(detail: string) {
-  return new AcpErrors.AcpTransportError({ detail, cause: undefined });
+function authSupportError(detail: string, cause?: unknown) {
+  return new AcpErrors.AcpTransportError({ detail, cause });
+}
+
+const AntigravityHelperResourceCode = Schema.Literals(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
+const isHelperResourceFailure = Schema.is(Schema.Struct({ code: AntigravityHelperResourceCode }));
+
+export const ANTIGRAVITY_HELPER_RESOURCE_MESSAGE =
+  "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.";
+
+/** The OS had no process, file or memory capacity to launch the browser helper. */
+export class AntigravityHelperResourceError extends Schema.TaggedError<AntigravityHelperResourceError>()(
+  "AntigravityHelperResourceError",
+  { code: AntigravityHelperResourceCode, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return ANTIGRAVITY_HELPER_RESOURCE_MESSAGE;
+  }
 }
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
@@ -182,6 +199,8 @@ export interface AntigravityInstanceDirectories {
   readonly profile: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
+  /** Shell shims of running shared processes. */
+  readonly shells: string;
 }
 
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
@@ -194,6 +213,7 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   return {
     profile: path.join(stateDir, "providers", "antigravity", key),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
+    shells: path.join(stateDir, "antigravity-shells"),
   } satisfies AntigravityInstanceDirectories;
 });
 
@@ -244,6 +264,24 @@ function antigravityEnvironment(
     ELECTRON_RUN_AS_NODE: "1",
   };
 }
+
+/**
+ * Separates what belongs to one thread, which a process that serves several must not carry. That is
+ * every T3 Code variable the thread adds: one left in would also keep each thread from sharing.
+ */
+export const splitSessionEnvironment = (
+  environment: NodeJS.ProcessEnv,
+  instanceEnvironment: NodeJS.ProcessEnv,
+) => {
+  const session: Record<string, string> = {};
+  const process: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(environment)) {
+    if (/^T3(?:CODE)?_/.test(name) && value !== instanceEnvironment[name]) {
+      if (value !== undefined) session[name] = value;
+    } else process[name] = value;
+  }
+  return { session, process };
+};
 
 /** Bundled Python may look for certificates at paths absent on this Linux distribution. */
 export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle")(function* (
@@ -678,13 +716,23 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
   yield* Effect.gen(function* () {
-    const child = yield* spawner.spawn(
-      ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
-        env: environment,
-        extendEnv: false,
-        shell: false,
-      }),
-    );
+    const child = yield* spawner
+      .spawn(
+        ChildProcess.make(
+          helperExecutable,
+          ["-e", browserHelperSource, "--", browserPreflightUrl],
+          { env: environment, extendEnv: false, shell: false },
+        ),
+      )
+      .pipe(
+        Effect.mapError((cause) => {
+          if (!isHelperResourceFailure(cause.cause)) return cause;
+          return authSupportError(
+            ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+            new AntigravityHelperResourceError({ code: cause.cause.code, cause }),
+          );
+        }),
+      );
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collectUint8StreamText({ stream: child.stdout, maxBytes: 4_096 }),
@@ -712,7 +760,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     Effect.mapError((error) =>
       error._tag === "AcpTransportError"
         ? error
-        : authSupportError("Antigravity browser suppression could not be verified."),
+        : authSupportError("Antigravity browser suppression could not be verified.", error),
     ),
   );
 
@@ -768,7 +816,6 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
   readonly logFile?: string | undefined;
-  readonly serverCsrfToken?: string | undefined;
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
@@ -782,16 +829,11 @@ export function buildAntigravityAcpSpawnInput(input: {
       ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
     ],
     cwd: input.cwd,
-    env: {
-      ...antigravityEnvironment(
-        input.profile,
-        input.baseEnv ?? process.env,
-        input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
-      ),
-      ...(input.serverCsrfToken === undefined
-        ? {}
-        : { ANTIGRAVITY_SERVER_CSRF_TOKEN: input.serverCsrfToken }),
-    },
+    env: antigravityEnvironment(
+      input.profile,
+      input.baseEnv ?? process.env,
+      input.auth ?? ANTIGRAVITY_PERSONAL_AUTH,
+    ),
     extendEnv: false,
   };
 }

@@ -1,10 +1,10 @@
 import {
   type DeviceHostSummary,
+  type SshDeviceHostConfig,
   DevicePlatformAvailability,
   DeviceToolVersions,
   deviceToolInstallMessage,
-  type SshDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import { runSshCommand, baseSshArgs, resolveSshCommand } from "@t3tools/ssh/command";
 import { SshCommandError } from "@t3tools/ssh/errors";
 import * as NetService from "@t3tools/shared/Net";
@@ -31,6 +31,17 @@ import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./s
 
 const UNHEALTHY_PROBE_LIMIT = 3;
 const FORWARDS_HELD = "t3-device-forwards-held";
+// A silently lost link delivers no EOF to the host, and sshd keeps a connection whose command has
+// exited until the client closes it. So the host counts 10-second ticks since the last heartbeat
+// line and, after ssh here has given up (ServerAlive*), ends its own sshd connection ($PPID).
+const TUNNEL_HEARTBEAT = Stream.tick("10 seconds").pipe(
+  Stream.map(() => "\n"),
+  Stream.encodeText,
+);
+const HOLD_TUNNEL =
+  `trap n=0 USR1; n=0; echo ${FORWARDS_HELD}; exec 3<&0 >/dev/null 2>&1; ` +
+  "(while read -r _ <&3; do kill -USR1 $$; done; kill $$) & " +
+  "while [ $n -lt 6 ]; do sleep 10; n=$((n+1)); done; kill $!; kill $PPID";
 
 /** The host bootstrap failed on a host identified as Windows. */
 export class SshWindowsHostError extends Schema.TaggedError<SshWindowsHostError>()(
@@ -102,10 +113,23 @@ const commandArgs = (script: string) => [
   "-c",
   quoteRemoteArg(remoteDeviceEnvironment + script),
 ];
+const isSshCommandError = Schema.is(SshCommandError);
+
+// Match the bootstrap's full diagnostic, but only publish the reason from its structured probe.
+const unavailablePlatformReason = (cause: unknown, platforms: DeviceHostSummary["platforms"]) => {
+  if (!isSshCommandError(cause) || cause.exitCode !== 1 || platforms.some((p) => p.available))
+    return undefined;
+  const expected = platforms.map((p) => p.reason).join(" ");
+  return cause.stderr.split(/\r?\n/u).includes(expected)
+    ? platforms.find((p) => p.platform === "android")?.reason
+    : undefined;
+};
+
 const bootstrap = (
   config: SshDeviceHostConfig,
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
+  platforms?: DeviceHostSummary["platforms"],
 ) =>
   runSshCommand(targetFor(config), {
     preHostArgs: identityArgs(config),
@@ -116,11 +140,15 @@ const bootstrap = (
     timeoutMs: mode === "start" || mode === "agent-start" ? 1_300_000 : 45_000,
   }).pipe(
     Effect.mapError(
-      (cause) => new DeviceHost.DeviceHostError({ hostId: config.id, step: mode, cause }),
+      (cause) =>
+        new DeviceHost.DeviceHostError({
+          hostId: config.id,
+          step: mode,
+          cause,
+          platformReason: platforms && unavailablePlatformReason(cause, platforms),
+        }),
     ),
   );
-
-const isSshCommandError = Schema.is(SshCommandError);
 
 // ssh exits 255 for its own failures; the remote bootstrap never does.
 const SSH_CONNECT_FAILURES: ReadonlyArray<readonly [SshConnectError["reason"], RegExp]> = [
@@ -344,7 +372,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
     DeviceHost.DeviceHostError
   > {
     activated = true;
-    const result = yield* provide(bootstrap(config, owner, wantsAgent ? "agent-start" : "start"));
+    const result = yield* provide(
+      bootstrap(config, owner, wantsAgent ? "agent-start" : "start", summary.platforms),
+    );
     yield* onStatus("starting");
     const remote = yield* decodeStarted(result.stdout.trim()).pipe(
       Effect.mapError(
@@ -417,13 +447,14 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               : ["-L", `127.0.0.1:${daemonPort}:127.0.0.1:${remote.daemonPort}`]),
             config.target,
             // The server holds the only write end of this stdin, so when it exits for any
-            // reason the remote `cat` sees EOF and ssh exits once its forwarded connections
-            // close, instead of being orphaned.
+            // reason the remote command sees EOF and ssh exits once its forwarded connections
+            // close, instead of being orphaned. `exec` makes sshd, not a login shell, its parent.
+            "exec",
             "sh",
             "-c",
-            quoteRemoteArg(`echo ${FORWARDS_HELD}; exec cat >/dev/null`),
+            quoteRemoteArg(HOLD_TUNNEL),
           ],
-          { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+          { stdin: TUNNEL_HEARTBEAT, stdout: "pipe", stderr: "pipe" },
         ),
       )
       .pipe(

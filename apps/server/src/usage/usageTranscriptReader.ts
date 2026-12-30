@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
+import { normalizeWindowsPath, windowsMountFor } from "../workspace/windowsDriveMount.ts";
 
 export function hashCacheDiscriminator(value: string): string {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
@@ -204,62 +205,6 @@ export async function readDirectoryVolumeId(path: string): Promise<string> {
  */
 export const DESKTOP_HOST_SCOPE_ENV = "T3CODE_DESKTOP_HOST_SCOPE";
 
-const MOUNT_FIELD_ESCAPE = /\\([0-7]{3})/g;
-const WINDOWS_ROOT = /^(?:[A-Za-z]:|\\\\[^\\]+\\[^\\]+)\\?$/;
-
-const unescapeMountField = (field: string) =>
-  field.replace(MOUNT_FIELD_ESCAPE, (_, octal: string) =>
-    String.fromCharCode(Number.parseInt(octal, 8)),
-  );
-
-const normalizeWindowsPath = (path: string) =>
-  (/^[a-z]:/.test(path) ? path[0]!.toUpperCase() + path.slice(1) : path).replace(/\\$/, "");
-
-/**
- * The Windows directory behind the deepest mount holding `dir`, read from
- * `/proc/self/mountinfo` so a custom automount root resolves and an ext4
- * mount under `/mnt` never passes for a drive.
- */
-function windowsMountFor(
-  mountInfo: string,
-  dir: string,
-): { readonly mountPoint: string; readonly windowsRoot: string } | undefined {
-  let deepest: { mountPoint: string; windowsRoot: string | undefined } | undefined;
-  for (const line of mountInfo.split("\n")) {
-    const fields = line.split(" ");
-    const separator = fields.indexOf("-", 6);
-    if (separator === -1) continue;
-    const mountPoint = unescapeMountField(fields[4] ?? "");
-    const contains =
-      mountPoint === "/" ||
-      dir === mountPoint ||
-      dir.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`);
-    if (!contains || (deepest !== undefined && deepest.mountPoint.length > mountPoint.length)) {
-      continue;
-    }
-    // WSL2 mounts drives over 9p with `aname=drvfs;path=C:\`; WSL1 as `drvfs`.
-    const options = (fields[separator + 3] ?? "").split(/[,;]/);
-    const source = options.includes("aname=drvfs")
-      ? options.find((option) => option.startsWith("path="))?.slice("path=".length)
-      : fields[separator + 1] === "drvfs"
-        ? unescapeMountField(fields[separator + 2] ?? "")
-        : undefined;
-    const root = unescapeMountField(fields[3] ?? "/")
-      .split("/")
-      .filter(Boolean);
-    deepest = {
-      mountPoint,
-      windowsRoot:
-        source !== undefined && WINDOWS_ROOT.test(source)
-          ? [normalizeWindowsPath(source), ...root].join("\\")
-          : undefined,
-    };
-  }
-  return deepest?.windowsRoot === undefined
-    ? undefined
-    : { mountPoint: deepest.mountPoint, windowsRoot: deepest.windowsRoot };
-}
-
 /**
  * drvfs keeps the casing a path was typed with, while Windows reports the
  * on-disk names. Read those names rather than folding case, which would join
@@ -350,10 +295,37 @@ async function guardMatches(
 const ZSTD_FRAME_MAGIC = 0xfd2fb528;
 const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
 const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
+const ZSTD_HEADER_READ_BYTES = 4 * 1024;
+const ZSTD_EMPTY_BLOCKS_BEFORE_SKIP = 1024;
 
 interface ZstdFrame {
   readonly start: number;
   readonly end: number;
+}
+
+/**
+ * Returns the first block header at or after `position` that is not three zero bytes, or the last
+ * boundary before the end of the file. A zero-filled file parses as empty blocks to its end, too
+ * many to walk one by one, but a valid frame may hold a long run of them too.
+ */
+async function skipEmptyZstdBlocks(
+  handle: NodeFSP.FileHandle,
+  position: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  const zeros = Buffer.alloc(READ_CHUNK_BYTES);
+  for (;;) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    const length = bytesRead - (bytesRead % 3);
+    if (length === 0) return position;
+    if (chunk.compare(zeros, 0, length, 0, length) !== 0) {
+      const nonZero = chunk.findIndex((byte) => byte !== 0);
+      return position + nonZero - (nonZero % 3);
+    }
+    position += length;
+  }
 }
 
 /**
@@ -362,13 +334,24 @@ interface ZstdFrame {
  * clean end and stop after the first frame, so the decoder alone cannot tell a partial archive
  * from a complete one.
  */
-async function readZstdFrames(handle: NodeFSP.FileHandle, size: number): Promise<ZstdFrame[]> {
+async function readZstdFrames(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  signal?: AbortSignal,
+): Promise<ZstdFrame[]> {
   if (size === 0) throw new Error("Empty Zstandard archive.");
-  const header = Buffer.alloc(4);
+  const window = Buffer.alloc(ZSTD_HEADER_READ_BYTES);
+  let windowStart = 0;
+  let windowEnd = 0;
   const read = async (position: number, length: number): Promise<Buffer> => {
-    const { bytesRead } = await handle.read(header, 0, length, position);
-    if (bytesRead !== length) throw new Error("Truncated Zstandard archive.");
-    return header;
+    if (position < windowStart || position + length > windowEnd) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(window, 0, window.length, position);
+      windowStart = position;
+      windowEnd = position + bytesRead;
+      if (bytesRead < length) throw new Error("Truncated Zstandard archive.");
+    }
+    return window.subarray(position - windowStart, position - windowStart + length);
   };
   const frames: ZstdFrame[] = [];
   for (let position = 0; position < size;) {
@@ -385,6 +368,7 @@ async function readZstdFrames(handle: NodeFSP.FileHandle, size: number): Promise
         (singleSegment ? 0 : 1) +
         ZSTD_DICTIONARY_ID_BYTES[descriptor & 3]! +
         (contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag);
+      let emptyBlocks = 0;
       for (let last = false; !last;) {
         const block = (await read(position, 3)).readUIntLE(0, 3);
         const type = (block >>> 1) & 3;
@@ -392,6 +376,11 @@ async function readZstdFrames(handle: NodeFSP.FileHandle, size: number): Promise
         last = (block & 1) === 1;
         // A run-length block stores one byte, whatever size it expands to.
         position += 3 + (type === 1 ? 1 : block >>> 3);
+        emptyBlocks = block === 0 ? emptyBlocks + 1 : 0;
+        if (emptyBlocks === ZSTD_EMPTY_BLOCKS_BEFORE_SKIP) {
+          position = await skipEmptyZstdBlocks(handle, position, signal);
+          emptyBlocks = 0;
+        }
       }
       if ((descriptor & 4) !== 0) position += 4;
       frames.push({ start, end: position });
@@ -430,8 +419,9 @@ async function decodeZstdChunks(
   handle: NodeFSP.FileHandle,
   size: number,
   onChunk: (chunk: Buffer) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  for (const frame of await readZstdFrames(handle, size)) {
+  for (const frame of await readZstdFrames(handle, size, signal)) {
     await NodeStreamPromises.pipeline(
       readZstdFrame(handle, frame),
       NodeZlib.createZstdDecompress(),
@@ -542,13 +532,15 @@ function formatHelpersFor<State>(
   return created;
 }
 
-/** Returns null on read failure; caching it as empty would hide usage until size/mtime changes. */
+/** Returns null on read failure or abort; caching it as empty would hide usage until size/mtime changes. */
 export async function readTranscriptRecords<State>(
   filePath: string,
   format: TranscriptUsageFormat<State>,
   resumeFrom?: TranscriptParsePosition,
-  options?: { readonly streamingThresholdBytes?: number },
+  options?: { readonly streamingThresholdBytes?: number; readonly signal?: AbortSignal },
 ): Promise<TranscriptParseResult | null> {
+  const signal = options?.signal;
+  if (signal?.aborted) return null;
   const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
   const compressed = filePath.endsWith(".jsonl.zst");
   let handle: NodeFSP.FileHandle;
@@ -639,6 +631,7 @@ export async function readTranscriptRecords<State>(
       decoder = undefined;
     };
     const consume = (chunk: Buffer) => {
+      signal?.throwIfAborted();
       let lineStart = 0;
       while (lineStart < chunk.length) {
         const newlineIndex = chunk.indexOf(NEWLINE, lineStart);
@@ -658,7 +651,7 @@ export async function readTranscriptRecords<State>(
       scanOffset += chunk.length;
     };
     if (compressed) {
-      await decodeZstdChunks(handle, Number(stats.size), consume);
+      await decodeZstdChunks(handle, Number(stats.size), consume, signal);
     } else {
       for await (const chunk of readChunks(handle, start)) consume(chunk);
     }
