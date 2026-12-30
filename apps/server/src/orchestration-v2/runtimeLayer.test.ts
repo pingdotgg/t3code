@@ -5855,6 +5855,30 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "words for a bubble whose turn is still starting join that turn (a correction: %s)",
+    (restart) =>
+      Effect.gen(function* () {
+        const bubbles = yield* TandemBubbles.TandemBubbles;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* bubbles.launch({ goal: "Send the notes to Kim", finished: true });
+        yield* bubbles.send({
+          threadId,
+          text: "Approved: send it to Kim",
+          restart,
+          finished: true,
+        });
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          runs.map(({ status, steerWhenReadyRunId }) => [status, steerWhenReadyRunId]),
+          [
+            ["starting", undefined],
+            ["queued", runs[0]?.id],
+          ],
+        );
+      }),
+  );
+
   it.effect("only edits to someone's files make a bubble lasting work, not the agent's own", () =>
     Effect.gen(function* () {
       const bubbles = yield* TandemBubbles.TandemBubbles;

@@ -94,11 +94,17 @@ const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
-/** A correction ends the run it replaces as interrupted while the next one waits or already works. */
+/**
+ * A correction ends the run it replaces as interrupted while the next one waits or already works.
+ * Words that waited for a turn to start leave a cancelled run of their own once they joined it.
+ */
 export const wasReplaced = (
   event: Extract<BubbleEvent, { readonly kind: "run" }>,
   shell: Pick<OrchestrationV2ThreadShell, "latestRunId"> | null,
-) => event.status === "interrupted" && shell !== null && shell.latestRunId !== event.runId;
+) =>
+  (event.status === "interrupted" || event.status === "cancelled") &&
+  shell !== null &&
+  shell.latestRunId !== event.runId;
 
 /** Whether a file change reaches past the folders a bubble may write in, given as each of their paths. */
 export const editsOutside = (
@@ -422,9 +428,29 @@ const make = Effect.gen(function* () {
       if (goal !== undefined && isBubbleThread(shell)) yield* name(threadId, goal);
       const dispatch = (mode: "auto" | "restart") =>
         say({ threadId, projectId: shell.projectId, text, notes: [], finished, mode });
-      const restarts = restart && shell.activeRunId !== null;
+      // `auto` makes words for a turn that is still starting a turn of their own after it.
+      const join = Effect.fn("TandemBubbles.join")(function* (targetRunId: RunId) {
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          ...(yield* messageIds(finished)),
+          threadId,
+          text,
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId },
+          deliveryIntent: "steer",
+          createdBy: "user",
+          creationSource: "server",
+        });
+      });
+      const { activeRunId } = shell;
+      const gentle =
+        activeRunId === null
+          ? dispatch("auto")
+          : join(activeRunId).pipe(Effect.catch(() => dispatch("auto")));
       yield* (
-        restarts ? dispatch("restart").pipe(Effect.catch(() => dispatch("auto"))) : dispatch("auto")
+        restart && activeRunId !== null
+          ? dispatch("restart").pipe(Effect.catch(() => gentle))
+          : gentle
       ).pipe(Effect.mapError(failed("The Hub could not send to the bubble's thread.")));
     }),
     interrupt,
@@ -499,7 +525,7 @@ const make = Effect.gen(function* () {
         }
       }),
       Stream.filterEffect((event) =>
-        event.kind === "run" && event.status === "interrupted"
+        event.kind === "run" && (event.status === "interrupted" || event.status === "cancelled")
           ? Effect.map(shellOf(event.threadId), (shell) => !wasReplaced(event, shell))
           : Effect.succeed(true),
       ),

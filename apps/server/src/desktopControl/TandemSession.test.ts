@@ -678,6 +678,10 @@ it("keeps a corrected bubble at work while its next run waits to start", () => {
   } as const;
   assert.isTrue(TandemBubbles.wasReplaced(ended, { latestRunId: next }));
   assert.isFalse(TandemBubbles.wasReplaced(ended, { latestRunId: old }));
+  // Words that waited for the turn to start leave their own run once they join it.
+  const joined = { ...ended, runId: next, status: "cancelled" } as const;
+  assert.isTrue(TandemBubbles.wasReplaced(joined, { latestRunId: old }));
+  assert.isFalse(TandemBubbles.wasReplaced(joined, { latestRunId: next }));
 });
 
 const finishes = Effect.fnUntraced(function* (
