@@ -7667,7 +7667,7 @@
   "649cf2b56d20bc6c": "Repozytoria pojawią się tutaj, gdy ten wątek je zmieni.",
   "712008dc3d24f18f": "Ten wątek nie ma jeszcze worktree repozytoriów.",
   "c40dd083ef2241c1": "Pokaż mniej",
-  "97979066245a093e": ["Pokaż jeszcze ", ["count"]],
+  "111f0926f99c0ab3": [["count", "plural", { "few": ["Pokaż jeszcze ", ["count"]], "many": ["Pokaż jeszcze ", ["count"]], "one": ["Pokaż jeszcze ", ["count"]], "other": ["Pokaż jeszcze ", ["count"]] }]],
   "969c326dfa29e816": "Inne repozytoria…",
   "81b1680c7d256484": ["Dodawanie worktree repozytorium ", ["name"], "…"],
   "391e76391af3a049": "Dodaj śledzone repozytorium do tego wątku",

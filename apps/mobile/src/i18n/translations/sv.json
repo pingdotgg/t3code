@@ -6916,7 +6916,7 @@
   "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "c40dd083ef2241c1": "Visa färre",
-  "97979066245a093e": ["Visa ", ["count"], " till"],
+  "111f0926f99c0ab3": [["count", "plural", { "one": ["Visa ", ["count"], " till"], "other": ["Visa ", ["count"], " till"] }]],
   "969c326dfa29e816": "Andra repon…",
   "81b1680c7d256484": ["Lägger till en worktree av ", ["name"], "…"],
   "391e76391af3a049": "Lägg till ett spårat repo i den här tråden",

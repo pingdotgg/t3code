@@ -293,7 +293,9 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     onPress={() => setExpanded(!expanded)}
                   >
                     <Text className="text-xs text-foreground-muted">
-                      {expanded ? gt`Show less` : gt`Show ${{ count: count - 3 }} more`}
+                      {expanded
+                        ? gt`Show less`
+                        : gt`${plural({ count: count - 3 }, { one: part`Show ${{ count: count - 3 }} more`, other: part`Show ${{ count: count - 3 }} more` })}`}
                     </Text>
                   </Pressable>
                 ) : null}

@@ -118,8 +118,25 @@ export function ThreadDetailsControl({
   return control;
 }
 
-export function ThreadDetailsMoreLabel({ count }: { count: number }) {
+// Languages such as German inflect "more" for the noun it stands for, so the neuter nouns
+// need a message of their own.
+export function ThreadDetailsMoreLabel({
+  count,
+  items,
+}: {
+  count: number;
+  items?: "issues" | "repositories" | undefined;
+}) {
   const gt = useGT();
+  if (items) {
+    return gt({ context: "issues or repositories" })`${plural(
+      { count },
+      {
+        one: part`Show ${{ count }} more`,
+        other: part`Show ${{ count }} more`,
+      },
+    )}`;
+  }
   return gt`${plural(
     { count },
     {
@@ -132,10 +149,12 @@ export function ThreadDetailsMoreLabel({ count }: { count: number }) {
 export function ThreadDetailsMoreButton({
   expanded,
   remaining,
+  items,
   onToggle,
 }: {
   expanded: boolean;
   remaining: number;
+  items?: "issues";
   onToggle: () => void;
 }) {
   const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
@@ -149,7 +168,7 @@ export function ThreadDetailsMoreButton({
       className="w-full active:scale-100"
     >
       <Icon aria-hidden className="size-4 shrink-0" />
-      {expanded ? <T>Show less</T> : <ThreadDetailsMoreLabel count={remaining} />}
+      {expanded ? <T>Show less</T> : <ThreadDetailsMoreLabel count={remaining} items={items} />}
     </ThreadDetailsControl>
   );
 }

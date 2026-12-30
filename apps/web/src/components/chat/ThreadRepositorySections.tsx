@@ -40,7 +40,7 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useDiffTotalFormat } from "./DiffStatLabel";
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsControl, ThreadDetailsMoreLabel } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -372,7 +372,11 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
           onClick={() => setShowAll((current) => !current)}
         >
           <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
+            {showAll ? (
+              gt`Show fewer`
+            ) : (
+              <ThreadDetailsMoreLabel count={sections.hidden.length} items="repositories" />
+            )}
           </span>
         </ThreadDetailsControl>
       ) : null}

@@ -7118,7 +7118,7 @@
   "649cf2b56d20bc6c": "Os repositórios aparecem aqui quando esta thread os altera.",
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "c40dd083ef2241c1": "Mostrar menos",
-  "97979066245a093e": ["Mostrar mais ", ["count"]],
+  "111f0926f99c0ab3": [["count", "plural", { "one": ["Mostrar mais ", ["count"]], "other": ["Mostrar mais ", ["count"]] }]],
   "969c326dfa29e816": "Outros repositórios…",
   "81b1680c7d256484": ["Adicionando um worktree de ", ["name"], "…"],
   "391e76391af3a049": "Adicionar um repositório rastreado a esta thread",

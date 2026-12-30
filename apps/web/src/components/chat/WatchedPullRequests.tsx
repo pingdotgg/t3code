@@ -227,7 +227,9 @@ export function WatchedPullRequests({
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              {expanded ? gt`Show less` : gt`Show ${{ count: remaining }} more`}
+              {expanded
+                ? gt`Show less`
+                : gt`${plural({ count: remaining }, { one: part`Show ${{ count: remaining }} more`, other: part`Show ${{ count: remaining }} more` })}`}
             </InlineButton>
           </span>
         ) : null}

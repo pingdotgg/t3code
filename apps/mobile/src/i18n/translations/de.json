@@ -7312,7 +7312,7 @@
   "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "c40dd083ef2241c1": "Weniger anzeigen",
-  "97979066245a093e": [["count"], " weitere anzeigen"],
+  "111f0926f99c0ab3": [["count", "plural", { "one": [["count"], " weiteres anzeigen"], "other": [["count"], " weitere anzeigen"] }]],
   "969c326dfa29e816": "Weitere Repositorys…",
   "81b1680c7d256484": ["Worktree von ", ["name"], " wird hinzugefügt…"],
   "391e76391af3a049": "Ein verfolgtes Repository zu diesem Thread hinzufügen",

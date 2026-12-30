@@ -232,7 +232,13 @@ export function ThreadRepositoryRows(props: {
       {foldable ? (
         <ListRow
           icon={showAll ? "chevron.up" : "chevron.down"}
-          label={showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
+          label={
+            showAll
+              ? gt`Show fewer`
+              : gt({
+                  context: "issues or repositories",
+                })`${plural({ count: sections.hidden.length }, { one: part`Show ${{ count: sections.hidden.length }} more`, other: part`Show ${{ count: sections.hidden.length }} more` })}`
+          }
           onPress={() => setShowAll((current) => !current)}
         />
       ) : null}

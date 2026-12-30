@@ -242,6 +242,7 @@ export function ThreadDetailsIssueRows({
       <ThreadDetailsMoreButton
         expanded={expanded}
         remaining={rest.length}
+        items="issues"
         onToggle={() => setThreadDetailsExpanded(threadRef, "issues", !expanded)}
       />
     </>
