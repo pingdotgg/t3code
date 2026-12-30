@@ -28,6 +28,14 @@ class AlertButtonSlotsTest {
         DialogInterface.BUTTON_NEUTRAL,
         DialogInterface.BUTTON_POSITIVE,
       ),
+      assignAlertButtonSlots(listOf("cancel", "default", "destructive")),
+    )
+    assertArrayEquals(
+      intArrayOf(
+        DialogInterface.BUTTON_NEGATIVE,
+        DialogInterface.BUTTON_NEUTRAL,
+        DialogInterface.BUTTON_POSITIVE,
+      ),
       assignAlertButtonSlots(listOf("cancel", "destructive", "default")),
     )
     assertArrayEquals(

@@ -1730,36 +1730,29 @@ internal fun assignAlertButtonSlots(styles: List<String>): IntArray {
   require(styles.size <= 3) { "AlertDialog has at most 3 button slots, got ${styles.size}" }
   // 0 is unassigned; DialogInterface.BUTTON_* constants are negative (-1, -2, -3).
   val slots = IntArray(styles.size)
-  val used = HashSet<Int>(3)
-
-  fun assign(index: Int, slot: Int) {
-    slots[index] = slot
-    used.add(slot)
-  }
 
   val cancelIndex = styles.indexOfFirst { it == "cancel" }
   if (cancelIndex >= 0) {
-    assign(cancelIndex, DialogInterface.BUTTON_NEGATIVE)
+    slots[cancelIndex] = DialogInterface.BUTTON_NEGATIVE
   }
 
   val positiveIndex =
     styles.indices.lastOrNull { slots[it] == 0 && styles[it] != "cancel" }
       ?: styles.indices.lastOrNull { slots[it] == 0 }
   if (positiveIndex != null) {
-    assign(positiveIndex, DialogInterface.BUTTON_POSITIVE)
+    slots[positiveIndex] = DialogInterface.BUTTON_POSITIVE
   }
 
-  // Assign remaining buttons right-to-left into free slots so a 3-button alert without Cancel
-  // preserves left-to-right order (NEUTRAL, NEGATIVE, POSITIVE).
-  val remainingSlots =
-    listOf(
-      DialogInterface.BUTTON_NEGATIVE,
-      DialogInterface.BUTTON_NEUTRAL,
-      DialogInterface.BUTTON_POSITIVE,
-    ).filter { it !in used }
-  val remainingIndices = styles.indices.filter { slots[it] == 0 }.reversed()
-  for ((index, slot) in remainingIndices.zip(remainingSlots)) {
-    assign(index, slot)
+  val unassigned = styles.indices.filter { slots[it] == 0 }
+  when (unassigned.size) {
+    1 ->
+      slots[unassigned[0]] =
+        if (cancelIndex >= 0) DialogInterface.BUTTON_NEUTRAL else DialogInterface.BUTTON_NEGATIVE
+    2 -> {
+      // 3-button alert without Cancel: preserve Android's LTR bar order (NEUTRAL, NEGATIVE, POSITIVE).
+      slots[unassigned[0]] = DialogInterface.BUTTON_NEUTRAL
+      slots[unassigned[1]] = DialogInterface.BUTTON_NEGATIVE
+    }
   }
 
   return slots
