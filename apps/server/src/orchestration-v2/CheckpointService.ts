@@ -48,6 +48,8 @@ const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_SCOPE_CONCURRENCY = 6;
+const REPOSITORY_PAUSE_MS = 5 * 60_000;
+const REPOSITORY_MAX_PAUSE_MS = 30 * 60_000;
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -438,11 +440,26 @@ export const layer: Layer.Layer<
     });
     // Unlike the streak, a success never rewinds the count, so a waiter can order outcomes. A
     // baseline running out of its short budget is not a post-turn capture timing out.
-    const lastCaptures = new Map<string, { readonly count: number; readonly timedOut: boolean }>();
-    const noteCapture = (cwd: string, timedOut: boolean) =>
-      Effect.sync(() => {
-        lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
-      });
+    const lastCaptures = new Map<
+      string,
+      { readonly count: number; readonly timedOut: boolean; readonly pauses: number }
+    >();
+    const pausedUntil = new Map<string, number>();
+    const noteCapture = Effect.fnUntraced(function* (cwd: string, timedOut: boolean) {
+      const last = lastCaptures.get(cwd);
+      const pauses = timedOut && last?.timedOut ? last.pauses + 1 : 0;
+      lastCaptures.set(cwd, { count: (last?.count ?? 0) + 1, timedOut, pauses });
+      if (pauses === 0) {
+        pausedUntil.delete(cwd);
+        return;
+      }
+      const pause = Math.min(REPOSITORY_PAUSE_MS * 2 ** (pauses - 1), REPOSITORY_MAX_PAUSE_MS);
+      pausedUntil.set(cwd, (yield* Clock.currentTimeMillis) + pause);
+    });
+    // A discovered repository that keeps timing out is read in full each time and never saved, on
+    // turns that may not touch it. The thread's own folder is not paused.
+    const isRepositoryPaused = (cwd: string) =>
+      Clock.currentTimeMillis.pipe(Effect.map((now) => now < (pausedUntil.get(cwd) ?? 0)));
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
       cwd: string,
@@ -483,6 +500,7 @@ export const layer: Layer.Layer<
           Effect.timeout("6 minutes"),
           Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
           Effect.tap(() => Cache.invalidate(captureTimeouts, cwd)),
+          Effect.tap(() => Effect.sync(() => pausedUntil.delete(cwd))),
           Effect.catch((error) =>
             Effect.logWarning("Checkpoint object preparation failed", { errorTag: error._tag }),
           ),
@@ -723,6 +741,7 @@ export const layer: Layer.Layer<
             });
             if (oversizedScopes.has(id)) return yield* markRefusedStart(input);
             if (yield* FiberMap.has(preparations, cwd)) return;
+            if (yield* isRepositoryPaused(cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore
                 .captureCheckpoint({
@@ -806,6 +825,7 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
+        readonly isDiscoveredRepository?: boolean;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -862,7 +882,9 @@ export const layer: Layer.Layer<
             ((lastCapture !== undefined &&
               lastCapture.timedOut &&
               lastCapture.count > capturesBeforeLock) ||
-              (yield* FiberMap.has(preparations, input.scope.cwd)));
+              (yield* FiberMap.has(preparations, input.scope.cwd)) ||
+              (input.isDiscoveredRepository === true &&
+                (yield* isRepositoryPaused(input.scope.cwd))));
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -1382,6 +1404,8 @@ export const layer: Layer.Layer<
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
+          // Committing or ignoring the files that were too much to read ends the pause.
+          if (cleanHead !== null) pausedUntil.delete(cwd);
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
@@ -1465,6 +1489,7 @@ export const layer: Layer.Layer<
         appRunOrdinal: null,
         capturedAt: input.capturedAt,
         capturesBeforeLock,
+        isDiscoveredRepository: true,
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
       });

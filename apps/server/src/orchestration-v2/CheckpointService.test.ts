@@ -663,6 +663,97 @@ it.effect(
     }),
 );
 
+it.effect("pauses a discovered repository whose captures keep timing out", () =>
+  Effect.gen(function* () {
+    const cwd = "/wrapper/huge";
+    const thread = { projectId: ProjectId.make("project:huge"), worktreePath: null };
+    const root = scopeFor("huge", "/wrapper");
+    const timeout = new VcsProcessTimeoutError({
+      operation: "test.capture",
+      command: "git",
+      cwd,
+      timeoutMs: 30_000,
+    });
+    const captures = yield* Ref.make(0);
+    let canStage = false;
+    let cleanHead: string | null = null;
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          Layer.merge(
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "huge", path: cwd, isGitRepository: true }],
+                  extraRoots: [],
+                }),
+            }),
+          ),
+          checkpointStoreTestLayer({
+            isGitRepository: (path) => Effect.succeed(path === cwd),
+            resolveCleanHead: () => Effect.sync(() => cleanHead),
+            captureHeadCheckpoint: () => Effect.void,
+            hasCheckpointRef: () => Effect.succeed(false),
+            copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+            captureCheckpoint: () =>
+              Ref.update(captures, (count) => count + 1).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => (canStage ? Effect.succeed(null) : Effect.fail(timeout))),
+                ),
+              ),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const [repository] = yield* checkpoints.repositoryScopes({ rootScope: root, ...thread });
+      assert.isDefined(repository);
+      const start = (ordinalWithinScope: number) =>
+        checkpoints.captureBaseline({ scope: root, ordinalWithinScope, thread });
+      const end = (ordinalWithinScope: number) =>
+        checkpoints
+          .captureRepository({
+            scope: repository!,
+            runId: root.runId!,
+            nodeId: root.nodeId!,
+            ordinalWithinScope,
+            capturedAt: root.createdAt,
+            baselineCapturedAt: root.createdAt,
+            baselineRecorded: true,
+          })
+          .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
+      const read = Ref.getAndSet(captures, 0);
+
+      assert.deepEqual(yield* end(1), Option.some("error"));
+      assert.deepEqual(yield* end(2), Option.some("error"));
+      assert.strictEqual(yield* read, 2);
+
+      yield* start(2);
+      assert.deepEqual(yield* end(3), Option.some("error"));
+      assert.strictEqual(yield* read, 0);
+
+      yield* TestClock.adjust("5 minutes");
+      yield* end(4);
+      assert.strictEqual(yield* read, 1);
+      yield* TestClock.adjust("5 minutes");
+      yield* end(5);
+      assert.strictEqual(yield* read, 0);
+
+      cleanHead = "committed";
+      assert.deepEqual(yield* end(6), Option.some("ready"));
+      cleanHead = null;
+      canStage = true;
+      yield* end(7);
+      assert.strictEqual(yield* read, 1);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 // A project can hold dozens of repositories with work in progress that a turn never touches.
 it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
   Effect.gen(function* () {
