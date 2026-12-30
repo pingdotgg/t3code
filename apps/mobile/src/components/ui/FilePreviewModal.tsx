@@ -8,7 +8,7 @@ import type {
   FilePreviewModalProps,
   FilePreviewViewerProps,
 } from "./FilePreviewModal.types";
-import { FilePreviewSession } from "./FilePreviewSession";
+import { FilePreviewSession, isLoneWebLink } from "./FilePreviewSession";
 
 export type {
   FilePreviewItem,
@@ -30,6 +30,7 @@ const NativeControls = requireNativeModule<{
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
+    webLink: boolean,
   ): Promise<void>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
@@ -72,6 +73,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,
+        isLoneWebLink(presented),
       );
     } else {
       const { uri, name, sourceIdentifier, webLink } = presented;

@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => ({
   download: vi.fn<typeof downloadAttachmentForPreview>(),
   servesWebPage: vi.fn<typeof servesWebPage>(),
   openExternalUrl: vi.fn<typeof tryOpenExternalUrl>(),
+  imageFails: false,
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
@@ -29,13 +30,20 @@ vi.mock("../../state/assets", () => ({
     harness.refreshAssetUrl(environmentId, resource),
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-vi.mock("../../lib/attachmentDownload", () => ({
-  downloadAndShareAttachment: harness.share,
-  downloadAttachmentForPreview: harness.download,
-  nativeViewerErrorMessage: () => "",
-  servesWebPage: harness.servesWebPage,
-  shareLocalAttachment: vi.fn(),
-}));
+vi.mock("../../lib/attachmentDownload", () => {
+  class FileResponseMismatchError {
+    readonly mismatch = true;
+  }
+  return {
+    FileResponseMismatchError,
+    isFileResponseMismatch: (error: unknown) => error instanceof FileResponseMismatchError,
+    downloadAndShareAttachment: harness.share,
+    downloadAttachmentForPreview: harness.download,
+    nativeViewerErrorMessage: () => "",
+    servesWebPage: harness.servesWebPage,
+    shareLocalAttachment: vi.fn(),
+  };
+});
 vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
@@ -103,8 +111,12 @@ vi.mock("react-native-image-viewing", () => ({
   default: function ImageViewing(props: {
     images: readonly { uri?: string }[];
     imageIndex: number;
+    onImageError?: () => void;
     HeaderComponent?: ComponentType<{ imageIndex: number }>;
   }) {
+    useEffect(() => {
+      if (harness.imageFails) props.onImageError?.();
+    }, []);
     useState(() => harness.mounts++);
     harness.previews.push({
       kind: "image",
@@ -262,19 +274,22 @@ it("closes the preview when the selected image cannot be resolved", async () => 
   expect(harness.alert).toHaveBeenCalledOnce();
 });
 
-it.each([true, false])(
-  "leaves an image link for the browser only when it serves a page: %s",
-  async (page) => {
-    const uri = "https://github.com/o/r/blob/main/shot.png";
-    harness.servesWebPage.mockResolvedValue(page);
-    harness.openExternalUrl.mockReset().mockResolvedValue(true);
-    await using preview = await openGallery({ kind: "image", uri, webLink: true }, [], false);
+it.each([
+  // A second request beside the viewer's own could use up a link that works once.
+  { name: "an image the viewer shows", fails: false, page: true, asked: 0, opened: 0 },
+  { name: "a page", fails: true, page: true, asked: 1, opened: 1 },
+  { name: "an image that cannot load", fails: true, page: false, asked: 1, opened: 0 },
+])("leaves a failed image link for the browser: $name", async ({ fails, page, asked, opened }) => {
+  const uri = "https://github.com/o/r/blob/main/shot.png";
+  harness.imageFails = fails;
+  harness.servesWebPage.mockReset().mockResolvedValue(page);
+  harness.openExternalUrl.mockReset().mockResolvedValue(true);
+  await using preview = await openGallery({ kind: "image", uri, webLink: true }, [], false);
 
-    expect(harness.previews.at(-1)).toMatchObject({ images: [{ uri }] });
-    expect(harness.openExternalUrl.mock.calls.map(([url]) => url)).toEqual(page ? [uri] : []);
-    expect(preview.onRequestClose).toHaveBeenCalledTimes(page ? 1 : 0);
-  },
-);
+  expect(harness.servesWebPage).toHaveBeenCalledTimes(asked);
+  expect(harness.openExternalUrl.mock.calls.map(([url]) => url)).toEqual(opened ? [uri] : []);
+  expect(preview.onRequestClose).toHaveBeenCalledTimes(opened);
+});
 
 it("keeps a gallery open when the image link it opened from serves a page", async () => {
   const selected = {
@@ -282,7 +297,8 @@ it("keeps a gallery open when the image link it opened from serves a page", asyn
     uri: "https://github.com/o/r/blob/main/shot.png",
     webLink: true,
   } as const;
-  harness.servesWebPage.mockResolvedValue(true);
+  harness.imageFails = true;
+  harness.servesWebPage.mockReset().mockResolvedValue(true);
   harness.openExternalUrl.mockReset().mockResolvedValue(true);
   await using preview = await openGallery(
     selected,

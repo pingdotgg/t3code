@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
-import { Image, Platform } from "react-native";
+import { Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -222,24 +222,13 @@ const isWebPageType = (mimeType: string | undefined) =>
 const responseMimeType = (response: { readonly headers: Headers }) =>
   response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
 
-/** Whether the viewer can still show the image, such as a cached one: it draws with these two loaders. */
-async function canShowImage(uri: string): Promise<boolean> {
-  const { Image: ExpoImage } = await import("expo-image");
-  const loads = await Promise.allSettled([
-    Image.getSize(uri),
-    ExpoImage.loadAsync(uri).then((image) => image.release()),
-  ]);
-  return loads.some((load) => load.status === "fulfilled");
-}
-
 /** Whether a web link named like an image serves a page, or an error that a browser may get past. */
 export async function servesWebPage(uri: string, signal: AbortSignal): Promise<boolean> {
   const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
   if (!response.ok) {
     await response.body?.cancel();
-    // A cached image keeps opening after its signed URL expires.
-    return !(await canShowImage(uri));
+    return true;
   }
   if (!isWebPageType(responseMimeType(response))) {
     await response.body?.cancel();
@@ -248,7 +237,7 @@ export async function servesWebPage(uri: string, signal: AbortSignal): Promise<b
   const reader = response.body?.getReader();
   const start = await reader?.read();
   await reader?.cancel();
-  return startsLikeMarkup(start?.value ?? new Uint8Array()) && !(await canShowImage(uri));
+  return startsLikeMarkup(start?.value ?? new Uint8Array());
 }
 
 /** Saves the file a web link names, unless the server answers with an error or a web page. */

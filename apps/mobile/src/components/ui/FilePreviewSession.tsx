@@ -13,7 +13,6 @@ import {
   downloadAndShareAttachment,
   isFileResponseMismatch,
   nativeViewerErrorMessage,
-  servesWebPage,
   shareLocalAttachment,
 } from "../../lib/attachmentDownload";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -29,6 +28,7 @@ import {
 import { FilePreviewGallery } from "./FilePreviewGallery";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
 import type {
+  FilePreviewImages,
   FilePreviewItem,
   FilePreviewModalProps,
   FilePreviewSource,
@@ -115,6 +115,11 @@ function pdfActionsSource(item: FilePreviewItem): MediaActionsSource {
   return { ...metadata, environmentId: item.environmentId, resource: item.resource };
 }
 
+/** Only a lone image may leave for the browser: in a gallery the user may be looking at another one. */
+export function isLoneWebLink({ images }: FilePreviewImages): boolean {
+  return images.length === 1 && images[0]!.webLink === true;
+}
+
 function ResolvedFilePreview(
   props: FilePreviewSessionOptions & {
     readonly source: FilePreviewSource;
@@ -176,54 +181,10 @@ function ResolvedFilePreview(
       for (const dispose of leases) dispose();
     };
   }, [items, selectedIndex]);
-  const { source, onRequestClose } = props;
-  const webImageUri =
-    source.kind === "image" && source.webLink && "uri" in source && items.length === 1
-      ? source.uri
-      : null;
-  const onWebPage = useEffectEvent(async (uri: string) => {
-    if (await tryOpenExternalUrl(uri, "markdown-link")) onRequestClose();
-  });
-  // Alongside the viewer, so a real image opens without waiting for the answer. Only for a lone
-  // image: in a gallery the user may have swiped to another one by then.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server what an image link serves and aborts the request when the viewer closes
-  useEffect(() => {
-    if (webImageUri === null) return;
-    const controller = new AbortController();
-    void servesWebPage(webImageUri, controller.signal).then(
-      (webPage) => {
-        if (webPage && !controller.signal.aborted) void onWebPage(webImageUri);
-      },
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [webImageUri]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
-  if (selected.kind === "image") {
-    // A viewer that resets image gestures when its sources change waits for every image.
-    if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
-    const images = items.map((item, index) => {
-      const uri = uris[index];
-      return {
-        ...item,
-        name: filePreviewName(item),
-        sourceIdentifier: filePreviewSourceIdentifier(item),
-        ...(uri ? { uri } : uri === null ? { failed: true } : {}),
-      };
-    });
-    return (
-      <Viewer
-        source={{ kind: "image", images, selectedIndex }}
-        onRequestClose={props.onRequestClose}
-        onAttachFile={props.onAttachFile}
-        onPresent={props.onPresent}
-        {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
-      />
-    );
-  }
   const uri = uris[selectedIndex];
-  if (!uri) return null;
   const onOpenError = async (error: unknown) => {
+    if (!uri) return;
     if (
       selected.webLink &&
       isFileResponseMismatch(error) &&
@@ -257,6 +218,31 @@ function ResolvedFilePreview(
         : []),
     ]);
   };
+  if (selected.kind === "image") {
+    // A viewer that resets image gestures when its sources change waits for every image.
+    if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
+    const images = items.map((item, index) => {
+      const uri = uris[index];
+      return {
+        ...item,
+        name: filePreviewName(item),
+        sourceIdentifier: filePreviewSourceIdentifier(item),
+        ...(uri ? { uri } : uri === null ? { failed: true } : {}),
+      };
+    });
+    const viewed = { kind: "image" as const, images, selectedIndex };
+    const onImageError = isLoneWebLink(viewed) ? onOpenError : props.onOpenError;
+    return (
+      <Viewer
+        source={viewed}
+        onRequestClose={props.onRequestClose}
+        onAttachFile={props.onAttachFile}
+        onPresent={props.onPresent}
+        {...(onImageError ? { onOpenError: onImageError } : {})}
+      />
+    );
+  }
+  if (!uri) return null;
   const actionsSource =
     selected.kind === "pdf" ? (selected.actionsSource ?? pdfActionsSource(selected)) : undefined;
   return (
