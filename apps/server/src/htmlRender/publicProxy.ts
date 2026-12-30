@@ -205,38 +205,49 @@ export const publicProxy = Effect.gen(function* () {
               client.pipe(upstream);
             };
             if (proxy) {
-              // CONNECT to a checked IP so the proxy cannot resolve the name a second time.
-              // A proxy may have no IPv6 route even when the server does.
-              const { address, family } =
-                addresses.find((entry) => entry.family === 4) ?? addresses[0]!;
-              const target = `${family === 6 ? `[${address}]` : address}:${request.port}`;
-              const tunnel = NodeHttp.request(proxy, {
-                method: "CONNECT",
-                path: target,
-                headers: { host: target },
-                agent: false,
-                // Bound the handshake below HTML measurement's six-second budget.
-                signal: AbortSignal.timeout(5_000),
-              });
-              client.once("close", () => tunnel.destroy());
-              tunnel.once("error", () => {
-                if (!client.destroyed) refuse(client, 5);
-              });
-              tunnel.once("connect", (response, socket, head) => {
-                if (client.destroyed) return void socket.destroy();
-                const status = response.statusCode ?? 0;
-                if (status < 200 || status >= 300) {
-                  socket.destroy();
-                  return refuse(client, 5);
-                }
-                if (head.length) socket.unshift(head);
-                client.off("data", holdEarly);
-                socket.once("close", () => client.destroy());
-                client.once("close", () => socket.destroy());
-                relay(track(socket));
-              });
-              tunnel.end();
-              return;
+              // CONNECT to checked IPs so the proxy cannot resolve the name a second time.
+              // IPv4 first: a proxy may have no IPv6 route even when the server does.
+              const targets = addresses.toSorted((a, b) => a.family - b.family);
+              // Bound all attempts below HTML measurement's six-second budget.
+              const signal = AbortSignal.timeout(5_000);
+              let tunnel: NodeHttp.ClientRequest | undefined;
+              client.once("close", () => tunnel?.destroy());
+              const attempt = () => {
+                if (client.destroyed) return;
+                const next = signal.aborted ? undefined : targets.shift();
+                if (!next) return refuse(client, 5);
+                const host = next.family === 6 ? `[${next.address}]` : next.address;
+                const target = `${host}:${request.port}`;
+                const connecting = NodeHttp.request(proxy, {
+                  method: "CONNECT",
+                  path: target,
+                  headers: { host: target },
+                  agent: false,
+                  signal,
+                });
+                tunnel = connecting;
+                let settled = false;
+                connecting.on("error", () => {
+                  if (!settled) attempt();
+                  settled = true;
+                });
+                connecting.once("connect", (response, socket, head) => {
+                  settled = true;
+                  if (client.destroyed) return void socket.destroy();
+                  const status = response.statusCode ?? 0;
+                  if (status < 200 || status >= 300) {
+                    socket.destroy();
+                    return attempt();
+                  }
+                  if (head.length) socket.unshift(head);
+                  client.off("data", holdEarly);
+                  socket.once("close", () => client.destroy());
+                  client.once("close", () => socket.destroy());
+                  relay(track(socket));
+                });
+                connecting.end();
+              };
+              return attempt();
             }
             client.off("data", holdEarly);
             client.pause();

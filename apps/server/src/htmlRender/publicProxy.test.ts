@@ -90,11 +90,12 @@ describe("publicProxy", () => {
       const proxy = NodeHttp.createServer();
       proxy.on("connect", (request, socket) => {
         requests.push(request.url!);
-        if (requests.length === 1) {
+        if (requests.length === 1) socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+        else if (requests.length === 2) {
           socket.write("HTTP/1.1 200 OK\r\n\r\nhello");
           socket.on("data", (bytes) => socket.write(bytes));
           socket.once("close", () => disconnected.resolve());
-        } else if (requests.length === 2) socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+        } else if (requests.length === 3) socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
         else {
           socket.once("close", () => closed.resolve());
           deadline.abort();
@@ -132,7 +133,12 @@ describe("publicProxy", () => {
       }
       yield* Effect.promise(() => closed.promise);
       expect(timeout).toHaveBeenCalledWith(5_000);
-      expect(requests).toEqual(["192.0.2.1:443", "[2001:db8:0:0:0:0:0:1]:443", "192.0.2.2:80"]);
+      expect(requests).toEqual([
+        "192.0.2.1:443",
+        "[2001:db8::5]:443",
+        "[2001:db8:0:0:0:0:0:1]:443",
+        "192.0.2.2:80",
+      ]);
     }).pipe(Effect.scoped);
   });
 
