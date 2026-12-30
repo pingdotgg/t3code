@@ -193,6 +193,7 @@ export interface OpenHarnessOptions {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
+  readonly requireExistingSession?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 
@@ -212,6 +213,8 @@ export interface StartTurnOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
+  readonly onPromptOffer?: ProviderAdapter.ProviderAdapterTurnInput["onPromptOffer"];
+  readonly bareCommand?: ProviderAdapter.ProviderAdapterTurnInput["bareCommand"];
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
@@ -417,6 +420,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
+    ...(options.requireExistingSession === true ? { requireExistingSession: true } : {}),
     ...(options.initialProviderItemIdentityVersion === undefined
       ? {}
       : { initialProviderItemIdentityVersion: options.initialProviderItemIdentityVersion }),
@@ -764,6 +768,12 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           ...(turnOptions.inlineContextLength === undefined
             ? {}
             : { inlineContextLength: turnOptions.inlineContextLength }),
+          ...(turnOptions.onPromptOffer === undefined
+            ? {}
+            : { onPromptOffer: turnOptions.onPromptOffer }),
+          ...(turnOptions.bareCommand === undefined
+            ? {}
+            : { bareCommand: turnOptions.bareCommand }),
           ...(turnOptions.nativeThreadHasTurns === undefined
             ? {}
             : { nativeThreadHasTurns: turnOptions.nativeThreadHasTurns }),
