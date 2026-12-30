@@ -234,7 +234,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   // The engine would replay a paused run for the wake and run its failed step again unasked. The
   // claim keeps the value, and the resume sends it.
   const wake = Effect.fnUntraced(function* (wait: WorkflowStore.WaitRow, value: typeof Woke.Type) {
-    if (resuming.has(wait.run_id) || (yield* store.run(wait.run_id))?.status === "paused") return;
+    if (resuming.has(wait.run_id)) return;
+    const run = yield* store.run(wait.run_id);
+    if (run?.status === "paused") return;
+    // A retired run has no engine to wake, and trying would fail the whole sweep. The claim keeps
+    // the value, and the sweep sends it once the run's version is restored.
+    if (run !== undefined && !byTag.has(run.engine_tag)) return;
     // Resumed, but held back until it has its places again: the resume sends the wake.
     if (yield* store.placesReturning(wait.run_id)) return;
     yield* send(wait, value);
