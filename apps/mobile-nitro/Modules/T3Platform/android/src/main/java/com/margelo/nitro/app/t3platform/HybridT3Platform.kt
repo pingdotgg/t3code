@@ -443,29 +443,20 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (current == "granted" || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         return@async current
       }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(currentNotificationPermission())
-            return@post
-          }
+      launchOneShotActivityResult(
+        keyPrefix = "t3_platform_notif_",
+        contract = ActivityResultContracts.RequestPermission(),
+        input = Manifest.permission.POST_NOTIFICATIONS,
+        onNoActivity = { currentNotificationPermission() },
+        onBeforeLaunch = {
           AndroidHost.context
             .getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASKED_NOTIF, true)
             .apply()
-          val key = "t3_platform_notif_${requestSeq.incrementAndGet()}"
-          val launcher = activity.activityResultRegistry.register(
-            key,
-            ActivityResultContracts.RequestPermission(),
-          ) {
-            if (cont.isActive) cont.resume(currentNotificationPermission())
-          }
-          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-          launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-      }
+        },
+        transform = { currentNotificationPermission() },
+      )
     }
 
   override fun registerForPushNotifications(): Promise<String> =

@@ -65,6 +65,7 @@ import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
+import com.margelo.nitro.app.t3platform.launchOneShotActivityResult
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -88,7 +89,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -479,26 +479,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       ) {
         return@async true
       }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
-          }
+      launchOneShotActivityResult(
+        keyPrefix = "t3_uikit_camera_",
+        contract = ActivityResultContracts.RequestPermission(),
+        input = Manifest.permission.CAMERA,
+        onNoActivity = { false },
+        onBeforeLaunch = {
           context.getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ASKED_CAMERA, true).apply()
-          val key = "t3_uikit_camera_${requestSeq.incrementAndGet()}"
-          val launcher = activity.activityResultRegistry.register(
-            key,
-            ActivityResultContracts.RequestPermission(),
-          ) { granted ->
-            if (cont.isActive) cont.resume(granted)
-          }
-          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-          launcher.launch(Manifest.permission.CAMERA)
-        }
-      }
+        },
+        onLaunchError = { false },
+        transform = { granted -> granted },
+      )
     }
 
   override fun alert(title: String, message: String, buttons: Array<AlertButton>): Promise<Double> =
@@ -1165,34 +1157,23 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } else {
         ActivityResultContracts.PickVisualMedia.ImageOnly
       }
-      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(emptyList())
-            return@post
-          }
-          val key = "t3_uikit_media_${requestSeq.incrementAndGet()}"
-          if (limit == 1) {
-            val launcher = activity.activityResultRegistry.register(
-              key,
-              ActivityResultContracts.PickVisualMedia(),
-            ) { uri ->
-              if (cont.isActive) cont.resume(if (uri != null) listOf(uri) else emptyList())
-            }
-            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-            launcher.launch(PickVisualMediaRequest(mediaType))
-          } else {
-            val launcher = activity.activityResultRegistry.register(
-              key,
-              ActivityResultContracts.PickMultipleVisualMedia(limit),
-            ) { list ->
-              if (cont.isActive) cont.resume(list)
-            }
-            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-            launcher.launch(PickVisualMediaRequest(mediaType))
-          }
-        }
+      val request = PickVisualMediaRequest(mediaType)
+      val uris = if (limit == 1) {
+        launchOneShotActivityResult(
+          keyPrefix = "t3_uikit_media_",
+          contract = ActivityResultContracts.PickVisualMedia(),
+          input = request,
+          onNoActivity = { emptyList() },
+          transform = { uri -> if (uri != null) listOf(uri) else emptyList() },
+        )
+      } else {
+        launchOneShotActivityResult(
+          keyPrefix = "t3_uikit_media_",
+          contract = ActivityResultContracts.PickMultipleVisualMedia(limit),
+          input = request,
+          onNoActivity = { emptyList() },
+          transform = { list -> list },
+        )
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
@@ -1263,24 +1244,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
-      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(emptyList())
-            return@post
-          }
-          val key = "t3_uikit_docs_${requestSeq.incrementAndGet()}"
-          val launcher = activity.activityResultRegistry.register(
-            key,
-            ActivityResultContracts.OpenMultipleDocuments(),
-          ) { list ->
-            if (cont.isActive) cont.resume(list)
-          }
-          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-          launcher.launch(arrayOf("*/*"))
-        }
-      }
+      val uris = launchOneShotActivityResult(
+        keyPrefix = "t3_uikit_docs_",
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+        input = arrayOf("*/*"),
+        onNoActivity = { emptyList() },
+        transform = { list -> list },
+      )
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
         AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false)
@@ -1615,7 +1585,6 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
-    private val requestSeq = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"

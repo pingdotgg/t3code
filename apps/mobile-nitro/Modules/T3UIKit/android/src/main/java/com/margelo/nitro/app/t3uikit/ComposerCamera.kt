@@ -44,6 +44,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.margelo.nitro.app.t3platform.registerOneShotActivityResult
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -296,17 +297,24 @@ internal class ComposerCamera(
         }
         Phase.Pressed -> handler.postDelayed({ hold() }, 400)
         Phase.RequestingMic -> {
-          permission = activity.activityResultRegistry.register(
-            "t3_camera_mic_${video.name}", ActivityResultContracts.RequestPermission(),
+          permission?.unregister()
+          var activeLauncher: ActivityResultLauncher<String>? = null
+          activeLauncher = registerOneShotActivityResult(
+            activity,
+            "t3_camera_mic_",
+            ActivityResultContracts.RequestPermission(),
           ) { granted ->
-            permission?.unregister()
+            if (permission === activeLauncher) permission = null
             if (granted || activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
               dispatch(Event.MicAnswered)
             } else {
               fail(Error("Microphone access was denied."))
             }
           }
-          permission?.launch(Manifest.permission.RECORD_AUDIO)
+          if (phase == Phase.RequestingMic) {
+            permission = activeLauncher
+            activeLauncher.launch(Manifest.permission.RECORD_AUDIO)
+          }
         }
         Phase.TakingPhoto -> {
           timeout()
@@ -327,6 +335,7 @@ internal class ComposerCamera(
         Phase.Finished -> {
           activity.lifecycle.removeObserver(this)
           permission?.unregister()
+          permission = null
           runCatching { recording?.close() }
           runCatching { dialog.dismiss() }
           complete(checkNotNull(result))

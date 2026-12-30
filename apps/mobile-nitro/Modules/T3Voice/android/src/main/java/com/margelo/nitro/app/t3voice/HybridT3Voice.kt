@@ -23,10 +23,10 @@ import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.WindowManager
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.margelo.nitro.app.t3platform.launchOneShotActivityResult
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.renderer.AndroidHost
@@ -38,7 +38,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -78,35 +77,20 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   }
 
   override fun requestMicrophonePermission(): Promise<Boolean> = Promise.async {
-    suspendCancellableCoroutine { cont ->
-      mainHandler.post {
-        val activity = currentActivity()
-        if (activity == null) {
-          if (cont.isActive) cont.resume(false)
-          return@post
-        }
-        val alreadyGranted = ContextCompat.checkSelfPermission(
-          activity,
-          Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (alreadyGranted) {
-          if (cont.isActive) cont.resume(true)
-          return@post
-        }
-        askedPermission = true
-        val key = "t3-voice-mic-${permissionSeq.incrementAndGet()}"
-        var launcher: ActivityResultLauncher<String>? = null
-        launcher = activity.activityResultRegistry.register(
-          key,
-          ActivityResultContracts.RequestPermission(),
-        ) { granted ->
-          launcher?.unregister()
-          if (cont.isActive) cont.resume(granted)
-        }
-        cont.invokeOnCancellation { mainHandler.post { launcher?.unregister() } }
-        launcher.launch(Manifest.permission.RECORD_AUDIO)
-      }
-    }
+    val alreadyGranted = currentActivity()?.let {
+      ContextCompat.checkSelfPermission(it, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    } == true
+    if (alreadyGranted) return@async true
+    launchOneShotActivityResult(
+      keyPrefix = "t3-voice-mic-",
+      contract = ActivityResultContracts.RequestPermission(),
+      input = Manifest.permission.RECORD_AUDIO,
+      onNoActivity = { false },
+      onBeforeLaunch = { askedPermission = true },
+      onLaunchError = { false },
+      transform = { granted -> granted },
+    )
   }
 
   override fun configureRecordingSession(allowBluetooth: Boolean): Promise<Unit> {
@@ -602,7 +586,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     private const val SAMPLE_RATE = 16_000
     private const val HAS_SPEECH_TIMEOUT_MS = 3_000L
     private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
-    private val permissionSeq = AtomicInteger(0)
 
     override fun constructor() = HybridT3Voice()
   }
