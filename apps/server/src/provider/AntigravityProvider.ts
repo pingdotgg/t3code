@@ -151,17 +151,19 @@ function savedThinkingDefault(
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: RawThinkingConfig | null,
+  existingIsRemembered = false,
 ): ThinkingConfig | null {
   if (next === null) return null;
-  if (
-    existing?.currentValue !== undefined &&
-    selectOptionValues(next).includes(existing.currentValue)
-  ) {
-    return { ...next, currentValue: existing.currentValue };
+  if (existing?.currentValue !== undefined) {
+    if (selectOptionValues(next).includes(existing.currentValue)) {
+      return { ...next, currentValue: existing.currentValue };
+    }
+    // A catalog-observed default that the agent removes falls back to the live
+    // value. A merely remembered (saved) default does not: the live value is
+    // the thread's choice, and removing the saved default must not promote
+    // that choice to the model's default.
+    if (!existingIsRemembered) return next;
   }
-  // A live session's value is the thread's choice, not the model's default. That
-  // holds when the saved default disappears from the offered levels too: drop
-  // the live value instead of promoting it to the model's default.
   const { currentValue: _selected, ...withoutDefault } = next;
   return withoutDefault;
 }
@@ -397,9 +399,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
   // Commands of folders whose draft entry a skill scan dropped, so later scans still report them.
   const workspaceCommands = new Map<string, ServerProvider["slashCommands"]>();
-  const thinkingLevels = new Map<string, ThinkingConfig | null>(
-    rememberedThinkingLevels(options.rememberedMetadata?.models ?? []),
-  );
+  const rememberedLevels = rememberedThinkingLevels(options.rememberedMetadata?.models ?? []);
+  const thinkingLevels = new Map<string, ThinkingConfig | null>(rememberedLevels);
+  // Models whose levels are only remembered from the saved snapshot, not yet
+  // observed from the catalog in this instance. Their saved default gets
+  // different live-update treatment (see mergeLiveThinkingConfig).
+  const rememberedThinkingModels = new Set(rememberedLevels.map(([slug]) => slug));
   let defaultModelSlug: string | undefined;
   // The registry forgets a model's levels once a session omits it, e.g. agy's built-in fallback
   // catalog after gateway discovery times out, and this instance may never have observed them.
@@ -418,6 +423,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (authoritative) {
       thinkingLevels.set(model.currentValue, next);
       savedCapabilities.delete(model.currentValue);
+      rememberedThinkingModels.delete(model.currentValue);
       return;
     }
     if (
@@ -431,7 +437,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     thinkingLevels.set(
       model.currentValue,
-      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
+      mergeLiveThinkingConfig(
+        thinkingLevels.get(model.currentValue),
+        next,
+        rememberedThinkingModels.has(model.currentValue),
+      ),
     );
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
@@ -888,6 +898,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
+    rememberedThinkingModels.clear();
     savedCapabilities.clear();
     defaultModelSlug = undefined;
   });
