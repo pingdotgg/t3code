@@ -19,6 +19,7 @@ import { copyThreadReference } from "../../lib/copyThreadReference";
 
 import {
   firstWorkspaceDetailOpen,
+  workspaceCoveredByRoute,
   workspaceHasColumns,
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
@@ -31,6 +32,7 @@ import { CommandPalette } from "./CommandPalette";
 import {
   dispatchHardwareKeyboardCommand,
   getRegisteredHardwareKeyboardCommands,
+  hasWorkspaceCover,
   parseActiveThreadPath,
   subscribeToHardwareKeyboardCommandRegistrations,
   type HardwareKeyboardCommand,
@@ -206,6 +208,23 @@ export function HardwareKeyboardCommandProvider({
     [messages, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
+  // Both keys act on the thread or list under a sheet, modal or the palette. Only the keys: the
+  // palette's own actions call `onCommand` and still run.
+  const onKeyCommand = useCallback(
+    (command: HardwareKeyboardCommand) => {
+      if (
+        (command === "copyThreadReference" || command === "focusSearch") &&
+        (paletteOpen ||
+          hasWorkspaceCover() ||
+          appAtomRegistry.get(threadArrangementOpenAtom) ||
+          workspaceCoveredByRoute(navigation))
+      )
+        return;
+      onCommand(command);
+    },
+    [navigation, onCommand, paletteOpen],
+  );
+
   const palette = useMemo(
     () =>
       paletteOpen ? (
@@ -216,7 +235,7 @@ export function HardwareKeyboardCommandProvider({
 
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onKeyCommand}>
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />

@@ -16,6 +16,7 @@ import {
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
+import { isPresentedRoute } from "../../navigation/routePresentations.ts";
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
@@ -37,6 +38,10 @@ import {
 } from "./hardwareKeyboardCommands.ts";
 
 const NO_THREAD = Atom.make(null);
+
+/** A sheet or modal route covers the thread under it. LinkedThread shows the thread it names. */
+const routeCoversThread = (name: string | null) =>
+  name !== null && name !== "LinkedThread" && isPresentedRoute(name);
 
 /**
  * Mirrors apps/mobile's HardwareKeyboardCommandProvider:
@@ -102,7 +107,9 @@ export function HardwareKeyboardCommandProvider() {
       commands.add("files");
       commands.add("terminal");
       commands.add("review");
-      if (activeRoute.name !== "ThreadTerminal") commands.add("copyThreadReference");
+      // Only the key: the palette's own copy action still runs over a sheet.
+      if (activeRoute.name !== "ThreadTerminal" && !routeCoversThread(activeRoute.name))
+        commands.add("copyThreadReference");
     }
     return [...commands];
     // oxlint-disable-next-line react/memo-dependencies -- registrationVersion and splitControlsKey invalidate external command/split snapshots.

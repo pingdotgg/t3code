@@ -152,7 +152,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val dialog = object : BottomSheetDialog(activity) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-          if (handleHardwareKeyEvent(event)) return true
+          if (handleHardwareKeyEvent(event, inSheet = true)) return true
           return super.dispatchKeyEvent(event)
         }
       }
@@ -1627,13 +1627,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
     private var jumpModifierReported = false
 
-    fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+    /**
+     * `inSheet` is a key pressed in a sheet's window. Asking the window instead of tracking open
+     * sheets stays right after an activity recreation, which drops a sheet without a dismissal.
+     */
+    fun handleHardwareKeyEvent(event: KeyEvent, inSheet: Boolean = false): Boolean {
       trackJumpModifier(event)
       if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
       val callback = hardwareCommandCallback ?: return false
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (inSheet && command in COMMANDS_FOR_THE_SCREEN_UNDER_A_SHEET) return false
       callback.callAndForget(command)
       return true
     }
@@ -1668,6 +1673,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       jumpModifierReported = false
       hardwareCommandCallback?.callAndForget("threadJumpRelease")
     }
+
+    private val COMMANDS_FOR_THE_SCREEN_UNDER_A_SHEET = setOf("copyThreadReference")
 
     private val JUMP_MODIFIER_KEYS = setOf(
       KeyEvent.KEYCODE_CTRL_LEFT,

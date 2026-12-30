@@ -3,8 +3,10 @@ import { T, useGT, useMessages } from "gt-react";
 import { Plug2Icon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import {
@@ -151,6 +153,9 @@ export function PullRequestsColumn({
       if (event.defaultPrevented) return;
       if (!isPullRequestSearchShortcut(event)) return;
       if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
+      // Focus can sit outside an open layer, on the page or in a listbox.
+      if (isCommandPaletteOpen() || document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR))
+        return;
       event.preventDefault();
       // A closed topbar search has no input yet; opening it mounts one that focuses itself.
       if (condensed) setSearchOpen(true);

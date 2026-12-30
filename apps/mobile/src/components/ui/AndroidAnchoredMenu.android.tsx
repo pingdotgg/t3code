@@ -11,6 +11,7 @@ import type {
 import { Pressable, ScrollView, View } from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 
+import { useWorkspaceCover } from "../../features/keyboard/hardwareKeyboardCommands";
 import { useHardwareBack } from "../../lib/backHandler";
 import {
   deriveMenuHorizontalPlacement,
@@ -236,6 +237,9 @@ export function AndroidAnchoredMenu(props: AndroidAnchoredMenuProps) {
           margin: SCREEN_MARGIN,
           minHeight: 2 * menuItemHeight + 14 * scale,
         });
+
+  // The native popup's own window keeps hardware shortcuts away; this in-window one does not.
+  useWorkspaceCover(anchor?.keyboardWasVisible === true);
 
   const onPressItem = (action: MenuAction) => {
     if ((action.subactions?.length ?? 0) > 0) {

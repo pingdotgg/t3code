@@ -23,6 +23,7 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  COPY_REFERENCE_BLOCKING_LAYER_SELECTOR,
   ESCAPE_LAYER_SELECTOR,
   eventPathContainsSelector,
   isComposerBehindModal,
@@ -59,6 +60,24 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+
+function isBlockedByOpenLayer(command: KeybindingCommand | null, doc: Document): boolean {
+  switch (command) {
+    case "rightPanel.close":
+    case "rightPanel.toggle":
+    case "rightPanel.toggleMaximized":
+    case "terminal.toggle":
+    case "diff.toggle":
+      return doc.querySelector(OPEN_LAYER) !== null;
+    case "threadPanel.toggle":
+    case "chat.find":
+      return doc.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS) !== null;
+    case "thread.copyReference":
+      return doc.querySelector(COPY_REFERENCE_BLOCKING_LAYER_SELECTOR) !== null;
+    default:
+      return false;
+  }
+}
 
 // The code editor's search panel sits in a shadow root, so match it on the event path.
 const FIND_BAR = '[role="search"], [data-search-panel]';
@@ -292,18 +311,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       isComposerBehindModal(doc, { embedded: false })
     )
       return;
-    const isBlockedByOpenLayer =
-      command === "rightPanel.close" ||
-      command === "rightPanel.toggle" ||
-      command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle" ||
-      command === "diff.toggle" ||
-      command === "threadPanel.toggle";
-    if (isBlockedByOpenLayer) {
-      const selector =
-        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
-      if (doc.querySelector(selector)) return;
-    }
+    if (isBlockedByOpenLayer(command, doc)) return;
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -358,6 +366,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
       readContext: () => input.getShortcutContext(event.target),
     });
+    if (isBlockedByOpenLayer(command, pane.ownerDocument)) return;
     let run: ChatShortcutHandler | undefined;
     if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
     else if (

@@ -11,6 +11,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
   @MainActor private static var sheets: [SheetController] = []
 
+  @MainActor static var hasSheet: Bool { !sheets.isEmpty }
+
   func dismiss() throws {
     DispatchQueue.main.async {
       UIApplication.shared.sendAction(

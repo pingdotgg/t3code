@@ -91,6 +91,25 @@ export function dispatchHardwareKeyboardCommand(command: HardwareKeyboardCommand
   return false;
 }
 
+let workspaceCovers = 0;
+
+/**
+ * Counts a sheet or menu that opens over the workspace without changing the route. Plain state
+ * read on a key press, so opening one does not re-render the keyboard provider.
+ */
+export function useWorkspaceCover(covering: boolean): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this layer in the module-level state the hardware shortcuts read
+  useEffect(() => {
+    if (!covering) return;
+    workspaceCovers += 1;
+    return () => {
+      workspaceCovers -= 1;
+    };
+  }, [covering]);
+}
+
+export const hasWorkspaceCover = () => workspaceCovers > 0;
+
 export function parseActiveThreadPath(pathname: string): {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;

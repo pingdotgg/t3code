@@ -66,7 +66,7 @@ vi.mock("../../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
 }));
 
-import { launchWorkspaceURL } from "./workspace-selection-store";
+import { launchWorkspaceURL, workspaceCoveredByRoute } from "./workspace-selection-store";
 
 it("reopens a remembered chat whose id has reserved characters at that same chat", async () => {
   const url = await launchWorkspaceURL();
@@ -80,4 +80,22 @@ it("reopens a remembered chat whose id has reserved characters at that same chat
     name: "Thread",
     params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
   });
+});
+
+it("counts a sheet over the workspace as covering it, and a pushed page as not", () => {
+  const navigation = (...names: string[]) => ({
+    dispatch: () => {},
+    getParent: () => undefined,
+    getState: () => ({
+      key: "root",
+      type: "stack",
+      stale: false as const,
+      index: names.length - 1,
+      routeNames: names,
+      routes: names.map((name) => ({ key: name, name })),
+    }),
+  });
+
+  expect(workspaceCoveredByRoute(navigation("Home", "Thread", "ThreadAgents"))).toBe(true);
+  expect(workspaceCoveredByRoute(navigation("Home", "Thread", "ThreadFiles"))).toBe(false);
 });

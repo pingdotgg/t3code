@@ -4,6 +4,7 @@ import { Platform, View } from "react-native";
 import { FormSheet, ScreenStack, ScreenStackHeaderRightView } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
+import { useWorkspaceCover } from "../../features/keyboard/hardwareKeyboardCommands";
 import { nativeHeaderScrollEdgeEffects } from "../../native/StackHeader";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
@@ -35,6 +36,7 @@ export function Sheet(props: SheetProps) {
   const screenId = useId();
   const [kept, setKept] = useState(true);
   const isOpen = kept && props.open !== false;
+  useWorkspaceCover(isOpen);
   const close = () => {
     if (props.dismissDisabled) return;
     if (props.onCloseRequest) props.onCloseRequest();

@@ -38,6 +38,21 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-context-menu="true"]',
 ].join(",");
 
+/**
+ * Layers that keep the copy link and copy number shortcuts from the page behind them. The narrow
+ * right panel's sheet and thread details show the item being copied, and the pull request menu
+ * lists both shortcuts on its own items.
+ */
+export const COPY_REFERENCE_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"],[data-workspace-area="details"],[data-copy-reference-menu])`;
+
+/** Whether a modal dialog is open over `target`. A dialog that contains it does not cover it. */
+export function isBehindModalDialog(doc: Document, target: Node | null = null): boolean {
+  for (const modal of doc.querySelectorAll(OPEN_MODAL_DIALOG_SELECTOR)) {
+    if (!modal.contains(target)) return true;
+  }
+  return false;
+}
+
 /** Whether a modal covers a chat's composer. The right panel's sheet can hold a side chat, so it covers only the main chat. */
 export function isComposerBehindModal(doc: Document, chat: { readonly embedded: boolean }) {
   return (

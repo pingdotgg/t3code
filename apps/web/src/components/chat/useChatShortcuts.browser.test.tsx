@@ -452,6 +452,37 @@ it("runs thread.copyReference for the side chat when focus is inside the side ch
   expect(copied).toEqual(["side", "main"]);
 });
 
+it("leaves find and copy link alone behind a dialog, but not behind the layers that show the thread", async () => {
+  const finds: string[] = [];
+  const copied: string[] = [];
+  const press = async () => {
+    await userEvent.keyboard("{Control>}f{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+  };
+  const chat = <Chat composerKeys={[]} finds={finds} copied={copied} />;
+  await using screen = await render(
+    <>
+      {chat}
+      <div role="dialog" aria-modal="true" tabIndex={-1} ref={focusOnMount} />
+    </>,
+    options,
+  );
+
+  await press();
+  expect([finds, copied]).toEqual([[], []]);
+
+  // The narrow right panel's sheet holds the item being copied; the pull request menu lists the chord.
+  await screen.rerender(
+    <>
+      {chat}
+      <div data-slot="sheet-popup" data-open="" tabIndex={-1} ref={focusOnMount} />
+      <div data-slot="menu-popup" data-open="" data-copy-reference-menu="" />
+    </>,
+  );
+  await press();
+  expect(copied).toEqual(["main"]);
+});
+
 it("runs bare Escape stop only after inner Escape dismissals decline it", async () => {
   const stops: string[] = [];
   const findCloses: string[] = [];
