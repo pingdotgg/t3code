@@ -10690,7 +10690,7 @@
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "16c4d5f3c37666d0": "Reset new worktrees start from remote to default",
   "d013fecdabd3c75f": "Start new worktrees from remote by default",
-  "68e22b35c9eaaea2": "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On macOS and Linux, uses copy-on-write where supported, including for ignored folders like node_modules and target. Turning this off deletes the checkout cache.",
+  "e6ca76f4cb94f60b": "Speed up new worktrees by caching on macOS and Linux or preparing them while you type.",
   "f679a90b37c71003": "Creation",
   "c7dc5fc7033b8b8f": "Branches",
   "91cc78b8513ee55c": [["domains"], " and ", ["last"]],

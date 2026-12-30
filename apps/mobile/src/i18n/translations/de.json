@@ -8514,7 +8514,7 @@
   "2817cd8f9d90912d": "Textgenerierung",
   "e4ca6af30278cfd4": "Neue Projekte",
   "bc2c491bd598d957": "Submodule",
-  "68e22b35c9eaaea2": "Bereitet unter Windows und Linux den Worktree eines neuen Threads vor, während du tippst. Wenn du nicht sendest, wird er nach fünf Minuten gelöscht. Unter macOS und Linux wird Copy-on-Write verwendet, wenn es unterstützt wird, auch für ignorierte Ordner wie node_modules und target. Beim Deaktivieren wird der Checkout-Cache gelöscht.",
+  "e6ca76f4cb94f60b": "Beschleunige neue Worktrees durch Caching unter macOS und Linux oder Vorbereitung beim Tippen.",
   "81123d7ce9c09580": "Standardmodell",
   "b3b8129336116e89": "Ausweichmodell",
   "d2d5df2ec7baf1cd": "Thread-Titel",

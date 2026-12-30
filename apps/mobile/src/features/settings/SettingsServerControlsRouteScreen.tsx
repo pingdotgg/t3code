@@ -793,7 +793,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {offersFastCheckout ? (
                   <SettingsSection
-                    footer={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On macOS and Linux, uses copy-on-write where supported, including for ignored folders like node_modules and target. Turning this off deletes the checkout cache.`}
+                    footer={gt`Speed up new worktrees by caching on macOS and Linux or preparing them while you type.`}
                   >
                     <ScopedSwitchRow
                       icon="bolt.circle"

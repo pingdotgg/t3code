@@ -8374,7 +8374,7 @@
   "2817cd8f9d90912d": "Génération de texte",
   "e4ca6af30278cfd4": "Nouveaux projets",
   "bc2c491bd598d957": "Sous-modules",
-  "68e22b35c9eaaea2": "Sous Windows et Linux, prépare le worktree d’un nouveau fil pendant que vous écrivez. Sans envoi, il est supprimé au bout de cinq minutes. Sur macOS et Linux, utilise la copie sur écriture si possible, y compris pour les dossiers ignorés comme node_modules et target. La désactivation supprime le cache de checkout.",
+  "e6ca76f4cb94f60b": "Accélère les nouveaux worktrees via le cache macOS et Linux ou en les préparant pendant la saisie.",
   "81123d7ce9c09580": "modèle par défaut",
   "b3b8129336116e89": "modèle de secours",
   "d2d5df2ec7baf1cd": "titres des fils",
