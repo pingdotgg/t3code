@@ -40,8 +40,10 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -277,10 +279,22 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   // Material 3's outlined text field, which dialogs use for their inputs, in the theme's input colors.
-  private fun outlinedField(activity: Context): TextInputLayout {
+  private fun outlinedField(activity: Context, excludeFromAutofill: Boolean = false): TextInputLayout {
     val style = com.google.android.material.R.attr.textInputOutlinedStyle
     val layout = TextInputLayout(activity, null, style)
-    val edit = TextInputEditText(layout.context)
+    val edit =
+      if (excludeFromAutofill) {
+        // Newer Android can request autofill even with importantForAutofill=no.
+        object : TextInputEditText(layout.context) {
+          override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
+        }
+      } else {
+        TextInputEditText(layout.context)
+      }
+    if (excludeFromAutofill) {
+      layout.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    }
     layout.addView(edit)
     val colors = TextInputTheme.colors ?: return layout
     val menu = T3MenuStyle.resolve(activity)
@@ -323,7 +337,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     for (which in intArrayOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
       val button = dialog.getButton(which) as? MaterialButton ?: continue
       val label = if (which in destructive) style.danger else style.accent
-      button.setTextColor(label)
+      val disabled = (label and 0x00FFFFFF) or (0x61 shl 24)
+      button.setTextColor(
+        ColorStateList(
+          arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+          intArrayOf(disabled, label),
+        ),
+      )
       button.rippleColor = ColorStateList.valueOf((label and 0x00FFFFFF) or (0x29 shl 24))
     }
     // List rows are added at layout, after show().
@@ -779,6 +799,104 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     onClose.callAndForget()
   }
 
+  private fun buildSecretPromptContent(
+    activity: Context,
+    fields: Array<SecretPromptField>,
+  ): Pair<ScrollView, List<EditText>> {
+    val density = activity.resources.displayMetrics.density
+    val pad = (24 * density).toInt()
+    val container = LinearLayout(activity).apply {
+      orientation = LinearLayout.VERTICAL
+      importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      setPadding(pad, pad / 3, pad, 0)
+    }
+    val inputs = fields.mapIndexed { index, field ->
+      val layout = outlinedField(activity, excludeFromAutofill = true)
+      layout.hint = field.label.ifEmpty { field.placeholder }
+      if (field.label.isNotEmpty() && field.placeholder.isNotEmpty()) {
+        layout.placeholderText = field.placeholder
+      }
+      container.addView(
+        layout,
+        LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = (8 * density).toInt() },
+      )
+      val edit = layout.editText!!.apply {
+        isSingleLine = true
+        inputType = if (field.secure) {
+          InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        } else {
+          InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        // Password variations switch the typeface to monospace; keep the dialog font.
+        typeface = Typeface.DEFAULT
+        imeOptions = (
+          if (index < fields.lastIndex) EditorInfo.IME_ACTION_NEXT
+          else EditorInfo.IME_ACTION_DONE
+        ) or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+      }
+      // Attached after inputType so PasswordToggleEndIconDelegate sees the password transform.
+      if (field.secure) layout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+      edit
+    }
+    val scroll = ScrollView(activity).apply {
+      importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+      addView(
+        container,
+        ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+        ),
+      )
+    }
+    return scroll to inputs
+  }
+
+  private fun wireSecretPromptInputs(
+    inputs: List<EditText>,
+    allFilled: () -> Boolean,
+    onTextChanged: () -> Unit,
+    onConfirm: () -> Unit,
+  ) {
+    val watcher = object : TextWatcher {
+      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+      override fun afterTextChanged(s: Editable?) {
+        onTextChanged()
+      }
+    }
+    inputs.forEachIndexed { index, input ->
+      input.addTextChangedListener(watcher)
+      input.setOnEditorActionListener { _, actionId, event ->
+        val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER
+        if (
+          actionId != EditorInfo.IME_ACTION_NEXT &&
+          actionId != EditorInfo.IME_ACTION_DONE &&
+          !isEnter
+        ) {
+          return@setOnEditorActionListener false
+        }
+        if (event != null && event.action != KeyEvent.ACTION_DOWN) {
+          return@setOnEditorActionListener true
+        }
+        if (index < inputs.lastIndex) {
+          inputs[index + 1].requestFocus()
+        } else if (allFilled()) {
+          onConfirm()
+        } else {
+          inputs.firstOrNull { it.text.isNullOrBlank() }?.requestFocus()
+        }
+        true
+      }
+    }
+  }
+
   override fun promptSecrets(
     title: String,
     message: String,
@@ -788,58 +906,84 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     Promise.async {
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
+          if (!cont.isActive) return@post
           val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
+          if (activity == null || activity.isFinishing || activity.isDestroyed) {
             if (cont.isActive) cont.resume(null)
             return@post
           }
           var resolved = false
-          val density = activity.resources.displayMetrics.density
-          val pad = (24 * density).toInt()
-          val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 3, pad, 0)
-          }
-          val inputs = fields.map { field ->
-            val layout = outlinedField(activity)
-            layout.hint = field.label.ifEmpty { field.placeholder }
-            if (field.label.isNotEmpty() && field.placeholder.isNotEmpty()) layout.placeholderText = field.placeholder
-            if (field.secure) layout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
-            container.addView(
-              layout,
-              LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = (8 * density).toInt() },
-            )
-            layout.editText!!.apply {
-              isSingleLine = true
-              inputType = if (field.secure) {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-              } else {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-              }
-            }
+          val (scroll, inputs) = buildSecretPromptContent(activity, fields)
+          fun allFilled(): Boolean =
+            inputs.isNotEmpty() && inputs.all { !it.text.isNullOrBlank() }
+          fun clearInputs() {
+            for (input in inputs) input.text?.clear()
           }
           val builder = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
-            .setView(container)
-            .setPositiveButton(confirmTitle) { _, _ ->
-              resolved = true
-              val values = inputs.map { it.text?.toString() ?: "" }.toTypedArray()
-              if (cont.isActive) cont.resume(values)
-            }
-            .setNegativeButton(cancelTitle) { _, _ ->
-              resolved = true
-              if (cont.isActive) cont.resume(null)
-            }
+            .setView(scroll)
+            .setPositiveButton(confirmTitle, null)
+            .setNegativeButton(cancelTitle, null)
+            .setOnCancelListener { clearInputs() }
             .setOnDismissListener {
-              if (!resolved && cont.isActive) cont.resume(null)
+              clearInputs()
+              if (!resolved) {
+                resolved = true
+                if (cont.isActive) cont.resume(null)
+              }
             }
           if (message.isNotEmpty()) builder.setMessage(message)
           val dialog = builder.showThemed {
-            it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+            it.window?.decorView?.importantForAutofill =
+              View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            it.window?.setSoftInputMode(
+              WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
           }
+          val positiveButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+          val negativeButton = dialog.getButton(DialogInterface.BUTTON_NEGATIVE)
+          fun confirmAndDismiss() {
+            if (resolved || !allFilled()) return
+            resolved = true
+            val values = inputs.map { it.text?.toString() ?: "" }.toTypedArray()
+            // Emptied before the dialog closes so autofill never offers to save typed secrets.
+            clearInputs()
+            dialog.dismiss()
+            if (cont.isActive) cont.resume(values)
+          }
+          fun cancelAndDismiss() {
+            if (resolved) return
+            resolved = true
+            clearInputs()
+            dialog.dismiss()
+            if (cont.isActive) cont.resume(null)
+          }
+          positiveButton?.setOnClickListener { confirmAndDismiss() }
+          negativeButton?.setOnClickListener { cancelAndDismiss() }
+          dialog.onBackPressedDispatcher.addCallback(
+            dialog,
+            object : OnBackPressedCallback(true) {
+              override fun handleOnBackPressed() {
+                cancelAndDismiss()
+              }
+            },
+          )
+          wireSecretPromptInputs(
+            inputs = inputs,
+            allFilled = ::allFilled,
+            onTextChanged = { if (!resolved) positiveButton?.isEnabled = allFilled() },
+            onConfirm = ::confirmAndDismiss,
+          )
+          positiveButton?.isEnabled = allFilled()
           inputs.firstOrNull()?.requestFocus()
-          cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
+          cont.invokeOnCancellation {
+            mainHandler.post {
+              resolved = true
+              clearInputs()
+              if (dialog.isShowing) dialog.dismiss()
+            }
+          }
         }
       }
     }

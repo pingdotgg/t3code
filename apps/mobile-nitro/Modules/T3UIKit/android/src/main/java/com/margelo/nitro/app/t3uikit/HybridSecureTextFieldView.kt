@@ -151,7 +151,10 @@ private constructor(
 
     override fun constructor(): HybridSecureTextFieldView {
       val input =
-        EditText(AndroidHost.context).apply {
+        // Newer Android can request autofill even with importantForAutofill=no.
+        object : EditText(AndroidHost.context) {
+          override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
+        }.apply {
           isSingleLine = true
           imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
           importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
