@@ -14,6 +14,7 @@ import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
@@ -1057,6 +1058,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       };
     });
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+    // Subscribe before the startup probe so a concurrent sign-in cannot be missed.
+    const refreshReady = yield* Deferred.make<Effect.Effect<void>>();
+    const notifyAuthPeers =
+      hasRegistryAgent && Option.isSome(runtimeCoordinator)
+        ? yield* runtimeCoordinator.value.registerAuthRefresh(
+            effectiveConfig.agentId,
+            instanceId,
+            liveSnapshotSemaphore
+              .withPermit(invalidateEnrichmentCache)
+              .pipe(Effect.andThen(Deferred.await(refreshReady)), Effect.flatten, Effect.asVoid),
+          )
+        : Effect.void;
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
@@ -1254,6 +1267,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ),
     );
 
+    yield* Deferred.succeed(refreshReady, Effect.asVoid(snapshot.refresh));
+
     const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
       Effect.provideService(SecureRandom.SecureRandom, random),
     );
@@ -1288,16 +1303,6 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           cause,
         }),
     });
-    const notifyAuthPeers =
-      hasRegistryAgent && Option.isSome(runtimeCoordinator)
-        ? yield* runtimeCoordinator.value.registerAuthRefresh(
-            effectiveConfig.agentId,
-            instanceId,
-            liveSnapshotSemaphore
-              .withPermit(invalidateEnrichmentCache)
-              .pipe(Effect.andThen(snapshot.refresh), Effect.asVoid),
-          )
-        : Effect.void;
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,

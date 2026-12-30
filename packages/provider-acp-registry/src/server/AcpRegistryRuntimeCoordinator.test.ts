@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -12,7 +13,7 @@ describe("AcpRegistryRuntimeCoordinator", () => {
   it.effect("rechecks only other instances of the same agent after credentials change", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      const refreshed = yield* Deferred.make<void>();
+
       let calls = 0;
       const register = coordinator.registerAuthRefresh;
       const own = yield* register(
@@ -20,16 +21,19 @@ describe("AcpRegistryRuntimeCoordinator", () => {
         ProviderInstanceId.make("first"),
         Effect.gen(function* () {
           calls++;
-          yield* Deferred.succeed(refreshed, undefined);
+          if (calls === 1) return yield* Effect.die("settings unavailable");
         }),
       );
       const peer = yield* register("kilo", ProviderInstanceId.make("second"), Effect.void);
       const unrelated = yield* register("other", ProviderInstanceId.make("third"), Effect.void);
       yield* own;
       yield* unrelated;
+      yield* TestClock.adjust("0 millis");
+      expect(calls).toBe(0);
       yield* peer;
-      yield* Deferred.await(refreshed);
-      expect(calls).toBe(1);
+      yield* peer;
+      yield* TestClock.adjust("0 millis");
+      expect(calls).toBe(2);
     }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
   );
 

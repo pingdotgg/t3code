@@ -335,7 +335,7 @@ const make = Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(authChanges);
       yield* Stream.fromSubscription(subscription).pipe(
         Stream.filter((change) => change.agentId === agentId && change.instanceId !== instanceId),
-        Stream.runForEach(() => refresh),
+        Stream.runForEach(() => refresh.pipe(Effect.ignoreCause({ log: true }))),
         Effect.forkScoped,
       );
       return PubSub.publish(authChanges, { agentId, instanceId }).pipe(Effect.asVoid);
