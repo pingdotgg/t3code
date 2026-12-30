@@ -28,6 +28,9 @@ import type { SourceControlProviderContext } from "@t3tools/source-control-core/
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
+/** Reads in flight to one server at once, as many are small. gt's processes have the host's limit. */
+const READ_CONCURRENCY = 6;
+
 const UNTRUSTED_CERTIFICATE_CODES = new Set([
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
@@ -226,6 +229,41 @@ export class ForgejoCli extends Context.Service<
   }
 >()("@t3tools/source-control-forgejo/server/ForgejoCli") {}
 
+interface SharedLookups {
+  readonly remotes: Map<
+    string,
+    Effect.Effect<SourceControlHost.SourceControlProcessOutput, ForgejoCliError>
+  >;
+  readonly logins: Map<
+    string,
+    Effect.Effect<ReturnType<typeof parseForgejoLogins>, ForgejoCliError>
+  >;
+}
+
+const SharedLookups = Context.Reference<SharedLookups | null>(
+  "@t3tools/source-control-forgejo/server/ForgejoCli/SharedLookups",
+  { defaultValue: () => null },
+);
+
+/** Finds the remote and login once for every request of `operation`, and keeps neither after it. */
+export const sharingLogin = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() =>
+    Effect.provideService(operation, SharedLookups, { remotes: new Map(), logins: new Map() }),
+  );
+
+// Shares the span of the request that looks up.
+const lookupOnce = Effect.fnUntraced(function* <A>(
+  lookups: Map<string, Effect.Effect<A, ForgejoCliError>> | undefined,
+  key: ReadonlyArray<string | undefined>,
+  lookup: Effect.Effect<A, ForgejoCliError>,
+) {
+  if (lookups === undefined) return yield* lookup;
+  const id = key.join("\n");
+  const held = lookups.get(id) ?? (yield* Effect.cached(lookup));
+  lookups.set(id, held);
+  return yield* held;
+});
+
 export const NO_DEFAULT_GT_SERVER =
   "Several gt servers are signed in and gt's default server has no account. Choose one with `gt config set default_host <server-url>`.";
 
@@ -331,6 +369,12 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
+  const readSlots = new Map<string, Semaphore.Semaphore>();
+  const reading = <A, E>(baseUrl: string, read: Effect.Effect<A, E>) => {
+    const slots = readSlots.get(baseUrl) ?? Semaphore.makeUnsafe(READ_CONCURRENCY);
+    readSlots.set(baseUrl, slots);
+    return slots.withPermit(read);
+  };
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
       .run({
@@ -431,7 +475,11 @@ export const make = Effect.gen(function* () {
     });
   };
 
-  const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
+  const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = (input) =>
+    Effect.flatMap(SharedLookups, (shared) =>
+      lookupOnce(shared?.logins, [input.command, input.cwd, input.remoteUrl], readLogins(input)),
+    );
+  const readLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
     "ForgejoCli.listLogins",
   )(function* (input) {
     if (input.command === "fj") {
@@ -687,11 +735,12 @@ export const make = Effect.gen(function* () {
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
     if (!remote && (!input.repository || input.host)) {
-      const result = yield* process
+      const args = input.host ? ["remote", "-v"] : ["remote", "get-url", "origin"];
+      const readRemotes = process
         .run({
           operation: "ForgejoCli.remote",
           command: "git",
-          args: input.host ? ["remote", "-v"] : ["remote", "get-url", "origin"],
+          args,
           cwd: input.cwd,
           allowNonZeroExit: true,
         })
@@ -706,6 +755,11 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+      const result = yield* lookupOnce(
+        (yield* SharedLookups)?.remotes,
+        [input.cwd, ...args],
+        readRemotes,
+      );
       if (input.host) {
         const matchingUrls = [
           ...new Set(
@@ -893,7 +947,7 @@ export const make = Effect.gen(function* () {
           reason: "authentication",
           detail: "fj has no credentials for this server.",
         });
-      return yield* requestFj({
+      const sent = requestFj({
         cwd: input.cwd,
         baseUrl: repository.baseUrl,
         token,
@@ -901,6 +955,9 @@ export const make = Effect.gen(function* () {
         ...(input.method === undefined ? {} : { method: input.method }),
         ...(stdin === undefined ? {} : { body: stdin }),
       });
+      return yield* input.method === undefined || input.method === "GET"
+        ? reading(repository.baseUrl, sent)
+        : sent;
     }
     const result = yield* execute({
       cwd: input.cwd,

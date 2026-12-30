@@ -382,7 +382,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       operation: string,
       path: string,
       before: CommentKey | undefined,
-      viewer: string,
+      viewer: Effect.Effect<string, IssueTrackerError>,
     ) =>
       readArray(target, operation, `${path}/comments`, ForgejoComment).pipe(
         Effect.flatMap((rows) => {
@@ -406,16 +406,19 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           return Effect.forEach(
             selected,
             (comment) =>
-              readArray(
-                target,
-                operation,
-                `${repoPath(target.scope)}/issues/comments/${comment.id}/reactions`,
-                ForgejoReaction,
-              ).pipe(
-                Effect.map((reactions) => ({
+              Effect.zipWith(
+                readArray(
+                  target,
+                  operation,
+                  `${repoPath(target.scope)}/issues/comments/${comment.id}/reactions`,
+                  ForgejoReaction,
+                ),
+                viewer,
+                (reactions, login) => ({
                   ...forgejoIssueComment(comment),
-                  reactions: forgejoReactions(reactions, viewer),
-                })),
+                  reactions: forgejoReactions(reactions, login),
+                }),
+                { concurrent: true },
               ),
             { concurrency: 4 },
           ).pipe(Effect.map((comments) => ({ comments, nextCursor })));
@@ -573,66 +576,67 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         };
       }),
 
-      getIssue: (input) =>
-        issueTarget("getIssue", input).pipe(
-          Effect.flatMap(({ path }) =>
+      getIssue: Effect.fn("ForgejoIssueTracker.getIssue")(function* (input) {
+        const { path } = yield* issueTarget("getIssue", input);
+        const viewer = yield* Effect.cached(getViewer(input, "getIssue"));
+        // Gitea answers 500 for the parts of an issue that does not exist, and 404 only for the issue.
+        const [issue, parts] = yield* Effect.all(
+          [
+            getIssue(input, "getIssue", path),
             Effect.all(
               [
-                getIssue(input, "getIssue", path),
+                commentsPage(input, "getIssue", path, undefined, viewer),
                 getRepository(input, "getIssue"),
-                getViewer(input, "getIssue"),
-                // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+                viewer,
                 readEveryPage(
                   input,
                   "getIssue",
                   `${path}/timeline`,
+                  // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
                   Schema.NullOr(ForgejoTimelineEntry),
-                ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
+                ).pipe(
+                  Effect.map((rows) => rows.filter((row) => row !== null)),
+                  Effect.flatMap((timeline) =>
+                    linkedPullRequests(input, timeline).pipe(
+                      Effect.map((links) => ({ timeline, links })),
+                    ),
+                  ),
+                ),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
-              { concurrency: 3 },
-            ),
-          ),
-          Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
-            Effect.all(
-              [
-                commentsPage(
-                  input,
-                  "getIssue",
-                  issuePath(input.scope, issue.number),
-                  undefined,
-                  viewer,
-                ),
-                linkedPullRequests(input, timeline),
-              ],
-              { concurrency: 2 },
-            ).pipe(
-              Effect.map(([conversation, links]) => ({
-                ...forgejoIssue(issue),
-                body: issue.body ?? "",
-                viewer,
-                viewerPermissions: permissions(repository, issue, viewer),
-                states: ISSUE_STATES,
-                reactions: forgejoReactions(reactions, viewer),
-                comments: conversation.comments,
-                commentsCursor: conversation.nextCursor,
-                events: timeline.flatMap((entry) => forgejoIssueEvent(entry) ?? []),
-                linkedPullRequests: links,
-              })),
-            ),
-          ),
-        ),
+              { concurrency: 5 },
+            ).pipe(Effect.result),
+          ],
+          { concurrency: 2 },
+        );
+        const [conversation, repository, login, { timeline, links }, reactions] =
+          yield* Effect.fromResult(parts);
+        return {
+          ...forgejoIssue(issue),
+          body: issue.body ?? "",
+          viewer: login,
+          viewerPermissions: permissions(repository, issue, login),
+          states: ISSUE_STATES,
+          reactions: forgejoReactions(reactions, login),
+          comments: conversation.comments,
+          commentsCursor: conversation.nextCursor,
+          events: timeline.flatMap((entry) => forgejoIssueEvent(entry) ?? []),
+          linkedPullRequests: links,
+        };
+      }, ForgejoCli.sharingLogin),
 
-      getComments: (input) => {
+      getComments: Effect.fn("ForgejoIssueTracker.getComments")(function* (input) {
         const before = parseCommentsCursor(input.cursor);
-        return before === null
-          ? Effect.fail(refused("getComments", "The cursor was not one Forgejo handed out."))
-          : Effect.all([issueTarget("getComments", input), getViewer(input, "getComments")]).pipe(
-              Effect.flatMap(([{ path }, viewer]) =>
-                commentsPage(input, "getComments", path, before, viewer),
-              ),
-            );
-      },
+        if (before === null)
+          return yield* refused("getComments", "The cursor was not one Forgejo handed out.");
+        const { path } = yield* issueTarget("getComments", input);
+        const viewer = yield* Effect.cached(getViewer(input, "getComments"));
+        const [page] = yield* Effect.all(
+          [commentsPage(input, "getComments", path, before, viewer), viewer],
+          { concurrency: 2 },
+        );
+        return page;
+      }, ForgejoCli.sharingLogin),
 
       create: (input) =>
         labelIds(input, "create", input.labels).pipe(

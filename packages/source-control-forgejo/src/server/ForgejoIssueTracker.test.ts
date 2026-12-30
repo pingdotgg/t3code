@@ -260,16 +260,30 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
-  it.effect("fetches comments and linked pull requests concurrently in getIssue", () =>
+  it.effect("reads the parts of an issue beside it, and says when the issue is missing", () =>
     Effect.gen(function* () {
+      const issueStarted = yield* Deferred.make<void>();
       const commentsStarted = yield* Deferred.make<void>();
       const pullStarted = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
+      let missing = false;
+      let issueReads = 0;
       const api = yield* ForgejoIssueTracker.make.pipe(
         Effect.provide(
           Layer.mock(ForgejoCli.ForgejoCli)({
             api: (input) => {
               const [route] = input.path.split("?");
+              if (route === "repos/acme/web/issues/42") issueReads += 1;
+              if (missing && route?.startsWith("repos/acme/web/issues/42")) {
+                const failed = { command: "gt", cwd: "/w", detail: "failed" } as const;
+                return route === "repos/acme/web/issues/42"
+                  ? Effect.yieldNow.pipe(
+                      Effect.andThen(
+                        new ForgejoCli.ForgejoCliError({ ...failed, reason: "not-found" }),
+                      ),
+                    )
+                  : Effect.fail(new ForgejoCli.ForgejoCliError(failed));
+              }
               const result = answer(input.path);
               const output = TestSourceControlHost.processOutput(result.stdout, {
                 stderr: result.stderr ?? "",
@@ -279,7 +293,9 @@ describe("ForgejoIssueTracker", () => {
                   ? commentsStarted
                   : route === "repos/acme/web/pulls/50"
                     ? pullStarted
-                    : undefined;
+                    : route === "repos/acme/web/issues/42"
+                      ? issueStarted
+                      : undefined;
               if (started) {
                 return Deferred.succeed(started, undefined).pipe(
                   Effect.andThen(Deferred.await(release)),
@@ -296,12 +312,16 @@ describe("ForgejoIssueTracker", () => {
         startImmediately: true,
       });
 
-      yield* Effect.all([Deferred.await(commentsStarted), Deferred.await(pullStarted)], {
-        concurrency: "unbounded",
-      });
+      expect(yield* Deferred.isDone(commentsStarted)).toBe(true);
+      expect(yield* Deferred.isDone(pullStarted)).toBe(true);
       yield* Deferred.succeed(release, undefined);
 
       yield* Fiber.join(detailFiber);
+
+      missing = true;
+      issueReads = 0;
+      expect((yield* Effect.flip(api.getIssue(TARGET))).reason).toBe("not-found");
+      expect(issueReads).toBe(1);
     }),
   );
 

@@ -194,6 +194,8 @@ export const make = Effect.gen(function* () {
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
     index: number,
+    /** Rows on the pages before this one, or null where the count is not the whole list's. */
+    seen: number | null,
   ) {
     const result = yield* request({
       ...input,
@@ -206,9 +208,14 @@ export const make = Effect.gen(function* () {
       return yield* failure(input.path, "Forgejo returned an invalid response.", decoded.failure);
     const rows = decoded.success ?? [];
     const links = /^link:\s*(.*)$/im.exec(result.stderr)?.[1];
+    const total = /^x-total-count:\s*(\d+)\s*$/im.exec(result.stderr)?.[1];
     return {
       rows,
-      more: rows.length > 0 && (links === undefined || /rel="?next"?/i.test(links)),
+      more:
+        rows.length > 0 &&
+        (links !== undefined
+          ? /rel="?next"?/i.test(links)
+          : seen === null || total === undefined || Number(total) !== seen + rows.length),
     };
   });
   // Forgejo's default page limit is 50.
@@ -216,10 +223,11 @@ export const make = Effect.gen(function* () {
     input: ForgejoCli.ForgejoApiInput,
     schema: Schema.Codec<A, unknown, never, never>,
     limit = 500,
+    counted = true,
   ) {
     const items: A[] = [];
     for (let index = 1; items.length < limit; index++) {
-      const { rows, more } = yield* readPage(input, schema, index);
+      const { rows, more } = yield* readPage(input, schema, index, counted ? items.length : null);
       items.push(...rows);
       if (!more) return { items, truncated: false };
     }
@@ -276,7 +284,7 @@ export const make = Effect.gen(function* () {
       { concurrency: 3 },
     );
     return { ...permissions(repo, pr, viewer), headSha: pr.head.sha };
-  });
+  }, ForgejoCli.sharingLogin);
   const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
     input: ProviderRepositoryRef,
     pr: typeof ForgejoPullRequest.Type,
@@ -323,6 +331,8 @@ export const make = Effect.gen(function* () {
         // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
         Schema.NullOr(ForgejoTimelineEvent),
         TIMELINE_LIMIT,
+        // Gitea counts only the page's own rows here.
+        false,
       );
       return truncated
         ? undefined
@@ -506,7 +516,7 @@ export const make = Effect.gen(function* () {
         const query = { ...input, path: `${repoPath(input)}/pulls?${params}` };
         // Self-hosted servers may cap pages below 50. Establish their actual page size before
         // translating the service's row offset into an API page number.
-        const first = yield* readPage(query, Schema.NullOr(ForgejoPullRequest), 1).pipe(
+        const first = yield* readPage(query, Schema.NullOr(ForgejoPullRequest), 1, 0).pipe(
           Effect.catchTags({
             // Forgejo answers a `poster` naming no account with a 400: nobody to list for.
             PullRequestProviderError: (error) =>
@@ -527,7 +537,14 @@ export const make = Effect.gen(function* () {
         // only matching rows count toward the requested limit.
         for (let index = firstIndex; more && items.length < input.limit; index++) {
           const result =
-            index === 1 ? first : yield* readPage(query, Schema.NullOr(ForgejoPullRequest), index);
+            index === 1
+              ? first
+              : yield* readPage(
+                  query,
+                  Schema.NullOr(ForgejoPullRequest),
+                  index,
+                  (index - 1) * pageSize,
+                );
           const rows = result.rows;
           const start = index === firstIndex ? offset % pageSize : 0;
           const countBefore = consumed;
@@ -551,6 +568,7 @@ export const make = Effect.gen(function* () {
         const pr = yield* getPull(input);
         return { state: forgejoChangeRequest(pr).state, checks: yield* readChecks(input, pr) };
       },
+      ForgejoCli.sharingLogin,
     ),
     getChangeRequest: Effect.fn("ForgejoPullRequestProvider.getChangeRequest")(function* (input) {
       const [pr, repo, viewer] = yield* Effect.all(
@@ -589,84 +607,120 @@ export const make = Effect.gen(function* () {
           "fast-forward": repo.allow_fast_forward_only_merge ?? false,
         },
       } satisfies ProviderChangeRequestDetail;
-    }),
+    }, ForgejoCli.sharingLogin),
     getViewerPermissions: getPermissions,
     getChangeRequestActivity: Effect.fn("ForgejoPullRequestProvider.getChangeRequestActivity")(
       function* (input) {
-        const [comments, reviews, commits, reactions, viewer] = yield* Effect.all(
+        const viewer = yield* Effect.cached(getViewer(input));
+        const reactionsAt = (path: string) =>
+          Effect.zipWith(
+            readArray({ ...input, path }, ForgejoReaction),
+            viewer,
+            (rows, login) => forgejoReactions(rows, login),
+            { concurrent: true },
+          );
+        const withReactions = <A extends object>(
+          entries: ReadonlyArray<{ comment: A; reactionId: string | undefined }>,
+        ) =>
+          Effect.forEach(
+            entries,
+            ({ comment, reactionId }) =>
+              (reactionId === undefined
+                ? Effect.succeed([])
+                : reactionsAt(`${repoPath(input)}/issues/comments/${reactionId}/reactions`)
+              ).pipe(Effect.map((reactions) => ({ ...comment, reactions }))),
+            { concurrency: 4 },
+          );
+        const [comments, reviews, commits, reactions] = yield* Effect.all(
           [
             // Issue comments ignore page/limit; fetch this unpaginated endpoint once.
             readArray({ ...input, path: `${issuePath(input)}/comments` }, ForgejoComment).pipe(
-              Effect.map((items) => ({
-                items: items.slice(0, 500),
-                truncated: items.length > 500,
-              })),
+              Effect.flatMap((items) =>
+                withReactions(
+                  items.slice(0, 500).map((comment) => ({
+                    comment: forgejoComment(comment),
+                    reactionId: String(comment.id),
+                  })),
+                ).pipe(Effect.map((entries) => ({ entries, truncated: items.length > 500 }))),
+              ),
             ),
-            page({ ...input, path: `${pullPath(input)}/reviews` }, ForgejoReview),
+            page({ ...input, path: `${pullPath(input)}/reviews` }, ForgejoReview).pipe(
+              Effect.flatMap(({ items, truncated }) =>
+                Effect.all(
+                  [
+                    withReactions(
+                      items
+                        .filter(
+                          (review) =>
+                            review.state !== "PENDING" && review.state !== "REQUEST_REVIEW",
+                        )
+                        .map((review) => ({
+                          comment: forgejoReview(review),
+                          reactionId: reviewCommentId(review),
+                        })),
+                    ),
+                    Effect.forEach(
+                      items.filter(
+                        (review) => review.comments_count > 0 && review.state !== "PENDING",
+                      ),
+                      (review) =>
+                        readArray(
+                          { ...input, path: `${pullPath(input)}/reviews/${review.id}/comments` },
+                          ForgejoReviewComment,
+                        ),
+                      { concurrency: 4 },
+                    ).pipe(
+                      Effect.flatMap((byReview) => {
+                        const all = byReview.flat();
+                        const inline = all.slice(0, 500);
+                        return withReactions(
+                          inline.map((comment) => ({
+                            comment: {
+                              ...forgejoComment(comment),
+                              kind: "review-comment" as const,
+                              path: comment.path,
+                            },
+                            reactionId: String(comment.id),
+                          })),
+                        ).pipe(
+                          Effect.map((entries) => ({
+                            byReview,
+                            entries,
+                            truncated: all.length > inline.length,
+                          })),
+                        );
+                      }),
+                    ),
+                  ],
+                  { concurrency: 2 },
+                ).pipe(
+                  Effect.map(([entries, inline]) => ({
+                    entries: [...entries, ...inline.entries],
+                    byReview: inline.byReview,
+                    truncated: truncated || inline.truncated,
+                  })),
+                ),
+              ),
+            ),
             // Commit file lists can exceed the output limit on large merges.
             page(
               { ...input, path: `${pullPath(input)}/commits?files=false&verification=false` },
               ForgejoCommit,
             ),
             page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
-            getViewer(input),
+            viewer,
           ],
           { concurrency: 5 },
         );
-        const reviewComments = yield* Effect.forEach(
-          reviews.items.filter((review) => review.comments_count > 0 && review.state !== "PENDING"),
-          (review) =>
-            readArray(
-              { ...input, path: `${pullPath(input)}/reviews/${review.id}/comments` },
-              ForgejoReviewComment,
-            ),
-          { concurrency: 4 },
-        );
-        const allInline = reviewComments.flat();
-        const inline = allInline.slice(0, 500);
-        const entries = [
-          ...comments.items.map((comment) => ({
-            comment: forgejoComment(comment),
-            reactionId: String(comment.id),
-          })),
-          ...reviews.items
-            .filter((review) => review.state !== "PENDING" && review.state !== "REQUEST_REVIEW")
-            .map((review) => ({
-              comment: forgejoReview(review),
-              reactionId: reviewCommentId(review),
-            })),
-          ...inline.map((comment) => ({
-            comment: {
-              ...forgejoComment(comment),
-              kind: "review-comment" as const,
-              path: comment.path,
-            },
-            reactionId: String(comment.id),
-          })),
-        ];
-        const enriched = yield* Effect.forEach(
-          entries,
-          ({ comment, reactionId }) =>
-            (reactionId === undefined
-              ? Effect.succeed([])
-              : readArray(
-                  { ...input, path: `${repoPath(input)}/issues/comments/${reactionId}/reactions` },
-                  ForgejoReaction,
-                )
-            ).pipe(
-              Effect.map((rows) => ({ ...comment, reactions: forgejoReactions(rows, viewer) })),
-            ),
-          { concurrency: 4 },
-        );
+        const enriched = [...comments.entries, ...reviews.entries];
         const byId = new Map(enriched.map((comment) => [comment.id, comment]));
         const timeline = enriched.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
         return {
           comments: timeline,
           commentCount: timeline.length,
-          commentsTruncated:
-            comments.truncated || reviews.truncated || allInline.length > inline.length,
+          commentsTruncated: comments.truncated || reviews.truncated,
           // Forgejo groups a review's comments by side and last line, and resolves only the first.
-          reviewThreads: reviewComments.flatMap((review) =>
+          reviewThreads: reviews.byReview.flatMap((review) =>
             Object.values(
               Arr.groupBy(
                 review.filter((comment) => byId.has(String(comment.id))),
@@ -686,9 +740,10 @@ export const make = Effect.gen(function* () {
             })),
           ),
           commits: commits.items.map(forgejoCommit),
-          reactions: forgejoReactions(reactions.items, viewer),
+          reactions: forgejoReactions(reactions.items, yield* viewer),
         };
       },
+      ForgejoCli.sharingLogin,
     ),
     getFileRevisions: Effect.fn("ForgejoPullRequestProvider.getFileRevisions")(function* (input) {
       const result = yield* request({ ...input, path: `${pullPath(input)}.diff` });
