@@ -304,17 +304,18 @@ export function getProviderOptionCurrentValue(
   const hasExplicitOption = selection?.options?.some((option) => option.id === descriptor.id);
   // Reported values are display-only; callers that build dispatch options omit this context.
   const reportedValue = getReportedOptionValue(descriptor.id, selection, reportedSelection);
-  if (reportedValue !== undefined) return reportedValue;
-  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
-  if (
+  const offersDefaultVariant =
     descriptor.type === "select" &&
     descriptor.id === "variant" &&
-    selection &&
-    !hasExplicitOption &&
-    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID)
-  ) {
-    return DEFAULT_VARIANT_CHOICE_ID;
-  }
+    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID);
+  // OpenCode 2 reports a session without a variant as "default", unless the model names one so.
+  const reportsNoVariant =
+    offersDefaultVariant &&
+    reportedValue === "default" &&
+    !descriptor.options.some((option) => option.id === reportedValue);
+  if (reportedValue !== undefined && !reportsNoVariant) return reportedValue;
+  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
+  if (offersDefaultVariant && selection && !hasExplicitOption) return DEFAULT_VARIANT_CHOICE_ID;
   if (descriptor.id === "variant" && selection && !hasExplicitOption) return undefined;
   if (descriptor.type === "boolean") {
     return descriptor.currentValue;
