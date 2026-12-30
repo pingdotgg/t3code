@@ -52,7 +52,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
         const binaryPath = path.join(root, "pi-wrapper");
         const resolve = Effect.fn(function* (command: string, env?: NodeJS.ProcessEnv) {
-          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec ${command} "$@"\n`);
+          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\n${command} "$@"\n`);
           yield* fileSystem.chmod(binaryPath, 0o755);
           return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
             binaryPath,
@@ -61,21 +61,21 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         });
         const cli = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 
-        const project = yield* resolve(`node "/work/my app/${cli}"`);
+        const project = yield* resolve(`exec node "/work/my app/${cli}"`);
         assert.isNull(project.update);
         assert.equal(project.packageName, "@earendil-works/pi-coding-agent");
         assert.equal(project.installPath, yield* fileSystem.realPath(binaryPath));
-        assert.isNull((yield* resolve("$HOME/app/node_modules/.bin/pi")).update);
+        assert.isNull((yield* resolve("exec $HOME/app/node_modules/.bin/pi")).update);
 
         const selfUpdate = ["update", "--self"];
-        const configured = yield* resolve(`node "/work/my app/${cli}"`, {
+        const configured = yield* resolve(`exec node "/work/my app/${cli}"`, {
           PI_SELF_UPDATE_COMMAND: "my-updater",
         });
         assert.deepEqual(configured.update?.args, selfUpdate);
         for (const command of [
-          `node /opt/node/lib/${cli}`,
-          `bun "$HOME/.bun/install/global/${cli}"`,
-          `node "$PI_ROOT/${cli}"`,
+          `echo "Ignoring /work/app/${cli}" >&2\nexec node /opt/node/lib/${cli}`,
+          `exec bun "$HOME/.bun/install/global/${cli}"`,
+          `exec node "$PI_ROOT/${cli}"`,
         ]) {
           assert.deepEqual((yield* resolve(command)).update?.args, selfUpdate, command);
         }

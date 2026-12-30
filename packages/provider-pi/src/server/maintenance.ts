@@ -52,19 +52,25 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
 );
 
 /**
- * Whether a wrapper script names a Pi in a project's node_modules, which `pi update --self` refuses.
- * Pi does update global installs behind a wrapper: npm keeps them in `lib/node_modules`, and pnpm,
- * bun and Yarn under a `global` folder. A folder the script computes could be either.
+ * Whether a wrapper script's only `exec` runs a Pi in a project's node_modules, which
+ * `pi update --self` refuses. Pi does update global installs behind a wrapper: npm keeps them in
+ * `lib/node_modules`, and pnpm, bun and Yarn under a `global` folder. A folder the script computes
+ * could be either.
  */
 const launchesProjectInstall = (script: string) => {
-  const match =
-    /^(?![ \t]*#)(.*?\/([^/"'$`\n]+))\/node_modules\/(?:@earendil-works\/pi-coding-agent\/|\.bin\/pi(?![\w.-]))/m.exec(
+  if (script.match(/\bexec\b/g)?.length !== 1) return false;
+  const launch =
+    /^[ \t]*exec[ \t]+(?:(?:\/\S*\/)?(?:node|bun)[ \t]+)?(?:"([^"\n]+)"|'([^'\n]+)'|([^\s"']+))/m.exec(
       script,
     );
-  if (!match) return false;
-  const [, command = "", folder = ""] = match;
-  const root = command.split(/["']|\s(?=[/$~])/).at(-1) ?? "";
-  return !/^(?:lib|\.{1,2})$/.test(folder) && !/\/(?:global|pnpm)(?:\/|$)/i.test(root);
+  const target = launch?.[1] ?? launch?.[2] ?? launch?.[3] ?? "";
+  const [, root = "", folder = ""] =
+    /^(.*\/([^/$`]+))\/node_modules\/(?:@earendil-works\/pi-coding-agent\/|\.bin\/pi$)/.exec(
+      target,
+    ) ?? [];
+  return (
+    folder !== "" && !/^(?:lib|\.{1,2})$/.test(folder) && !/\/(?:global|pnpm)(?:\/|$)/i.test(root)
+  );
 };
 
 /**
