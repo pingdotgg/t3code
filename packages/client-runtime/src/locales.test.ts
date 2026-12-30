@@ -14,4 +14,28 @@ describe("resolveLocaleSelection", () => {
       formattingLocale,
     });
   });
+
+  it.each([
+    ["en", ["fi-FI", "en-US"], "en-FI"],
+    ["en", ["fi_FI"], "en-FI"],
+    ["pt-BR", ["en-GB"], "pt-BR"],
+    ["en", ["en"], "en"],
+    ["en", [], "en"],
+    ["zh", ["zh-TW"], "zh"],
+  ] as const)(
+    "keeps the system region for language %s with %j",
+    (language, systemLocales, expected) => {
+      expect(resolveLocaleSelection(language, systemLocales, SUPPORTED, "en")).toEqual({
+        catalogLocale: language,
+        formattingLocale: expected,
+      });
+    },
+  );
+
+  it("keeps the system region when the system language has no catalog", () => {
+    expect(resolveLocaleSelection("system", ["fi-FI"], SUPPORTED, "en")).toEqual({
+      catalogLocale: "en",
+      formattingLocale: "en-FI",
+    });
+  });
 });

@@ -55,6 +55,22 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
+const REGION_SUBTAG = /^[a-z]{2,3}(?:-[a-z]{4})?-([a-z]{2}|\d{3})(?=-|$)/i;
+
+/**
+ * Pair the app's language with the device's region (`en` + `fi-FI` = `en-FI`) so words follow the
+ * app language while numeric dates and times keep the region's order. Locales that already carry
+ * a region are kept, and Chinese keeps its script, which a Taiwan/Hong Kong/Macau region would flip.
+ */
+function withSystemRegion(locale: string, systemLocales: ReadonlyArray<string>): string {
+  if (REGION_SUBTAG.test(locale) || locale.toLowerCase().startsWith("zh")) return locale;
+  for (const tag of systemLocales) {
+    const region = REGION_SUBTAG.exec(tag.trim().replaceAll("_", "-"))?.[1];
+    if (region) return `${locale}-${region.toUpperCase()}`;
+  }
+  return locale;
+}
+
 /** Keep the matching system tag for regional formats while loading a supported catalog. */
 export function resolveLocaleSelection(
   language: string,
@@ -62,10 +78,12 @@ export function resolveLocaleSelection(
   supported: ReadonlyArray<string>,
   fallback: string,
 ): { readonly catalogLocale: string; readonly formattingLocale: string } {
-  if (supported.includes(language)) return { catalogLocale: language, formattingLocale: language };
+  if (supported.includes(language)) {
+    return { catalogLocale: language, formattingLocale: withSystemRegion(language, systemLocales) };
+  }
   for (const tag of systemLocales) {
     const match = matchSupportedLocale(tag, supported);
     if (match) return { catalogLocale: match, formattingLocale: tag.trim().replaceAll("_", "-") };
   }
-  return { catalogLocale: fallback, formattingLocale: fallback };
+  return { catalogLocale: fallback, formattingLocale: withSystemRegion(fallback, systemLocales) };
 }
