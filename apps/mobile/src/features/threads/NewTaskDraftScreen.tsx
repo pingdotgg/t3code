@@ -1132,6 +1132,7 @@ export function NewTaskDraftScreen(props: {
               onChangeText={flow.setPrompt}
               placeholder={gt`Ask anything`}
               multiline
+              listContinuation
               style={{ minHeight: 64 }}
             />
           </View>

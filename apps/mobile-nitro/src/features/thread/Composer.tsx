@@ -1,5 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
+import { resolveNitroListContinuation } from "@t3tools/client-runtime/composer-editor/list-continuation";
 import {
   formatComposerModelMention,
   type ComposerModelMentionOccurrence,
@@ -747,8 +748,13 @@ export const Composer = memo(function Composer(props: {
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
   const sendInFlightRef = useRef(false);
-  const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
-    useAtomValue(preferencesAtom);
+  const {
+    followUpBehavior,
+    composerEnterBehavior,
+    composerListContinuation,
+    rawAudioEnabled,
+    dictationEnabled,
+  } = useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
@@ -2178,6 +2184,19 @@ export const Composer = memo(function Composer(props: {
                     return;
                   }
                   const previous = draftRef.current;
+                  const continued = resolveNitroListContinuation(
+                    composerListContinuation,
+                    editable,
+                    previous,
+                    state,
+                    () => editor.current?.readDocument(),
+                    PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+                  );
+                  if (continued !== null) {
+                    showDraft(continued.text, continued.selection.start, continued.selection.end);
+                    props.onEdit?.();
+                    return;
+                  }
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);

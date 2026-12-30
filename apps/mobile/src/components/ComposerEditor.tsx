@@ -44,7 +44,10 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
 import { useModelMentions } from "../state/model-mentions";
-import { mobilePreferencesAtom } from "../state/preferences";
+import {
+  composerListContinuationFromPreferences,
+  mobilePreferencesAtom,
+} from "../state/preferences";
 import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
 import { useLinkedEnvironments } from "../state/peerLinks";
 import { ComposerContextSheet } from "./ComposerContextSheet";
@@ -88,6 +91,11 @@ export function ComposerEditor({
   const preferredEnterBehavior = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.composerEnterBehavior
     : undefined;
+  // Wait for persisted preferences before enabling so an early Return honors a saved opt-out.
+  const preferredListContinuation =
+    AsyncResult.isSuccess(preferencesResult) &&
+    !preferencesResult.waiting &&
+    composerListContinuationFromPreferences(preferencesResult.value);
   const contextHistory = createComposerDraftContextHistory();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
@@ -289,6 +297,7 @@ export function ComposerEditor({
         {...props}
         models={models}
         enterBehavior={props.enterBehavior ?? preferredEnterBehavior}
+        listContinuation={props.listContinuation === true && preferredListContinuation}
         onChangeText={changeText}
         readResetGeneration={readResetGeneration}
         readOnly={props.readOnly || importing}

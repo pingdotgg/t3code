@@ -138,6 +138,12 @@ export function resizeImageAttachmentsFromPreferences(
   return preferences?.resizeImageAttachments !== false;
 }
 
+export function composerListContinuationFromPreferences(
+  preferences: MobilePreferences.Preferences | undefined,
+): boolean {
+  return preferences?.composerListContinuation !== false;
+}
+
 export async function loadResizeImageAttachments(): Promise<boolean> {
   const current = appAtomRegistry.get(mobilePreferencesAtom);
   if (AsyncResult.isSuccess(current) && !current.waiting) {

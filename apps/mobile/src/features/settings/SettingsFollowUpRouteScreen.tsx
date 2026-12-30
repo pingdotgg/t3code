@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR, type FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
+  composerListContinuationFromPreferences,
   mobilePreferencesAtom,
   resizeImageAttachmentsFromPreferences,
   saveMobilePreferences,
@@ -54,6 +55,9 @@ export function SettingsFollowUpRouteScreen() {
   const resizeImageAttachments = AsyncResult.isSuccess(preferencesResult)
     ? resizeImageAttachmentsFromPreferences(preferencesResult.value)
     : true;
+  const composerListContinuation = AsyncResult.isSuccess(preferencesResult)
+    ? composerListContinuationFromPreferences(preferencesResult.value)
+    : true;
 
   const content = (
     <ScrollView
@@ -87,6 +91,17 @@ export function SettingsFollowUpRouteScreen() {
           </T>
         </Text>
       </View>
+      <SettingsSection title={gt`Composer`}>
+        <SettingsSwitchRow
+          label={gt`Auto-continue lists`}
+          subtitle={gt`Continue bulleted, numbered, and task lists when Return inserts a new line.`}
+          value={composerListContinuation}
+          disabled={!preferencesReady}
+          onValueChange={(value) => {
+            void savePreferences({ composerListContinuation: value });
+          }}
+        />
+      </SettingsSection>
       <SettingsSection title={gt`Opening threads`}>
         <SettingsSwitchRow
           label={gt`Open threads at your last message`}

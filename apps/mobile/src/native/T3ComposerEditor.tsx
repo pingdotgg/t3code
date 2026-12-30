@@ -20,6 +20,7 @@ export function ComposerEditor({
   singleLineCentered: _singleLineCentered,
   placeholderHint: _placeholderHint,
   enterBehavior: _enterBehavior,
+  listContinuation: _listContinuation,
   readResetGeneration: _readResetGeneration,
   readOnly = false,
   onContentSizeChange,

@@ -27,6 +27,7 @@ interface NativeProps {
 // Mirrors the iOS editor's revision and reset bookkeeping (T3ComposerEditorView.setControlledDocumentJson).
 const native = vi.hoisted(() => ({
   text: "",
+  selection: { start: 0, end: 0 },
   eventCount: 0,
   resetGeneration: 0,
   pasteEventCount: 0,
@@ -38,7 +39,13 @@ const native = vi.hoisted(() => ({
 function NativeView({ ref, ...props }: NativeProps) {
   const propsRef = useRef(props);
   useLayoutEffect(() => {
-    Object.assign(native, { text: "", eventCount: 0, resetGeneration: 0, pasteEventCount: 0 });
+    Object.assign(native, {
+      text: "",
+      selection: { start: 0, end: 0 },
+      eventCount: 0,
+      resetGeneration: 0,
+      pasteEventCount: 0,
+    });
     native.mounts += 1;
   }, []);
   useImperativeHandle(ref, () => ({
@@ -59,6 +66,7 @@ function NativeView({ ref, ...props }: NativeProps) {
   useLayoutEffect(() => {
     const document = JSON.parse(controlledDocumentJson) as {
       value: string;
+      selection?: { start: number; end: number } | null;
       mostRecentEventCount: number;
       resetGeneration?: number;
     };
@@ -70,6 +78,7 @@ function NativeView({ ref, ...props }: NativeProps) {
       native.eventCount = document.mostRecentEventCount;
     }
     native.text = document.value;
+    if (document.selection) native.selection = document.selection;
   }, [controlledDocumentJson]);
   return null;
 }
@@ -120,9 +129,20 @@ vi.mock("./AssistantCitationSheet", () => ({ AssistantCitationSheet: () => null 
 vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () => vi.fn() }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => [] }));
 vi.mock("../state/model-mentions", () => ({ useModelMentions: () => [] }));
+const mockPreferences = vi.hoisted(() => ({
+  set: null as ((value: unknown) => void) | null,
+}));
+
 vi.mock("../state/preferences", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
+  const { appAtomRegistry: registry } = await import("../state/atom-registry");
+  const atom = Atom.make<unknown>({ _tag: "Initial" });
+  mockPreferences.set = (value: unknown) => registry.set(atom, value);
+  return {
+    mobilePreferencesAtom: atom,
+    composerListContinuationFromPreferences: (prefs?: { composerListContinuation?: boolean }) =>
+      prefs?.composerListContinuation !== false,
+  };
 });
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
 vi.mock("../lib/useUniwindTheme", () => ({
@@ -165,9 +185,11 @@ const DRAFT_KEY = "environment:thread";
 function ThreadComposer({
   draftKey = DRAFT_KEY,
   editorRef,
+  listContinuation,
 }: {
   draftKey?: string;
   editorRef?: Ref<ComposerEditorHandle>;
+  listContinuation?: boolean;
 }) {
   const draft = useComposerDraft(draftKey);
   return (
@@ -175,6 +197,7 @@ function ThreadComposer({
       ref={editorRef}
       draftKey={draftKey}
       value={draft.text}
+      listContinuation={listContinuation}
       onChangeText={(text) => setComposerDraftText(draftKey, text)}
     />
   );
@@ -300,4 +323,55 @@ it("retains a sent draft's reset generation while its composer is off screen", a
   expect(native.resetGeneration).toBe(generation);
   await act(async () => clearComposerDraftContent(DRAFT_KEY));
   expect(native.resetGeneration).toBeGreaterThan(generation);
+});
+
+it("honors persisted mobile preference and continues lists with accurate caret even when selection prop is omitted", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const listDraftKey = "list-continuation:thread";
+  const editor = createRef<ComposerEditorHandle>();
+  const root = createRoot(document.createElement("div"));
+  await using _root = {
+    [Symbol.asyncDispose]: async () => {
+      await act(() => root.unmount());
+      mockPreferences.set?.({ _tag: "Initial" });
+      clearComposerDraftContent(listDraftKey);
+    },
+  };
+  // Persisted opt-out disables continuation.
+  mockPreferences.set?.({
+    _tag: "Success",
+    value: { composerListContinuation: false },
+    waiting: false,
+  });
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer draftKey={listDraftKey} editorRef={editor} listContinuation />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(async () => emit("- first"));
+  await act(async () => emit("- first\n"));
+  expect(getComposerDraftSnapshot(listDraftKey).text).toBe("- first\n");
+  expect(native.text).toBe("- first\n");
+
+  // Enabling the Chat setting activates continuation and updates native selection even with no `selection` prop.
+  await act(async () => {
+    mockPreferences.set?.({
+      _tag: "Success",
+      value: { composerListContinuation: true },
+      waiting: false,
+    });
+  });
+  await act(async () => emit("- first\n- second"));
+  await act(async () => emit("- first\n- second\n"));
+  expect(getComposerDraftSnapshot(listDraftKey).text).toBe("- first\n- second\n- ");
+  expect(native.text).toBe("- first\n- second\n- ");
+  expect(native.selection).toEqual({ start: 19, end: 19 });
+
+  // Return on an empty item exits the list cleanly.
+  await act(async () => emit("- first\n- second\n- \n"));
+  expect(getComposerDraftSnapshot(listDraftKey).text).toBe("- first\n- second\n");
+  expect(native.text).toBe("- first\n- second\n");
+  expect(native.selection).toEqual({ start: 17, end: 17 });
 });
