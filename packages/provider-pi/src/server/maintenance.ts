@@ -55,7 +55,7 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
  * Pi's standalone bun-binary release ships export-html/ beside the executable (npm installs keep it
  * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
  */
-const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(function* (
+const inspectNativeInstall = Effect.fn("PiMaintenance.inspectNativeInstall")(function* (
   commandPath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -71,12 +71,19 @@ const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(funct
       Effect.orElseSucceed(() => null),
     );
   const direct = yield* releaseDir(commandPath);
-  if (direct !== null) return direct;
+  if (direct !== null) return { releaseDir: direct };
   const script = yield* readWrapperScript(commandPath);
   if (!script.startsWith("#!")) return null;
   const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
   const target = match?.[1] ?? match?.[2] ?? match?.[3];
-  return target === undefined ? null : yield* releaseDir(target);
+  const dir = target === undefined ? null : yield* releaseDir(target);
+  if (dir !== null) return { releaseDir: dir };
+  // A shell launcher hides the installation type from package manager detection.
+  const shellWrapper =
+    /^#![ \t]*\S*\/(?:env[ \t]+(?:-S[ \t]+)?)?(?:sh|bash|dash|ash|ksh|zsh|fish|csh|tcsh)(?:\s|$)/.test(
+      script,
+    );
+  return shellWrapper ? { releaseDir: null } : null;
 });
 
 const decodeReleaseManifest = Schema.decodeUnknownOption(
@@ -105,11 +112,13 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   const update = capabilities.update;
   if (!context || update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
   // The package-managed resolver may follow a shim, so check the executable it will run.
-  const releaseDir = yield* bunBinaryReleaseDir(update.executable);
-  if (releaseDir === null) return capabilities;
-  const packageName = (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
+  const install = yield* inspectNativeInstall(update.executable);
+  if (!install) return capabilities;
+  const packageName =
+    install.releaseDir !== null && (yield* isRebrandedRelease(install.releaseDir))
+      ? null
+      : NPM_PACKAGE_NAME;
   if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
-  // `pi update --self` always refuses the bun-binary release.
   return makeManualOnlyProviderMaintenanceCapabilities({
     provider: DRIVER_KIND,
     packageName,
