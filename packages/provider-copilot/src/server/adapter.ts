@@ -1712,7 +1712,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   : {}),
               }
             : null,
-          failed ? yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) : undefined,
+          failed
+            ? { settings: yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) }
+            : undefined,
         );
       });
 
