@@ -1,7 +1,7 @@
 // T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -160,19 +160,15 @@ const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
-const EMPTY_AUTH_SCHEME = /^(?:bearer|basic|token|apikey|api-key|digest|oauth)$/i;
-const hasAuthorizationCredential = (value: string) => {
-  const trimmed = value.trim();
-  return trimmed !== "" && trimmed.search(REFERENCE) === -1 && !EMPTY_AUTH_SCHEME.test(trimmed);
-};
+// An unset or empty variable can leave the value blank or only its scheme.
+const NO_CREDENTIAL = /^(?:bearer|basic)?$/i;
+/** Whether settings give the server an Authorization header that agents send as it is. */
 const authorizesItself = (server: ResolvedMcpServer) => {
   if (server.transport.type !== "http") return false;
-  let effective: string | undefined;
-  for (const header of server.transport.headers) {
-    if (header.valueRedacted === true && header.value.length === 0) continue;
-    if (header.name.toLowerCase() === "authorization") effective = header.value;
-  }
-  return effective !== undefined && hasAuthorizationCredential(effective);
+  const value = Object.entries(mcpServerVariableRecord(server.transport.headers)).findLast(
+    ([name]) => name.toLowerCase() === "authorization",
+  )?.[1];
+  return value !== undefined && !NO_CREDENTIAL.test(value.trim()) && value.search(REFERENCE) === -1;
 };
 
 /**

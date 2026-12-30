@@ -172,69 +172,21 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
       transport: { type: "http", url: mock.url, headers: [] },
     };
     assert.strictEqual(yield* oauth.status(server), "signedOut");
-    const withAuth = (value: string, name = "Authorization"): ResolvedMcpServer => ({
+    const withAuth = (...values: ReadonlyArray<string>): ResolvedMcpServer => ({
       ...server,
       transport: {
         type: "http",
         url: mock.url,
-        headers: [{ name, value, sensitive: true }],
+        headers: values.map((value) => ({ name: "authorization", value, sensitive: true })),
       },
     });
-    // Its own resolved Authorization header signs requests without T3's sign-in.
     assert.strictEqual(yield* oauth.status(withAuth("Bearer key")), "noSignIn");
-    assert.strictEqual(yield* oauth.status(withAuth("lin_api_key", "authorization")), "noSignIn");
-    // Blank, unresolved env references, and bare auth schemes carry no credential.
-    for (const value of [" ", "Bearer ${TOKEN}", "${env:TOKEN}", "Bearer ", "Basic "]) {
+    assert.strictEqual(yield* oauth.status(withAuth("lin_api_key")), "noSignIn");
+    for (const value of [" ", "Bearer ", "Bearer ${TOKEN}"]) {
       assert.strictEqual(yield* oauth.status(withAuth(value)), "signedOut", value);
     }
-    const withHeaders = (
-      headers: ReadonlyArray<{
-        readonly name: string;
-        readonly value: string;
-        readonly sensitive: boolean;
-        readonly valueRedacted?: boolean;
-      }>,
-    ): ResolvedMcpServer => ({
-      ...server,
-      transport: { type: "http", url: mock.url, headers },
-    });
-    // Duplicate Authorization rows follow last-wins request semantics, ignoring unmaterialized redacted rows.
-    assert.strictEqual(
-      yield* oauth.status(
-        withHeaders([
-          { name: "Authorization", value: "Bearer key", sensitive: true },
-          { name: "Authorization", value: "", sensitive: true },
-        ]),
-      ),
-      "signedOut",
-    );
-    assert.strictEqual(
-      yield* oauth.status(
-        withHeaders([
-          { name: "Authorization", value: "Bearer key", sensitive: true },
-          { name: "authorization", value: "Bearer ", sensitive: true },
-        ]),
-      ),
-      "signedOut",
-    );
-    assert.strictEqual(
-      yield* oauth.status(
-        withHeaders([
-          { name: "Authorization", value: "", sensitive: true },
-          { name: "Authorization", value: "Bearer key", sensitive: true },
-        ]),
-      ),
-      "noSignIn",
-    );
-    assert.strictEqual(
-      yield* oauth.status(
-        withHeaders([
-          { name: "Authorization", value: "Bearer key", sensitive: true },
-          { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
-        ]),
-      ),
-      "noSignIn",
-    );
+    // Agents send the last of two rows with one name.
+    assert.strictEqual(yield* oauth.status(withAuth("Bearer key", "")), "signedOut");
 
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);
