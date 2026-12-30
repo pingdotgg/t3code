@@ -17,6 +17,7 @@ import {
   isAntigravityUserInputRequest,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
+  antigravityT3McpToolName,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
@@ -1043,6 +1044,63 @@ describe("Antigravity served reads", () => {
       toolCallId: "call_late",
       status: "completed",
     });
+  });
+
+  it("names T3's server t3-code when a shared agy renamed it, and leaves other servers alone", () => {
+    const normalized = (title: string, rawInput: Record<string, unknown>) => {
+      const { update } = normalizeAntigravitySessionUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "call_renamed",
+          title,
+          kind: "other",
+          status: "in_progress",
+          rawInput,
+        },
+      });
+      return update.sessionUpdate === "tool_call"
+        ? { title: update.title, rawInput: update.rawInput }
+        : undefined;
+    };
+    expect(
+      normalized("Run mcp_t3-code_304930ae_tool_call", {
+        name: "html_render",
+        arguments: { html: "<p>Chart</p>" },
+        toolSummary: "Render chart",
+      }),
+    ).toEqual({
+      title: "Run mcp_t3-code_tool_call",
+      rawInput: { name: "html_render", arguments: { html: "<p>Chart</p>" } },
+    });
+    expect(
+      normalized("MCP Tool html_render", {
+        ServerName: "t3-code_304930ae",
+        ToolName: "html_render",
+        Arguments: { html: "<p>Chart</p>" },
+      }),
+    ).toEqual({
+      title: "MCP Tool html_render",
+      rawInput: {
+        ServerName: "t3-code",
+        ToolName: "html_render",
+        Arguments: { html: "<p>Chart</p>" },
+      },
+    });
+    for (const [title, rawInput] of [
+      ["Run mcp_t3-code-deadbeef_get_weather", { city: "Oslo" }],
+      ["Run mcp_t3-code_deadbeef_get_weather", { city: "Oslo" }],
+      ["MCP Tool get_weather", { ServerName: "t3-code_deadbeef", ToolName: "get_weather" }],
+    ] as const) {
+      expect(normalized(title, rawInput)).toEqual({ title, rawInput });
+    }
+    // Child transcripts name calls without the "Run " of a title.
+    expect(antigravityT3McpToolName("mcp_t3-code_304930ae_html_render")).toBe(
+      "mcp_t3-code_html_render",
+    );
+    expect(antigravityT3McpToolName("mcp_t3-code-deadbeef_get_weather")).toBe(
+      "mcp_t3-code-deadbeef_get_weather",
+    );
   });
 
   it("drops agy's toolSummary from T3 MCP call arguments only", () => {

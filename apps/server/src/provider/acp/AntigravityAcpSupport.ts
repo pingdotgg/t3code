@@ -64,7 +64,11 @@ export {
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 };
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  antigravityT3McpServerName,
+  antigravityT3McpToolName,
+  normalizeAntigravitySessionUpdate,
+} from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -276,12 +280,13 @@ const isAntigravityT3McpTool = (
 };
 
 function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
-  const title = request.toolCall.title?.trim() ?? "";
+  const title = antigravityT3McpToolName(request.toolCall.title?.trim() ?? "");
   const rawInput = unknownRecord(request.toolCall.rawInput);
   const proxiedTool = ANTIGRAVITY_PROXIED_MCP_TITLE.exec(title)?.groups?.tool;
   if (proxiedTool !== undefined) {
     return (
-      rawInput?.ServerName === "t3-code" &&
+      typeof rawInput?.ServerName === "string" &&
+      antigravityT3McpServerName(rawInput.ServerName, proxiedTool) === "t3-code" &&
       rawInput.ToolName === proxiedTool &&
       isAntigravityT3McpTool(proxiedTool, unknownRecord(rawInput.Arguments))
     );
