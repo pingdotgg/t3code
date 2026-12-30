@@ -119,7 +119,6 @@ import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
-import { keepCaretAtPress } from "~/lib/pressPointer";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -1204,7 +1203,6 @@ function RightPanelTab(
           onInput={(event) => {
             event.currentTarget.dir = textDirection(event.currentTarget.value) ?? "auto";
           }}
-          onMouseDown={keepCaretAtPress}
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation();

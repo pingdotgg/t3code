@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -118,42 +118,4 @@ it("does not open the current thread's menu when the parent is right-clicked", a
     .getByRole("button", { name: "Thread actions for Child thread" })
     .click({ button: "right" });
   expect(openMenu).toHaveBeenLastCalledWith("thread");
-});
-
-it("puts the caret where the rename field is clicked when a stray move interrupts the press", async () => {
-  await using screen = await render(header("Fix login redirect"));
-  await screen.getByRole("button", { name: "Thread actions for Fix login redirect" }).dblClick();
-  const input = screen.getByRole("textbox", { name: "Thread title" }).element() as HTMLInputElement;
-  await vi.waitFor(() => expect(input.selectionEnd).toBe(input.value.length));
-
-  const box = input.getBoundingClientRect();
-  const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-  const x = frame.left + box.left + 20;
-  const y = frame.top + box.top + box.height / 2;
-  const mouse = (
-    type: "mousePressed" | "mouseMoved" | "mouseReleased",
-    dx: number,
-    dy: number,
-    buttons: number,
-  ) =>
-    cdp().send("Input.dispatchMouseEvent", {
-      type,
-      x: x + dx,
-      y: y + dy,
-      button: "left",
-      buttons,
-      clickCount: 1,
-    });
-  const caret = () => [input.selectionStart, input.selectionEnd];
-  await mouse("mousePressed", 0, 0, 1);
-  await mouse("mouseReleased", 0, 0, 0);
-  const clicked = caret();
-  expect(clicked[0]).toBeLessThan(input.value.length);
-
-  input.select();
-  await mouse("mousePressed", 0, 0, 1);
-  // macOS fullscreen on a display above the main one reports this move without the mouse moving.
-  await mouse("mouseMoved", 240, 900, 1);
-  await mouse("mouseReleased", 0, 0, 0);
-  expect(caret()).toEqual(clicked);
 });
