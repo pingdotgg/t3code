@@ -3,12 +3,38 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  applyLinuxHttpsProxy,
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
+  it("routes renderer sign-in requests through HTTPS_PROXY without replacing explicit Chromium rules", () => {
+    const switches = new Map<string, string>();
+    const commandLine = {
+      hasSwitch: (name: string) => switches.has(name),
+      appendSwitch: (name: string, value: string) => switches.set(name, value),
+    };
+    const env = {
+      HTTPS_PROXY: "socks5://127.0.0.1:1080",
+      NO_PROXY: "localhost, 127.0.0.1, .internal.example",
+    };
+    applyLinuxHttpsProxy(env, commandLine);
+    assert.equal(switches.get("proxy-server"), "https=socks5://127.0.0.1:1080");
+    assert.equal(switches.get("proxy-bypass-list"), "localhost;127.0.0.1;.internal.example");
+
+    switches.clear();
+    switches.set("proxy-pac-url", "https://example.org/proxy.pac");
+    applyLinuxHttpsProxy(env, commandLine);
+    assert.isFalse(switches.has("proxy-server"));
+
+    switches.clear();
+    applyLinuxHttpsProxy({ HTTPS_PROXY: "http://name:password@proxy.example:8080" }, commandLine);
+    applyLinuxHttpsProxy({ ...env, NO_PROXY: "*" }, commandLine);
+    assert.equal(switches.size, 0);
+  });
+
   const joinPath = NodePath.posix.join;
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {

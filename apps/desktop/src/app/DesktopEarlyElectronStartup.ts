@@ -170,6 +170,55 @@ export function resolveEarlyLinuxElectronOptions(
   };
 }
 
+/** Chromium on Linux may select the desktop proxy settings even when the shell sets HTTPS_PROXY.
+ * The sign-in and environment-link requests run in the renderer, outside the Node server.
+ */
+export function applyLinuxHttpsProxy(
+  env: NodeJS.ProcessEnv,
+  commandLine: {
+    readonly hasSwitch: (name: string) => boolean;
+    readonly appendSwitch: (name: string, value: string) => void;
+  },
+): void {
+  if (
+    ["proxy-server", "proxy-pac-url", "no-proxy-server", "proxy-auto-detect"].some((name) =>
+      commandLine.hasSwitch(name),
+    )
+  )
+    return;
+
+  const raw = trimNonEmpty(env.https_proxy) ?? trimNonEmpty(env.HTTPS_PROXY);
+  if (!raw) return;
+  const address = raw.includes("://") ? raw : `http://${raw}`;
+  if (!URL.canParse(address)) return;
+  const proxy = new URL(address);
+  // Chromium cannot read credentials from a proxy rule. Never put them on the command line.
+  if (
+    !["http:", "https:", "socks5:", "socks5h:"].includes(proxy.protocol) ||
+    !proxy.hostname ||
+    proxy.username ||
+    proxy.password ||
+    proxy.pathname.length > 1 ||
+    proxy.search ||
+    proxy.hash
+  )
+    return;
+
+  const scheme = proxy.protocol === "socks5h:" ? "socks5:" : proxy.protocol;
+  const bypass = trimNonEmpty(env.no_proxy) ?? trimNonEmpty(env.NO_PROXY);
+  if (bypass === "*") return;
+  commandLine.appendSwitch("proxy-server", `https=${scheme}//${proxy.host}`);
+  if (bypass && !commandLine.hasSwitch("proxy-bypass-list")) {
+    commandLine.appendSwitch(
+      "proxy-bypass-list",
+      bypass
+        .split(",")
+        .map((host) => host.trim())
+        .join(";"),
+    );
+  }
+}
+
 /** Remember the explicit Chromium scale across AppImage updates, which drop launch arguments. */
 export function restoreEarlyLinuxDeviceScaleFactor(
   input: EarlyDesktopSettingsInput & {
