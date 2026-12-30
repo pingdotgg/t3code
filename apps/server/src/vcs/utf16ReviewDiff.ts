@@ -20,6 +20,12 @@ function equalIgnoringGitWhitespace(left: string, right: string) {
   return left === right || left.replace(/[ \t\r\n]/g, "") === right.replace(/[ \t\r\n]/g, "");
 }
 
+// A line diff's cost grows with the square of its edit count, so bound the edits
+// rather than wall-clock time, which made the same file binary or text depending
+// on machine load. 4,000 edits covers a full rewrite of the largest accepted
+// file (128 KiB per side) down to ~32-character lines; past it, stay binary.
+const MAX_REVIEW_DIFF_EDITS = 4_000;
+
 export function utf16ReviewDiff(
   file: ReviewDiffFileStat,
   before: string,
@@ -28,7 +34,7 @@ export function utf16ReviewDiff(
 ) {
   const patchOptions = {
     context: 3,
-    timeout: 20,
+    maxEditLength: MAX_REVIEW_DIFF_EDITS,
     comparator: options.ignoreWhitespace ? equalIgnoringGitWhitespace : undefined,
   };
   const patch = structuredPatch(

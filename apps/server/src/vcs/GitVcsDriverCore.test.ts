@@ -6232,6 +6232,80 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews a UTF-16 file with 800 changed lines instead of showing it as binary", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "Localizable.strings";
+        const write = (tag: string) =>
+          fs.writeFile(
+            NodePath.join(cwd, file),
+            Buffer.from(
+              "\ufeff" +
+                Array.from(
+                  { length: 800 },
+                  (_, i) => `"key.${i + 1}" = "Some text for entry ${tag}${i + 1}";`,
+                ).join("\n") +
+                "\n",
+              "utf16le",
+            ),
+          );
+        yield* write("a");
+        yield* git(cwd, ["add", file]);
+        yield* git(cwd, ["commit", "-m", "add strings"]);
+        yield* write("b");
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        const stat = preview.sources[0]!.files![0]!;
+        assert.deepStrictEqual([stat.additions, stat.deletions], [800, 800]);
+        const read = yield* driver.getReviewDiffPreview({
+          cwd,
+          file: { path: file, previousPath: null, sourceKind: "working-tree" },
+        });
+        assert.include(read.sources[0]!.diff, '+"key.800" = "Some text for entry b800";\n');
+      }),
+    );
+
+    it.effect("keeps a UTF-16 file binary when its line diff exceeds the edit limit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const file = "Localizable.strings";
+        // 2,500 short lines fit the 128 KiB per-side limit, but rewriting all of
+        // them is 5,000 line edits, past the review diff's edit limit.
+        const write = (tag: string) =>
+          fs.writeFile(
+            NodePath.join(cwd, file),
+            Buffer.from(
+              "\ufeff" +
+                Array.from({ length: 2500 }, (_, i) => `"k${i}"="${tag}${i}";`).join("\n") +
+                "\n",
+              "utf16le",
+            ),
+          );
+        yield* write("a");
+        yield* git(cwd, ["add", file]);
+        yield* git(cwd, ["commit", "-m", "add strings"]);
+        yield* write("b");
+
+        const preview = yield* driver.getReviewDiffPreview({
+          cwd,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+        });
+        const stat = preview.sources[0]!.files![0]!;
+        assert.deepStrictEqual([stat.additions, stat.deletions], [0, 0]);
+      }),
+    );
+
     it.effect("shows GBK-encoded files as readable text in the review diff and expansion", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
