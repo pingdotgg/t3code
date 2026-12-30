@@ -29,6 +29,8 @@ export function SettingsScreen(
     | "menus"
     | "guardBack"
     | "confirm"
+    | "onClose"
+    | "closeAccessibilityLabel"
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
@@ -58,7 +60,9 @@ export function SettingsScreen(
         trailing={props.trailing}
         menus={props.menus}
         confirm={props.confirm}
-        onBack={workspaceRoot ? undefined : back}
+        onBack={workspaceRoot || props.onClose ? undefined : back}
+        onClose={props.onClose}
+        closeAccessibilityLabel={props.closeAccessibilityLabel}
         guardBack={props.guardBack}
         hideBottomBorder
       />

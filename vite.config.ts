@@ -1,21 +1,11 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
-import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
-import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
+import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
-import { testWorkerLimit } from "./packages/shared/src/testing/workerLimit.ts";
+import packageConfig from "./vite.package.config.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 import forkMockSoupAllowlist from "./oxlint-plugin-t3code/fork-mock-soup-allowlist.json" with { type: "json" };
-
-const TEST_EXCLUDE = [
-  "**/.repos/**",
-  "**/.t3/**",
-  "**/node_modules/**",
-  "**/dist/**",
-  "**/dist-electron/**",
-  "**/.{idea,git,cache,output,temp}/**",
-];
 
 // Directories whose tests belong to a package's own test config. desktop also
 // owns the kde-snap-shot tests through its `include`.
@@ -29,8 +19,8 @@ const TEST_CONFIG_PACKAGES = [
 ];
 
 // `vp test run <file>` from the repo root hands each file to its package's
-// config. Packages that borrow this config (`--config ../../vite.config.ts`) run
-// from their own directory, as CI does, so they keep one plain project.
+// config. Other directories that load this config, such as apps/server, keep one
+// plain project.
 const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
 // Setting up every package's project costs 5-20 s; a run that names test files
@@ -45,7 +35,6 @@ const ownedTestProjects = await (async () => {
   return new Set(files.map(owner));
 })();
 const includesTestProject = (project: string) => ownedTestProjects?.has(project) ?? true;
-const cachedInclude = await cachedTestInclude();
 
 const RESTRICTED_IMPORT_PATHS = [
   {
@@ -328,49 +317,9 @@ export default defineConfig({
       ...cachedTestTasks(process.env.T3_CACHED_TESTS_FILE),
     },
   },
-  resolve: {
-    alias: {
-      "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)),
-    },
-  },
+  resolve: packageConfig.resolve!,
   test: {
-    ...testWorkerLimit(),
-    environment: "node",
-    // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },
-    include: cachedInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
-    exclude: TEST_EXCLUDE,
-    hookTimeout: 60_000,
-    testTimeout: 60_000,
-    allowOnly: !process.env.CI,
-    // Flaky tests are fixed, not retried.
-    retry: 0,
-    fakeTimers: {
-      toFake: [
-        "setTimeout",
-        "clearTimeout",
-        "setInterval",
-        "clearInterval",
-        "setImmediate",
-        "clearImmediate",
-        "Date",
-        "performance",
-        "requestAnimationFrame",
-        "cancelAnimationFrame",
-        "requestIdleCallback",
-        "cancelIdleCallback",
-      ],
-    },
-    setupFiles: [
-      NodeURL.fileURLToPath(
-        new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url),
-      ),
-      NodeURL.fileURLToPath(
-        new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url),
-      ),
-      NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
-      NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/i18n.ts", import.meta.url)),
-    ],
+    ...packageConfig.test,
     ...(isRepoRootTestRun
       ? {
           projects: [
@@ -382,7 +331,7 @@ export default defineConfig({
                     test: {
                       name: "root",
                       exclude: [
-                        ...TEST_EXCLUDE,
+                        ...packageConfig.test!.exclude!,
                         ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
                         "native/kde-snap-shot/**",
                       ],
