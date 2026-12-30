@@ -73,3 +73,21 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(app.router.history.location.pathname).toBe(path(second.id));
 });
+
+it("keeps Select All in the sidebar from selecting the chat", async () => {
+  const open = threadWithHistory("thread-a", 1);
+  const settled = { ...threadWithHistory("thread-b", 1), settled: true } as const;
+  using _environment = installFakeEnvironment([open, settled]);
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${open.id}`);
+  const answer = page.getByText("Answer 0 for thread-a.");
+  await expect.element(answer).toBeVisible();
+  const chatSelected = () => getSelection()?.containsNode(answer.element(), true);
+
+  for (const target of ["sidebar-settled-shelf-toggle", "sidebar-row-card"]) {
+    getSelection()?.removeAllRanges();
+    (page.getByTestId(target).first().element() as HTMLElement).focus();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect.soft(chatSelected(), target).toBe(false);
+  }
+});
