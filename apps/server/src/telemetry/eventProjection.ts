@@ -2,7 +2,8 @@
 // device, before the event is queued. Ingest (`/v2/events`) keeps the same lists and drops what it
 // does not know, so a new event or property needs an entry in both before it is stored.
 
-import { DESKTOP_RENDERER_GONE_REASONS, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { DESKTOP_RENDERER_GONE_REASONS } from "@t3tools/contracts/resourceTelemetry";
 import { CLIENT_LABS_SETTING_KEYS } from "@t3tools/contracts/settings";
 
 import { TOOL_NAME_KEYS } from "./toolNames.ts";

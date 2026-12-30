@@ -1,3 +1,4 @@
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
@@ -121,6 +122,17 @@ export function parseGitHubRepositorySelector(
       return null;
     }
   }
+  const scp = /^[^-@/\\:\s][^/\\:\s]*@([^@:/\s]+):(.+)$/.exec(trimmed);
+  if (scp !== null) {
+    const sshHost = scp[1]!.toLowerCase();
+    // Hostname characters plus `_`, which SSH aliases such as `github.com-work_user` use.
+    if (!/^[a-z0-9._-]+$/.test(sshHost)) return null;
+    // A GitHub Enterprise host can't be recognised by name; trust it when it is the configured one.
+    const host =
+      gitHubApiHostForRemote(trimmed) ?? (sshHost === defaultHost.toLowerCase() ? sshHost : null);
+    const [owner, name, ...rest] = withoutGitSuffix(scp[2]!).split("/").filter(Boolean);
+    return host !== null && owner && name && rest.length === 0 ? { host, owner, name } : null;
+  }
   const parts = withoutGitSuffix(trimmed).split("/").filter(Boolean);
   if (parts.length === 2) return { host: defaultHost, owner: parts[0]!, name: parts[1]! };
   const host = parts[0]?.toLowerCase();
@@ -135,12 +147,13 @@ export function parsePullRequestReference(
   | { readonly kind: "number"; readonly number: number }
   | { readonly kind: "url"; readonly locator: GitHubRepositoryLocator; readonly number: number }
   | { readonly kind: "branch"; readonly headSelector: string } {
-  const trimmed = reference.trim();
-  const numbered = /^#?([1-9]\d*)$/.exec(trimmed);
+  const headSelector = trimAsciiWhitespace(reference);
+  const numbered = /^#?([1-9]\d*)$/.exec(headSelector);
   if (numbered) return { kind: "number", number: Number(numbered[1]) };
-  if (/^https?:\/\//i.test(trimmed)) {
+  const urlText = reference.trim();
+  if (/^https?:\/\//i.test(urlText)) {
     try {
-      const url = new URL(trimmed);
+      const url = new URL(urlText);
       const match = /^\/([^/]+)\/([^/]+)\/pull\/([1-9]\d*)(?:\/.*)?$/.exec(url.pathname);
       if (match) {
         return {
@@ -151,7 +164,7 @@ export function parsePullRequestReference(
       }
     } catch {}
   }
-  return { kind: "branch", headSelector: trimmed };
+  return { kind: "branch", headSelector };
 }
 
 // An additional dot is a real DNS host, never a github.com SSH alias.
