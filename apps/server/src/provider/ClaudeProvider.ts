@@ -601,6 +601,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  launchSettings?: Effect.Success<ReturnType<typeof readClaudeLaunchArgProbeSettings>>,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -614,7 +615,7 @@ const probeClaudeCapabilities = (
       authEnv: launchAuthEnv,
       enabledPlugins,
       skillOverrides,
-    } = yield* readClaudeLaunchArgProbeSettings(claudeSettings, cwd);
+    } = launchSettings ?? (yield* readClaudeLaunchArgProbeSettings(claudeSettings, cwd));
     const hasLaunchAuth = Object.keys(launchAuthEnv).length > 0;
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
@@ -1153,4 +1154,4 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   },
 );
 
-export { probeClaudeCapabilities };
+export { probeClaudeCapabilities, readClaudeLaunchArgProbeSettings };

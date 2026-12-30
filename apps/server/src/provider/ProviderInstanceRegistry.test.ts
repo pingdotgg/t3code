@@ -54,6 +54,7 @@ import {
   ProviderInstanceRegistry,
 } from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
@@ -647,6 +648,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         },
       });
       for (const instance of yield* registry.listInstances) yield* instance.snapshot.refresh;
+      const saved = (yield* registry.getInstance(savedLogin))!;
+      const reports = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+          ProviderRegistry.ProviderRegistry.of({
+            ...empty,
+            getProviders: saved.snapshot.getSnapshot.pipe(Effect.map((provider) => [provider])),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
       yield* Effect.gen(function* () {
         const launches = yield* DelegateLaunches.DelegateLaunches;
@@ -656,6 +667,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             capacity: 5,
             release: Effect.void,
           });
+        const canStart = (id: ProviderInstanceId) =>
+          acquire(id).pipe(
+            Effect.flatMap((grant) => grant.valid),
+            Effect.scoped,
+          );
         yield* acquire(limited);
         const now = yield* DateTime.now;
         const refusal = {
@@ -680,8 +696,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           expect(yield* Effect.flip(acquire(id))).toMatchObject({ _tag: "DelegateQuotaExceeded" });
         }
         for (const id of [otherToken, savedLogin, settingsToken]) {
-          const { valid } = yield* acquire(id);
-          expect(yield* valid).toBe(true);
+          expect(yield* canStart(id)).toBe(true);
         }
         // A relative file selects B despite the process limit on A. Its refusal belongs to B.
         const grant = yield* acquire(relative);
@@ -696,11 +711,46 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         });
         yield* setWorkspaceToken("fake-token-a");
         expect(yield* Effect.flip(grant.retry)).toMatchObject({ _tag: "DelegateQuotaExceeded" });
+        // The saved login's later probe can confirm only its own pre-restart refusal.
+        yield* saved.snapshot.applyUsageLimits({
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+          complete: true,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 100,
+              resetsAt: refusal.failure.resetAt,
+            },
+          ],
+        });
+        const restored = { updatedAt: now, resetAt: refusal.failure.resetAt, model: "sonnet" };
+        yield* launches.observe(savedLogin, restored);
+        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
+        const setUserToken = (token: string) =>
+          fs.writeFileString(
+            path.join(fixtures.claudeHomePath, "settings.json"),
+            JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
+          );
+        yield* setUserToken("fake-token-e");
+        yield* launches.observe(savedLogin, restored);
+        expect(yield* canStart(savedLogin)).toBe(true);
+        yield* setUserToken("fake-token-a");
+        expect(yield* Effect.flip(acquire(savedLogin))).toMatchObject({
+          _tag: "DelegateQuotaExceeded",
+        });
         // A token edited in Claude's settings while the server runs is another account.
         yield* fs.writeFileString(
           path.join(otherHomePath, "settings.json"),
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "fake-token-d" } }),
         );
+        const rotating = (yield* registry.getInstance(sameToken))!;
+        const binary = path.join(fixtures.claudeHomePath, "..", "claude.mjs");
+        yield* fs.rename(binary, binary + ".offline");
+        expect((yield* rotating.snapshot.refresh).auth.status).toBe("unknown");
         yield* launches.observe(
           sameToken,
           { ...refusal, updatedAt: yield* DateTime.now },
@@ -709,10 +759,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             isUsageReportCurrent: () => Effect.succeed(false),
           },
         );
-        const { valid } = yield* acquire(sameToken);
-        expect(yield* valid).toBe(true);
+        expect(yield* canStart(sameToken)).toBe(true);
       }).pipe(
-        Effect.provide(DelegateLaunches.layer),
+        Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(reports))),
         Effect.provideService(ProviderInstanceRegistry, registry),
       );
     }).pipe(Effect.provide(layerTest)),

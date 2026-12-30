@@ -85,7 +85,11 @@ export interface ProviderInstance {
   readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
   /** A credential selected by the checkout can override the instance's allowance. */
-  readonly usageLimitKeyForCwd?: (cwd: string) => Effect.Effect<string | undefined>;
+  readonly usageLimitKeyForCwd?: (
+    cwd: string,
+  ) => Effect.Effect<
+    { readonly key: string; readonly usageLimits: ServerProvider["usageLimits"] } | undefined
+  >;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: Effect.Effect<
     | {

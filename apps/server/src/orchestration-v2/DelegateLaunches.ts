@@ -6,6 +6,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   type UsageReport,
+  usageCredentialKeys,
   usageProbeTime,
   usageReports,
   workspaceUsage,
@@ -434,7 +435,10 @@ const make = Effect.gen(function* () {
     yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
   );
   const accounts = new Map<string, Account>();
-  const knownAccounts = new WeakMap<ProviderInstance, string>();
+  const knownAccounts = new WeakMap<
+    ProviderInstance,
+    { key: string; credential: string | undefined }
+  >();
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
@@ -450,13 +454,19 @@ const make = Effect.gen(function* () {
     const prefix = `binding:\0${instance.driverKind}\0${binding.owner}\0`;
     if (cwd && instance.usageLimitKeyForCwd) {
       const directory = yield* cwd;
-      const workspaceKey = directory ? yield* instance.usageLimitKeyForCwd(directory) : undefined;
+      const workspace = directory ? yield* instance.usageLimitKeyForCwd(directory) : undefined;
       // A workspace credential has no instance-wide login or usage snapshot.
-      if (workspaceKey)
+      if (workspace)
         return {
-          key: prefix + workspaceKey,
-          workspaceKey,
-          provider: undefined,
+          key: prefix + workspace.key,
+          workspaceKey: workspace.key,
+          provider: workspace.usageLimits
+            ? {
+                ...(yield* instance.snapshot.getSnapshot),
+                auth: { status: "unknown" as const },
+                usageLimits: workspace.usageLimits,
+              }
+            : undefined,
         };
     }
     const limitKey = yield* instance.usageLimitKey ?? Effect.undefined;
@@ -465,12 +475,22 @@ const make = Effect.gen(function* () {
       return { key: shared, provider: cached ?? (yield* instance.snapshot.getSnapshot) };
     // The driver can confirm a new login before registry enrichment finishes.
     const provider = yield* instance.snapshot.getSnapshot;
-    const known = knownAccounts.get(instance);
+    const credential = limitKey?.isCredential ? limitKey.key : undefined;
+    // Settings can switch before a new probe. Never bind the previous reading to this login.
+    if (usageCredentialKeys.get(provider.auth) !== credential) {
+      return {
+        key: shared,
+        provider: { ...provider, auth: { status: "unknown" as const }, usageLimits: undefined },
+      };
+    }
+    const last = knownAccounts.get(instance);
+    const known = last?.credential === credential ? last?.key : undefined;
     let { auth } = provider;
     // A failed probe omits the auth type. Keep the last known override for
     // this instance so a missing API key classification cannot bypass a retry.
     if (auth.status === "unknown" && !auth.type && !auth.endpoint) {
       if (known) return { key: known, provider };
+      if (last && last.credential !== credential) return { key: shared, provider };
       // Cached auth can route a startup check, but cannot confirm who sent a live retry.
       auth =
         cached?.auth ??
@@ -503,7 +523,7 @@ const make = Effect.gen(function* () {
       )
         account.pressure = previous.pressure;
     }
-    knownAccounts.set(instance, key);
+    knownAccounts.set(instance, { key, credential });
     return { key, provider };
   });
   const accountFor = (key: string) => {
@@ -1017,10 +1037,13 @@ const make = Effect.gen(function* () {
         return;
       const model = restoring ? item.model : context?.model;
       const key = launchKey(source.key, model);
-      const current = latest.get(key);
+      const current =
+        "workspaceKey" in source && source.provider
+          ? [...(latest.get(key) ?? []), ...usageReports(source.provider)]
+          : latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
-      const auth = account.login?.auth ?? source.provider?.auth;
+      const auth: ServerProvider["auth"] | undefined = account.login?.auth ?? source.provider?.auth;
       const retryLogin = !restoring && item.status === "running" ? auth : undefined;
       const sessionCurrent = context?.isUsageLoginCurrent?.(retryLogin);
       if (sessionCurrent === false) return yield* signal;

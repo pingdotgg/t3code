@@ -12360,16 +12360,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     () =>
       Effect.gen(function* () {
         let login = "token-a";
+        const fs = yield* FileSystem.FileSystem;
+        const file = NodePath.join(yield* fs.makeTempDirectoryScoped(), "launch.json");
+        const writeLogin = () =>
+          fs.writeFileString(file, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: login } }));
+        yield* writeLogin();
         const usage: number[] = [];
         const h = yield* makeClaudeHarness({
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,
-            launchArgs: `--settings '{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"token-a"}}'`,
+            launchArgs: `--settings "${file}"`,
           },
           captureUsageLogin: (token) => Effect.succeed(() => Effect.succeed(token === login)),
-          onUsageLimits: (update) =>
-            Effect.sync(() => {
-              usage.push(update.windows[0]!.usedPercent);
+          onUsageLimits: (update, _cwd, isCurrent) =>
+            Effect.gen(function* () {
+              if (yield* isCurrent()) usage.push(update.windows[0]!.usedPercent);
             }),
         });
         const resetsAt = 1790298600;
@@ -12431,6 +12436,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
 
+        assert.deepEqual(usage, [25]);
+        yield* writeLogin();
+        const beforeExit = h.harness.eventsOf("provider_session.updated").length;
+        yield* h.claude.endProcess(0);
+        yield* h.harness.awaitMatchingEvent(
+          () =>
+            h.harness.eventsOf("provider_session.updated").length > beforeExit &&
+            h.runtime.providerSession.startupPhase === "launch",
+        );
         yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
         const terminal = yield* h.awaitTerminal(2);
         assert.equal(terminal.status, "failed");
@@ -12438,7 +12452,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.resetAt, "2026-09-25T01:10:00.000Z");
         assert.deepEqual(usage, [25]);
-        assert.isFalse(yield* h.runtime.isUsageReportCurrent!());
+        assert.isFalse(yield* h.runtime.usageLoginForEvent!(terminal)!());
         const pause = yield* h.harness.awaitEventOf(
           "turn_item.updated",
           (e) =>

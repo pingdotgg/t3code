@@ -2313,7 +2313,7 @@ export const layer: Layer.Layer<
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
                   cwd: input.runtimePolicy.cwd,
-                  isUsageReportCurrent: input.session.isUsageReportCurrent,
+                  isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
