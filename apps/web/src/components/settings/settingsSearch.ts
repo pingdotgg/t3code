@@ -2128,6 +2128,15 @@ export function movedSettingsPath(pathname: string, hash: string): SettingsPath 
   return to === pathname ? null : to;
 }
 
+function requiredSettingCapability(
+  item: SettingsSearchItem,
+): "agentFeedback" | "deleteOldToolCalls" | "fastWorktreeCheckout" | null {
+  if (item.agentFeedbackOnly) return "agentFeedback";
+  if (item.deleteOldToolCallsOnly) return "deleteOldToolCalls";
+  if (item.fastWorktreeCheckoutOnly) return "fastWorktreeCheckout";
+  return null;
+}
+
 export function getSettingsSearchTargetScope(targetId: string) {
   const items: readonly SettingsSearchItem[] = SETTINGS_SEARCH_ITEMS;
   const item =
@@ -2138,7 +2147,7 @@ export function getSettingsSearchTargetScope(targetId: string) {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
-        ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
+        requiredCapability: requiredSettingCapability(item),
       }
     : null;
 }
