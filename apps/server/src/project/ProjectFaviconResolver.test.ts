@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Tracer from "effect/Tracer";
 
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -396,5 +398,216 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
         expect(resolved).toBeNull();
       }),
     );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "falls back to later readable icons when an earlier candidate or parent directory is unreadable on disk",
+      () =>
+        Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+
+          // Unreadable early file (`chmod 000 favicon.svg`) falls back to `favicon.ico`.
+          const fileBlockedCwd = yield* makeTempDir;
+          yield* writeTextFile(fileBlockedCwd, "favicon.svg", "<svg>blocked</svg>");
+          yield* writeTextFile(fileBlockedCwd, "favicon.ico", "ico");
+          const blockedFile = path.join(fileBlockedCwd, "favicon.svg");
+          yield* fs.chmod(blockedFile, 0o000);
+          yield* Effect.ensuring(
+            Effect.gen(function* () {
+              expect(yield* resolver.resolvePath(fileBlockedCwd)).toBe(
+                path.join(fileBlockedCwd, "favicon.ico"),
+              );
+            }),
+            fs.chmod(blockedFile, 0o644).pipe(Effect.ignore),
+          );
+
+          // Unreadable early parent directory (`chmod 000 public/`) falls back to `app/favicon.ico`.
+          const dirBlockedCwd = yield* makeTempDir;
+          yield* writeTextFile(dirBlockedCwd, "public/favicon.svg", "<svg>blocked</svg>");
+          yield* writeTextFile(dirBlockedCwd, "app/favicon.ico", "ico");
+          const blockedDir = path.join(dirBlockedCwd, "public");
+          yield* fs.chmod(blockedDir, 0o000);
+          yield* Effect.ensuring(
+            Effect.gen(function* () {
+              expect(yield* resolver.resolvePath(dirBlockedCwd)).toBe(
+                path.join(dirBlockedCwd, "app", "favicon.ico"),
+              );
+            }),
+            fs.chmod(blockedDir, 0o755).pipe(Effect.ignore),
+          );
+
+          // Unreadable early source file (`chmod 000 index.html`) falls back to `static/favicon.svg`.
+          const sourceBlockedCwd = yield* makeTempDir;
+          yield* writeTextFile(sourceBlockedCwd, "index.html", '<link rel="icon" href="/a.svg">');
+          yield* writeTextFile(sourceBlockedCwd, "static/favicon.svg", "<svg>static</svg>");
+          const blockedSource = path.join(sourceBlockedCwd, "index.html");
+          yield* fs.chmod(blockedSource, 0o000);
+          yield* Effect.ensuring(
+            Effect.gen(function* () {
+              expect(yield* resolver.resolvePath(sourceBlockedCwd)).toBe(
+                path.join(sourceBlockedCwd, "static", "favicon.svg"),
+              );
+            }),
+            fs.chmod(blockedSource, 0o644).pipe(Effect.ignore),
+          );
+        }),
+    );
   });
 });
+
+it.effect("falls back to later candidates when an earlier probe fails with permission denied", () =>
+  Effect.gen(function* () {
+    const baseFs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const denyStat = new Set<string>();
+    const denyAccess = new Set<string>();
+    const denyOpen = new Set<string>();
+    const deniedHits = new Set<string>();
+
+    const guardedFs = FileSystem.FileSystem.of({
+      ...baseFs,
+      stat: (target) => {
+        if (denyStat.has(target)) {
+          deniedHits.add(target);
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "stat",
+              pathOrDescriptor: target,
+            }),
+          );
+        }
+        return baseFs.stat(target);
+      },
+      access: (target, options) => {
+        if (denyAccess.has(target)) {
+          deniedHits.add(target);
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "access",
+              pathOrDescriptor: target,
+            }),
+          );
+        }
+        return baseFs.access(target, options);
+      },
+      open: (target, options) => {
+        if (denyOpen.has(target)) {
+          deniedHits.add(target);
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "open",
+              pathOrDescriptor: target,
+            }),
+          );
+        }
+        return baseFs.open(target, options);
+      },
+    });
+
+    const guardedLayer = ProjectFaviconResolver.layer.pipe(
+      Layer.provide(WorkspacePaths.layer),
+      Layer.provide(T3ProjectFileLoader.layer),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, guardedFs)),
+    );
+
+    yield* Effect.gen(function* () {
+      const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+
+      // Unreadable saved project favicon and t3.json iconPath fall back to auto-detection.
+      const configuredCwd = yield* makeTempDir;
+      yield* writeTextFile(configuredCwd, "t3.json", '{ "iconPath": "private/logo.svg" }');
+      yield* writeTextFile(configuredCwd, "public/favicon.svg", "<svg>public</svg>");
+      const blockedSaved = path.join(configuredCwd, "saved-private", "icon.png");
+      const blockedConfigured = path.join(configuredCwd, "private", "logo.svg");
+      denyStat.add(blockedSaved);
+      denyStat.add(blockedConfigured);
+      expect(yield* resolver.resolvePath(configuredCwd, blockedSaved)).toBe(
+        path.join(configuredCwd, "public", "favicon.svg"),
+      );
+      expect(deniedHits.has(blockedSaved)).toBe(true);
+      expect(deniedHits.has(blockedConfigured)).toBe(true);
+
+      // Unreadable early well-known candidate (stat denied) falls back to a later well-known candidate.
+      const wellKnownCwd = yield* makeTempDir;
+      yield* writeTextFile(wellKnownCwd, "favicon.ico", "ico");
+      const blockedWellKnown = path.join(wellKnownCwd, "favicon.svg");
+      denyStat.add(blockedWellKnown);
+      expect(yield* resolver.resolvePath(wellKnownCwd)).toBe(
+        path.join(wellKnownCwd, "favicon.ico"),
+      );
+      expect(deniedHits.has(blockedWellKnown)).toBe(true);
+
+      // Unreadable early well-known candidate (stat succeeds, read access denied) falls back to a later candidate.
+      const unreadableFileCwd = yield* makeTempDir;
+      yield* writeTextFile(unreadableFileCwd, "favicon.svg", "<svg>blocked</svg>");
+      yield* writeTextFile(unreadableFileCwd, "favicon.ico", "ico");
+      const unreadableFile = path.join(unreadableFileCwd, "favicon.svg");
+      denyAccess.add(unreadableFile);
+      expect(yield* resolver.resolvePath(unreadableFileCwd)).toBe(
+        path.join(unreadableFileCwd, "favicon.ico"),
+      );
+      expect(deniedHits.has(unreadableFile)).toBe(true);
+
+      // Cached favicon that later becomes unreadable invalidates the cache and falls back.
+      const cachedCwd = yield* makeTempDir;
+      yield* writeTextFile(cachedCwd, "favicon.svg", "<svg>first</svg>");
+      yield* writeTextFile(cachedCwd, "favicon.ico", "ico");
+      const cachedPrimary = path.join(cachedCwd, "favicon.svg");
+      expect(yield* resolver.resolvePath(cachedCwd)).toBe(cachedPrimary);
+      denyAccess.add(cachedPrimary);
+      expect(yield* resolver.resolvePath(cachedCwd)).toBe(path.join(cachedCwd, "favicon.ico"));
+
+      // Unreadable well-known candidate falls through to later discovery stages.
+      const crossStageCwd = yield* makeTempDir;
+      yield* writeTextFile(crossStageCwd, "static/favicon.svg", "<svg>static</svg>");
+      const blockedPublic = path.join(crossStageCwd, "public", "favicon.svg");
+      denyStat.add(blockedPublic);
+      expect(yield* resolver.resolvePath(crossStageCwd)).toBe(
+        path.join(crossStageCwd, "static", "favicon.svg"),
+      );
+      expect(deniedHits.has(blockedPublic)).toBe(true);
+
+      // Unreadable early source file falls back to a later source file and skips failed href stats.
+      const sourceCwd = yield* makeTempDir;
+      yield* writeTextFile(sourceCwd, "index.html", '<link rel="icon" href="/blocked.svg">');
+      yield* writeTextFile(
+        sourceCwd,
+        "app/root.tsx",
+        '<link rel="icon" href="/blocked-href.svg" /><link rel="icon" href="/brand.svg" />',
+      );
+      yield* writeTextFile(sourceCwd, "brand.svg", "<svg>brand</svg>");
+      const blockedSource = path.join(sourceCwd, "index.html");
+      const blockedHref = path.join(sourceCwd, "public", "blocked-href.svg");
+      denyOpen.add(blockedSource);
+      denyStat.add(blockedHref);
+      expect(yield* resolver.resolvePath(sourceCwd)).toBe(path.join(sourceCwd, "brand.svg"));
+      expect(deniedHits.has(blockedSource)).toBe(true);
+      expect(deniedHits.has(blockedHref)).toBe(true);
+
+      // Unreadable early fallback candidate falls back to a later fallback candidate.
+      const fallbackCwd = yield* makeTempDir;
+      yield* writeTextFile(fallbackCwd, "static/favicon.svg", "<svg>static</svg>");
+      const blockedFallback = path.join(fallbackCwd, "web", "favicon.png");
+      denyStat.add(blockedFallback);
+      expect(yield* resolver.resolvePath(fallbackCwd)).toBe(
+        path.join(fallbackCwd, "static", "favicon.svg"),
+      );
+      expect(deniedHits.has(blockedFallback)).toBe(true);
+
+      // If no candidate succeeds, the deferred probe error still surfaces.
+      const failingCwd = yield* makeTempDir;
+      const blockedOnly = path.join(failingCwd, "favicon.svg");
+      denyStat.add(blockedOnly);
+      const failedExit = yield* Effect.exit(resolver.resolvePath(failingCwd));
+      expect(Exit.isFailure(failedExit)).toBe(true);
+      expect(deniedHits.has(blockedOnly)).toBe(true);
+    }).pipe(Effect.provide(guardedLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

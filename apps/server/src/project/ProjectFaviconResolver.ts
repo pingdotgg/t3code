@@ -453,6 +453,43 @@ const make = Effect.gen(function* () {
     return candidates;
   };
 
+  const deferErrors = <A>(fallback: A) => {
+    let first: ProjectFaviconResolutionError | undefined;
+    const defer = Effect.catch((error: ProjectFaviconResolutionError) => {
+      first ??= error;
+      return Effect.succeed(fallback);
+    });
+    return { defer, orFail: () => (first ? Effect.fail(first) : Effect.succeed(null)) };
+  };
+
+  const probeReadableFile = (input: {
+    readonly workspaceRoot: string;
+    readonly absolutePath: string;
+    readonly relativePath?: string;
+  }): Effect.Effect<boolean, ProjectFaviconResolutionError> => {
+    const mapError = Effect.mapError(
+      (cause: PlatformError.PlatformError) =>
+        new ProjectFaviconResolutionError({
+          operation: "stat-candidate",
+          workspaceRoot: input.workspaceRoot,
+          ...(input.relativePath === undefined ? {} : { relativePath: input.relativePath }),
+          absolutePath: input.absolutePath,
+          cause,
+        }),
+    );
+    return optionOnMissing(fileSystem.stat(input.absolutePath)).pipe(
+      mapError,
+      Effect.flatMap((stats) =>
+        Option.isSome(stats) && stats.value.type === "File"
+          ? optionOnMissing(fileSystem.access(input.absolutePath, { readable: true })).pipe(
+              mapError,
+              Effect.map(Option.isSome),
+            )
+          : Effect.succeed(false),
+      ),
+    );
+  };
+
   const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
     attributes: routineSpan,
   })(function* (
@@ -460,6 +497,7 @@ const make = Effect.gen(function* () {
     relativeCandidates: ReadonlyArray<string>,
     candidateScope: "workspace" | "filesystem",
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
+    const { defer, orFail } = deferErrors(false);
     for (const relativePath of relativeCandidates) {
       const candidate = yield* (
         candidateScope === "filesystem" && path.isAbsolute(relativePath)
@@ -480,23 +518,17 @@ const make = Effect.gen(function* () {
       if (Option.isNone(candidate)) {
         continue;
       }
-      const stats = yield* optionOnMissing(fileSystem.stat(candidate.value.absolutePath)).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProjectFaviconResolutionError({
-              operation: "stat-candidate",
-              workspaceRoot: projectCwd,
-              relativePath,
-              absolutePath: candidate.value.absolutePath,
-              cause,
-            }),
-        ),
-      );
-      if (Option.isSome(stats) && stats.value.type === "File") {
+      if (
+        yield* probeReadableFile({
+          workspaceRoot: projectCwd,
+          relativePath,
+          absolutePath: candidate.value.absolutePath,
+        }).pipe(defer)
+      ) {
         return candidate.value.absolutePath;
       }
     }
-    return null;
+    return yield* orFail();
   });
 
   const findIconFromSource = Effect.fn("ProjectFaviconResolver.findIconFromSource")(function* (
@@ -564,20 +596,21 @@ const make = Effect.gen(function* () {
   });
 
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
+  // A failure surfaces only if no probe found a file. Probes are short file checks, so the
   // rest finish on their own after a hit rather than being interrupted into failed trace spans.
   const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ) {
     const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
+    const { defer, orFail } = deferErrors(null);
     for (const fiber of fibers) {
-      const found = yield* Fiber.join(fiber);
+      const found = yield* Fiber.join(fiber).pipe(defer);
       if (found) {
         return found;
       }
     }
-    return null;
+    return yield* orFail();
   });
 
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
@@ -594,8 +627,9 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const { defer, orFail } = deferErrors(null);
     if (faviconPath !== undefined) {
-      const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
+      const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem").pipe(defer);
       if (existing) {
         return existing;
       }
@@ -617,7 +651,7 @@ const make = Effect.gen(function* () {
         projectCwd,
         [projectFile.value.iconPath],
         "workspace",
-      );
+      ).pipe(defer);
       if (existing) {
         return existing;
       }
@@ -625,19 +659,22 @@ const make = Effect.gen(function* () {
 
     const wellKnown = yield* firstInOrder(FAVICON_CANDIDATES, (candidate) =>
       findExistingFile(projectCwd, [candidate], "workspace"),
-    );
+    ).pipe(defer);
     if (wellKnown) {
       return wellKnown;
     }
 
     const sourceDeclared = yield* firstInOrder(ICON_SOURCE_FILES, (sourceFile) =>
       findIconFromSource(projectCwd, sourceFile),
-    );
+    ).pipe(defer);
     if (sourceDeclared) {
       return sourceDeclared;
     }
 
-    return yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace");
+    return (
+      (yield* findExistingFile(projectCwd, FALLBACK_FAVICON_CANDIDATES, "workspace").pipe(defer)) ??
+      (yield* orFail())
+    );
   });
 
   const faviconCache = yield* Cache.makeWith<string, string | null, ProjectFaviconResolutionError>(
@@ -667,18 +704,11 @@ const make = Effect.gen(function* () {
       return null;
     }
 
-    const stats = yield* optionOnMissing(fileSystem.stat(cached)).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProjectFaviconResolutionError({
-            operation: "stat-candidate",
-            workspaceRoot: cwd,
-            absolutePath: cached,
-            cause,
-          }),
-      ),
-    );
-    if (Option.isSome(stats) && stats.value.type === "File") {
+    const readable = yield* probeReadableFile({
+      workspaceRoot: cwd,
+      absolutePath: cached,
+    }).pipe(Effect.orElseSucceed(() => false));
+    if (readable) {
       return cached;
     }
 
