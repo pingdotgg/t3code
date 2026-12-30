@@ -29,7 +29,11 @@ import * as Schema from "effect/Schema";
 
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  SavedDraftAttachment,
+} from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -55,7 +59,7 @@ const NewChat = Schema.Struct({
 });
 
 // What a new chat's composer holds only in memory: its model and permission picks and its files,
-// whose copies live in the cache directory.
+// whose copies leave the cache directory once the draft is saved.
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
@@ -142,6 +146,15 @@ function mergeNewChatPicks(
   };
 }
 
+function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "newChatPicks">>) {
+  void keepAttachmentFiles(drafts.flatMap((draft) => draft.newChatPicks?.attachments ?? []));
+}
+
+function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
+  const files = decodeUnreadableFiles(draft);
+  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
+}
+
 /** Links and writes require a successful read. A failed attempt can be retried. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
@@ -194,6 +207,9 @@ export function waitForComposerDraftsLoaded(): Promise<void> {
         if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
+      // Earlier builds left these files in the cache.
+      keepDraftFiles(Object.values(drafts));
+      void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
       if (savePending && timer === undefined) scheduleSave();
     })
     .catch((error) => {
@@ -245,14 +261,16 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeDocumentFile(
-        DRAFTS_FILE,
-        encodeDocument({
-          version: 1,
-          drafts,
-          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-        }),
-      );
+      return t3Platform()
+        .writeDocumentFile(
+          DRAFTS_FILE,
+          encodeDocument({
+            version: 1,
+            drafts,
+            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          }),
+        )
+        .then(() => keepDraftFiles(Object.values(drafts)));
     })
     .catch(() => {
       // A later successful load, edit or background flush retries without a timer loop.
@@ -393,8 +411,7 @@ function removeEnvironmentDrafts(
   }
   unreadableDrafts = unreadableDrafts.filter(({ key, draft }) => {
     if (!key.startsWith(`${environmentId}:`)) return true;
-    const files = decodeUnreadableFiles(draft);
-    if (Option.isSome(files)) discardAttachmentFiles(files.value.newChatPicks.attachments);
+    discardAttachmentFiles(unreadableFiles(draft));
     return false;
   });
 }
