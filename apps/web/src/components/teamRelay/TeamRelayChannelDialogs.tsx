@@ -377,7 +377,9 @@ export function TeamRelayChannelInfoDialog({
   onClose,
   onChanged,
   onLeft,
+  confirmLeave = false,
 }: {
+  readonly confirmLeave?: boolean;
   readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly channel: TeamRelayChatChannel;
@@ -390,7 +392,7 @@ export function TeamRelayChannelInfoDialog({
   const { act, failure, busy } = useTeamRelayChatAction(environmentId);
   const [name, setName] = useState(channel.name);
   const [about, setAbout] = useState(channel.about ?? "");
-  const [confirm, setConfirm] = useState<"leave" | "archive" | null>(null);
+  const [confirm, setConfirm] = useState<"leave" | "archive" | null>(confirmLeave ? "leave" : null);
   const editable = channel.member && !channel.archived && channel.kind !== "dm";
   const metadataChanged = name.trim() !== channel.name || about.trim() !== (channel.about ?? "");
   const addable = channelPeople(overview).filter(
@@ -410,13 +412,60 @@ export function TeamRelayChannelInfoDialog({
       ...(about.trim() !== (channel.about ?? "") ? { about: about.trim() } : {}),
     });
   const leave = async () => {
-    setConfirm(null);
+    if (!confirmLeave) setConfirm(null);
     if ((await run({ _tag: "leave", groupId: channel.groupId })) !== null) onLeft();
   };
   const archive = async () => {
     setConfirm(null);
     await run({ _tag: "archiveChannel", groupId: channel.groupId });
   };
+
+  const confirmation = (
+    <AlertDialog
+      open={confirm !== null}
+      onOpenChange={(open) => {
+        if (!open && !busy) {
+          if (confirmLeave) onClose();
+          else setConfirm(null);
+        }
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {confirm === "archive"
+              ? gt`Archive ${{ channel: channel.name }}?`
+              : gt`Leave ${{ channel: channel.name }}?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {confirm === "archive"
+              ? gt`It becomes read-only for everyone. Nothing is deleted, and an admin can restore it.`
+              : channel.kind === "private"
+                ? gt`It's private, so you'll need someone in it to add you back.`
+                : gt`You can rejoin this channel from Browse channels.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {confirmLeave && failure ? (
+          <p role="alert" className="text-sm text-destructive">
+            {failure}
+          </p>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button
+            disabled={busy}
+            variant="destructive"
+            onClick={() => void (confirm === "archive" ? archive() : leave())}
+          >
+            {confirm === "archive" ? gt`Archive` : gt`Leave`}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+  if (confirmLeave) return confirmation;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -601,33 +650,7 @@ export function TeamRelayChannelInfoDialog({
           </Button>
         </DialogFooter>
       </DialogPopup>
-      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {confirm === "archive"
-                ? gt`Archive ${{ channel: channel.name }}?`
-                : gt`Leave ${{ channel: channel.name }}?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {confirm === "archive"
-                ? gt`It becomes read-only for everyone. Nothing is deleted, and an admin can restore it.`
-                : gt`It's private, so you'll need someone in it to add you back.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              <T>Cancel</T>
-            </AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => void (confirm === "archive" ? archive() : leave())}
-            >
-              {confirm === "archive" ? gt`Archive` : gt`Leave`}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
+      {confirmation}
     </Dialog>
   );
 }

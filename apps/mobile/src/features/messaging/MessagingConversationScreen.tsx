@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { pingActivity, pingScope, draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import {
   channelTimeline,
   displayName,
@@ -146,6 +148,8 @@ function Conversation(props: {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const prefs = useMessagingPrefs();
+  const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
+  const id = draftId(props.conversationKey, rootId);
   const historyInput = {
     conversation,
     ...(rootId !== null ? { threadRootId: rootId } : {}),
@@ -264,7 +268,13 @@ function Conversation(props: {
     await shareFileFromSource(file.uri, { mimeType: result.file.mime }, "messaging-attachment");
   };
 
-  const openThread = (messageId: string) =>
+  const openThread = (messageId: string) => {
+    const item = items.find((item) => item.id === messageId);
+    activity.visitThread(
+      props.conversationKey,
+      messageId,
+      item?.kind === "message" ? item.message.content : "",
+    );
     navigation.dispatch(
       StackActions.push("MessagingConversation", {
         environmentId,
@@ -272,7 +282,7 @@ function Conversation(props: {
         thread: messageId,
       }),
     );
-
+  };
   const searchConversation = async (
     query: string,
   ): Promise<ReadonlyArray<TeamRelayChatSearchHit>> => {
@@ -542,6 +552,8 @@ function Conversation(props: {
             <MessagingComposer
               key={editing?.id ?? "new"}
               overview={overview}
+              draft={activity.drafts.get(id)?.text ?? ""}
+              onDraft={(text) => activity.setText(id, text)}
               confidential={confidential}
               inThread={rootId !== null}
               directMessage={channel?.kind === "dm"}
@@ -592,7 +604,10 @@ function Conversation(props: {
                       },
                       gt`Couldn't send the message.`,
                     )) !== null;
-                  if (sent) setReplyingTo(null);
+                  if (sent) {
+                    activity.sent({ key: props.conversationKey });
+                    setReplyingTo(null);
+                  }
                   return sent;
                 }
                 const sent =
@@ -616,7 +631,14 @@ function Conversation(props: {
                     },
                     gt`Couldn't send the message.`,
                   )) !== null;
-                if (sent) setReplyingTo(null);
+                if (sent) {
+                  activity.sent({
+                    key: props.conversationKey,
+                    ...(rootId ? { rootId } : {}),
+                    excerpt: content.slice(0, 120),
+                  });
+                  setReplyingTo(null);
+                }
                 return sent;
               }}
             />

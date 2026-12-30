@@ -28,6 +28,8 @@ import {
   LinkIcon,
   MessageSquareReplyIcon,
   PencilIcon,
+  BookmarkIcon,
+  BookmarkMinusIcon,
   PinIcon,
   PinOffIcon,
   TextSelectIcon,
@@ -118,6 +120,8 @@ export interface TeamRelayMessageCapabilities {
 }
 
 export interface TeamRelayMessageHandlers {
+  readonly isSaved?: (message: TeamRelayChatMessage) => boolean;
+  readonly onSave?: (message: TeamRelayChatMessage) => void;
   readonly messageLink: (message: TeamRelayChatMessage) => string;
   readonly onReply: (messageId: string, invoker: HTMLElement | null) => void;
   readonly onEdit: (message: TeamRelayChatMessage) => void;
@@ -784,6 +788,21 @@ function MessageMenuItems({
       ) : null}
       {full && image ? <ImageMenuItems image={image} /> : null}
       {full && (can.pin || can.markUnread || (own && can.edit)) ? <MenuSeparator /> : null}
+      {handlers.onSave ? (
+        <MenuItem onClick={() => handlers.onSave?.(message)}>
+          {handlers.isSaved?.(message) ? (
+            <>
+              <BookmarkMinusIcon />
+              {gt`Remove from saved`}
+            </>
+          ) : (
+            <>
+              <BookmarkIcon />
+              {gt`Save for later`}
+            </>
+          )}
+        </MenuItem>
+      ) : null}
       {can.pin ? (
         <MenuItem onClick={() => handlers.onPin(message, !message.pinned)}>
           {message.pinned ? <PinOffIcon /> : <PinIcon />}

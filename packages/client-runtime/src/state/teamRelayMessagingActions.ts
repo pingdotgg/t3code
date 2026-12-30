@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts/teamRelayChat";
 import { MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Schema from "effect/Schema";
+import { PingSections } from "./pingSidebar.ts";
 
 import {
   displayName,
@@ -53,6 +54,7 @@ export const MessagingReminderItem = Schema.Struct({
 export type MessagingReminderItem = typeof MessagingReminderItem.Type;
 
 export const MessagingConversationPrefs = Schema.Struct({
+  sections: Schema.optionalKey(Schema.Record(Schema.String, PingSections)),
   notifyOverrides: Schema.Record(Schema.String, Schema.Literals(["all", "mentions", "nothing"])),
   pinnedConversations: Schema.Array(Schema.String),
   savedMessages: Schema.Array(SavedMessagingItem),

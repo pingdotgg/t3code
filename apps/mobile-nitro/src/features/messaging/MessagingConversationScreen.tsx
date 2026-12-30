@@ -1,3 +1,4 @@
+import { pingActivity, pingScope, draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
@@ -147,6 +148,8 @@ function Conversation(props: {
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const prefs = useMessagingPrefs();
+  const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
+  const id = draftId(props.conversationKey, rootId);
   const cards = useTruSphereCards(environmentId, overview.people);
   const avatarOf = messageAvatars(overview.people, cards);
   const historyInput = {
@@ -167,7 +170,7 @@ function Conversation(props: {
     () => null,
   );
   const [failure, setFailure] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, changeDraft] = useState(() => activity.drafts.get(id)?.text ?? "");
   const [composerKey, setComposerKey] = useState(0);
   const [alsoToChannel, setAlsoToChannel] = useState(false);
   const [operationId, setOperationId] = useState(newClientOperationId);
@@ -175,6 +178,10 @@ function Conversation(props: {
   const [forwardingMessage, setForwardingMessage] = useState<TeamRelayChatMessage | null>(null);
   const [replyingTo, setReplyingTo] = useState<TeamRelayChatMessage | null>(null);
   const [editing, setEditing] = useState<TeamRelayChatMessage | null>(null);
+  const setDraft = (value: string) => {
+    changeDraft(value);
+    if (!editing) activity.setText(id, value);
+  };
   const lastReadSent = useRef<string | null>(null);
   const lastTypedSent = useRef(0);
   const forwarding = useRef(false);
@@ -283,13 +290,19 @@ function Conversation(props: {
     else setFailure(m(msg("Couldn't load earlier messages.")));
   };
 
-  const openThread = (messageId: string) =>
+  const openThread = (messageId: string) => {
+    const item = items.find((item) => item.id === messageId);
+    activity.visitThread(
+      props.conversationKey,
+      messageId,
+      item?.kind === "message" ? item.message.content : "",
+    );
     navigation.push("MessagingConversation", {
       environmentId,
       conversationKey: props.conversationKey,
       thread: messageId,
     });
-
+  };
   const searchConversation = async (
     query: string,
   ): Promise<ReadonlyArray<TeamRelayChatSearchHit>> => {
@@ -375,7 +388,7 @@ function Conversation(props: {
       );
       if (done === null) return;
       setEditing(null);
-      setDraft("");
+      changeDraft(activity.drafts.get(id)?.text ?? "");
       setComposerKey((key) => key + 1);
       setOperationId(newClientOperationId());
       return;
@@ -422,6 +435,11 @@ function Conversation(props: {
             m(msg("Couldn't send the message.")),
           );
     if (sent === null) return;
+    activity.sent({
+      key: props.conversationKey,
+      ...(rootId ? { rootId } : {}),
+      excerpt: confidential ? "" : content.slice(0, 120),
+    });
     setReplyingTo(null);
     setDraft("");
     setComposerKey((key) => key + 1);
@@ -606,7 +624,7 @@ function Conversation(props: {
                         label={m(msg("Cancel"))}
                         onPress={() => {
                           setEditing(null);
-                          setDraft("");
+                          changeDraft(activity.drafts.get(id)?.text ?? "");
                           setComposerKey((key) => key + 1);
                         }}
                       />
@@ -785,7 +803,7 @@ function Conversation(props: {
                   onEdit={() => {
                     setReplyingTo(null);
                     setEditing(item.message);
-                    setDraft(item.message.content);
+                    changeDraft(item.message.content);
                     setComposerKey((key) => key + 1);
                   }}
                   onDelete={() => void confirmDelete(item.message)}

@@ -1,3 +1,6 @@
+import { pingScope } from "@t3tools/client-runtime/state/ping-sidebar";
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
@@ -33,6 +36,7 @@ const state = vi.hoisted(() => ({
   live: null as unknown,
   sharing: null as TeamRelayThreadSharing | null,
   status: null as unknown,
+  cards: null as unknown,
   run: vi.fn(
     async (_value: unknown): Promise<{ _tag: string; value?: unknown; cause?: unknown }> => ({
       _tag: "Success",
@@ -127,6 +131,7 @@ const connected = (orgRole: "member" | "admin" = "member") => ({
 const setup = (extra: Partial<typeof state> = {}) => {
   Object.assign(state, {
     status: connected(),
+    cards: null,
     overview: overview(),
     history: {
       messages: [
@@ -170,19 +175,23 @@ const renderAt = async (conversation: string, width = 1280) => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(width, 800);
   // As the app lays it out: the main sidebar in Messaging mode, the shell's toggle, then the page.
+  const registry = AtomRegistry.make();
   const screen = await render(
-    <SidebarProvider>
-      <MessagingSidebar />
-      <SidebarTrigger aria-label="Toggle main sidebar" />
-      <SidebarInset className="h-dvh min-h-0 overflow-hidden">
-        <TeamRelayChat environmentId={environmentId} />
-      </SidebarInset>
-    </SidebarProvider>,
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <MessagingSidebar />
+        <SidebarTrigger aria-label="Toggle main sidebar" />
+        <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+          <TeamRelayChat environmentId={environmentId} />
+        </SidebarInset>
+      </SidebarProvider>
+    </RegistryContext>,
     { router: conversation ? `/ping/chat?c=${conversation}` : "/ping/chat" },
   );
   return {
     [Symbol.asyncDispose]: async () => {
       await screen[Symbol.asyncDispose]();
+      registry.dispose();
       await page.viewport(viewport.width, viewport.height);
     },
   };
@@ -737,6 +746,50 @@ describe("Messaging collaboration", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Search messages" }))
       .toHaveValue("general");
+  });
+
+  it("cancels leaving from the sidebar without leaving a details dialog or sending a leave action", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    const rail = page.getByRole("navigation", { name: "Conversations" });
+    const channel = rail.getByRole("link", { name: "general" });
+    await userEvent.hover(channel);
+    await userEvent.click(rail.getByRole("button", { name: "Options for general" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Leave channel" }));
+    const confirm = page.getByRole("alertdialog");
+    await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+    await expect.element(confirm).not.toBeInTheDocument();
+    expect(page.getByRole("dialog").elements()).toHaveLength(0);
+    expect(state.run).not.toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ _tag: "leave" }) }),
+    );
+  });
+
+  it("uses directory photos in the sidebar and opens a moved DM from search inside a collapsed section", async () => {
+    onTestFinished(() => localStorage.removeItem("ping-sections:" + pingScope(environmentId, ME)));
+    setup({
+      cards: { source: "trusphere", cards: [{ pubkey: BOB, avatarUrl: "/icon-192x192.png" }] },
+    });
+    await using _ = await renderAt("g:general");
+    const rail = page.getByRole("navigation", { name: "Conversations" });
+    const dm = rail.getByRole("link", { name: "Bob" });
+    await expect.element(dm).toBeVisible();
+    expect(dm.element().querySelector("img")?.getAttribute("src")).toBe("/icon-192x192.png");
+    dm.element().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Move conversation" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Create new section" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Section name" }), "Design");
+    await userEvent.keyboard("{Enter}");
+    const section = rail.getByRole("region", { name: "Design" });
+    await expect.element(section.getByRole("link", { name: "Bob" })).toBeVisible();
+    expect(dm.elements()).toHaveLength(1);
+    await userEvent.click(section.getByRole("button", { name: "Design" }));
+    await expect.element(dm).not.toBeInTheDocument();
+    await userEvent.fill(page.getByRole("searchbox", { name: "Search Ping" }), "@bob");
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Clear Ping search" }));
+    await expect.element(section.getByRole("link", { name: "Bob" })).toBeVisible();
   });
 
   it("has one rail: channels and DMs sit in the main sidebar, with no second column", async () => {

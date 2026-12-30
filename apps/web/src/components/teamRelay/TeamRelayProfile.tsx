@@ -1,6 +1,6 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import { messageAvatars } from "@t3tools/client-runtime/state/team-relay-messaging";
-import { cardFor, cardKeys, personStatus } from "@t3tools/client-runtime/state/team-relay-people";
+import { cardFor, personStatus } from "@t3tools/client-runtime/state/team-relay-people";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   TeamRelayChatOverview,
@@ -21,13 +21,8 @@ import {
   type ReactNode,
 } from "react";
 
-import { useEnvironmentQuery } from "~/state/query";
-import { teamRelayEnvironment } from "~/state/teamRelay";
-import { useAtomCommand } from "~/state/use-atom-command";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
-import { displayName } from "./teamRelayChat.logic";
-import { personKey, personOf, presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayPhotosContext } from "./TeamRelayAvatar";
 import {
   BotCardView,
@@ -37,6 +32,12 @@ import {
   StatusDialog,
   type ProfileViewer,
 } from "./TeamRelayProfileViews";
+import { personKey, personOf, presenceOf } from "./teamRelayAvatar.logic";
+import { displayName } from "./teamRelayChat.logic";
+import { usePingCards } from "./usePingSidebar";
+import { useEnvironmentQuery } from "~/state/query";
+import { teamRelayEnvironment } from "~/state/teamRelay";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 interface PeopleContextValue {
   readonly environmentId: EnvironmentId;
@@ -71,12 +72,7 @@ export function TeamRelayPeopleProvider({
   readonly onMessage?: ((pubkey: string) => void) | undefined;
   readonly children: ReactNode;
 }) {
-  const pubkeys = cardKeys(overview.people);
-  const cards = useEnvironmentQuery(
-    pubkeys.length === 0
-      ? null
-      : teamRelayEnvironment.personCards({ environmentId, input: { pubkeys } }),
-  );
+  const cards = usePingCards(environmentId, overview);
   const [panel, setPanel] = useState<string | null>(null);
   const trusphere = cards.data?.source === "trusphere";
   const value: PeopleContextValue = {
