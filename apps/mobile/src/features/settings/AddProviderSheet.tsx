@@ -32,6 +32,7 @@ import {
   newProviderSecret,
   type SentProvider,
   updateNewProvider,
+  updateNewProviderId,
   updateNewProviderSecret,
   updateNewProviderText,
 } from "@t3tools/client-runtime/new-provider";
@@ -674,7 +675,7 @@ function ProviderDetails(props: {
                 keyboard="verbatim"
                 disabled={fixed}
                 onChangeText={(instanceIdOverride) =>
-                  onChange((current) => updateNewProvider(current, { instanceIdOverride }))
+                  onChange((current) => updateNewProviderId(current, instanceIdOverride, uuidv4))
                 }
               />
             </ListSection>

@@ -33,6 +33,7 @@ import {
   sameSentProvider,
   toggleNewProviderEnvironment,
   updateNewProvider,
+  updateNewProviderId,
   updateNewProviderText,
 } from "./newProvider.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
@@ -81,6 +82,38 @@ describe("new provider", () => {
     expect(view(cleared, mac).sent!.instance.config).toBeUndefined();
     expect(view(add("second"), mac).sent?.instance.config).toEqual({
       homePath: "~/.claude-t3/second",
+    });
+  });
+
+  it("recognizes a lost Claude create by its generated folder even after another client edits it", () => {
+    const mac = environment("mac");
+    const form = updateNewProvider(chooseNewProvider(newProviderForm([mac]), claude, uuid), {
+      label: "Work",
+    });
+    const sent = view(form, mac).sent!;
+    const choice = settleFormSave(
+      startFormSave(form.choice, [mac]),
+      sent,
+      new Set(),
+      { saved: [], failed: [{ environment: mac, reason: () => "dropped" }] },
+      sameSentProvider,
+    );
+    const copied = applyNewProviderInstance(form, sent.instance);
+    const retry = updateNewProvider({ ...copied, choice }, { label: "Edited" });
+    const changed = { ...sent.instance, enabled: false, displayName: "Renamed" };
+    const reconnected = environment("mac", { [sent.instanceId]: changed });
+    expect(view(retry, reconnected).targets).toMatchObject({
+      chosen: [],
+      complete: true,
+      landed: true,
+    });
+    // The original write may still be on its way when an edit is saved.
+    expect(view(retry, mac).sent?.instanceId).toBe(sent.instanceId);
+    const separate = updateNewProviderId(retry, "other", () => "fresh");
+    const late = environment("mac", { [sent.instanceId]: sent.instance });
+    expect(view(separate, late).sent).toMatchObject({
+      instanceId: "other",
+      instance: { config: { homePath: "~/.claude-t3/fresh" } },
     });
   });
 

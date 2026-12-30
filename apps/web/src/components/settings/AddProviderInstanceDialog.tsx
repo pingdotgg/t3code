@@ -5,16 +5,15 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   acpManualProblems,
   defaultNewProviderName,
-  holdsSentProvider,
+  holdsClaudeAccount,
   NEW_PROVIDER_DEFINITIONS,
   newClaudeAccountConfig,
-  newClaudeAccountFolder,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
   newProviderNameProblem,
-  type SentProvider,
   takenProviderInstanceIds,
+  withoutGeneratedClaudeFolder,
 } from "@t3tools/client-runtime/new-provider";
 import {
   deriveProviderInstanceRows,
@@ -324,8 +323,8 @@ export function AddProviderInstanceDialog({
     choice.kind === "provider" ? choice.driver : CODEX_DRIVER_KIND,
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [claudeAccountId] = useState(randomUUID);
-  const [unconfirmedClaude, setUnconfirmedClaude] = useState<SentProvider | null>(null);
+  const [claudeAccountId, setClaudeAccountId] = useState(randomUUID);
+  const [unconfirmedClaude, setUnconfirmedClaude] = useState<ProviderInstanceId | null>(null);
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -355,7 +354,6 @@ export function AddProviderInstanceDialog({
   const definition = providerClients.get(driver) ?? ACP_DEFINITION;
   const draft = drafts[key] ?? newDraft(choice);
   const updateDraft = (patch: Partial<Draft>) => {
-    setUnconfirmedClaude(null);
     setSaveError(null);
     setDrafts((existing) => ({
       ...existing,
@@ -363,6 +361,18 @@ export function AddProviderInstanceDialog({
     }));
   };
 
+  const changeInstanceId = (instanceIdOverride: string) => {
+    if (driver === "claudeAgent" && unconfirmedClaude && instanceIdOverride !== unconfirmedClaude) {
+      setUnconfirmedClaude(null);
+      setClaudeAccountId(randomUUID());
+      updateDraft({
+        instanceIdOverride,
+        config: withoutGeneratedClaudeFolder(draft.config, claudeAccountId),
+      });
+    } else {
+      updateDraft({ instanceIdOverride });
+    }
+  };
   const taken = takenProviderInstanceIds(settings);
   const suggestedLabel =
     choice.kind === "provider"
@@ -376,7 +386,9 @@ export function AddProviderInstanceDialog({
       driver,
       // The suggestion already carries the free number, which the ID would otherwise repeat.
       label: draft.label ?? (choice.kind === "provider" ? definition.label : suggestedLabel),
-      instanceIdOverride: draft.instanceIdOverride,
+      // The server rejects a second create under this ID, even before settings catch up.
+      instanceIdOverride:
+        (driver === "claudeAgent" ? unconfirmedClaude : null) ?? draft.instanceIdOverride,
     },
     taken,
   );
@@ -416,19 +428,16 @@ export function AddProviderInstanceDialog({
     !isSaving &&
     driver === "claudeAgent" &&
     step === 1 &&
-    holdsSentProvider(
-      settings.providerInstances[unconfirmedClaude.instanceId],
-      unconfirmedClaude.instance,
-    )
+    holdsClaudeAccount(settings.providerInstances[unconfirmedClaude], claudeAccountId)
       ? unconfirmedClaude
       : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a settings push can confirm a create whose reply was lost
   useEffect(() => {
     if (!confirmed || closed.current) return;
     closed.current = true;
-    onCreated?.(confirmed.instanceId, confirmed.instance.driver);
+    onCreated?.(confirmed, driver);
     onOpenChange(false);
-  }, [confirmed, onCreated, onOpenChange]);
+  }, [confirmed, driver, onCreated, onOpenChange]);
 
   const close = () => {
     closed.current = true;
@@ -487,11 +496,8 @@ export function AddProviderInstanceDialog({
     const result = await persistProviderInstance({ operation: "create", instanceId: id, instance });
     setIsSaving(false);
     if (result._tag === "Failure") {
-      if (
-        driver === "claudeAgent" &&
-        config?.homePath === newClaudeAccountFolder(claudeAccountId)
-      ) {
-        setUnconfirmedClaude({ instanceId: id, instance });
+      if (holdsClaudeAccount(instance, claudeAccountId)) {
+        setUnconfirmedClaude(id);
       }
       const error = squashAtomCommandFailure(result);
       const message =
@@ -809,9 +815,8 @@ export function AddProviderInstanceDialog({
                                 className="w-full @min-[32rem]/settings-row:w-56"
                                 spellCheck={false}
                                 value={instanceId}
-                                onChange={(event) =>
-                                  updateDraft({ instanceIdOverride: event.target.value })
-                                }
+                                disabled={isSaving && driver === "claudeAgent"}
+                                onChange={(event) => changeInstanceId(event.target.value)}
                               />
                             }
                           />
