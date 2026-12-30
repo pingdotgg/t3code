@@ -8125,7 +8125,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // It ended in an earlier turn, which has its row; its output is no longer held.
             if (existing === undefined && before?.exitStatus !== undefined) continue;
             if (
-              (owner !== context || !owner.finalized) &&
+              !owner.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
               (yield* streamCommandOutput(owner, setToolOutputText(existing, next.output), chunk))
@@ -8134,7 +8134,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             // A tool can end while the terminal it started keeps printing.
             if (
-              (owner !== context || !owner.finalized) &&
+              !owner.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
               holdsOutput(owner, toolCallId, chunk.length, next.output.length)
@@ -9650,9 +9650,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     const key = sessionScopedId(sessionId, terminalId);
                     if (!agentTerminalOwners.has(key)) agentTerminalOwners.set(key, context);
                   }
-                  for (const oldest of agentTerminalOwners.keys()) {
-                    if (agentTerminalOwners.size <= 256) break;
-                    agentTerminalOwners.delete(oldest);
+                  while (agentTerminalOwners.size > 256) {
+                    const keys = [...agentTerminalOwners.keys()];
+                    const ended = keys.find((key) => agentTerminalsById.get(key)?.exitStatus);
+                    agentTerminalOwners.delete(ended ?? keys[0]!);
                   }
                 }
               }
