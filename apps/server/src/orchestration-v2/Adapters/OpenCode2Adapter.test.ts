@@ -3433,6 +3433,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
           server === "exited" ? [[threadId, id, true]] : [],
         );
+        if (server === "exited") {
+          // A delegated task whose run no longer lists the work ends before the loss can hold it.
+          const events = harness.events();
+          const listed = events.findLastIndex(
+            (e) =>
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === id) === true,
+          );
+          const cleared = events.findIndex(
+            (e, index) =>
+              index > listed &&
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.isAbove(
+            cleared,
+            events.findIndex((e) => e.type === "background_work.lost"),
+          );
+        }
       }),
   );
 
@@ -3764,6 +3783,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               type: "multiselect",
               required: true,
               minItems: 2,
+              maxItems: 2,
               options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
             },
             {
@@ -3820,7 +3840,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         const item = harness.turnItems(turn).find((entry) => entry.type === "user_input_request");
-        assert.deepInclude(item?.questions[1], { id: "pair", required: true, minSelections: 2 });
+        assert.deepInclude(item?.questions[1], {
+          id: "pair",
+          required: true,
+          minSelections: 2,
+          maxSelections: 2,
+        });
       }),
   );
 
