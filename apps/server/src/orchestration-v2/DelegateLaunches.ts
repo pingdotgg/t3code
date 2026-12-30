@@ -157,7 +157,6 @@ export interface LaunchSlot {
 }
 
 interface Job {
-  workspaceScoped: boolean;
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
@@ -541,20 +540,28 @@ const make = Effect.gen(function* () {
 
   // The driver can see a new login before the registry publishes it. Move older
   // waiters before granting a new arrival the checkout under the new login.
-  const movePending = (bindingFor: (id: ProviderInstanceId) => string | undefined) => {
-    for (const [key, account] of accounts) {
-      for (const job of account.pending) {
-        if (job.workspaceScoped) continue;
-        const binding = bindingFor(job.instanceId);
-        if (!binding) continue;
-        const next = launchKey(binding, job.model);
-        if (next === key) continue;
-        account.pending.delete(job);
-        job.account = accountFor(next);
-        job.account.pending.add(job);
-      }
+  const movePending = Effect.fn("DelegateLaunches.movePending")(function* (
+    bindingFor: (id: ProviderInstanceId) => string | undefined,
+  ) {
+    const pending = accounts
+      .values()
+      .flatMap((account) => account.pending.values())
+      .toArray();
+    for (const job of pending) {
+      const binding = bindingFor(job.instanceId);
+      if (!binding) continue;
+      const { account, instanceId, slot } = job;
+      // Relative settings can change independently in each queued checkout.
+      const key = (yield* instances.getInstance(instanceId))?.usageLimitKeyForCwd
+        ? (yield* accountKey(instanceId, undefined, slot.cwd)).key
+        : binding;
+      const next = launchKey(key, job.model);
+      // The wait may have ended while we read the workspace settings.
+      if (accounts.get(next) === account || !account.pending.delete(job)) continue;
+      job.account = accountFor(next);
+      job.account.pending.add(job);
     }
-  };
+  });
 
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
     snapshots: readonly ServerProvider[],
@@ -696,7 +703,7 @@ const make = Effect.gen(function* () {
           if (!accounts.size) return;
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
-          movePending((id) => sources.get(id)?.key);
+          yield* movePending((id) => sources.get(id)?.key);
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -891,16 +898,13 @@ const make = Effect.gen(function* () {
         const ready = yield* Deferred.make<number | undefined>();
         const waitUntil = (yield* Clock.currentTimeMillis) + MAX_QUOTA_WAIT_MS;
         const lookup = accountKey(instanceId, undefined, slot.cwd);
-        const initial = yield* lookup;
-        const { key, provider } = initial;
+        const { key, provider } = yield* lookup;
+        yield* movePending((id) => (id === instanceId ? key : undefined));
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
-            if (!("workspaceKey" in initial))
-              movePending((id) => (id === instanceId ? key : undefined));
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
             const queued: Job = {
-              workspaceScoped: "workspaceKey" in initial,
               parent,
               arrival: ++sequence,
               waitUntil,
@@ -942,11 +946,9 @@ const make = Effect.gen(function* () {
         yield* wait;
         const retry = Effect.gen(function* () {
           const current = yield* lookup;
-          job.workspaceScoped = "workspaceKey" in current;
+          yield* movePending((id) => (id === instanceId ? current.key : undefined));
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
-          if (!job.workspaceScoped)
-            movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
           job.ready = Deferred.makeUnsafe<number | undefined>();
           job.account.pending.add(job);

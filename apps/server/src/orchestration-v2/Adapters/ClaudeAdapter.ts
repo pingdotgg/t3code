@@ -12519,6 +12519,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly resultQuery?: ClaudeAgentSdkQuerySession;
           readonly modelCooldown?: {
             readonly resetAt: string | null;
             readonly windowId?: string | undefined;
@@ -12824,7 +12825,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 };
-          const reporter = resultSource ?? liveQuery?.query;
+          const reporter = resultSource ?? input.resultQuery ?? liveQuery?.query;
           const login = reporter && queryLogins.get(reporter);
           if (login) eventLogins.set(terminalEvent, login);
           yield* Effect.all(
@@ -16158,6 +16159,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               status,
               completedAt,
               result: message,
+              resultQuery: input.query,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
               ...(terminalFailure?.class === "usage_limit" &&
                 (modelResetAt || (accountResetAt && !resetAt)) && {

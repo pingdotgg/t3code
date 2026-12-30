@@ -610,12 +610,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const settingsToken = ProviderInstanceId.make("settings_token");
       const relative = ProviderInstanceId.make("relative_token");
       const cwd = yield* fs.makeTempDirectoryScoped();
-      const setWorkspaceToken = (token: string) =>
+      const otherCwd = yield* fs.makeTempDirectoryScoped();
+      const setWorkspaceToken = (token: string, directory = cwd) =>
         fs.writeFileString(
-          path.join(cwd, "launch.json"),
+          path.join(directory, "launch.json"),
           JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
         );
-      yield* setWorkspaceToken("fake-token-b");
+      yield* setWorkspaceToken("fake-token-c", otherCwd);
       const entry = (
         token = "",
         homePath = fixtures.claudeHomePath,
@@ -661,14 +662,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
       yield* Effect.gen(function* () {
         const launches = yield* DelegateLaunches.DelegateLaunches;
-        const acquire = (id: ProviderInstanceId) =>
+        const acquire = (id: ProviderInstanceId, directory = cwd) =>
           launches.acquire(id, ThreadId.make("parent"), RunAttemptId.make(id), {
-            cwd: Effect.succeed(cwd),
+            cwd: Effect.succeed(directory),
             capacity: 5,
             release: Effect.void,
           });
-        const canStart = (id: ProviderInstanceId) =>
-          acquire(id).pipe(
+        const canStart = (id: ProviderInstanceId, directory = cwd) =>
+          acquire(id, directory).pipe(
             Effect.flatMap((grant) => grant.valid),
             Effect.scoped,
           );
@@ -698,14 +699,42 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         for (const id of [otherToken, savedLogin, settingsToken]) {
           expect(yield* canStart(id)).toBe(true);
         }
-        // A relative file selects B despite the process limit on A. Its refusal belongs to B.
-        const grant = yield* acquire(relative);
-        expect(yield* grant.valid).toBe(true);
-        yield* launches.observe(relative, refusal, {
+        // Only a change in the waiting delegate's own checkout should release it.
+        const workspace = {
           cwd,
-          timedRetries: new Map(),
-          isUsageReportCurrent: (key) => Effect.succeed(key !== undefined),
-        });
+          timedRetries: new Map<string, number>(),
+          isUsageReportCurrent: (key?: string) => Effect.succeed(key !== undefined),
+        };
+        yield* setWorkspaceToken("fake-token-parked");
+        yield* launches.observe(
+          relative,
+          {
+            ...refusal,
+            failure: {
+              ...refusal.failure,
+              resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 4 })),
+            },
+          },
+          workspace,
+        );
+        const parked = yield* Deferred.make<void>();
+        const waiting = yield* launches
+          .acquire(relative, ThreadId.make("parent"), RunAttemptId.make("parked"), {
+            cwd: Effect.succeed(cwd),
+            capacity: 5,
+            release: Deferred.succeed(parked, undefined),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(parked);
+        expect(yield* canStart(relative, otherCwd)).toBe(true);
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* setWorkspaceToken("fake-token-b");
+        expect(yield* canStart(relative, otherCwd)).toBe(true);
+        expect(waiting.pollUnsafe()).toBeDefined();
+        const grant = yield* Fiber.join(waiting);
+        expect(yield* grant.valid).toBe(true);
+        // A relative file selects B despite the process limit on A. Its refusal belongs to B.
+        yield* launches.observe(relative, refusal, workspace);
         expect(yield* Effect.flip(acquire(otherToken))).toMatchObject({
           _tag: "DelegateQuotaExceeded",
         });
