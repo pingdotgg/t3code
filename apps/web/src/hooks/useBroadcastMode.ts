@@ -18,7 +18,7 @@ function inlineText(root: Node) {
       parts.push({ node, start, end: text.length });
     } else if (node !== root && isElementOfAnyWindow(node) && (!block || node.matches(textBlock))) {
       // Outside rich text, join only adjacent text siblings. Nested blocks own their ranges.
-      // Price patterns can span whitespace, so keep an object boundary in the prompt.
+      // A chip is not whitespace, which price patterns can span.
       text += block && node.matches(composerChip) ? "\uFFFC" : "\n";
     } else {
       for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
