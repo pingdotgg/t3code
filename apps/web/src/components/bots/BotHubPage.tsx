@@ -672,17 +672,9 @@ function BotHubBody({
         >
           <div
             ref={observeDetailsLayout}
-            className="flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row"
+            className="relative flex min-h-0 flex-1 flex-col @[46rem]/bot-pane:flex-row"
           >
-            {/* Reserve the card's width first. Use spare space on the left to
-                keep the conversation centered in wide panes. */}
-            <div
-              className={cn(
-                "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-                detailsVisible &&
-                  "@[46rem]/bot-pane:ml-[clamp(0px,100%_-_var(--chat-content-max-width)_-_6rem_-_var(--thread-details-panel-width)_-_0.75rem,calc(var(--thread-details-panel-width)_+_0.75rem))]",
-              )}
-            >
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <BotChatCanvas
                 environmentId={environmentId}
                 bot={bot}
@@ -692,6 +684,7 @@ function BotHubBody({
                 canOperate={canOperate}
                 botChatOnly={canFilterBotChat && !showBotWork}
                 botShowWork={canFilterBotChat && showBotWork}
+                reserveDetailsCard={detailsVisible && !compact}
                 onStartedThread={(threadId) => setChatOverride({ mode: "thread", threadId })}
                 onResumeLatest={
                   chatOverride?.mode === "new" && bot.latestThreadId
@@ -874,6 +867,7 @@ function BotChatCanvas({
   canOperate,
   botChatOnly,
   botShowWork,
+  reserveDetailsCard,
   onStartedThread,
   onResumeLatest,
 }: {
@@ -885,9 +879,11 @@ function BotChatCanvas({
   readonly canOperate: boolean;
   readonly botChatOnly: boolean;
   readonly botShowWork: boolean;
+  readonly reserveDetailsCard: boolean;
   readonly onStartedThread: (threadId: ThreadId) => void;
   readonly onResumeLatest?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const navigate = useNavigate();
 
   if (activeThreadId !== null) {
@@ -905,6 +901,76 @@ function BotChatCanvas({
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <BackgroundThreadContext value>
+          <ComposerHandleContext value={null}>
+            <ChatView
+              key={`${environmentId}:${activeThreadId}`}
+              environmentId={environmentId}
+              threadId={activeThreadId}
+              routeKind="server"
+              embedded={panel}
+              hideModelPicker
+              botConversation={bot}
+              botChatOnly={botChatOnly}
+              botShowWork={botShowWork}
+              reserveDetailsCard={reserveDetailsCard}
+              conversationHeader={
+                <>
+                  <BotFullAccessOffer
+                    environmentId={environmentId}
+                    bot={bot}
+                    canOperate={canOperate}
+                    className="mx-auto w-full max-w-(--chat-content-max-width) pt-3"
+                  />
+                  <BotOwnerGatewayOffer
+                    environmentId={environmentId}
+                    bot={bot}
+                    canOperate={canOperate}
+                    className="mx-auto w-full max-w-(--chat-content-max-width) pt-3"
+                  />
+                  <BotConfigureTruHubOffer
+                    environmentId={environmentId}
+                    bot={bot}
+                    canOperate={canOperate}
+                    className="mx-auto w-full max-w-(--chat-content-max-width) pt-3"
+                  />
+                  {activeThreadId === bot.latestThreadId ? (
+                    <BotRoutineProposals
+                      environmentId={environmentId}
+                      bot={bot}
+                      refreshKey={latestRunId}
+                      className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pt-3"
+                    />
+                  ) : null}
+                </>
+              }
+              composerBanner={
+                <BotSecretRequestCards
+                  environmentId={environmentId}
+                  botId={bot.id}
+                  threadId={activeThreadId}
+                  placement="composer"
+                />
+              }
+            />
+          </ComposerHandleContext>
+        </BackgroundThreadContext>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      {...workspaceAreaProps("conversation", 1, gt`Conversation`)}
+      className="relative flex min-h-0 flex-1 flex-col bg-background"
+    >
+      {/* Keep the conversation background full-bleed while padding content clear of the floating details card. */}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          reserveDetailsCard && "bot-composer-details-lane",
+        )}
+      >
         <BotFullAccessOffer
           environmentId={environmentId}
           bot={bot}
@@ -923,71 +989,22 @@ function BotChatCanvas({
           canOperate={canOperate}
           className="mx-auto w-full max-w-3xl px-4 pt-3"
         />
-        {activeThreadId === bot.latestThreadId ? (
-          <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
-        ) : null}
-        <BackgroundThreadContext value>
-          <ComposerHandleContext value={null}>
-            <ChatView
-              key={`${environmentId}:${activeThreadId}`}
+        <BotComposer
+          botState={botState}
+          onResumeLatest={onResumeLatest}
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          onStartedThread={onStartedThread}
+          composerBanner={
+            <BotSecretRequestCards
               environmentId={environmentId}
-              threadId={activeThreadId}
-              routeKind="server"
-              embedded={panel}
-              hideModelPicker
-              botConversation={bot}
-              botChatOnly={botChatOnly}
-              botShowWork={botShowWork}
-              composerBanner={
-                <BotSecretRequestCards
-                  environmentId={environmentId}
-                  botId={bot.id}
-                  threadId={activeThreadId}
-                  placement="composer"
-                />
-              }
+              botId={bot.id}
+              placement="composer"
             />
-          </ComposerHandleContext>
-        </BackgroundThreadContext>
+          }
+        />
       </div>
-    );
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <BotFullAccessOffer
-        environmentId={environmentId}
-        bot={bot}
-        canOperate={canOperate}
-        className="mx-auto w-full max-w-3xl px-4 pt-3"
-      />
-      <BotOwnerGatewayOffer
-        environmentId={environmentId}
-        bot={bot}
-        canOperate={canOperate}
-        className="mx-auto w-full max-w-3xl px-4 pt-3"
-      />
-      <BotConfigureTruHubOffer
-        environmentId={environmentId}
-        bot={bot}
-        canOperate={canOperate}
-        className="mx-auto w-full max-w-3xl px-4 pt-3"
-      />
-      <BotComposer
-        botState={botState}
-        onResumeLatest={onResumeLatest}
-        environmentId={environmentId}
-        bot={bot}
-        canOperate={canOperate}
-        onStartedThread={onStartedThread}
-        composerBanner={
-          <BotSecretRequestCards
-            environmentId={environmentId}
-            botId={bot.id}
-            placement="composer"
-          />
-        }
-      />
     </div>
   );
 }

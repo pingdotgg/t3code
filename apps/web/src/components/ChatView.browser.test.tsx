@@ -1480,14 +1480,15 @@ describe("a bot's secret request", () => {
         const conversation = pane.querySelector<HTMLElement>(
           '[data-workspace-area="conversation"]',
         )!;
-        expect(getComputedStyle(pane).backgroundImage).toContain("linear-gradient");
-        expect(getComputedStyle(conversation).backgroundImage).toBe("none");
-        expect(getComputedStyle(conversation).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-        expect(
-          getComputedStyle(conversation.closest("[data-chat-workspace]")!).backgroundColor,
-        ).toBe("rgba(0, 0, 0, 0)");
-        expect(pane.getBoundingClientRect().right).toBe(window.innerWidth);
-        expect(pane.getBoundingClientRect().bottom).toBe(window.innerHeight);
+        const paneRect = pane.getBoundingClientRect();
+        const conversationRect = conversation.getBoundingClientRect();
+        expect(getComputedStyle(conversation).backgroundImage).toContain("linear-gradient");
+        expect(conversationRect.left).toBe(paneRect.left);
+        expect(conversationRect.right).toBe(paneRect.right);
+        expect(conversationRect.top).toBe(paneRect.top);
+        expect(conversationRect.bottom).toBe(paneRect.bottom);
+        expect(paneRect.right).toBe(window.innerWidth);
+        expect(paneRect.bottom).toBe(window.innerHeight);
         expect(details.width).toBeGreaterThan(0);
         for (const rect of [answer.element().getBoundingClientRect(), composer]) {
           expect(rect.right <= details.left || rect.top >= details.bottom).toBe(true);
@@ -1543,7 +1544,9 @@ describe("a bot's secret request", () => {
   });
 
   it("pops out of the composer before the bot has a chat", async () => {
-    using _style = appStyles();
+    using _style = appStyles(
+      '[data-workspace-area="conversation"] { background-image: linear-gradient(to top, rgb(1, 173, 216), transparent) !important; }',
+    );
     using _environment = installFakeEnvironment([]);
     using _bots = answerRpc(WS_METHODS.botsList, () => Effect.succeed({ bots: [bot] }));
     const { threadId: _chat, ...unthreaded } = request;
@@ -1557,6 +1560,17 @@ describe("a bot's secret request", () => {
     const shell = card.element().closest('[data-slot="composer-shell"]');
     expect(shell).not.toBeNull();
     expect(shell!.querySelector('[data-testid="composer-editor"]')).not.toBeNull();
+    const pane = document.querySelector<HTMLElement>("[data-bot-pane]")!;
+    const conversation = pane.querySelector<HTMLElement>('[data-workspace-area="conversation"]')!;
+    const paneRect = pane.getBoundingClientRect();
+    const conversationRect = conversation.getBoundingClientRect();
+    expect(getComputedStyle(conversation).backgroundImage).toContain("linear-gradient");
+    expect(conversationRect.left).toBe(paneRect.left);
+    expect(conversationRect.right).toBe(paneRect.right);
+    expect(conversationRect.top).toBe(paneRect.top);
+    expect(conversationRect.bottom).toBe(paneRect.bottom);
+    const details = document.querySelector("[data-thread-details-card]")!.getBoundingClientRect();
+    expect(shell!.getBoundingClientRect().right).toBeLessThanOrEqual(details.left);
   });
 });
 
