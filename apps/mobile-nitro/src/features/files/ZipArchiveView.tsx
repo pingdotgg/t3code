@@ -298,8 +298,8 @@ function ZipArchiveSession(props: {
   }
 
   if (state.status === "loading") {
-    const sizeBytes = state.totalBytes ?? props.sizeBytes ?? 0;
-    const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
+    const totalBytes = state.totalBytes ?? sizeBytes;
+    const fraction = totalBytes > 0 ? Math.min(1, state.receivedBytes / totalBytes) : 0;
     return (
       <View
         layout={{
@@ -314,12 +314,12 @@ function ZipArchiveSession(props: {
         <ActivityIndicator />
         <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
           {state.receivedBytes > 0
-            ? sizeBytes > 0
-              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(sizeBytes, m, locale)}`
+            ? totalBytes > 0
+              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(totalBytes, m, locale)}`
               : formatAttachmentSize(state.receivedBytes, m, locale)
             : m(msg("Opening ZIP..."))}
         </Text>
-        {sizeBytes > 0 && state.receivedBytes > 0 ? (
+        {totalBytes > 0 && state.receivedBytes > 0 ? (
           <View
             layout={{
               width: "100%",
