@@ -38,4 +38,5 @@ export function assertWebSearchOutput(
   assert.lengthOf(webSearchItems, 1);
   assert.equal(webSearchItems[0]?.status, "completed");
   assert.deepEqual(webSearchItems[0]?.patterns, [WEB_SEARCH_QUERY]);
+  assert.lengthOf(webSearchItems[0]?.results ?? [], 27);
 }

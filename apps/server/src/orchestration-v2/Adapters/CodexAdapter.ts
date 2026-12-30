@@ -841,7 +841,7 @@ const isWebSearchHit = Schema.is(
   Schema.Struct({
     type: Schema.Literal("text_result"),
     url: Schema.String,
-    title: Schema.optional(Schema.String),
+    title: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
 
@@ -5719,11 +5719,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             const { ordinal, startedAt } = yield* resolveItemPosition(input.context, input.item.id);
             const patterns = webSearchPatterns(input.item);
-            const results = input.item.results?.flatMap((hit) =>
-              isWebSearchHit(hit) && hit.url.trim()
-                ? [{ url: hit.url.trim(), ...(hit.title ? { title: hit.title } : {}) }]
-                : [],
-            );
+            const results = input.item.results?.flatMap((hit) => {
+              if (!isWebSearchHit(hit) || !hit.url.trim()) return [];
+              const title = hit.title?.trim();
+              return [{ url: hit.url.trim(), ...(title ? { title } : {}) }];
+            });
             const { status } = input;
             const node: OrchestrationV2ExecutionNode = {
               id: nodeId,
