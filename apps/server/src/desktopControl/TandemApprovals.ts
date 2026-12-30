@@ -96,6 +96,17 @@ export const irreversibleAction = (
   return undefined;
 };
 
+/**
+ * Whether a failed call certainly did nothing: its handler never ran, or Ping refused the message.
+ * Any other failure can come after the step itself, and other tools' codes don't tell the two apart.
+ */
+export const neverHappened = (
+  tool: string,
+  { started = false, code }: { readonly started?: boolean; readonly code?: string | undefined },
+) =>
+  !started ||
+  (tool === "t3_messaging_send" && (code === "invalid_request" || code === "capability_denied"));
+
 export interface StepCall {
   readonly threadId: ThreadId;
   readonly action: TandemIrreversibleAction;

@@ -12,6 +12,8 @@ export interface ToolCallFailure {
   code?: string | undefined;
   linked?: boolean;
   stage?: OrchestrationStage;
+  /** The tool's own handler ran, so its input was fine and it may have done something. */
+  started?: boolean;
 }
 export const ToolCallFailure = Context.Reference<ToolCallFailure | undefined>(
   "t3/mcp/ToolCallFailure",

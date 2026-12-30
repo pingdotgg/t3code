@@ -1960,11 +1960,16 @@ const withTandemApproval = Effect.fn("McpHttpServer.withTandemApproval")(functio
               });
             }
             if (verdict === "approved") {
+              const failure = (yield* ToolFailures.ToolCallFailure) ?? {};
+              const failed = Effect.suspend(() =>
+                TandemApprovals.neverHappened(tool, failure) ? approvals.undone(step) : Effect.void,
+              );
               return yield* options.handle(payload).pipe(
+                Effect.provideService(ToolFailures.ToolCallFailure, failure),
                 Effect.tap((result) =>
-                  "isError" in result && result.isError ? approvals.undone(step) : Effect.void,
+                  "isError" in result && result.isError ? failed : Effect.void,
                 ),
-                Effect.tapError(() => approvals.undone(step)),
+                Effect.tapError(() => failed),
               );
             }
           }
