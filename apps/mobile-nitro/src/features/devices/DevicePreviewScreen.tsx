@@ -367,7 +367,8 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
                 ink={inputConnected ? ink : theme.muted}
                 scheme={scheme}
                 accessibilityTitle={m(msg({ context: "device home button" })`Home`)}
-                onPress={inputConnected ? () => streamRef.current?.home() : undefined}
+                disabled={!inputConnected}
+                onPress={() => streamRef.current?.home()}
               />
               <RoundButton icon="ellipsis" ink={ink} scheme={scheme}>
                 <MenuOverlay

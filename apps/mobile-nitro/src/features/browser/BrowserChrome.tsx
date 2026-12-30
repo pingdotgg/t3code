@@ -16,12 +16,6 @@ import { useTheme } from "../../ui/theme.ts";
 const ROW_HEIGHT = 56;
 const FIELD_HEIGHT = 44;
 const ROUND_BUTTON = 40;
-const RELOAD_BUTTON_LAYOUT = {
-  width: 36,
-  height: FIELD_HEIGHT,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
 
 export type BrowserBarProps = {
   readonly url: string;
@@ -144,19 +138,23 @@ function BrowserBar(
             {hostOf(props.url) || m(msg("Enter a URL"))}
           </Text>
         )}
-        {props.editable ? (
-          <Pressable
-            onPress={props.onReload}
-            accessibilityTitle={m(msg("Reload page"))}
-            layout={RELOAD_BUTTON_LAYOUT}
-          >
-            <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.85)} />
-          </Pressable>
-        ) : (
-          <View isUserInteractionEnabled={false} layout={RELOAD_BUTTON_LAYOUT}>
-            <Icon name="arrow.clockwise" size={16} color={themeColorWithAlpha(ink, 0.35)} />
-          </View>
-        )}
+        <Pressable
+          onPress={props.onReload}
+          disabled={!props.editable}
+          accessibilityTitle={m(msg("Reload page"))}
+          layout={{
+            width: 36,
+            height: FIELD_HEIGHT,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Icon
+            name="arrow.clockwise"
+            size={16}
+            color={themeColorWithAlpha(ink, props.editable ? 0.85 : 0.35)}
+          />
+        </Pressable>
       </LiquidGlassView>
       {props.trailing}
     </View>
@@ -172,12 +170,12 @@ type RoundButtonBaseProps = {
 
 type RoundButtonProps =
   | (RoundButtonBaseProps & {
-      readonly onPress?: () => void;
+      readonly onPress: () => void;
+      readonly disabled?: boolean;
       readonly accessibilityTitle: string;
     })
   | (RoundButtonBaseProps & {
       readonly onPress?: undefined;
-      readonly accessibilityTitle?: undefined;
     });
 
 /** A round glass control in the bar, such as close, back, tabs or the tab's menu. */
@@ -208,7 +206,11 @@ export function RoundButton(props: RoundButtonProps) {
     </LiquidGlassView>
   );
   return props.onPress ? (
-    <Pressable onPress={props.onPress} accessibilityTitle={props.accessibilityTitle}>
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled === true}
+      accessibilityTitle={props.accessibilityTitle}
+    >
       {content}
     </Pressable>
   ) : (
