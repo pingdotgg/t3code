@@ -2154,8 +2154,10 @@ code {
   background: var(--app-scrollbar-thumb-hover);
 }
 
-/* The native macOS window clips the bottom corner of an edge-aligned timeline. */
-[data-macos-windowed] .messages-timeline-scroll::-webkit-scrollbar-track:vertical {
+/* macOS rounds the corners of a window that is not fullscreen and clips a scrollbar ending in one. */
+[data-macos-windowed]
+  [data-reaches-window-corner]
+  .messages-timeline-scroll::-webkit-scrollbar-track:vertical {
   margin-bottom: 24px;
 }
 

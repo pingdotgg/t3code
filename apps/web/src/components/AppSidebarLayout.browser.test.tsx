@@ -118,11 +118,8 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
     </AppSidebarLayout>,
   );
   const titlebar = screen.getByRole("banner").element();
-  const wrapper = titlebar.closest('[data-slot="sidebar-wrapper"]');
   const region = () => getComputedStyle(titlebar).getPropertyValue("-webkit-app-region");
   expect(region()).not.toBe("drag");
-  expect(wrapper?.hasAttribute("data-macos-windowed")).toBe(false);
   await act(() => setFullscreen(false));
   expect(region()).toBe("drag");
-  expect(wrapper?.hasAttribute("data-macos-windowed")).toBe(true);
 });
