@@ -38,15 +38,7 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
-### Continue on another account
-
-Turn on **Switch to an account with usage left** in **Settings → Threads** to let T3 Code choose another login when an account runs out. This is off by default.
-
-When choosing a new thread’s default, T3 Code tries your **Fallback model** first. An explicit choice skips that step. When you send a message or launch a thread, T3 Code checks the selected account again without consulting the fallback model. It can switch even an explicit choice. Scheduled and webhook tasks, including **Run now**, still launch with their saved selection.
-
-Automatic switching prefers the same model and options on another login, then that provider’s default model on another login, then another provider’s default. Within each group, accounts with the most reported usage left come first. Sends by agents or to agent-created threads keep the same provider and model. Steering stays with the active run.
-
-If a run stops at a usage limit, T3 Code looks for another login with the **same provider and model** for up to ten minutes or until the limit resets, whichever comes first. While it looks, automatic snoozing and arming a new auto-resume wait. If the limit resets first, normal recovery applies on the original account. To switch back later, choose the original account in the model picker.
+**Settings → Threads → Switch to an account with usage left** (off by default) moves new work to another account when yours runs out, preferring the same model. This can replace a model you picked. Agent sends keep the provider and model, and scheduled tasks keep their saved selection. A run stopped by a limit continues only on the same model. If no account takes over within ten minutes, it waits for the reset.
 
 ## Connect a CLIProxyAPI hub
 
