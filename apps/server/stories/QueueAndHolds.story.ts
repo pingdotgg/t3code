@@ -505,6 +505,70 @@ describe("Spec: Queue and Holds", () => {
       );
     });
 
+    it.effect("by riding into a restarted turn that runs above it", () => {
+      const receipts = Story.make({
+        name: "queue-mode-carried-steer",
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+      });
+      const t1 = Thread.ref("mode-carried-steer");
+      return receipts(
+        Story.when(Thread.create(t1, supervised)),
+        Story.when(Thread.send(t1, "active")),
+        Story.turnStarts(t1, "active", supervised),
+        Story.when(Thread.steer(t1, "unread", supervised)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "unread" }),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.setRuntimeMode(t1, "full-access")),
+        Story.when(Thread.restart(t1, "replacement", { runtimeMode: "full-access" })),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "replacement", { runtimeMode: "full-access" }),
+        Story.when(Thread.restart(t1, "again", { runtimeMode: "full-access" })),
+        Story.turnInterrupts(t1),
+        Story.turnStarts(t1, "again", { runtimeMode: "full-access" }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "unread", supervised),
+      );
+    });
+
+    it.effect.each(["declined", "restart"] as const)(
+      "nor outside plan mode when its promotion ends in a %s",
+      (outcome) => {
+        const plan = { interactionMode: "plan" } as const;
+        const planStory = Story.make({
+          name: `queue-mode-plan-${outcome}`,
+          providers: {
+            codex: {
+              driver: "codex",
+              capabilities: {
+                turns: {
+                  supportsActiveSteering: outcome === "declined",
+                  supportsSteeringByInterruptRestart: true,
+                },
+              },
+            },
+          },
+        });
+        const t1 = Thread.ref(`mode-plan-${outcome}`);
+        return planStory(
+          Story.when(Thread.create(t1, plan)),
+          Story.when(Thread.send(t1, "active")),
+          Story.turnStarts(t1, "active", plan),
+          Story.when(Thread.queue(t1, "promoted"), Thread.queue(t1, "newer")),
+          Story.when(Thread.setInteractionMode(t1, "default")),
+          Story.when(Thread.promoteQueued(t1, 0)),
+          ...(outcome === "declined"
+            ? [
+                Story.call(Provider.steerTurn, { threadId: t1, text: "promoted" }),
+                Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+                Story.emit(Provider.turnCompleted(t1)),
+              ]
+            : Story.turnInterrupts(t1)),
+          Story.turnStarts(t1, "promoted", plan),
+        );
+      },
+    );
+
     it.effect("when a restart continues its turn after the thread is raised", () => {
       const t1 = Thread.ref("mode-restart");
       return story(

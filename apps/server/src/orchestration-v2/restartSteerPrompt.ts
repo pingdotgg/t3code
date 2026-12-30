@@ -126,6 +126,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    /** The mode this turn starts in. */
+    readonly runtimeMode: RuntimeMode;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -152,6 +154,12 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               item.type === "user_message" &&
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
+              // One sent into a stricter turn stays unread and runs on its own once this run ends.
+              !isRuntimeModeAbove(
+                input.runtimeMode,
+                input.attempts.find((sentInto) => sentInto.rootNodeId === item.nodeId)?.startedModes
+                  ?.runtimeMode,
+              ) &&
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")

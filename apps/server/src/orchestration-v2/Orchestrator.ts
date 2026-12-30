@@ -8373,8 +8373,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
-    /** The permission mode the message was sent in; absent for an automatic wake. */
-    readonly runtimeMode?: RuntimeMode;
+    /** The modes the message was sent in; absent for an automatic wake. */
+    readonly sentModes?: NonNullable<OrchestrationV2RunAttempt["requestedModes"]> | undefined;
     readonly forceRestart: boolean;
     readonly stopRuledOut?: boolean;
   }) {
@@ -8707,7 +8707,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
-            ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+            ...(input.sentModes === undefined ? {} : { runtimeMode: input.sentModes.runtimeMode }),
             steerFollowUpAfterRunOrdinal: Math.max(
               0,
               ...input.projection.runs.map((run) => run.ordinal),
@@ -8969,14 +8969,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
-      ...(input.runtimeMode === undefined
-        ? {}
-        : {
-            requestedModes: {
-              runtimeMode: input.runtimeMode,
-              interactionMode: input.projection.thread.interactionMode,
-            },
-          }),
+      ...(input.sentModes === undefined ? {} : { requestedModes: input.sentModes }),
     };
     const nextRootNode: OrchestrationV2ExecutionNode = {
       id: nextRootNodeId,
@@ -10289,7 +10282,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.senderThreadId === undefined ? {} : { senderThreadId: command.senderThreadId }),
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
-        ...(sentRuntimeMode === undefined ? {} : { runtimeMode: sentRuntimeMode }),
+        ...(sentRuntimeMode === undefined
+          ? {}
+          : {
+              sentModes: {
+                runtimeMode: sentRuntimeMode,
+                interactionMode: projection.thread.interactionMode,
+              },
+            }),
         forceRestart: dispatchMode.type === "restart_active",
         stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
@@ -10336,23 +10336,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
     // A continued run stays in the modes its turn ran in, and a promoted steer its turn never read
     // in those its message was sent in.
-    const continuedModesRunId =
-      command.restartContinuationOfRunId ??
-      command.usageLimitContinuationOfRunId ??
-      (command.steerFollowUpOfRunId === undefined
+    const promotedAttemptId =
+      command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.findLast(
             (sent) =>
               sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
-          )?.id);
+          )?.activeAttemptId;
+    const continuedRunIdForModes =
+      command.restartContinuationOfRunId ?? command.usageLimitContinuationOfRunId;
+    // The projection keeps a cancelled promoted run but can leave out its attempt.
     const continuedAttempt =
-      continuedModesRunId === undefined
-        ? undefined
-        : projection.attempts.findLast(
+      promotedAttemptId == null
+        ? projection.attempts.findLast(
             (candidate) =>
-              candidate.runId === continuedModesRunId &&
+              candidate.runId === continuedRunIdForModes &&
               (candidate.startedModes ?? candidate.requestedModes) !== undefined,
-          );
+          )
+        : (yield* projectionStore
+            .getThreadRecords(command.threadId, ["attempts"], { attemptIds: [promotedAttemptId] })
+            .pipe(mapDispatchError(command))).attempts[0];
     const continuedModes = continuedAttempt?.startedModes ?? continuedAttempt?.requestedModes;
     // Nobody picked a mode for an automatic wake, so it runs in the thread's current one.
     const requested =
@@ -15269,13 +15272,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : false;
     // Nor may it join a turn that runs above the permission mode it was sent in.
-    const sentRuntimeMode = isAutomaticWake(queuedMessage)
+    const sentModes = isAutomaticWake(queuedMessage)
       ? undefined
-      : (queuedAttempt.requestedModes ?? projection.thread).runtimeMode;
+      : (queuedAttempt.requestedModes ?? {
+          runtimeMode: projection.thread.runtimeMode,
+          interactionMode: projection.thread.interactionMode,
+        });
     const turnIsAboveMode =
       target !== undefined &&
       isLiveRun(target) &&
-      turnRunsAbove(projection, target, sentRuntimeMode);
+      turnRunsAbove(projection, target, sentModes?.runtimeMode);
     if (isCommand || needsOwnTurn || answerForAnotherSession || turnIsAboveMode) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
@@ -15430,7 +15436,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
       ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
-      ...(sentRuntimeMode === undefined ? {} : { runtimeMode: sentRuntimeMode }),
+      sentModes,
       forceRestart: false,
     });
   });

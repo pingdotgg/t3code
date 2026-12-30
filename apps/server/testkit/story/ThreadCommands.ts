@@ -674,6 +674,22 @@ export const Thread = {
       }),
   }),
 
+  setInteractionMode: (
+    threadId: ThreadId,
+    interactionMode: ProviderInteractionMode,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setInteractionMode (${interactionMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.interaction-mode.set",
+        commandId: ctx.nextCommandId("set-interaction-mode"),
+        threadId: tid,
+        interactionMode,
+      }),
+  }),
+
   switchProvider: (threadId: ThreadId, modelSelection: ModelSelection): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `provider.switch (${modelSelection.instanceId}/${modelSelection.model})`,
