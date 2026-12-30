@@ -1666,6 +1666,7 @@ export const Composer = memo(function Composer(props: {
   // Native won't report the same draft size again when the suggestion goes away.
   const suggestion = suggestionSize?.text === promptSuggestion ? suggestionSize : null;
   const expandedForSuggestion = suggestion?.expanded === true;
+  // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = expandedForSuggestion || (draft !== "" && textSize.expanded);
   const textHeight =
     draft === ""
@@ -1693,12 +1694,15 @@ export const Composer = memo(function Composer(props: {
           suggestionHint,
           row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
         );
-    setSuggestionSize({
-      text: offeredPromptSuggestion,
-      height: measured.height,
-      expanded: !fitsInline,
-    });
-  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
+    setSuggestionSize((size) =>
+      size?.text === offeredPromptSuggestion &&
+      size.height === measured.height &&
+      size.expanded === !fitsInline
+        ? size
+        : { text: offeredPromptSuggestion, height: measured.height, expanded: !fitsInline },
+    );
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the editor's height changes when a rotation or resize rewraps the offer
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth, textSize.height]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
