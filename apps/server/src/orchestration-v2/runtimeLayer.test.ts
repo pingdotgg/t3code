@@ -6873,6 +6873,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "settled",
     "replacement",
     "account-switch",
+    "account-switch-explicit-resume",
     "parent-settled",
     "parent-archived",
     "parent-reopened",
@@ -7079,6 +7080,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         return;
       }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      if (scenario === "account-switch-explicit-resume") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:explicit:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+      }
       if (changeParent) {
         if (scenario === "parent-settled") yield* writeLegacyRecovery(threadId);
         if (explicitResume) {
@@ -7203,9 +7212,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
       }
       if (
-        ["stop", "settled", "archive", "replacement", "account-switch", "parent-settled"].includes(
-          scenario,
-        )
+        [
+          "stop",
+          "settled",
+          "archive",
+          "replacement",
+          "account-switch",
+          "account-switch-explicit-resume",
+          "parent-settled",
+        ].includes(scenario)
       ) {
         const switchId = CommandId.make(`account-switch:${scenario}`);
         const result = yield* orchestrator
@@ -7242,9 +7257,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       yield* orchestrator.dispatch(resume!);
       const after = yield* orchestrator.getThreadProjection(threadId);
       const resumes =
-        ["resume", "failed-read", "auto-settle", "replacement", "parent-reopened"].includes(
-          scenario,
-        ) || explicitResume;
+        [
+          "resume",
+          "failed-read",
+          "auto-settle",
+          "replacement",
+          "parent-reopened",
+          "account-switch-explicit-resume",
+        ].includes(scenario) || explicitResume;
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (changeParent && !resumes) {
         assert.isFalse(after.thread.limitRecovery?.autoResume);

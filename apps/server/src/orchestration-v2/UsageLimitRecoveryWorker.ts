@@ -23,6 +23,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { explicitlyRequested } from "./LimitRecoveryRequest.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 // Only limits hit this recently move accounts, so turning the setting on never wakes old threads.
@@ -42,11 +43,23 @@ function justRanOut(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
   );
 }
 
+/** The user chose to resume this run at its reset, also when a retry of it was refused. */
+function waitsForChosenReset(thread: ProjectionStore.LimitRecoveryRow) {
+  const recovery = thread.limitRecovery;
+  return (
+    recovery?.autoResume === true &&
+    (recovery.runId === thread.latestRunId ||
+      recovery.runId === thread.refusedContinuationOfRunId) &&
+    explicitlyRequested(recovery)
+  );
+}
+
 function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: number) {
   // A model picked since the failure is no longer the run being continued.
   // A workflow retries its own steps.
   return (
     !thread.lineage.workflowStep &&
+    !waitsForChosenReset(thread) &&
     thread.latestRunModel === thread.modelSelection.model &&
     (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
     justRanOut(thread, nowMs)
@@ -65,21 +78,23 @@ export function hasPotentialSameModelAccount(
   );
   if (!source) return true;
   const selectedModel = thread.modelSelection.model;
+  const matchesModel = (model: ServerProvider["models"][number], id: string) =>
+    model.slug === id || model.aliases?.includes(id) === true;
   const sourceModel =
-    source.models.find(
-      (model) => model.slug === selectedModel || model.aliases?.includes(selectedModel),
-    )?.slug ?? selectedModel;
-  return providers.some(
-    (provider) =>
+    source.models.find((model) => matchesModel(model, selectedModel))?.slug ?? selectedModel;
+  return providers.some((provider) => {
+    const model = provider.models.find((item) => matchesModel(item, sourceModel));
+    return (
+      model !== undefined &&
       provider.instanceId !== source.instanceId &&
       provider.driver === source.driver &&
       provider.enabled &&
       resolveProjectProviderInstanceEnabled(settings, thread.projectId, provider.instanceId) &&
       provider.installed &&
       provider.auth.status !== "unauthenticated" &&
-      provider.models.some((model) => model.slug === sourceModel) &&
-      !exhaustedUsageWindow(provider, nowMs, sourceModel),
-  );
+      !exhaustedUsageWindow(provider, nowMs, model.slug)
+    );
+  });
 }
 
 /** Continues a thread that just hit a usage limit on another account with usage left. */

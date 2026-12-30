@@ -1222,6 +1222,8 @@ function mayStartSubagentFollowup(
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
+    // The limited run already reported its failure, so its continuation owes a new result.
+    command.manualContinuationOfRunId !== undefined ||
     command.usageLimitContinuationOfRunId !== undefined
   );
 }
@@ -9526,6 +9528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const failure = latestRootProviderFailure(source ?? null, projection.turnItems);
+      const recovery = projection.thread.limitRecovery;
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
@@ -9538,6 +9541,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         (automaticFallback !== undefined &&
           (projection.thread.settledOverride === "settled" ||
+            // The user chose to wait for this limit's reset.
+            (recovery?.autoResume === true &&
+              (recovery.runId === source.id ||
+                (recovery.runId === source.usageLimitContinuationOfRunId &&
+                  isRefusedContinuationRetry(
+                    source,
+                    usageLimitRecoveryResetAt(source, projection.runs, projection.turnItems) ?? "",
+                  ))) &&
+              explicitLimitResume(recovery, projection.runs)) ||
             !modelSelectionsEqual(source.modelSelection, automaticFallback.threadSelection) ||
             !modelSelectionsEqual(
               projection.thread.modelSelection,
@@ -9759,7 +9771,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
     const taskSourceRunId =
       command.restartContinuationOfRunId ??
-      (automaticFallback === undefined ? undefined : command.manualContinuationOfRunId) ??
       (command.delegatedCompletion === undefined ? command.steerFollowUpOfRunId : undefined);
     const taskSourceRun = projection.runs.find((run) =>
       taskSourceRunId === undefined
