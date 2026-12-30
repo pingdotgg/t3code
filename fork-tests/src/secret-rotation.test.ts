@@ -7,7 +7,12 @@
 import * as NodeCrypto from "node:crypto";
 import type * as NodeHttp from "node:http";
 
-import { type Cloud, type CloudUser, startCloud } from "@cabricode/cloud/testkit/cloudServer";
+import {
+  type Cloud,
+  type CloudUser,
+  epochSeconds,
+  startCloud,
+} from "@cabricode/cloud/testkit/cloudServer";
 import { startOidcProvider } from "@cabricode/cloud/testkit/oidcProvider";
 import { isSignedWith, startWebhookReceiver } from "@cabricode/cloud/testkit/webhookReceiver";
 import * as Effect from "effect/Effect";
@@ -15,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import { signWebhook } from "../../apps/cloud/src/admin/webhookRequest.ts";
 import { deliverPendingWebhooks } from "../../apps/cloud/src/admin/WebhookService.ts";
 import { decryptAuthDataWithFallback } from "../../apps/cloud/src/auth/authDataCrypto.ts";
 import * as CloudMintSigner from "../../apps/cloud/src/auth/CloudMintSigner.ts";
@@ -112,6 +118,8 @@ describe("BETTER_AUTH_SECRET", () => {
   let idp: Awaited<ReturnType<typeof startOidcProvider>>;
   let siem: Awaited<ReturnType<typeof startWebhookReceiver>>;
   let webhook: { readonly id: string; readonly secret: string };
+  let provisioner: Awaited<ReturnType<typeof startWebhookReceiver>>;
+  let template: { readonly id: string; readonly secret: string };
   let ssoCookie: string;
   let keyId: string;
   const others: Array<Cloud> = [];
@@ -171,13 +179,15 @@ describe("BETTER_AUTH_SECRET", () => {
       union all select 'jwks', id, private_key from jwks
       union all select 'mint', key_id, private_key_encrypted from cabricode_mint_keys
       union all select 'policy', id::text, private_key_encrypted from cabricode_org_policy_keys
+      union all select 'sandbox', id, secret_encrypted from cabricode_sandbox_templates
       union all select 'webhook', id::text, secret_encrypted from cabricode_webhooks
       order by 1, 2`);
 
   beforeAll(async () => {
-    [instance, idp, siem] = await Promise.all([
+    [instance, idp, siem, provisioner] = await Promise.all([
       startInstance({ publicOrigin }),
       startOidcProvider(),
+      startWebhookReceiver(),
       startWebhookReceiver(),
     ]);
     const { cloud, root } = instance;
@@ -209,6 +219,22 @@ describe("BETTER_AUTH_SECRET", () => {
       }),
     );
     webhook = { id: created.json.webhook.id, secret: created.json.secret };
+    provisioner.state.answer = () => ({
+      status: 200,
+      body: JSON.stringify({ externalId: "vm-1", status: "provisioning" }),
+    });
+    const made = await done(
+      owner.api("POST", `/v1/admin/orgs/${owner.orgId}/sandbox-templates`, {
+        name: "Node",
+        slug: "node",
+        driver: "webhook",
+        provisionerUrl: provisioner.url,
+        config: {},
+        maxConcurrentPerUser: 20,
+        maxConcurrentPerOrg: 20,
+      }),
+    );
+    template = { id: made.json.template.id, secret: made.json.signingSecret };
     ssoCookie = await ssoSignIn(cloud);
     // What the releases before this one stored: the same, without the version of the secret.
     const bare = (column: string) => `regexp_replace(${column}, '\\$ba\\$[0-9]+\\$', '')`;
@@ -224,7 +250,7 @@ describe("BETTER_AUTH_SECRET", () => {
   });
   afterAll(async () => {
     for (const cloud of others) await cloud.stop();
-    await Promise.all([instance.cloud.stop(), idp.stop(), siem.stop()]);
+    await Promise.all([instance.cloud.stop(), idp.stop(), siem.stop(), provisioner.stop()]);
   });
 
   /** Reads each kind of stored secret the way the server does when it needs it. */
@@ -258,6 +284,20 @@ describe("BETTER_AUTH_SECRET", () => {
       ({ headers }) => headers["x-cabricode-delivery"] === test.json.deliveryId,
     );
     expect(isSignedWith(webhook.secret, sent)).toBe(true);
+    // The signing secret of the sandbox template, for what is sent and for what comes back.
+    const launched = await done(
+      api("POST", `/v1/orgs/${owner.orgId}/sandboxes`, { templateId: template.id, label: "Try" }),
+    );
+    expect(launched.json).toMatchObject({ status: "provisioning", errorMessage: null });
+    const asked = await provisioner.next(({ json }) => json.instanceId === launched.json.id);
+    expect(isSignedWith(template.secret, asked)).toBe(true);
+    const body = JSON.stringify({ status: "running" });
+    const timestamp = epochSeconds();
+    const called = await cloud.client({
+      "x-cabricode-timestamp": String(timestamp),
+      "x-cabricode-signature-256": signWebhook(template.secret, timestamp, body),
+    })("POST", `/v1/sandboxes/${launched.json.id}/callback`, { status: "running" });
+    expect(called.status, called.text).toBe(204);
     // The key that machines trust.
     expect(await signerOf(cloud)).toBe(keyId);
   };
@@ -279,7 +319,7 @@ describe("BETTER_AUTH_SECRET", () => {
     async () => {
       const original = await storedSecrets();
       expect(original.map(({ kind }) => kind)).toEqual(
-        expect.arrayContaining(["sso", "access", "jwks", "mint", "policy", "webhook"]),
+        expect.arrayContaining(["sso", "access", "jwks", "mint", "policy", "sandbox", "webhook"]),
       );
       await everythingWorks(instance.cloud, A);
 
@@ -298,6 +338,7 @@ describe("BETTER_AUTH_SECRET", () => {
         jwks: { total: 1, reencrypted: 1 },
         cabricode_mint_keys: { total: 1, reencrypted: 1 },
         cabricode_org_policy_keys: { total: 1, reencrypted: 1 },
+        cabricode_sandbox_templates: { total: 1, reencrypted: 1 },
         cabricode_webhooks: { total: 1, reencrypted: 1 },
       });
       const moved = await storedSecrets();

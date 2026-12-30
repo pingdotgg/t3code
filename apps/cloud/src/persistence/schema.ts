@@ -21,6 +21,8 @@ import type {
   CabriCodeIssueDetail,
   CabriCodeIssueScopeKey,
   CabriCodeOrgSkillKind,
+  CabriCodeSandboxDriver,
+  CabriCodeSandboxStatus,
   CabriCodeSharedThreadContent,
   CabriCodeSharedThreadVisibility,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -1229,5 +1231,109 @@ export const scimGroupMembers = pgTable(
   (table) => [
     primaryKey({ columns: [table.groupId, table.userId] }),
     index("cabricode_scim_group_members_user").on(table.userId),
+  ],
+);
+
+// Sandboxes
+
+export const sandboxTemplates = pgTable(
+  "cabricode_sandbox_templates",
+  {
+    /** Made before the row, because the secret is encrypted for it. */
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description").notNull().default(""),
+    driver: text("driver").notNull().$type<CabriCodeSandboxDriver>(),
+    provisionerUrl: text("provisioner_url").notNull(),
+    secretEncrypted: text("secret_encrypted").notNull(),
+    /** A `CabriCodeSandboxConfig` as JSON. */
+    configJson: text("config_json").notNull(),
+    maxConcurrentPerUser: integer("max_concurrent_per_user").notNull().default(2),
+    maxConcurrentPerOrg: integer("max_concurrent_per_org").notNull().default(10),
+    defaultGrantAccessLevel: text("default_grant_access_level")
+      .notNull()
+      .default("operate")
+      .$type<CabriCodeGrantAccessLevel>(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdByUserId: createdByUserId(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_sandbox_templates_slug").on(table.orgId, table.slug),
+    check("cabricode_sandbox_templates_name", sql`char_length(${table.name}) between 1 and 120`),
+    check(
+      "cabricode_sandbox_templates_slug_form",
+      sql`${table.slug} ~ '^[a-z0-9][a-z0-9-]{0,62}$'`,
+    ),
+    check("cabricode_sandbox_templates_description", sql`char_length(${table.description}) <= 500`),
+    check("cabricode_sandbox_templates_driver", sql`${table.driver} in ('webhook')`),
+    check(
+      "cabricode_sandbox_templates_per_user",
+      sql`${table.maxConcurrentPerUser} between 1 and 20`,
+    ),
+    check(
+      "cabricode_sandbox_templates_per_org",
+      sql`${table.maxConcurrentPerOrg} between 1 and 500`,
+    ),
+    check(
+      "cabricode_sandbox_templates_access",
+      sql`${table.defaultGrantAccessLevel} in ('connect', 'operate', 'admin')`,
+    ),
+  ],
+);
+
+/** Rows stay once their sandbox has ended, to say who ran what. */
+export const sandboxInstances = pgTable(
+  "cabricode_sandbox_instances",
+  {
+    id: text("id").primaryKey(),
+    templateId: text("template_id").references(() => sandboxTemplates.id, {
+      onDelete: "set null",
+    }),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    requestedByUserId: text("requested_by_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    repoUrl: text("repo_url"),
+    branch: text("branch"),
+    environmentId: text("environment_id"),
+    externalId: text("external_id"),
+    status: text("status").notNull().$type<CabriCodeSandboxStatus>(),
+    idleExpiresAt: instant("idle_expires_at").notNull(),
+    maxExpiresAt: instant("max_expires_at").notNull(),
+    /** Once it is stopping, when that was asked for. */
+    lastActivityAt: instant("last_activity_at").notNull(),
+    errorMessage: text("error_message"),
+    stoppedAt: instant("stopped_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    index("cabricode_sandbox_instances_org").on(table.orgId, table.status),
+    index("cabricode_sandbox_instances_requester").on(
+      table.orgId,
+      table.requestedByUserId,
+      table.status,
+    ),
+    index("cabricode_sandbox_instances_idle").on(table.status, table.idleExpiresAt),
+    index("cabricode_sandbox_instances_lifetime").on(table.status, table.maxExpiresAt),
+    // Deleting a template or an account looks these up.
+    index("cabricode_sandbox_instances_template").on(table.templateId),
+    index("cabricode_sandbox_instances_user").on(table.requestedByUserId),
+    check(
+      "cabricode_sandbox_instances_status",
+      sql`${table.status} in ('provisioning', 'running', 'stopping', 'stopped', 'failed')`,
+    ),
+    check("cabricode_sandbox_instances_label", sql`char_length(${table.label}) between 1 and 120`),
+    check("cabricode_sandbox_instances_branch", sql`char_length(${table.branch}) <= 120`),
+    check("cabricode_sandbox_instances_error", sql`char_length(${table.errorMessage}) <= 500`),
   ],
 );

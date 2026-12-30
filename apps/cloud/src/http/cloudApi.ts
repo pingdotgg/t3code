@@ -8,6 +8,7 @@ import {
   CabriCodePrincipal,
   CabriCodeRateLimitError,
   CabriCodeSessionAuth,
+  CabriCodeValidationError,
   SHARED_THREAD_MAX_BYTES,
 } from "@t3tools/contracts/cabricodeCloud";
 import * as Context from "effect/Context";
@@ -39,6 +40,7 @@ import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
 import * as PresenceHub from "../multiplayer/PresenceHub.ts";
+import * as Sandboxes from "../sandboxes/Sandboxes.ts";
 import * as SharedThreads from "../sharing/SharedThreads.ts";
 import * as OrgSkills from "../skills/OrgSkills.ts";
 import { neverCache } from "./relayApi.ts";
@@ -562,6 +564,63 @@ const layerPresence = HttpApiBuilder.group(
   }),
 );
 
+/** A callback names a sandbox and an error, and anyone may send one. */
+const CALLBACK_MAX_BYTES = 64 * 1024;
+
+const layerSandboxes = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "sandboxesClient",
+  Effect.fnUntraced(function* (handlers) {
+    const sandboxes = yield* Sandboxes.Sandboxes;
+    const asMember = <A, E>(
+      use: (caller: Parameters<typeof sandboxes.launch>[0]) => Effect.Effect<A, E>,
+    ) => asAuditedCaller(({ userId }, headers) => use({ userId, headers }));
+    return handlers
+      .handle("listTemplates", ({ params }) =>
+        asMember((caller) =>
+          sandboxes
+            .listTemplates(caller, params.orgId)
+            .pipe(Effect.map((templates) => ({ templates }))),
+        ),
+      )
+      .handle("list", ({ params, query }) =>
+        asMember((caller) =>
+          sandboxes
+            .list(caller, params.orgId, query.all === true)
+            .pipe(Effect.map((found) => ({ sandboxes: found }))),
+        ),
+      )
+      .handle("launch", ({ params, payload }) =>
+        asMember((caller) => sandboxes.launch(caller, params.orgId, payload)),
+      )
+      .handle("heartbeat", ({ params }) =>
+        asMember((caller) => sandboxes.heartbeat(caller, params)),
+      )
+      .handle("stop", ({ params }) => asMember((caller) => sandboxes.stop(caller, params)))
+      .handleRaw(
+        "callback",
+        // Raw, because the signature is over the bytes that were sent.
+        Effect.fn("CloudApi.sandboxCallback")(function* ({ params, request }) {
+          const body = yield* request.text.pipe(
+            Effect.provideService(
+              HttpIncomingMessage.MaxBodySize,
+              ByteSize.bytes(CALLBACK_MAX_BYTES),
+            ),
+            Effect.tapError((error) => Effect.logDebug("Reading a callback failed", error)),
+            Effect.mapError(
+              () => new CabriCodeValidationError({ detail: "The callback's body cannot be read." }),
+            ),
+          );
+          yield* sandboxes.receiveCallback(params.instanceId, {
+            timestamp: request.headers["x-cabricode-timestamp"],
+            signature: request.headers["x-cabricode-signature-256"],
+            body,
+          });
+        }, CloudDb.dieOnDatabaseError),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
   Layer.provide([
     layerBootstrap,
@@ -581,6 +640,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerGuestPolicy,
     layerHandoffs,
     layerPresence,
+    layerSandboxes,
   ]),
   Layer.provide([layerAuth, layerSessionAuth]),
 );

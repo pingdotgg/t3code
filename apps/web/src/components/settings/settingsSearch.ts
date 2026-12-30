@@ -1710,6 +1710,13 @@ const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "cloud-sandboxes",
+    title: msg("Cloud sandboxes"),
+    to: "/settings/access",
+    searchTerms: [msg("ephemeral machines launch template stop extend organization")],
+    cloudOnly: true,
+  },
+  {
     id: "shared-snapshots",
     title: msg("Shared snapshots"),
     to: "/settings/access",

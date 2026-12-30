@@ -48,6 +48,7 @@ describe("the command palette", () => {
       "Policies",
       "Appearance",
       "Skills",
+      "Sandboxes",
       "Users",
       "Single sign-on",
       "Audit logs",

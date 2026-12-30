@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts/cabricodeCloud";
 import * as HttpApi from "effect/http-api/HttpApi";
 
-it("requires a credential on every cloud endpoint except setup, invitation previews, sign-in providers and shared links", () => {
+it("requires a credential on every cloud endpoint except setup, invitation previews, sign-in providers, shared links and signed sandbox callbacks", () => {
   const open: Array<string> = [];
   const guarded: Array<string> = [];
   const sessionOnly: Array<string> = [];
@@ -28,6 +28,7 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "GET /v1/invitations/:id/preview",
     "GET /v1/auth/sso-providers",
     "GET /v1/shared-threads/:snapshotId",
+    "POST /v1/sandboxes/:instanceId/callback",
   ]);
   // An agent holds API keys and machine credentials, and must not be able to publish with them,
   // speak for the person, nor take over the account.
@@ -51,6 +52,11 @@ it("requires a credential on every cloud endpoint except setup, invitation previ
     "POST /v1/orgs/:orgId/presence",
     "GET /v1/orgs/:orgId/presence",
     "DELETE /v1/orgs/:orgId/presence",
+    "GET /v1/orgs/:orgId/sandbox-templates",
+    "GET /v1/orgs/:orgId/sandboxes",
+    "POST /v1/orgs/:orgId/sandboxes",
+    "POST /v1/orgs/:orgId/sandboxes/:instanceId/heartbeat",
+    "POST /v1/orgs/:orgId/sandboxes/:instanceId/stop",
   ]);
   expect(guarded).toContain("GET /v1/orgs/:orgId/issues/stream");
   expect(guarded).toContain("GET /v1/orgs/:orgId/skills");

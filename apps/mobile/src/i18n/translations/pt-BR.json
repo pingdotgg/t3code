@@ -8479,5 +8479,10 @@
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
   "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
-  "c8145a1f7a638f34": ["Em ", ["environments"], ", eles podem entrar de novo pelo CabriCode Cloud, porque a aprovação está desativada."]
+  "c8145a1f7a638f34": ["Em ", ["environments"], ", eles podem entrar de novo pelo CabriCode Cloud, porque a aprovação está desativada."],
+  "1e52176319241b59": "Iniciando",
+  "feb80f06a9336470": "Em execução",
+  "183208d50e503624": "Parando",
+  "229fa88e55c92e60": "Parado",
+  "9951ba29e246239b": "Falhou"
 }

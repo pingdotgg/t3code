@@ -27,6 +27,7 @@ import { IssuesPage } from "./pages/Issues";
 import { OrganizationsPage } from "./pages/Organizations";
 import { OverviewPage } from "./pages/Overview";
 import { PoliciesPage } from "./pages/Policies";
+import { SandboxesPage } from "./pages/Sandboxes";
 import { SharedThreadsPage } from "./pages/SharedThreads";
 import { SkillsPage } from "./pages/Skills";
 import { SsoProvidersPage } from "./pages/SsoProviders";
@@ -127,6 +128,12 @@ const skillsRoute = createRoute({
   path: "/skills",
   component: SkillsPage,
 });
+
+const sandboxesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sandboxes",
+  component: SandboxesPage,
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
@@ -167,6 +174,7 @@ const routeTree = rootRoute.addChildren([
   policiesRoute,
   appearanceRoute,
   skillsRoute,
+  sandboxesRoute,
   usersRoute,
   ssoRoute,
   auditLogsRoute,

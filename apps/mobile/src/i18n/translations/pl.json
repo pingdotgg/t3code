@@ -9144,5 +9144,10 @@
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
   "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
-  "c8145a1f7a638f34": ["W: ", ["environments"], " mogą zalogować się ponownie przez CabriCode Cloud, bo zatwierdzanie jest wyłączone."]
+  "c8145a1f7a638f34": ["W: ", ["environments"], " mogą zalogować się ponownie przez CabriCode Cloud, bo zatwierdzanie jest wyłączone."],
+  "1e52176319241b59": "Uruchamianie",
+  "feb80f06a9336470": "Działa",
+  "183208d50e503624": "Zatrzymywanie",
+  "229fa88e55c92e60": "Zatrzymany",
+  "9951ba29e246239b": "Niepowodzenie"
 }

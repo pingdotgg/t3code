@@ -4,6 +4,7 @@
  * `apps/server` attaches, so the tracker driver passes them through unchanged.
  */
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -22,7 +23,10 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { CABRICODE_DEVICE_LABEL_MAX_LENGTH } from "./cabricodeEnvironment.ts";
+import {
+  CABRICODE_DEVICE_LABEL_MAX_LENGTH,
+  CabriCodeGrantAccessLevel,
+} from "./cabricodeEnvironment.ts";
 import {
   IssueCandidates,
   IssueCommentInput,
@@ -946,6 +950,135 @@ export const CabriCodePresenceList = Schema.Struct({
 });
 export type CabriCodePresenceList = typeof CabriCodePresenceList.Type;
 
+// Sandboxes
+
+/** What creates and stops an org's sandboxes. */
+export const CabriCodeSandboxDriver = Schema.Literals(["webhook"]);
+export type CabriCodeSandboxDriver = typeof CabriCodeSandboxDriver.Type;
+
+/** All but the last two count against the limits of a template. */
+export const CabriCodeSandboxStatus = Schema.Literals([
+  "provisioning",
+  "running",
+  "stopping",
+  "stopped",
+  "failed",
+]);
+export type CabriCodeSandboxStatus = typeof CabriCodeSandboxStatus.Type;
+
+const NoControlCharacters = Schema.isPattern(/^\P{Cc}*$/u);
+const SandboxText = (maxLength: number) =>
+  TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength), NoControlCharacters);
+export const CabriCodeSandboxName = SandboxText(120);
+const SandboxRepoUrl = SandboxText(2_048);
+const SandboxSize = (maximum: number) =>
+  Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(maximum));
+const SandboxMinutes = (minimum: number, maximum: number, byDefault: number) =>
+  Schema.Int.check(Schema.isBetween({ minimum, maximum })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(byDefault)),
+  );
+
+/** Everything but the two times is for the provisioner to act on. */
+export const CabriCodeSandboxConfig = Schema.Struct({
+  image: Schema.optionalKey(SandboxText(512)),
+  cpuCores: Schema.optionalKey(SandboxSize(256)),
+  memoryGb: Schema.optionalKey(SandboxSize(4_096)),
+  diskGb: Schema.optionalKey(SandboxSize(65_536)),
+  /** Without a heartbeat for this long, the sandbox is stopped. */
+  idleTimeoutMinutes: SandboxMinutes(5, 1_440, 60),
+  /** The sandbox is stopped after this long, whatever happens in it. */
+  maxLifetimeMinutes: SandboxMinutes(15, 10_080, 480),
+  /** Addresses that a repository has to be, or be under. Without them, any https:// one will do. */
+  allowedRepos: Schema.optionalKey(
+    Schema.Array(SandboxRepoUrl).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  ),
+  region: Schema.optionalKey(SandboxText(120)),
+  /** Not for secrets: the org's administrators and its compliance tokens read them. */
+  envDefaults: Schema.optionalKey(
+    Schema.Record(
+      Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)),
+      Schema.String.check(Schema.isMaxLength(4_096), NoControlCharacters),
+    ).check(Schema.isMaxProperties(50)),
+  ),
+});
+export type CabriCodeSandboxConfig = typeof CabriCodeSandboxConfig.Type;
+
+/** What a member picks from. Never says where the provisioner is, nor the environment defaults. */
+export const CabriCodeSandboxTemplateSummary = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: Schema.String,
+  slug: Schema.String,
+  description: Schema.String,
+  config: CabriCodeSandboxConfig.mapFields(Struct.omit(["envDefaults"])),
+  maxConcurrentPerUser: PositiveInt,
+  maxConcurrentPerOrg: PositiveInt,
+  defaultGrantAccessLevel: CabriCodeGrantAccessLevel,
+});
+export type CabriCodeSandboxTemplateSummary = typeof CabriCodeSandboxTemplateSummary.Type;
+
+export const CabriCodeSandbox = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  orgId: CabriCodeOrgId,
+  /** Null once the template is deleted, which only a sandbox that has ended allows. */
+  templateId: Schema.NullOr(Schema.String),
+  templateName: Schema.NullOr(Schema.String),
+  requestedByUserId: Schema.String,
+  requestedByName: Schema.String,
+  requestedByEmail: Schema.String,
+  label: Schema.String,
+  repoUrl: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  /** What the provisioner says it runs as. A label, which grants nothing. */
+  environmentId: Schema.NullOr(Schema.String),
+  /** The provisioner's own name for it. */
+  externalId: Schema.NullOr(Schema.String),
+  status: CabriCodeSandboxStatus,
+  idleExpiresAt: IsoDateTime,
+  maxExpiresAt: IsoDateTime,
+  lastActivityAt: IsoDateTime,
+  errorMessage: Schema.NullOr(Schema.String),
+  stoppedAt: Schema.NullOr(IsoDateTime),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeSandbox = typeof CabriCodeSandbox.Type;
+
+export const CabriCodeSandboxLaunchInput = Schema.Struct({
+  templateId: TrimmedNonEmptyString,
+  label: CabriCodeSandboxName,
+  repoUrl: Schema.optional(SandboxRepoUrl),
+  /** Neither an option of git nor a name that git refuses. */
+  branch: Schema.optional(
+    Schema.String.check(
+      Schema.isMaxLength(120),
+      Schema.isPattern(/^(?![-/.])(?!.*\.\.)[^\s~^:?*[\\\p{Cc}]+$/u),
+    ),
+  ),
+});
+export type CabriCodeSandboxLaunchInput = typeof CabriCodeSandboxLaunchInput.Type;
+
+/** What a provisioner may call itself or its sandbox. */
+const SandboxExternalName = SandboxText(200);
+
+/** The answer to `create`. Without a status, the provisioner reports back once it is running. */
+export const CabriCodeSandboxCreateAnswer = Schema.Struct({
+  externalId: SandboxExternalName,
+  status: Schema.optional(Schema.Literals(["provisioning", "running"])),
+  environmentId: Schema.optional(Schema.NullOr(SandboxExternalName)),
+});
+export type CabriCodeSandboxCreateAnswer = typeof CabriCodeSandboxCreateAnswer.Type;
+
+/** What a provisioner reports later, signed with the template's secret. */
+export const CabriCodeSandboxCallbackInput = Schema.Struct({
+  status: Schema.Literals(["running", "stopped", "failed"]),
+  /** Checked against the address when present: every sandbox of a template shares one secret. */
+  instanceId: Schema.optional(Schema.String),
+  externalId: Schema.optional(Schema.NullOr(SandboxExternalName)),
+  environmentId: Schema.optional(Schema.NullOr(SandboxExternalName)),
+  errorMessage: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type CabriCodeSandboxCallbackInput = typeof CabriCodeSandboxCallbackInput.Type;
+
 const OrgParams = { orgId: CabriCodeOrgId };
 const ScopeParams = { scopeKey: CabriCodeIssueScopeKey };
 const IssueParams = { ...ScopeParams, issueKey: CabriCodeIssueKey };
@@ -1316,6 +1449,53 @@ const PresenceGroup = HttpApiGroup.make("presenceClient")
   )
   .middleware(CabriCodeSessionAuth);
 
+const SandboxParams = { ...OrgParams, instanceId: TrimmedNonEmptyString };
+/** Conflicts are a suspended org, a limit that is reached, or a sandbox that has ended. */
+const SandboxErrors = [...WriteErrors, CabriCodeConflictError] as const;
+
+const SandboxesClientGroup = HttpApiGroup.make("sandboxesClient")
+  .add(
+    HttpApiEndpoint.get("listTemplates", "/v1/orgs/:orgId/sandbox-templates", {
+      params: OrgParams,
+      success: Schema.Struct({ templates: Schema.Array(CabriCodeSandboxTemplateSummary) }),
+      error: ReadErrors,
+    }),
+    // The caller's own, active ones first. `all` is for the org's owners and admins.
+    HttpApiEndpoint.get("list", "/v1/orgs/:orgId/sandboxes", {
+      params: OrgParams,
+      query: { all: Schema.optional(Schema.Boolean) },
+      success: Schema.Struct({ sandboxes: Schema.Array(CabriCodeSandbox) }),
+      error: WriteErrors,
+    }),
+    HttpApiEndpoint.post("launch", "/v1/orgs/:orgId/sandboxes", {
+      params: OrgParams,
+      payload: CabriCodeSandboxLaunchInput,
+      success: CabriCodeSandbox,
+      error: SandboxErrors,
+    }),
+    HttpApiEndpoint.post("heartbeat", "/v1/orgs/:orgId/sandboxes/:instanceId/heartbeat", {
+      params: SandboxParams,
+      success: CabriCodeSandbox,
+      error: SandboxErrors,
+    }),
+    HttpApiEndpoint.post("stop", "/v1/orgs/:orgId/sandboxes/:instanceId/stop", {
+      params: SandboxParams,
+      success: CabriCodeSandbox,
+      error: SandboxErrors,
+    }),
+  )
+  .middleware(CabriCodeSessionAuth)
+  .add(
+    // No middleware: the signature of the template's provisioner is the credential.
+    HttpApiEndpoint.post("callback", "/v1/sandboxes/:instanceId/callback", {
+      params: { instanceId: TrimmedNonEmptyString },
+      payload: CabriCodeSandboxCallbackInput,
+      success: HttpApiSchema.NoContent,
+      // A conflict is a sandbox that has ended here, which the provisioner should take down.
+      error: [CabriCodeAuthError, CabriCodeValidationError, CabriCodeConflictError],
+    }),
+  );
+
 export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   BootstrapGroup,
   InvitationsGroup,
@@ -1334,5 +1514,6 @@ export const CabriCodeCloudApi = HttpApi.make("CabriCodeCloudApi").add(
   GuestPolicyGroup,
   HandoffsGroup,
   PresenceGroup,
+  SandboxesClientGroup,
 );
 export type CabriCodeCloudApi = typeof CabriCodeCloudApi;

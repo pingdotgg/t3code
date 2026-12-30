@@ -1,5 +1,6 @@
 import type {
   CabriCodeAdminEnvironmentQuery,
+  CabriCodeAdminSandboxQuery,
   CabriCodeAnalyticsQuery,
   CabriCodeAnalyticsSeatsQuery,
   CabriCodeAuditLogQuery,
@@ -19,8 +20,8 @@ import { callAdmin, listSignInProviders } from "./adminApi";
 const PAGE_SIZE = 50;
 /** Tunnels come and go without anyone touching the dashboard. */
 const LIVE_REFRESH_MS = 30_000;
-/** The server sends what is due about as often. */
-const DELIVERY_REFRESH_MS = 5_000;
+/** For what is under way: a delivery that is due, or a sandbox that starts or stops. */
+const PENDING_REFRESH_MS = 5_000;
 
 export const makeQueryClient = () => {
   const queryClient: QueryClient = new QueryClient({
@@ -186,6 +187,33 @@ export const orgSkillsQuery = (orgId: CabriCodeOrgId) =>
     select: ({ skills }) => skills,
   });
 
+export const sandboxTemplatesQuery = (orgId: CabriCodeOrgId) =>
+  queryOptions({
+    queryKey: ["sandbox-templates", orgId],
+    queryFn: ({ signal }) =>
+      callAdmin((client) => client.sandboxesAdmin.listTemplates({ params: { orgId } }), signal),
+    select: ({ templates }) => templates,
+  });
+
+export const sandboxesQuery = (query: Pick<CabriCodeAdminSandboxQuery, "orgId" | "status">) =>
+  infiniteQueryOptions({
+    queryKey: ["sandboxes", query],
+    queryFn: ({ signal, pageParam }) =>
+      callAdmin(
+        (client) =>
+          client.sandboxesAdmin.list({ query: { ...query, limit: PAGE_SIZE, cursor: pageParam } }),
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+    refetchInterval: ({ state }) =>
+      state.data?.pages.some(({ items }) =>
+        items.some(({ status }) => status === "provisioning" || status === "stopping"),
+      )
+        ? PENDING_REFRESH_MS
+        : LIVE_REFRESH_MS,
+  });
+
 export const environmentsQuery = (query: CabriCodeAdminEnvironmentQuery) =>
   queryOptions({
     queryKey: ["environments", query],
@@ -266,7 +294,7 @@ export const webhookDeliveriesQuery = (webhookId: string) =>
     getNextPageParam: (page) => page.nextCursor,
     refetchInterval: ({ state }) =>
       state.data?.pages.some(({ items }) => items.some(({ status }) => status === "pending"))
-        ? DELIVERY_REFRESH_MS
+        ? PENDING_REFRESH_MS
         : false,
   });
 

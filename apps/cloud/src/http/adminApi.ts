@@ -24,7 +24,10 @@ import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
 import * as Handoffs from "../multiplayer/Handoffs.ts";
 import * as OrgSkills from "../skills/OrgSkills.ts";
+import * as Sandboxes from "../sandboxes/Sandboxes.ts";
+import * as SandboxTemplates from "../sandboxes/SandboxTemplates.ts";
 import { answerRateLimit } from "./cloudApi.ts";
+import { neverCache } from "./relayApi.ts";
 
 const DELETED = { deleted: true } as const;
 
@@ -501,6 +504,41 @@ const layerInstanceKeys = HttpApiBuilder.group(
   }),
 );
 
+const layerSandboxes = HttpApiBuilder.group(
+  CabriCodeAdminApi,
+  "sandboxesAdmin",
+  Effect.fnUntraced(function* (handlers) {
+    const templates = yield* SandboxTemplates.SandboxTemplates;
+    const sandboxes = yield* Sandboxes.Sandboxes;
+    return handlers
+      .handle("listTemplates", ({ params }) =>
+        asAdmin((caller) =>
+          templates.list(caller, params.orgId).pipe(Effect.map((found) => ({ templates: found }))),
+        ),
+      )
+      .handle("createTemplate", ({ params, payload }) =>
+        neverCache.pipe(
+          Effect.andThen(asAdmin((caller) => templates.create(caller, params.orgId, payload))),
+        ),
+      )
+      .handle("updateTemplate", ({ params, payload }) =>
+        asAdmin((caller) => templates.update(caller, params, payload)),
+      )
+      .handle("rotateSecret", ({ params }) =>
+        neverCache.pipe(
+          Effect.andThen(asAdmin((caller) => templates.rotateSecret(caller, params))),
+        ),
+      )
+      .handle("deleteTemplate", ({ params }) =>
+        asAdmin((caller) => templates.delete(caller, params)).pipe(Effect.as(DELETED)),
+      )
+      .handle("list", ({ query }) => asAdmin((caller) => sandboxes.adminList(caller, query)))
+      .handle("stop", ({ params }) =>
+        asAdmin((caller) => sandboxes.adminStop(caller, params.instanceId)),
+      );
+  }),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -524,6 +562,7 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerScimTokens,
     layerInstanceKeys,
     layerHandoffs,
+    layerSandboxes,
   ]),
   Layer.provide(AdminAuth.layer),
 );

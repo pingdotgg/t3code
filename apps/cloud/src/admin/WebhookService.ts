@@ -53,8 +53,6 @@ import { type Attempt, sendWebhook, webhookUrlProblem } from "./webhookRequest.t
 const DEFAULT_PAGE_SIZE = 50;
 /** The wait after each failed attempt. The one after the last of these is the final one. */
 const RETRY_SECONDS = [10, 30, 120, 600];
-/** For an attempt whose own time limit fails, so that no receiver holds up a round for good. */
-const ATTEMPT_TIMEOUT = "12 seconds";
 /** Longer than any attempt takes. One that a restart cut short is made again after it. */
 const LEASE = sql`now() + interval '60 seconds'`;
 const MAX_WEBHOOKS_AT_ONCE = 20;
@@ -327,11 +325,6 @@ export const layer = Layer.effect(
           }),
         ),
         Effect.catch(Effect.succeed),
-        Effect.timeoutOrElse({
-          duration: ATTEMPT_TIMEOUT,
-          orElse: () =>
-            Effect.succeed<Attempt>({ status: null, error: "The receiver took too long." }),
-        }),
       );
 
     /** Stops at a failure: what else waits for that receiver would likely fail too. */

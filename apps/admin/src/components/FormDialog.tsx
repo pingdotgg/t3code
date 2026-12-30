@@ -95,10 +95,13 @@ export function FormDialog<Result>({
                   {description}
                 </Dialog.Description>
               </div>
-              <div className={DIALOG_PANEL}>
-                {children}
-                {save.isError && <ErrorNotice error={save.error} />}
-              </div>
+              <div className={DIALOG_PANEL}>{children}</div>
+              {/* Not in the panel, where a long form would scroll it out of sight. */}
+              {save.isError && (
+                <div className="px-6 pb-4">
+                  <ErrorNotice error={save.error} />
+                </div>
+              )}
               <div className={DIALOG_FOOTER}>
                 <Dialog.Close render={<Button />}>Cancel</Dialog.Close>
                 <Button type="submit" variant="primary" disabled={save.isPending}>

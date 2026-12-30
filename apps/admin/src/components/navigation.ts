@@ -1,6 +1,7 @@
 import {
   BarChart3Icon,
   BookOpenIcon,
+  BoxIcon,
   Building2Icon,
   CircleDotIcon,
   KeyRoundIcon,
@@ -66,6 +67,12 @@ const PAGES = [
     label: "Skills",
     icon: BookOpenIcon,
     keywords: "prompts prompt library agent profiles teams share",
+  },
+  {
+    to: "/sandboxes",
+    label: "Sandboxes",
+    icon: BoxIcon,
+    keywords: "ephemeral templates instances provisioner webhook launch stop quota",
   },
   {
     to: "/users",
