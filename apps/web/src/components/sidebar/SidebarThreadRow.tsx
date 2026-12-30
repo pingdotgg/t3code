@@ -61,7 +61,6 @@ import {
 import {
   memo,
   Fragment,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -508,23 +507,20 @@ function SnoozeMenuButton(props: {
   // Keep a native tab stop in every row. A reverse Tab or direct focus can
   // land on the button before the row has ever been hovered or focused.
   const transferFocus = useRef(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
   const ready = props.prepare !== false || open;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore DOM focus before paint when the menu replaces the native button
-  useLayoutEffect(() => {
-    if (ready && transferFocus.current) {
-      transferFocus.current = false;
-      const button = buttonRef.current;
-      const doc = button?.ownerDocument;
-      if (button && doc && (!doc.activeElement || doc.activeElement === doc.body)) {
-        button.focus({ preventScroll: true });
-      }
+  // Attach only to the prepared trigger so cold rows need no layout effect.
+  const restoreFocus = (button: HTMLButtonElement | null) => {
+    if (!button || !transferFocus.current) return;
+    transferFocus.current = false;
+    const doc = button.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) {
+      button.focus({ preventScroll: true });
     }
-  }, [ready]);
+  };
   const button = (
     <button
       type="button"
-      ref={buttonRef}
+      ref={ready ? restoreFocus : undefined}
       {...(!ready && {
         "aria-haspopup": "menu" as const,
         "aria-expanded": false,
@@ -1303,9 +1299,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   // Defer each menu root until the first interaction with its row. Keep it
   // mounted from then on so the menu owns the original press and key events.
-  const [snoozePrepared, setSnoozePrepared] = useState(!props.deferGroupMenus);
+  const [actionsPrepared, setActionsPrepared] = useState(!props.deferGroupMenus);
   // Growing the group must not replace a mounted trigger under keyboard focus.
-  if (!props.deferGroupMenus && !snoozePrepared) setSnoozePrepared(true);
+  if (!props.deferGroupMenus && !actionsPrepared) setActionsPrepared(true);
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the
@@ -1340,14 +1336,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const prepareSnooze =
-    showSnoozeButton && !snoozePrepared
-      ? (event: ReactPointerEvent | ReactFocusEvent) => {
-          if (!("pointerType" in event) || event.pointerType !== "touch") setSnoozePrepared(true);
-        }
-      : undefined;
+  // Eligibility can change under a stationary pointer. Remember interaction
+  // even when Snooze is unavailable so the next visible control has its icon.
+  const prepareActions = !actionsPrepared
+    ? (event: ReactPointerEvent | ReactFocusEvent) => {
+        if (!("pointerType" in event) || event.pointerType !== "touch") setActionsPrepared(true);
+      }
+    : undefined;
   const handleSnoozeOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) setSnoozePrepared(true);
+    if (nextOpen) setActionsPrepared(true);
     setSnoozeMenuOpen(nextOpen);
   };
   const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
@@ -2035,8 +2032,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               onClick={handleClick}
-              onFocusCapture={prepareSnooze}
-              onPointerOverCapture={prepareSnooze}
+              onFocusCapture={prepareActions}
+              onPointerOverCapture={prepareActions}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
@@ -2191,7 +2188,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   >
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
-                        prepare={snoozePrepared}
+                        prepare={actionsPrepared}
                         open={snoozeMenuOpen}
                         onOpenChange={handleSnoozeOpenChange}
                         onSnooze={handleSnoozePreset}
@@ -2218,7 +2215,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                           </>
                         }
                       >
-                        <CheckIcon className="size-3" />
+                        {actionsPrepared ? <CheckIcon className="size-3" /> : null}
                       </SharedTooltipTrigger>
                     ) : null}
                   </span>
