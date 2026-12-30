@@ -4,14 +4,18 @@ Choose **Set up** on Welcome or **Settings → Providers → Claude Code**. Choo
 
 ## Multiple accounts and presets
 
-Isolate separate Claude accounts or router presets with distinct `CLAUDE_CONFIG_DIR` directories:
+Add a second Claude account with **Add provider** in **Settings → Providers**, then sign in from its settings. Each added account gets its own **Config folder**, so signing in to one leaves the others signed in. Settings, skills and sessions are kept per folder too.
+
+If two accounts share a **Config folder**, the last sign-in replaces the other. This can affect accounts added in older versions, where an empty field meant `~/.claude`: set a different folder on one of them and sign in again.
+
+To use a folder you signed in to yourself, create it with `CLAUDE_CONFIG_DIR`:
 
 ```bash
 mkdir -p ~/.claude_personal
 CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
 ```
 
-Add a second Claude instance with **Add provider** in **Settings → Providers**, pointing **Config folder** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
+Then point **Config folder** to `~/.claude_personal`. To share the default login, enter `~/.claude`. Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 
 - Existing threads can only switch between Claude instances sharing the same config directory.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).

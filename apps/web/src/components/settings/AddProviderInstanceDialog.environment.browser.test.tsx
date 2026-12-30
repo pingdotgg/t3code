@@ -192,7 +192,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "claudeAgent",
         enabled: true,
         displayName: "Claude 2",
-        config: { binaryPath: "/opt/claude" },
+        config: { binaryPath: "/opt/claude", homePath: "~/.claude-claude_work" },
       },
     });
     expect(actions.onOpenChange).not.toHaveBeenCalled();

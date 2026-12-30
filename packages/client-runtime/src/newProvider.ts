@@ -75,6 +75,7 @@ import {
 
 const ACP_REGISTRY_DRIVER = "acpRegistry";
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
 /** What Add provider lists on mobile. */
 export interface NewProviderOption extends Pick<
@@ -241,6 +242,36 @@ export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceCo
     ...(config !== undefined && Object.keys(config).length > 0 ? { config } : {}),
     ...(environment.length > 0 ? { environment } : {}),
   };
+}
+
+/**
+ * The config folder a new Claude account gets when none is entered. Claude Code keeps one sign-in per
+ * folder, so accounts that share the default one replace each other's. Undefined for the first
+ * account, which uses the machine's own Claude, and where a policy sets the folder.
+ */
+export const newClaudeConfigFolder = (
+  driver: ProviderDriverKind,
+  instanceId: string,
+  locks: { readonly configKeys: ReadonlySet<string> } | undefined,
+): string | undefined =>
+  driver !== CLAUDE_DRIVER ||
+  instanceId === defaultInstanceIdForDriver(driver) ||
+  locks?.configKeys.has("homePath")
+    ? undefined
+    : `~/.claude-${instanceId}`;
+
+/** Keeps a new Claude account's sign-in apart, unless the user chose where it goes. */
+export function withNewClaudeConfigFolder(
+  instance: ProviderInstanceConfig,
+  instanceId: string,
+  locks: { readonly configKeys: ReadonlySet<string> } | undefined,
+): ProviderInstanceConfig {
+  const homePath = newClaudeConfigFolder(instance.driver, instanceId, locks);
+  return homePath === undefined ||
+    readProviderConfigText(instance.config, "homePath") !== null ||
+    instance.environment?.some(({ name }) => name === "CLAUDE_CONFIG_DIR")
+    ? instance
+    : { ...instance, config: { ...configOf(instance), homePath } };
 }
 
 type ReadyEnvironment = ProvidersEnvironment & {
@@ -1080,8 +1111,9 @@ export function newProviderView(
       ? null
       : {
           instanceId: ProviderInstanceId.make(instanceId),
-          instance: edited,
+          instance: withNewClaudeConfigFolder(edited, instanceId, description?.locks),
         });
+  const configFolder = newClaudeConfigFolder(driver, instanceId, description?.locks);
   return {
     option,
     /** Such as "Codex", which a ChatGPT account runs on. */
@@ -1114,7 +1146,15 @@ export function newProviderView(
     /** Whether the user picks environments at all. */
     several: environments.length > 1,
     picked,
-    description,
+    description:
+      description === undefined || configFolder === undefined
+        ? description
+        : {
+            ...description,
+            configFields: description.configFields.map((field) =>
+              field.key === "homePath" ? { ...field, placeholder: configFolder } : field,
+            ),
+          },
     instanceId,
     idProblem,
     problems,

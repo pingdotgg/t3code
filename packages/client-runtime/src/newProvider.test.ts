@@ -75,6 +75,10 @@ describe("new provider", () => {
     expect(view(form, mac, mini).targets.chosen).toEqual([]);
     form = toggleNewProviderEnvironment(form, mac.environmentId);
     form = toggleNewProviderEnvironment(form, mini.environmentId);
+    // Claude keeps one sign-in per folder, so an account without one of its own replaces another's.
+    expect(view(form, mac, mini).sent?.instance.config).toEqual({
+      homePath: "~/.claude-claudeAgent_work_2",
+    });
     const { instance } = view(form, mac, mini).description!;
     form = updateNewProviderText(form, instance, "config.homePath", "~/.claude-work");
     expect(view(form, mac, mini).sent).toEqual({

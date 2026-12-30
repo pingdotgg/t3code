@@ -131,6 +131,8 @@ interface ProviderSettingsFormProps {
   readonly environmentId?: EnvironmentId | undefined;
   /** Only the fields that decide how it signs in, or only the others. All without it. */
   readonly part?: "signIn" | "launch" | undefined;
+  /** The config folder an empty field stands for, when it isn't the provider's usual one. */
+  readonly configFolder?: string | undefined;
 }
 
 function SecretSettingsControl({
@@ -435,6 +437,7 @@ export function ProviderSettingsForm({
   managed,
   environmentId,
   part,
+  configFolder,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
@@ -454,7 +457,11 @@ export function ProviderSettingsForm({
       {fields.map((field) => (
         <ProviderSettingsFieldRow
           key={field.key}
-          field={field}
+          field={
+            field.key === "homePath" && configFolder !== undefined
+              ? { ...field, placeholder: configFolder }
+              : field
+          }
           value={value}
           idPrefix={idPrefix}
           onChange={onChange}

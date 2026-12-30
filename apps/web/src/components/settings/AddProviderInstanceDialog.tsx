@@ -6,11 +6,13 @@ import {
   acpManualProblems,
   defaultNewProviderName,
   NEW_PROVIDER_DEFINITIONS,
+  newClaudeConfigFolder,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
   newProviderNameProblem,
   takenProviderInstanceIds,
+  withNewClaudeConfigFolder,
 } from "@t3tools/client-runtime/new-provider";
 import {
   deriveProviderInstanceRows,
@@ -455,7 +457,11 @@ export function AddProviderInstanceDialog({
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label }),
+      instance: withNewClaudeConfigFolder(
+        newProviderInstance({ ...draft, driver, label }),
+        instanceId,
+        driverLocks,
+      ),
     });
     setIsSaving(false);
     if (result._tag === "Failure") {
@@ -785,6 +791,7 @@ export function AddProviderInstanceDialog({
                               idPrefix={`add-provider-${key}`}
                               onChange={setConfig}
                               managed={managedFields}
+                              configFolder={newClaudeConfigFolder(driver, instanceId, driverLocks)}
                               environmentId={environmentId}
                             />
                           ) : null}
