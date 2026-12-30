@@ -22,8 +22,6 @@ import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
-  agentItemFilter,
-  answeredRunIds,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -296,23 +294,11 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       )
     )
       return yield* skip("prompt-cache-expired");
-    const continuationIds = projection.runs.flatMap((run) =>
-      run.restartContinuationOfRunId === undefined ? [] : [run.id],
-    );
-    const agentItems =
-      source.restartContinuationOfRunId === undefined
-        ? []
-        : (yield* threads.getThreadRecords(
-            input.threadId,
-            ["turnItems"],
-            agentItemFilter(continuationIds),
-          )).turnItems;
     const note = restartContinuationNote(
       source,
       projection.runs,
       projection.providerTurns,
       projection.attempts,
-      answeredRunIds(agentItems),
     );
     const noteText =
       note.work.length === 0

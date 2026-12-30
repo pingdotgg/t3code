@@ -165,13 +165,13 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
 
   // Cut after its agent acted on the note: only the work this run itself lost is still owed.
   const command = [{ kind: "shell" as const, id: "command", label: "sleep 900" }];
-  const cutAgain = { ...unstarted, restartCancelledBackgroundWork: command };
+  const cutAgain = {
+    ...unstarted,
+    restartCancelledBackgroundWork: command,
+    restartNoteRead: true as const,
+  };
   const cutTurns = [cutTurn, { ...turnFor(cutAgain), status: "cancelled" as const }];
-  const answered = new Set([cutAgain.id]);
-  assert.deepEqual(
-    restartContinuationNote(cutAgain, [cut, cutAgain], cutTurns, [], answered).work,
-    command,
-  );
+  assert.deepEqual(restartContinuationNote(cutAgain, [cut, cutAgain], cutTurns, []).work, command);
   assert.deepEqual(
     pendingRestartCancelledBackgroundWork({
       runs: [cut, cutAgain, later],
@@ -179,7 +179,6 @@ it("counts a prompted mid-turn or chained continuation as delivering the note", 
       compactionMessageIds: () => new Set(),
       run: later,
       attempts: [],
-      answered,
     }),
     command,
   );
