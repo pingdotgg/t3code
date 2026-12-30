@@ -2574,12 +2574,13 @@ code {
    when an element is first inserted, and ChatMarkdown leaves data-streaming off
    a reply it already showed until new text arrives, so remounting it (thread
    switch, virtualized scroll) never replays the fade. Opacity only, one shot,
-   no layout change. */
+   no layout change. Stepped, so a fade draws a few frames instead of one per
+   display refresh; the first step shows with the text. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-markdown[data-streaming] > *,
   .chat-markdown[data-streaming] .chat-markdown-shiki,
   .chat-markdown[data-streaming] .chat-markdown-mermaid {
-    transition: opacity 600ms ease-out;
+    transition: opacity 600ms steps(6, start);
 
     @starting-style {
       opacity: 0;
