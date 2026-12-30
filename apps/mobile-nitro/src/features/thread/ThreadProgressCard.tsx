@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  progressLanes,
   progressOverview,
   progressRow,
   progressStrip,
@@ -117,11 +118,33 @@ function ProgressRow({
   const display = progressRow(row, useMessages());
   const theme = useTheme();
   const color = progressColor(theme, row.state);
-  const dimmed = lane && row.state === "completed";
+  const completed = lane && row.state === "completed";
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
   const stats = [display.status, display.percent].filter(Boolean).join(" · ");
+  if (completed) {
+    return (
+      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6, paddingVertical: 4 }}>
+        <Icon name="checkmark" size={13} color={theme.done} />
+        <View layout={{ flex: 1, minWidth: 0 }}>
+          <Text fontSize={12} color={theme.secondary}>
+            {display.label}
+          </Text>
+          {!!display.detail && (
+            <Text fontSize={11} color={theme.muted}>
+              {display.detail}
+            </Text>
+          )}
+          {!!metrics && (
+            <Text fontSize={11} color={theme.muted}>
+              {metrics}
+            </Text>
+          )}
+        </View>
+      </View>
+    );
+  }
   return (
-    <View layout={{ gap: 5 }} style={dimmed ? { opacity: 0.7 } : undefined}>
+    <View layout={{ gap: 5 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
         <Text
@@ -313,20 +336,49 @@ export function ProgressTaskRows({
         <TransferDisplay task={task} />
         {lanes > 0 && subtree.visible && (
           <View ref={subtree.ref} layout={{ paddingTop: 2 }}>
-            {task.lanes.map((lane, index) => (
-              <BuildBranch key={lane.id} last={index === lanes - 1}>
-                <View
-                  layout={{ paddingHorizontal: 9, paddingVertical: 8 }}
-                  style={{ background: theme.subtle, cornerRadius: 10 }}
-                >
-                  <ProgressRow row={lane} lane />
-                </View>
-              </BuildBranch>
-            ))}
+            <BuildLanes task={task} />
           </View>
         )}
       </View>
     </BuildBranch>
+  );
+}
+
+function BuildLanes({ task }: { task: ProgressTaskSnapshot }) {
+  const theme = useTheme();
+  const { active, completed, completedLabel } = progressLanes(task, useMessages());
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      {active.map((lane, index) => (
+        <BuildBranch key={lane.id} last={index === active.length - 1}>
+          <View layout={{ paddingLeft: 5, paddingVertical: 3 }}>
+            <ProgressRow row={lane} lane />
+          </View>
+        </BuildBranch>
+      ))}
+      {completed.length > 0 && (
+        <View layout={{ paddingTop: 4 }}>
+          <Pressable
+            accessibilityTitle={completedLabel}
+            onPress={() => setOpen(!open)}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36 }}
+          >
+            <Icon name={open ? "chevron.down" : "chevron.right"} size={12} color={theme.muted} />
+            <Text color={theme.muted} fontSize={12}>
+              {completedLabel}
+            </Text>
+          </Pressable>
+          {open && (
+            <View layout={{ paddingLeft: 18 }}>
+              {completed.map((lane) => (
+                <ProgressRow key={lane.id} lane row={lane} />
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -356,19 +408,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
           </View>
         )}
         <TransferDisplay task={task} />
-        {lanes > 0 && (
-          <View layout={{ gap: 6 }}>
-            {task.lanes.map((lane) => (
-              <View
-                key={lane.id}
-                layout={{ paddingHorizontal: 9, paddingVertical: 7 }}
-                style={{ background: theme.groupedCard, cornerRadius: 9 }}
-              >
-                <ProgressRow row={lane} lane />
-              </View>
-            ))}
-          </View>
-        )}
+        {lanes > 0 && <BuildLanes key={task.id} task={task} />}
       </View>
     </View>
   );

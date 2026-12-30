@@ -1,3 +1,4 @@
+import { hostCpuPercent } from "./hostCpu.ts";
 import type {
   DesktopHostTelemetrySnapshot,
   ResourceMonitorProcessSample,
@@ -968,7 +969,7 @@ describe("buildResourceTelemetryHistory", () => {
       cpuTimeMs: 100,
       ioWriteBytes: 1_000,
       peakRssBytes: 2_048,
-      maxCpuPercent: 2,
+      maxCpuPercent: hostCpuPercent(2),
     });
     expect(reusedChild).toMatchObject({
       sampleCount: 1,

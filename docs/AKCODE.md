@@ -169,7 +169,7 @@ Network drives, symlinks, private AK Code data and protected locations are exclu
 
 Open **Tasks** to see what remains. The count includes completed tasks. Select **Completed** to review or hide them. Agents can call `t3_update_tasks` with a complete checklist and an optional integer `percent` for each step, such as `{"steps":[{"text":"Build","status":"completed"},{"text":"Upload","status":"running","percent":45}]}`.
 
-Select **%** next to **Tasks** above the composer to see progress for each task. Enter a value from 0 to 100 for an unfinished task, or clear it to follow the agent again. Edits stay on this device until the agent reports a change to that task. Completed tasks show 100%. Open **Thread Details** to review the latest checklist after a run ends.
+When an agent reports progress, the percentage appears automatically beside the task. Open **Thread Details** to review the latest checklist after a run ends.
 
 ![Remaining tasks with reported percentages and a completed count](./screenshots/ak-dark-remaining-tasks.png)
 
@@ -195,7 +195,11 @@ Open a file on a connected host to see bytes received and transfer speed. When t
 
 ### Active builds and history
 
-Compare two running builds above the composer. With one build, the summary can show two active lanes side by side. Expand the summary to see all builds, then select a lane count to show or hide that build’s lanes.
+Expand a build to see its active lanes under a single progress bar. Open **Completed** to review finished lanes. CPU is shown as a share of the host’s total capacity, so two busy logical cores on an eight-core machine read 25%.
+
+![Two active build lanes and a collapsed Completed section](./screenshots/ak-dark-active-lanes.png)
+
+When several builds are running, expand the summary and select a build’s lane count to show or hide its lanes.
 
 <p align="center">
   <img src="./screenshots/ak-dark-progress-eta.png" width="85%" alt="Two concurrent builds with separate progress, time estimates and resource use for each lane" />

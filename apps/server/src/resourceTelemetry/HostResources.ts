@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+import { hostCpuPercent, reportedCpuPercent } from "./hostCpu.ts";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type HostDiskIoSnapshot,
@@ -296,7 +297,10 @@ function normalizeNetworkStats(
   return rows.slice(0, 6);
 }
 
-function normalizeTopProcesses(procs: ProcessesReading | undefined): {
+function normalizeTopProcesses(
+  procs: ProcessesReading | undefined,
+  perCore: boolean,
+): {
   readonly processCount?: number;
   readonly runningProcessCount?: number;
   readonly topProcesses: ReadonlyArray<HostProcessEntry>;
@@ -318,7 +322,7 @@ function normalizeTopProcesses(procs: ProcessesReading | undefined): {
     if (pid === null || !name) continue;
     const cpuPercent =
       typeof proc.cpu === "number" && Number.isFinite(proc.cpu) && proc.cpu >= 0
-        ? Math.round(proc.cpu * 10) / 10
+        ? Math.round((perCore ? hostCpuPercent(proc.cpu) : reportedCpuPercent(proc.cpu)) * 10) / 10
         : 0;
     // systeminformation reports memRss in KiB.
     const memoryBytes = safeNonNegInt((proc.memRss ?? 0) * 1024) ?? 0;
@@ -1774,7 +1778,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     const swapUsedBytes = safeNonNegInt(probed.mem?.swapused);
     const diskIo = normalizeDiskIo(probed.fsStats);
     const network = normalizeNetworkStats(probed.networkStats);
-    const procInfo = normalizeTopProcesses(probed.processes);
+    // systeminformation uses host-wide deltas on Linux and Windows, and ps %cpu on macOS.
+    const procInfo = normalizeTopProcesses(probed.processes, platform === "darwin");
 
     return {
       ...snapshot,

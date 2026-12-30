@@ -1,10 +1,5 @@
+import { findLatestTaskList, taskProgressLabels } from "@t3tools/client-runtime/task-progress";
 import {
-  findLatestTaskList,
-  setTaskPercentage,
-  taskProgressLabels,
-} from "@t3tools/client-runtime/task-progress";
-import {
-  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
@@ -1770,7 +1765,6 @@ describe("findLatestTaskList", () => {
   });
 
   it("follows each task's report and resolves only matching agents in the reporting run", () => {
-    const environmentId = EnvironmentId.make("local");
     const active = withRun("running");
     const plan = active.plans[0]!;
     const agent = {
@@ -1795,7 +1789,7 @@ describe("findLatestTaskList", () => {
       completedAt: null,
       updatedAt: at,
     } satisfies OrchestrationV2Subagent;
-    const report = (percent: number, overrides = {}, agentId = agent.title) => {
+    const report = (percent: number, agentId = agent.title, showCompleted = false) => {
       const steps = [
         { ...plan.steps[0]!, percent: 50 },
         { ...plan.steps[1]!, percent, agentId },
@@ -1809,20 +1803,21 @@ describe("findLatestTaskList", () => {
           { ...agent, id: NodeId.make("old"), runId: RunId.make("old"), title: "/root/old" },
         ],
       })!;
-      return taskProgressLabels(progress, true, true, mSource, environmentId, overrides);
+      return taskProgressLabels(progress, true, mSource, showCompleted);
     };
-    expect(report(35).visibleRows.map((row) => row.value)).toEqual([35, 24]);
+    expect(report(35).visibleRows.map((row) => row.percentage)).toEqual(["35%", "24%"]);
     expect(report(35).percent).toBe(53);
-    const { rows } = report(35);
-    expect(rows.map((row) => row.value)).toEqual([100, 35, 24]);
+    const { visibleRows: rows } = report(35, agent.title, true);
+    expect(rows.map((row) => row.percentage)).toEqual([null, "35%", "24%"]);
     expect(rows[1]?.agent?.source.childThreadId).toBe(agent.childThreadId);
-    expect(report(35, {}, agent.nativeAgentId).rows[1]?.agent?.source).toBe(agent);
-    expect(report(35, {}, agent.id).rows[1]?.agent?.source).toBe(agent);
+    expect(report(35, agent.nativeAgentId).visibleRows[0]?.agent?.source).toBe(agent);
+    expect(report(35, agent.id).visibleRows[0]?.agent?.source).toBe(agent);
     expect(rows[2]?.agent).toBeNull();
-    const overrides = setTaskPercentage({}, rows[1]!.key, 80);
-    expect(report(35, overrides).rows.map((row) => row.value)).toEqual([100, 80, 24]);
-    expect(report(42, overrides).rows[1]?.value).toBe(42);
-    expect(report(35, setTaskPercentage(overrides, rows[1]!.key, null)).rows[1]?.value).toBe(35);
+    expect(report(42).visibleRows[0]?.percentage).toBe("42%");
+    const unreported = findLatestTaskList(active)!;
+    expect(
+      taskProgressLabels(unreported, false, mSource).visibleRows.map((row) => row.percentage),
+    ).toEqual([null, null]);
   });
 
   it("stops showing a step as running once its run has ended", () => {

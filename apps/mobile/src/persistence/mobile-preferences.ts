@@ -7,7 +7,6 @@ import { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import {
   type ClientSettings,
   ClientSettingsSchema,
-  TaskPercentageOverrides,
   type DiffColorScheme,
   type SidebarProjectGroupingMode,
   ToolCallVisibility,
@@ -47,7 +46,6 @@ const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unkno
 
 export { PullRequestListControls, PullRequestSavedView };
 const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
-const isTaskPercentageOverrides = Schema.is(TaskPercentageOverrides);
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
 
 export const IssueSavedView = Schema.Struct({
@@ -164,8 +162,6 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly markdownOpenMode?: ClientSettings["markdownOpenMode"];
-  readonly showTaskPercentage?: boolean;
-  readonly taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
   readonly diffIgnoreWhitespace?: boolean;
   readonly diffFilesCollapsed?: boolean;
   readonly diffColorScheme?: DiffColorScheme;
@@ -309,8 +305,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
     markdownOpenMode?: ClientSettings["markdownOpenMode"];
-    showTaskPercentage?: boolean;
-    taskPercentageOverrides?: ClientSettings["taskPercentageOverrides"];
     diffIgnoreWhitespace?: boolean;
     diffFilesCollapsed?: boolean;
     diffColorScheme?: DiffColorScheme;
@@ -455,10 +449,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (isMarkdownOpenMode(parsed.markdownOpenMode))
     preferences.markdownOpenMode = parsed.markdownOpenMode;
-  if (typeof parsed.showTaskPercentage === "boolean")
-    preferences.showTaskPercentage = parsed.showTaskPercentage;
-  if (isTaskPercentageOverrides(parsed.taskPercentageOverrides))
-    preferences.taskPercentageOverrides = parsed.taskPercentageOverrides;
   if (typeof parsed.diffIgnoreWhitespace === "boolean")
     preferences.diffIgnoreWhitespace = parsed.diffIgnoreWhitespace;
   if (typeof parsed.diffFilesCollapsed === "boolean")

@@ -1,40 +1,28 @@
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  parseTaskPercentage,
-  setTaskPercentage,
-  taskPercentageHint,
   taskProgressLabels,
   taskTitle,
   type TaskProgress,
   type TaskRow,
 } from "@t3tools/client-runtime/task-progress";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { msg, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   ListChecksIcon,
-  PercentIcon,
 } from "lucide-react";
 import { useState } from "react";
 
-import {
-  persistClientSettingsUpdate,
-  updateClientSettings,
-  useClientSettings,
-} from "../../hooks/useSettings";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { Button, InlineButton } from "../ui/button";
-import { Input } from "../ui/input";
-import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { InlineButton } from "../ui/button";
 import { Trace } from "../ui/trace";
 import { TaskStep } from "./TaskSteps";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -85,67 +73,6 @@ function TaskAgent({
   );
 }
 
-function TaskPercentage({ row }: { row: TaskRow }) {
-  const m = useMessages();
-  if (row.step.status === "completed") {
-    return <span className="pe-1 text-muted-foreground tabular-nums">{row.percentage}</span>;
-  }
-  const hint = m(taskPercentageHint);
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<label className="flex shrink-0 items-center gap-1 tabular-nums" />}>
-        <span className="w-14">
-          <Input
-            size="compact"
-            inputMode="numeric"
-            aria-label={row.step.text}
-            aria-description={hint}
-            defaultValue={row.manual ?? ""}
-            placeholder={row.reported === undefined ? "…" : String(row.reported)}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (event.key === "Escape") event.currentTarget.value = String(row.manual ?? "");
-              event.currentTarget.blur();
-            }}
-            onBlur={(event) => {
-              const field = event.currentTarget;
-              const value = parseTaskPercentage(field.value);
-              if (value === undefined) {
-                field.setCustomValidity(hint);
-                field.reportValidity();
-                field.setCustomValidity("");
-                field.value = String(row.manual ?? "");
-                return;
-              }
-              field.value = String(value ?? "");
-              if (value === (row.manual ?? null)) return;
-              void persistClientSettingsUpdate((current) => ({
-                ...current,
-                taskPercentageOverrides: setTaskPercentage(
-                  current.taskPercentageOverrides,
-                  row.key,
-                  value,
-                ),
-              })).catch(() => {
-                field.value = String(row.manual ?? "");
-                toastManager.add({
-                  type: "error",
-                  title: m(msg("An error occurred.")),
-                  description: row.step.text,
-                });
-              });
-            }}
-          />
-        </span>
-        %
-      </TooltipTrigger>
-      <TooltipPopup>{hint}</TooltipPopup>
-    </Tooltip>
-  );
-}
-
 function TaskChecklist({
   progress,
   environmentId,
@@ -158,58 +85,33 @@ function TaskChecklist({
   const [open, setOpen] = useState<boolean>();
   const [showCompleted, setShowCompleted] = useState(false);
   const expanded = open ?? surface === "full";
-  const showPercent = useClientSettings((settings) => settings.showTaskPercentage);
-  const overrides = useClientSettings((settings) => settings.taskPercentageOverrides);
-  const labels = taskProgressLabels(
-    progress,
-    expanded,
-    showPercent,
-    useMessages(),
-    environmentId,
-    overrides,
-    showCompleted,
-  );
+  const labels = taskProgressLabels(progress, expanded, useMessages(), showCompleted);
   const composer = surface === "composer";
   const Chevron = expanded ? ChevronUpIcon : ChevronDownIcon;
 
   return (
     <div className="min-w-0 text-xs text-foreground">
-      <div className="flex items-center gap-1 pe-1.5">
-        <button
-          type="button"
-          aria-label={labels.expand}
-          aria-description={labels.summary}
-          aria-expanded={expanded}
-          onClick={() => setOpen(!expanded)}
-          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-start hover:bg-foreground/5"
+      <button
+        type="button"
+        aria-label={labels.expand}
+        aria-description={labels.summary}
+        aria-expanded={expanded}
+        onClick={() => setOpen(!expanded)}
+        className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-start hover:bg-foreground/5"
+      >
+        <ListChecksIcon className="size-4 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 font-medium">{labels.title}</span>
+        <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">
+          {!expanded && labels.summary}
+        </span>
+        {labels.currentPercent && <span className="tabular-nums">{labels.currentPercent}</span>}
+        <span
+          className={cn("shrink-0 font-medium tabular-nums", !progress.current && "text-success")}
         >
-          <ListChecksIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-medium">{labels.title}</span>
-          <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground">
-            {!expanded && labels.summary}
-          </span>
-          {labels.currentPercent && <span className="tabular-nums">{labels.currentPercent}</span>}
-          <span
-            className={cn("shrink-0 font-medium tabular-nums", !progress.current && "text-success")}
-          >
-            {labels.count}
-          </span>
-          <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
-        </button>
-        <Button
-          variant={showPercent ? "secondary" : "ghost-muted"}
-          size="xs"
-          aria-label={labels.toggle}
-          title={labels.toggle}
-          aria-pressed={showPercent}
-          onClick={() => {
-            if (!showPercent) setOpen(true);
-            void updateClientSettings({ showTaskPercentage: !showPercent });
-          }}
-        >
-          <PercentIcon />
-        </Button>
-      </div>
+          {labels.count}
+        </span>
+        <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
+      </button>
       {composer && (
         <div
           role="progressbar"
@@ -240,7 +142,6 @@ function TaskChecklist({
                   <TaskStep step={row.step} />
                   {row.agent && <TaskAgent agent={row.agent} environmentId={environmentId} />}
                 </div>
-                {showPercent && <TaskPercentage key={`${row.key}:${row.manual}`} row={row} />}
               </div>
             ))}
           </Trace>

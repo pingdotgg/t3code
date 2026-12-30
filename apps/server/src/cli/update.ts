@@ -411,7 +411,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Update AK Code. Pacman installations perform a full system upgrade and install both packages on desktops.",
+    "Update AK Code and switch the background service to the new version when one is installed.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

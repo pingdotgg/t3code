@@ -14,7 +14,6 @@ import {
   RouteIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { useClientSettings } from "~/hooks/useSettings";
 import { textDirection } from "~/textDirection";
 import {
   Trace,
@@ -29,13 +28,7 @@ import {
 
 type Steps = { steps: ReadonlyArray<OrchestrationV2PlanStep> };
 
-export function TaskStep({
-  step,
-  showPercent,
-}: {
-  step: OrchestrationV2PlanStep;
-  showPercent?: boolean;
-}) {
+export function TaskStep({ step }: { step: OrchestrationV2PlanStep }) {
   const m = useMessages();
   const [open, setOpen] = useState<boolean>();
   const running = step.status === "running";
@@ -51,8 +44,8 @@ export function TaskStep({
         <span className="sr-only">{m(taskStepStatus[step.status])}: </span>
         <bdi dir={textDirection(step.text)}>{title}</bdi>
       </TraceTitle>
-      {showPercent && step.percent !== undefined ? (
-        <TraceDescription>{completed ? 100 : step.percent}%</TraceDescription>
+      {!completed && step.percent !== undefined ? (
+        <TraceDescription>{step.percent}%</TraceDescription>
       ) : null}
       {step.durationMs !== undefined ? (
         <TraceDescription>{formatDuration(step.durationMs, m)}</TraceDescription>
@@ -82,7 +75,6 @@ export function TaskStep({
 }
 
 function TaskSteps({ steps }: Steps) {
-  const showPercent = useClientSettings((settings) => settings.showTaskPercentage);
   return (
     <Trace role="list" data-plan-steps="">
       {steps.map((step) => (
@@ -91,7 +83,7 @@ function TaskSteps({ steps }: Steps) {
           key={step.id}
           aria-current={step.status === "running" ? "step" : undefined}
         >
-          <TaskStep step={step} showPercent={showPercent} />
+          <TaskStep step={step} />
         </div>
       ))}
     </Trace>

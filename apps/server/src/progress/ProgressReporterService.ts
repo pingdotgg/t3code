@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import { runtimeOriginForConfig } from "../serverRuntimeState.ts";
 import { ServerConfig } from "../config.ts";
 import { makeProgressHistory } from "./ProgressHistory.ts";
+import { reportedCpuPercent } from "../resourceTelemetry/hostCpu.ts";
 import { makeProcessTreeSampler } from "./processTreeMetrics.ts";
 
 const MAX_TASKS = 64;
@@ -224,6 +225,9 @@ const makeProgressReporterService = Effect.fn("ProgressReporterService.make")(fu
       const resources = report.resources
         ? {
             ...report.resources,
+            ...(report.resources.cpuPercent != null
+              ? { cpuPercent: reportedCpuPercent(report.resources.cpuPercent) }
+              : {}),
             sampledAt: report.resources.sampledAt ?? nowIso,
           }
         : report.resources === undefined &&

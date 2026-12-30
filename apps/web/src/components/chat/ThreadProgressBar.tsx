@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  progressLanes,
   progressOverview,
   progressRow,
   progressStrip,
@@ -12,6 +13,7 @@ import { Link } from "@tanstack/react-router";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
@@ -96,19 +98,19 @@ function BuildBranch({
   children: React.ReactNode;
 }) {
   return (
-    <div className={cn("relative min-w-0", lane ? "ps-5 pt-1.5" : "ps-7 pt-2")}>
+    <div className={cn("relative min-w-0", lane ? "ps-6 pt-2" : "ps-7 pt-2")}>
       <span
         aria-hidden
         className={cn(
           "pointer-events-none absolute inset-y-0 text-info/40",
-          lane ? "start-1.5 w-3.5" : "start-3.5 w-3.5",
+          lane ? "start-1.5 w-3" : "start-3.5 w-3.5",
         )}
       >
         {!last && <span className="absolute inset-y-0 start-0 border-s border-current" />}
         <span
           className={cn(
             "absolute start-0 top-0 w-full rounded-es-lg border-s border-b border-current",
-            lane ? "h-6" : "h-8",
+            lane ? "h-4" : "h-8",
           )}
         />
       </span>
@@ -158,14 +160,32 @@ function ProgressRow({
   action?: React.ReactNode;
 }) {
   const display = progressRow(row, useMessages());
-  const dimmed = lane && row.state === "completed";
+  if (lane && row.state === "completed") {
+    return (
+      <div className="flex min-w-0 items-start gap-2 py-1 text-muted-foreground">
+        <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-success" />
+        <div className="min-w-0 flex-1">
+          <div dir="auto" className="wrap-anywhere">
+            {display.label}
+          </div>
+          {display.detail && (
+            <div dir="auto" className="wrap-anywhere text-2xs">
+              {display.detail}
+            </div>
+          )}
+          <Resources
+            labels={display.rate ? [display.rate, ...display.resources] : display.resources}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       className={cn(
         "min-w-0",
-        dimmed && "opacity-70",
         lane &&
-          "@lg:grid @lg:grid-cols-[minmax(0,1fr)_minmax(10rem,34%)] @lg:items-center @lg:gap-x-4 @lg:gap-y-1",
+          "@lg:grid @lg:grid-cols-[minmax(0,1fr)_minmax(6rem,26%)_auto] @lg:items-center @lg:gap-x-3 @lg:gap-y-0.5",
       )}
     >
       <div
@@ -186,17 +206,15 @@ function ProgressRow({
           </span>
           <span
             dir="auto"
-            className={cn(
-              "wrap-anywhere font-medium",
-              !lane && "text-sm font-semibold",
-              dimmed && "font-normal",
-            )}
+            className={cn("wrap-anywhere font-medium", !lane && "text-sm font-semibold")}
           >
             {display.label}
           </span>
           {action}
         </div>
-        <div className="ms-auto flex items-center gap-2 tabular-nums">
+        <div
+          className={cn("ms-auto flex items-center gap-2 tabular-nums", lane && "@lg:col-start-3")}
+        >
           {display.status && (
             <span
               className={
@@ -209,14 +227,7 @@ function ProgressRow({
             </span>
           )}
           {display.percent && (
-            <span
-              className={cn(
-                "min-w-[4ch] text-end font-semibold",
-                dimmed && "font-medium text-muted-foreground",
-              )}
-            >
-              {display.percent}
-            </span>
+            <span className="min-w-[4ch] text-end font-semibold">{display.percent}</span>
           )}
         </div>
       </div>
@@ -226,7 +237,7 @@ function ProgressRow({
         aria-valuenow={row.percent ?? undefined}
         className={cn(
           "my-1.5 overflow-hidden rounded-full bg-foreground/10 last:mb-0",
-          lane ? "h-0.5 @lg:col-start-2 @lg:row-start-2 @lg:my-0" : "h-1",
+          lane ? "ms-3.5 h-1 @lg:col-start-2 @lg:row-start-1 @lg:m-0" : "h-1",
           progressTone[row.state],
         )}
       >
@@ -239,7 +250,7 @@ function ProgressRow({
         <div
           className={cn(
             "flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground",
-            lane && "@lg:col-start-1 @lg:row-start-2 @lg:ps-3.5",
+            lane && "ps-3.5 @lg:col-span-full @lg:row-start-2",
           )}
         >
           {display.detail && (
@@ -256,6 +267,36 @@ function ProgressRow({
   );
 }
 
+function BuildLanes({ task }: { task: ProgressTaskSnapshot }) {
+  const { active, completed, completedLabel } = progressLanes(task, useMessages());
+  return (
+    <div>
+      {active.map((lane, index) => (
+        <BuildBranch key={lane.id} lane last={index === active.length - 1}>
+          <ProgressRow row={lane} lane />
+        </BuildBranch>
+      ))}
+      {completed.length > 0 && (
+        <div className={cn(active.length > 0 && "mt-2 border-t border-border/50 pt-1")}>
+          <Collapsible>
+            <CollapsibleTrigger className="group flex min-h-6 w-full items-center gap-1.5 rounded-md text-start text-2xs font-medium text-muted-foreground hover:text-foreground">
+              <ChevronRightIcon className="size-3.5 group-aria-expanded:rotate-90 rtl:rotate-180" />
+              {completedLabel}
+            </CollapsibleTrigger>
+            <CollapsiblePanel>
+              <div className="ps-5">
+                {completed.map((lane) => (
+                  <ProgressRow key={lane.id} row={lane} lane />
+                ))}
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
   const display = progressRow(task, useMessages());
   const metrics = display.rate ? [display.rate, ...display.resources] : display.resources;
@@ -263,7 +304,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
   const lanes = task.lanes.length;
   if (!hasMeta && lanes === 0) return null;
   return (
-    <div className="space-y-2 border-t border-border/50 bg-foreground/[0.015] px-3 py-2.5">
+    <div className="px-3 py-2">
       {hasMeta && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           {display.detail && (
@@ -274,22 +315,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
           <Resources labels={metrics} />
         </div>
       )}
-      {lanes > 0 && (
-        <div className="space-y-1">
-          {task.lanes.map((lane, index) => (
-            <div
-              key={lane.id}
-              className="rounded-lg bg-foreground/[0.035] px-2.5 py-1.5 motion-safe:animate-step-in"
-              style={{
-                animationDelay: `${Math.min(index, 5) * 20}ms`,
-                animationFillMode: "backwards",
-              }}
-            >
-              <ProgressRow row={lane} lane />
-            </div>
-          ))}
-        </div>
-      )}
+      {lanes > 0 && <BuildLanes key={task.id} task={task} />}
     </div>
   );
 }
@@ -547,19 +573,7 @@ export function ProgressOverview({
                           />
                           {lanes > 0 && (
                             <CollapsiblePanel>
-                              {task.lanes.map((lane, index) => (
-                                <BuildBranch key={lane.id} lane last={index === lanes - 1}>
-                                  <div
-                                    className="rounded-lg bg-foreground/[0.04] px-2.5 py-2 motion-safe:animate-step-in"
-                                    style={{
-                                      animationDelay: `${Math.min(index, 5) * 24}ms`,
-                                      animationFillMode: "backwards",
-                                    }}
-                                  >
-                                    <ProgressRow row={lane} lane />
-                                  </div>
-                                </BuildBranch>
-                              ))}
+                              <BuildLanes task={task} />
                             </CollapsiblePanel>
                           )}
                         </Collapsible>

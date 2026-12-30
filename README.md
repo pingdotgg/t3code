@@ -140,7 +140,7 @@ Network drives, symlinks, private AK Code data and protected locations are exclu
 
 Open **Tasks** to see what remains. The count includes completed tasks. Select **Completed** to review or hide them. Agents can call `t3_update_tasks` with a complete checklist and an optional integer `percent` for each step, such as `{"steps":[{"text":"Build","status":"completed"},{"text":"Upload","status":"running","percent":45}]}`.
 
-Select **%** next to **Tasks** above the composer to see progress for each task. Enter a value from 0 to 100 for an unfinished task, or clear it to follow the agent again. Edits stay on this device until the agent reports a change to that task. Select a linked subagent below a task to open its thread.
+When an agent reports progress, the percentage appears automatically beside the task. Select a linked subagent below a task to open its thread.
 
 ![Remaining tasks with reported percentages and a completed count](./docs/screenshots/ak-dark-remaining-tasks.png)
 
@@ -164,7 +164,11 @@ Open a file on a connected host to see bytes received and transfer speed. When t
 
 ### Build history
 
-Compare two running builds above the composer. Expand the summary to see all builds, then select a lane count to show or hide that build’s lanes. Open **Thread details → Build history** to review completed runs.
+Expand a build to see its active lanes under a single progress bar. Open **Completed** to review finished lanes. CPU is shown as a share of the host’s total capacity, so two busy logical cores on an eight-core machine read 25%. Open **Thread details → Build history** to review finished runs.
+
+![Two active build lanes and a collapsed Completed section](./docs/screenshots/ak-dark-active-lanes.png)
+
+When several builds are running, expand the summary and select a build’s lane count to show or hide its lanes.
 
 <img src="./docs/screenshots/ak-dark-compact-progress.png" alt="Compact progress showing two active Android builds" />
 <img src="./docs/screenshots/ak-dark-build-history.png" alt="A completed build with its lane results in thread details" />

@@ -60,5 +60,6 @@ const run = Command.make("import", {
   ),
 );
 export const importSessionCommand = Command.make("import-session").pipe(
+  Command.withDescription("List or import terminal sessions from Claude Code, Codex or OpenCode."),
   Command.withSubcommands([list, run]),
 );

@@ -81,7 +81,10 @@ export const make = Effect.fn("makeProcessDiagnostics")(function* () {
         readAt: snapshot.readAt,
         processCount: processes.length,
         totalRssBytes: processes.reduce((total, entry) => total + entry.rssBytes, 0),
-        totalCpuPercent: processes.reduce((total, entry) => total + entry.cpuPercent, 0),
+        totalCpuPercent: Math.min(
+          100,
+          processes.reduce((total, entry) => total + entry.cpuPercent, 0),
+        ),
         processes,
         error: Option.map(snapshot.health.native.lastError, (message) => ({ message })),
       };

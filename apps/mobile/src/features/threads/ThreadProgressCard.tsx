@@ -1,5 +1,6 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
+  progressLanes,
   progressOverview,
   progressRow,
   progressStrip,
@@ -103,11 +104,27 @@ function ProgressRow({
 }) {
   const display = progressRow(row, useMessages());
   const tone = progressTone[row.state];
-  const dimmed = lane && row.state === "completed";
+  const completed = lane && row.state === "completed";
   const metrics = [display.rate, ...display.resources].filter(Boolean).join(" · ");
   const stats = [display.status, display.percent].filter(Boolean).join(" · ");
+  if (completed) {
+    return (
+      <View className="flex-row items-start gap-1.5 py-1">
+        <SymbolView name="checkmark" size={13} tintColorClassName="accent-foreground-muted" />
+        <View className="min-w-0 flex-1">
+          <Text className="text-xs text-foreground-secondary">{display.label}</Text>
+          {!!display.detail && (
+            <Text className="text-2xs text-foreground-muted">{display.detail}</Text>
+          )}
+          {!!metrics && (
+            <Text className="text-2xs text-foreground-muted tabular-nums">{metrics}</Text>
+          )}
+        </View>
+      </View>
+    );
+  }
   return (
-    <View className={dimmed ? "gap-1 opacity-70" : "gap-1"}>
+    <View className="gap-1">
       <View className="flex-row items-center gap-1.5">
         <View className={`size-1.5 rounded-full ${tone}`} />
         <Text
@@ -230,17 +247,51 @@ export function ProgressTaskRows({
         <TransferDisplay task={task} />
         {lanesExpanded && lanes > 0 && (
           <Animated.View entering={branchEnter} exiting={branchExit}>
-            {task.lanes.map((lane, index) => (
-              <BuildBranch key={lane.id} last={index === lanes - 1}>
-                <View className="rounded-xl bg-subtle px-2.5 py-2">
-                  <ProgressRow row={lane} lane />
-                </View>
-              </BuildBranch>
-            ))}
+            <BuildLanes task={task} />
           </Animated.View>
         )}
       </View>
     </BuildBranch>
+  );
+}
+
+function BuildLanes({ task }: { task: ProgressTaskSnapshot }) {
+  const { active, completed, completedLabel } = progressLanes(task, useMessages());
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      {active.map((lane, index) => (
+        <BuildBranch key={lane.id} last={index === active.length - 1}>
+          <View className="ps-1.5 py-1">
+            <ProgressRow row={lane} lane />
+          </View>
+        </BuildBranch>
+      ))}
+      {completed.length > 0 && (
+        <View className="pt-1">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            onPress={() => setOpen(!open)}
+            className="min-h-9 flex-row items-center gap-1.5"
+          >
+            <SymbolView
+              name={open ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="accent-foreground-muted"
+            />
+            <Text className="text-xs text-foreground-muted">{completedLabel}</Text>
+          </Pressable>
+          {open && (
+            <View className="ps-5">
+              {completed.map((lane) => (
+                <ProgressRow key={lane.id} lane row={lane} />
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -265,15 +316,7 @@ function SingleBuildBody({ task }: { task: ProgressTaskSnapshot }) {
         </View>
       )}
       <TransferDisplay task={task} />
-      {lanes > 0 && (
-        <View className="gap-1.5">
-          {task.lanes.map((lane) => (
-            <View key={lane.id} className="rounded-lg bg-grouped-card px-2.5 py-2">
-              <ProgressRow row={lane} lane />
-            </View>
-          ))}
-        </View>
-      )}
+      {lanes > 0 && <BuildLanes key={task.id} task={task} />}
     </View>
   );
 }

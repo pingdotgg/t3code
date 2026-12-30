@@ -18,6 +18,7 @@ const number = Schema.optionalKey(Schema.NullOr(Schema.Number));
 const text = Schema.optionalKey(Schema.NullOr(Schema.String));
 
 export const ProgressResourceUsage = Schema.Struct({
+  /** Share of the reporting machine’s total CPU capacity, from 0 to 100. */
   cpuPercent: number,
   memoryBytes: number,
   peakMemoryBytes: number,

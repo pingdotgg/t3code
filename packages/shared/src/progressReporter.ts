@@ -417,7 +417,7 @@ export function rollupProgressTask(task: ProgressTaskSnapshot): ProgressTaskSnap
 }
 
 export function formatProgressCpu(value: number | null | undefined) {
-  return value == null ? "" : `${Math.round(value)}%`;
+  return value == null || !Number.isFinite(value) ? "" : `${Math.round(clampPercent(value))}%`;
 }
 
 export function formatProgressDisk(usage: ProgressResourceUsage | null | undefined) {

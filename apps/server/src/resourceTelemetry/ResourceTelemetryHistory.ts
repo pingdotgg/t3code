@@ -473,9 +473,13 @@ export function buildResourceTelemetryHistory(
         }
       }
       deltas = replayedDeltas;
-      allT3 = { cpuPercent, rssBytes, processCount: replayedDeltas.length };
+      allT3 = {
+        cpuPercent: Math.min(100, cpuPercent),
+        rssBytes,
+        processCount: replayedDeltas.length,
+      };
       backend = {
-        cpuPercent: backendCpuPercent,
+        cpuPercent: Math.min(100, backendCpuPercent),
         rssBytes: backendRssBytes,
         processCount: backendCount,
       };

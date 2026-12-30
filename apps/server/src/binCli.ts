@@ -257,7 +257,7 @@ function makeSubcommandEntries(
     },
     {
       name: "swarm",
-      description: "Review, approve and control parallel agent swarms on the running server.",
+      description: "Review a /swarm proposal and manage its workers.",
       load: () => import("./cli/swarm.ts").then((m) => m.swarmCommand),
     },
     {
@@ -289,7 +289,7 @@ function makeSubcommandEntries(
     {
       name: "migrate",
       description:
-        "Migrate between T3 Code and AK Code or move the shared data directory to another drive.",
+        "Migrate between T3 Code and AK Code, install Linux/GNOME launchers, or configure shell progress.",
       load: () => import("./cli/migrate.ts").then((m) => m.migrateCommand),
     },
     {
@@ -323,7 +323,7 @@ function makeSubcommandEntries(
     {
       name: "update",
       description:
-        "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+        "Update AK Code and switch the background service to the new version when one is installed.",
       load: () => import("./cli/update.ts").then((m) => m.updateCommand),
     },
     {

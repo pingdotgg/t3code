@@ -1,3 +1,4 @@
+import { hostCpuPercent } from "./hostCpu.ts";
 import {
   type DesktopElectronProcessMetric,
   type DesktopHostTelemetrySnapshot,
@@ -263,7 +264,7 @@ describe("resource telemetry process model", () => {
     );
     expect(result.groups.backend).toMatchObject({
       processCount: 3,
-      currentCpuPercent: 505,
+      currentCpuPercent: expect.closeTo(hostCpuPercent(505)),
       cpuTimeMs: 5_050,
       currentRssBytes: 3_072,
       ioReadBytes: 50_500,
@@ -272,7 +273,7 @@ describe("resource telemetry process model", () => {
     });
     expect(result.groups.electron).toMatchObject({
       processCount: 2,
-      currentCpuPercent: 5,
+      currentCpuPercent: expect.closeTo(hostCpuPercent(5)),
       cpuTimeMs: 50,
       currentRssBytes: 2_048,
       ioReadBytes: 500,
@@ -280,7 +281,7 @@ describe("resource telemetry process model", () => {
       processStarts: 2,
     });
     expect(result.groups.monitor.processCount).toBe(1);
-    expect(result.groups.allT3.currentCpuPercent).toBe(511);
+    expect(result.groups.allT3.currentCpuPercent).toBeCloseTo(hostCpuPercent(511));
     expect(result.groups.allT3.currentRssBytes).toBe(6_144);
   });
 
@@ -339,7 +340,7 @@ describe("resource telemetry process model", () => {
     });
     const server = second.processes[0]!;
 
-    expect(server.cpuPercent).toBe(25);
+    expect(server.cpuPercent).toBeCloseTo(hostCpuPercent(25));
     expect(server.ioReadBytesPerSecond).toBe(2_000);
     expect(server.ioWriteBytesPerSecond).toBe(3_000);
     expect(server.ioSemantics).toBe("all-io");

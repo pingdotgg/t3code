@@ -158,8 +158,14 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
   expect(
     [...screen.container.querySelectorAll('[role="progressbar"]')]
       .map((el) => el.getAttribute("aria-label"))
-      .slice(-3),
-  ).toEqual(["Vendor", "System", "Kernel"]);
+      .slice(-2),
+  ).toEqual(["Vendor", "System"]);
+  await expect.element(screen.getByText("Kernel")).not.toBeInTheDocument();
+  const completed = screen.getByRole("button", { name: "Completed (1)" });
+  await completed.click();
+  await expect.element(screen.getByText("Kernel")).toBeVisible();
+  await completed.click();
+  await expect.element(screen.getByText("Kernel")).not.toBeInTheDocument();
   await screen.rerender(<ProgressOverview tasks={tasks} environmentId={environmentId} />);
   await expect
     .element(screen.getByRole("link", { name: "Open thread for AK Code Release" }))

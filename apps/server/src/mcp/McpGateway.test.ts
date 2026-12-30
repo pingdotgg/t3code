@@ -1025,6 +1025,15 @@ it.effect("replaces empty and partial tool lists when the server finishes loadin
   }),
 );
 
+function cachedInitialization() {
+  return {
+    stateless: false,
+    handshake: { capabilities: {} },
+    requestFingerprint: JSON.stringify({ capabilities: null, protocolVersion: null }),
+    pages: {},
+  };
+}
+
 it.effect("drops cancelled and disconnected calls during a shared stdio handshake", () =>
   Effect.gen(function* () {
     const started = Promise.withResolvers<void>();
@@ -1050,7 +1059,7 @@ it.effect("drops cancelled and disconnected calls during a shared stdio handshak
           return { result: {} };
         },
       }),
-      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      cachedInitialization(),
       () => String(++sequence),
       Effect.void,
     );
@@ -1120,7 +1129,7 @@ it.effect("restarts exited MCP commands but holds failed starts until reconnect"
           },
         };
       },
-      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      cachedInitialization(),
       () => "session",
       Effect.void,
     );
@@ -1173,7 +1182,7 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
           };
         },
       }),
-      { stateless: false, handshake: { capabilities: {} }, pages: {} },
+      cachedInitialization(),
       () => "session",
       Effect.void,
     );

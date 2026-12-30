@@ -109,4 +109,9 @@ const run = Command.make("run", {
     }),
   ),
 );
-export const cleanCommand = Command.make("clean").pipe(Command.withSubcommands([scan, run]));
+export const cleanCommand = Command.make("clean").pipe(
+  Command.withDescription(
+    "Inspect and clean project artifacts, host caches, simulators and Docker.",
+  ),
+  Command.withSubcommands([scan, run]),
+);

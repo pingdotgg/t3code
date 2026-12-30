@@ -14,7 +14,8 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
-import { hostCpuPercent, parseProcMetrics } from "./processTreeMetrics.ts";
+import { hostCpuPercent, reportedCpuPercent } from "../resourceTelemetry/hostCpu.ts";
+import { parseProcMetrics } from "./processTreeMetrics.ts";
 import * as ProgressReporterService from "./ProgressReporterService.ts";
 
 const report = Schema.decodeEffect(ProgressReportHttpInput);
@@ -132,6 +133,8 @@ it.effect(
 );
 
 it("shows the share of total host CPU even with hundreds of software threads", () => {
+  assert.strictEqual(reportedCpuPercent(200), hostCpuPercent(200));
+  assert.strictEqual(reportedCpuPercent(25), 25);
   assert.strictEqual(hostCpuPercent(1776, 32), 55.5);
   assert.strictEqual(hostCpuPercent(20000, 32), 100);
   assert.strictEqual(hostCpuPercent(100, 8), 12.5);

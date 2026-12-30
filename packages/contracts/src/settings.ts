@@ -367,11 +367,6 @@ export const LoadBalancingWeights = Schema.Record(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
 );
 
-export const TaskPercentageOverrides = Schema.Record(
-  Schema.String,
-  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
-);
-
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 export type DiffColorScheme = typeof DiffColorScheme.Type;
 
@@ -643,10 +638,6 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("status" as const)),
   ),
   screenReaderWindowTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  showTaskPercentage: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  taskPercentageOverrides: TaskPercentageOverrides.pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
   // Retired Labs toggle. Still read as the default for the Usage item in threadDetailsItems.
   threadDetailsUsageEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Sparse show/hide overrides for thread details card items. Missing ids use the client's

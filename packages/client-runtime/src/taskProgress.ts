@@ -1,11 +1,9 @@
-import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2PlanStep,
   OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ClientSettings } from "@t3tools/contracts/settings";
-import * as Hash from "effect/Hash";
 import { type M, msg } from "gt-i18n";
 import { threadRunStatusIsActive, type ThreadStructure } from "./state/models.ts";
 import { formatSubagentDisplayTitle } from "./state/subagentDisplay.ts";
@@ -107,60 +105,20 @@ export function findLatestTaskList(
 export type TaskProgress = NonNullable<ReturnType<typeof findLatestTaskList>>;
 
 export const taskTitle = msg("Tasks");
-export const taskPercentageHint = msg(
-  "Enter a percentage from 0 to 100. Leave blank to follow the agent.",
-);
-type Overrides = ClientSettings["taskPercentageOverrides"];
-
-/** Blank clears the local override. Invalid input must never clear a previously valid value. */
-export function parseTaskPercentage(input: string) {
-  const value = input.trim();
-  if (!value) return null;
-  return /^(?:100|[1-9]?\d)%?$/.test(value) ? Number.parseInt(value, 10) : undefined;
-}
-
-export function setTaskPercentage(overrides: Overrides = {}, key: string, value: number | null) {
-  const remaining = Object.entries(overrides).filter(([id]) => id !== key);
-  if (value !== null) remaining.push([key, value]);
-  return Object.fromEntries(remaining.slice(-100));
-}
-
 export function taskProgressLabels(
   progress: TaskProgress,
   expanded: boolean,
-  showPercent: boolean,
   m: M,
-  environmentId: EnvironmentId,
-  overrides: Overrides = {},
   showCompleted = false,
 ) {
   const { done, steps, current } = progress;
   const total = steps.length;
   const rows = steps.map((step) => {
-    // Providers often recycle positional IDs. Neither a new task nor a new report may
-    // inherit a manual edit. Keep task text out of preferences.
-    const key = JSON.stringify([
-      environmentId,
-      progress.threadId,
-      progress.runId,
-      progress.id,
-      step.id,
-      Hash.string(step.text),
-      step.status,
-      step.percent,
-      step.agentId,
-    ]);
-    const manual = step.status !== "completed" ? overrides[key] : undefined;
-    const reported = taskPercent(step);
-    const value = manual ?? reported;
     const agent = step.agentId ? progress.agents.get(step.agentId) : null;
     return {
       step,
-      key,
-      reported,
-      value,
-      manual,
-      percentage: value === undefined ? "…%" : `${value}%`,
+      percentage:
+        step.status !== "completed" && step.percent !== undefined ? `${step.percent}%` : null,
       agent: agent
         ? {
             source: agent,
@@ -174,9 +132,7 @@ export function taskProgressLabels(
         : null,
     };
   });
-  const percent = rows.some((row) => row.manual !== undefined)
-    ? overallPercent(rows.map((row) => row.value))
-    : progress.percent;
+  const percent = progress.percent;
   const currentRow = rows.find((row) => row.step === current);
   return {
     rows,
@@ -184,13 +140,11 @@ export function taskProgressLabels(
       showCompleted || !done ? rows : rows.filter(({ step }) => step.status !== "completed"),
     completedLabel: `${m(msg("Completed"))} (${done})`,
     percent,
-    currentPercent:
-      showPercent && !expanded && currentRow?.value !== undefined ? currentRow.percentage : null,
+    currentPercent: expanded ? null : (currentRow?.percentage ?? null),
     title: m(taskTitle),
     summary: current?.text ?? m(msg("All done")),
     count: `${done}/${total}`,
     percentage: `${percent}%` as const,
-    toggle: showPercent ? m(msg("Hide task percentage")) : m(msg("Show task percentage")),
     expand: expanded
       ? m(msg`Collapse tasks, ${{ done }} of ${{ total }} completed`)
       : m(msg`Expand tasks, ${{ done }} of ${{ total }} completed`),

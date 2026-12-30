@@ -172,6 +172,19 @@ function lanePriority(row: ProgressLaneSnapshot) {
   return row.state === "completed" ? 2 : row.state === "paused" ? 1 : 0;
 }
 
+export function progressLanes(task: ProgressTaskSnapshot, m: M) {
+  const active: ProgressLaneSnapshot[] = [];
+  const completed: ProgressLaneSnapshot[] = [];
+  for (const lane of task.lanes) {
+    (lane.state === "completed" ? completed : active).push(lane);
+  }
+  return {
+    active,
+    completed,
+    completedLabel: `${m(msg("Completed"))} (${completed.length})`,
+  };
+}
+
 export function progressOverview(
   tasks: readonly ProgressTaskSnapshot[],
   m: M,

@@ -2,9 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   findLatestTaskList,
-  parseTaskPercentage,
-  setTaskPercentage,
-  taskPercentageHint,
   taskProgressLabels,
   taskStepStatus,
   type TaskProgress,
@@ -12,18 +9,15 @@ import {
 } from "@t3tools/client-runtime/task-progress";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useOpenAgentThread } from "./threadInspectorContext.ts";
 
@@ -96,44 +90,7 @@ function Checklist({
   const theme = useTheme();
   const [showCompleted, setShowCompleted] = useState(false);
   const [expanded, setExpanded] = useState(details);
-  const showPercent = useAtomValue(
-    preferencesAtom,
-    (preferences) => preferences.showTaskPercentage,
-  );
-  const overrides = useAtomValue(
-    preferencesAtom,
-    (preferences) => preferences.taskPercentageOverrides,
-  );
-  const labels = taskProgressLabels(
-    progress,
-    expanded,
-    showPercent,
-    m,
-    environmentId,
-    overrides,
-    showCompleted,
-  );
-  const edit = async (row: TaskRow) => {
-    const input = await prompt({
-      title: row.step.text,
-      message: m(taskPercentageHint),
-      initialValue: String(row.value ?? ""),
-      confirmText: m(msg("Save")),
-    });
-    if (input === undefined) return;
-    const value = parseTaskPercentage(input);
-    if (value === undefined) {
-      alert(row.step.text, m(taskPercentageHint));
-      return;
-    }
-    await savePreferences({
-      taskPercentageOverrides: setTaskPercentage(
-        readPreferences().taskPercentageOverrides,
-        row.key,
-        value,
-      ),
-    }).catch(() => alert(m(msg("Could not save task")), row.step.text));
-  };
+  const labels = taskProgressLabels(progress, expanded, m, showCompleted);
   const header = (
     <View layout={{ flexDirection: "row", alignItems: "center" }}>
       <Pressable
@@ -147,7 +104,7 @@ function Checklist({
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          paddingLeft: 12,
+          paddingHorizontal: 12,
         }}
       >
         <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
@@ -165,33 +122,6 @@ function Checklist({
           {labels.count}
         </Text>
         <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
-      </Pressable>
-      <Pressable
-        accessibilityTitle={labels.toggle}
-        onPress={() => {
-          if (!showPercent) setExpanded(true);
-          void savePreferences({ showTaskPercentage: !showPercent });
-        }}
-        layout={{
-          minHeight: 40,
-          minWidth: 44,
-          alignItems: "center",
-          justifyContent: "center",
-          paddingHorizontal: 8,
-        }}
-      >
-        <View
-          layout={{ paddingHorizontal: 7, paddingVertical: 4 }}
-          style={{ cornerRadius: 6, background: showPercent ? theme.subtleStrong : "transparent" }}
-        >
-          <Text
-            fontSize={12}
-            fontWeight="medium"
-            color={showPercent ? theme.foreground : theme.muted}
-          >
-            %
-          </Text>
-        </View>
       </Pressable>
     </View>
   );
@@ -227,35 +157,9 @@ function Checklist({
               </Text>
               {row.agent && <TaskAgent agent={row.agent} environmentId={environmentId} />}
             </View>
-            {showPercent && step.status !== "completed" ? (
-              <Pressable
-                onPress={() => void edit(row)}
-                accessibilityTitle={[step.text, row.percentage, m(taskPercentageHint)].join(" · ")}
-                layout={{
-                  minWidth: 48,
-                  minHeight: 40,
-                  justifyContent: "center",
-                  alignItems: "center",
-                }}
-              >
-                <View
-                  layout={{ minWidth: 44, paddingVertical: 5, alignItems: "center" }}
-                  style={{ background: theme.subtleStrong, cornerRadius: 8 }}
-                >
-                  <Text
-                    fontSize={12}
-                    fontWeight="medium"
-                    color={row.manual === undefined ? theme.foreground : theme.primaryText}
-                  >
-                    {row.percentage}
-                  </Text>
-                </View>
-              </Pressable>
-            ) : (
-              <Text fontSize={11} color={theme.muted}>
-                {showPercent ? row.percentage : m(taskStepStatus[step.status])}
-              </Text>
-            )}
+            <Text fontSize={11} color={theme.muted}>
+              {row.percentage ?? m(taskStepStatus[step.status])}
+            </Text>
           </View>
         );
       })}

@@ -1,3 +1,4 @@
+import { hostCpuPercent } from "./hostCpu.ts";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   HostPressureAgent,
@@ -441,7 +442,10 @@ function aggregate(
 ): ResourceTelemetryAggregate {
   return {
     processCount: processes.length,
-    currentCpuPercent: processes.reduce((total, process) => total + process.cpuPercent, 0),
+    currentCpuPercent: Math.min(
+      100,
+      processes.reduce((total, process) => total + process.cpuPercent, 0),
+    ),
     cpuTimeMs: counters.cpuTimeMs,
     currentRssBytes: processes.reduce((total, process) => total + process.residentBytes, 0),
     peakRssBytes: processes.reduce((total, process) => total + process.peakResidentBytes, 0),
@@ -517,9 +521,11 @@ export function sampleProcessDelta(input: {
   const preservePreviousRates = !input.updatePrevious && previous !== undefined;
   const cpuPercent = preservePreviousRates
     ? previous.process.cpuPercent
-    : previous && elapsedMs > 0 && elapsedMs <= MAX_DELTA_INTERVAL_MS
-      ? (cpuTimeDelta / elapsedMs) * 100
-      : finiteNonNegative(process.cpuPercent);
+    : hostCpuPercent(
+        previous && elapsedMs > 0 && elapsedMs <= MAX_DELTA_INTERVAL_MS
+          ? (cpuTimeDelta / elapsedMs) * 100
+          : finiteNonNegative(process.cpuPercent),
+      );
   const normalizedProcess: ResourceTelemetryProcess = {
     identity: {
       pid: process.pid,
