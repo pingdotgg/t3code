@@ -46,9 +46,6 @@ import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemTranscript from "./TandemTranscript.ts";
 import * as TandemUnread from "./TandemUnread.ts";
 
-/** Far more than change while the call makes one decision. */
-const CALL_VERSIONS = 200;
-
 export interface Words {
   /** One utterance; the same id again rewrites it. Typed ones begin with `typed:`. */
   readonly id: string;
@@ -571,11 +568,11 @@ export const make = Effect.gen(function* () {
     Ref.modify(versions, (all) => TandemReading.takeVersion(all, words, path === "thread"));
 
   const hear: TandemSession["Service"]["hear"] = Effect.fn("TandemSession.hear")(function* (words) {
-    const before = (yield* SubscriptionRef.get(state)).board.path;
+    const { path } = (yield* SubscriptionRef.get(state)).board;
     // Only with a new request: the thread may already work on the start of this one.
     const isNew = (yield* Ref.get(speech)).id !== words.id;
-    const back = before === "thread" && isNew && (yield* source.recovered);
-    if (back) yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
+    if (path === "thread" && isNew && (yield* source.recovered))
+      yield* edit((now) => TandemBoardLogic.withPath(now, source.path));
     const { board } = yield* SubscriptionRef.get(state);
     if (yield* isOld(words, board.path)) return true;
     // Asleep, nothing said goes any further, not even into memory.
@@ -630,7 +627,7 @@ export const make = Effect.gen(function* () {
     if (byCall !== undefined) {
       const { rev } = heard.transcript;
       yield* Ref.update(callWords, (all) => [
-        ...all.slice(-CALL_VERSIONS),
+        ...all.slice(-TandemReading.CALL_VERSIONS),
         {
           ...byCall,
           endedAt: at - (words.quietMs ?? 0) - startedAt,

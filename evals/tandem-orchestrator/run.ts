@@ -144,6 +144,7 @@ const speak = Effect.fn("speak")(function* (run: number) {
       })),
       Effect.provideContext(services),
     ),
+    Effect.succeed(true),
   );
 
   const session = yield* TandemSession.make.pipe(

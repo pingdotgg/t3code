@@ -27,6 +27,9 @@ export interface Asked extends Basis {
   readonly from: number;
 }
 
+/** Far more than change while the call makes one decision. */
+export const CALL_VERSIONS = 200;
+
 /** One version of the call's words. */
 export interface CallWords extends Basis {
   readonly callId: string;

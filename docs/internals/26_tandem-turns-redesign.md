@@ -181,7 +181,8 @@ Braden, 2026-12-29: **"The orchestrator doesn't even have to know that he has st
 Tandem does not depend on detecting the end of speech: not for decisions, not for irreversible
 steps, not on the fallback. The pause question is closed as not needed, and how often the
 orchestrator decides is a tuning detail for the spike. The one place that still detects the end of
-speech is the last-resort path, today's Tandem thread, which is kept unchanged.
+speech is the last-resort path, today's Tandem thread, which is kept unchanged. The pill leaves that
+path at the next new request once a signed-in provider offers such a model.
 
 - **Settled words.** A word counts as settled when re-decoding stops changing it. _Proposal:_
   unchanged across two of Parakeet's 300 ms re-reads. Measured (419 words): 43% / 2.7% / 1.1% /
@@ -758,6 +759,12 @@ reach them) recorded as thread events:
 **The warm spare** always saves creating the thread. It saves the provider's startup only where a
 provider runs several threads in one process, such as Codex; Claude starts its process with the
 first turn.
+
+**What a bubble has from the start.** Its goal, the line about the screen the session has, and the
+tools nearly every bubble uses. Claude keeps MCP tools behind a search, which costs a model round
+each time, so a bubble gets that small set as a second registration of The Hub's server that Claude
+loads at once (`isListedForDirectTools`). Every other tool stays behind the search, and ordinary
+threads have one registration as before.
 
 **Lists filter on the server**, not in each client, so an older client never shows a bubble either.
 A bubble's own subagents carry an ordinary kind and are hidden through their root thread. A promoted
