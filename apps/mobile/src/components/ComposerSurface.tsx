@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { I18nManager, Platform, useWindowDimensions, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -45,18 +45,64 @@ const EXPANDED_EDITOR_INSET = 14;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
+type EditorMeasurement = {
+  readonly contentSize: { readonly width: number; readonly height: number };
+  readonly slot: { readonly x: number; readonly width: number };
+};
+const UNMEASURED: EditorMeasurement = {
+  contentSize: { width: 0, height: 0 },
+  slot: { x: 0, width: 0 },
+};
+const MAX_REMEMBERED_DRAFTS = 50;
+const lastMeasurements = new Map<string, EditorMeasurement>();
+
+function rememberMeasurement(key: string, change: Partial<EditorMeasurement>) {
+  const measurement = { ...(lastMeasurements.get(key) ?? UNMEASURED), ...change };
+  lastMeasurements.delete(key);
+  lastMeasurements.set(key, measurement);
+  const oldest = lastMeasurements.keys().next();
+  if (lastMeasurements.size > MAX_REMEMBERED_DRAFTS && !oldest.done) {
+    lastMeasurements.delete(oldest.value);
+  }
+}
+
+/**
+ * The native editor reports its size after the first frames, so a restored draft opens at the size
+ * it last had, or at its line breaks. The report then corrects what those miss.
+ */
+function initialMeasurement(key: string, draftText: string, lineHeight: number) {
+  if (draftText === "") return UNMEASURED;
+  const lines = draftText.split("\n", 4).length;
+  return (
+    lastMeasurements.get(key) ?? {
+      ...UNMEASURED,
+      contentSize: { width: 0, height: Math.ceil(lines * lineHeight) },
+    }
+  );
+}
+
 /** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
+  draft: { readonly key: string; readonly text: string },
   hasContent: boolean,
   animate: boolean,
 ) {
-  const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
-  const [compactWidth, setCompactWidth] = useState(0);
+  // Lines wrap differently after a rotation or a font size change.
+  const measurementKey = `${useWindowDimensions().width}:${text.fontSize}:${draft.key}`;
+  const [measurement, setMeasurement] = useState(() =>
+    initialMeasurement(measurementKey, draft.text, text.lineHeight),
+  );
+  const { contentSize, slot } = measurement;
+  const compactWidth = Math.max(0, slot.width - 8);
+  const updateMeasurement = (change: Partial<EditorMeasurement>) => {
+    rememberMeasurement(measurementKey, change);
+    setMeasurement((current) => ({ ...current, ...change }));
+  };
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
-  const editorX = useSharedValue(0);
-  const editorWidth = useSharedValue(0);
+  const editorX = useSharedValue(slot.x);
+  const editorWidth = useSharedValue(slot.width);
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
@@ -142,9 +188,10 @@ export function useCompactComposerEditor(
       // The expanded toolbar gives this slot to the model control. Keep the
       // compact geometry for the return transition, rather than recording zero.
       if (!isExpanded) {
-        editorX.set(event.nativeEvent.layout.x);
-        editorWidth.set(event.nativeEvent.layout.width);
-        setCompactWidth(Math.max(0, event.nativeEvent.layout.width - 8));
+        const { x, width } = event.nativeEvent.layout;
+        editorX.set(x);
+        editorWidth.set(width);
+        updateMeasurement({ slot: { x, width } });
       }
     },
     editorProps: {
@@ -152,7 +199,7 @@ export function useCompactComposerEditor(
       scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
-        setContentSize(size);
+        updateMeasurement({ contentSize: { width: size.width, height: size.height } });
       },
       style: { flex: 1 },
     },
