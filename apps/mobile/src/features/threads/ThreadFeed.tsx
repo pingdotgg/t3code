@@ -4461,6 +4461,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           unavailable={false}
           alt={image.alt}
           actionsSource={media?.source.actionsSource}
+          originalUrl={imageSource.uri}
           onPressPreview={onPressPreview}
         />
       );

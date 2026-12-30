@@ -54,6 +54,10 @@ private constructor(
     pager.onPageChange = listener
   }
 
+  override fun setOnImageFailed(listener: Callback<(url: String) -> Unit>?) {
+    pager.onImageFailed = listener
+  }
+
   init {
     nativeState.bind(this)
   }
@@ -72,6 +76,7 @@ private class PagingGalleryScrollView(context: Context) : HorizontalScrollView(c
   private var currentPage = 0
   private var pendingPage: Int? = null
   var onPageChange: Callback<(index: Double) -> Unit>? = null
+  var onImageFailed: Callback<(url: String) -> Unit>? = null
 
   init {
     isHorizontalScrollBarEnabled = false
@@ -97,6 +102,7 @@ private class PagingGalleryScrollView(context: Context) : HorizontalScrollView(c
     val pageWidth = max(width, resources.displayMetrics.widthPixels)
     for (url in urls) {
       val page = ZoomableImageView(context)
+      page.onFailed = { failedUrl -> onImageFailed?.callAndForget(failedUrl) }
       page.loadIfChanged(url)
       row.addView(page, LinearLayout.LayoutParams(pageWidth, ViewGroup.LayoutParams.MATCH_PARENT))
       pages.add(page)
@@ -153,6 +159,7 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private var lastY = 0f
   private var loadGeneration = 0L
   private var currentUrl: String? = null
+  var onFailed: ((String) -> Unit)? = null
 
   val isZoomed: Boolean get() = zoomScale > 1.02f
 
@@ -313,6 +320,10 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
             // A zoom made while loading was clamped to the view; clamp it to the image now.
             applyTransform()
           }
+        }
+      } else {
+        mainHandler.post {
+          if (loadGeneration == gen) onFailed?.invoke(urlString)
         }
       }
     }

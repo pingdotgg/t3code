@@ -72,6 +72,13 @@ export function mediaUrlReference(
   }
 }
 
+/** The address a browser opens for media written as `url`; none for files, data URIs and relative paths. */
+export function mediaWebUrl(url: string | null | undefined): string | undefined {
+  const reference = url ? mediaUrlReference(url) : undefined;
+  if (!reference) return undefined;
+  return reference.url.startsWith("//") ? `https:${reference.url}` : reference.url;
+}
+
 /** Local paths are already decoded; URL filename escapes are decoded exactly once. */
 export function mediaReferenceFileName(reference: MediaReference): string | undefined {
   if (reference.kind === "file") {

@@ -20,7 +20,9 @@ import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
-import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
+import { mediaOriginalUrl, type MediaActionsSource } from "../../lib/mediaActionsSource";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useImageAssetUrlState } from "../../state/assets";
 import { WorkspaceMutationIdContext } from "./workspaceMutationIdContext";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
@@ -123,6 +125,8 @@ export function ThreadMarkdownImageView(props: {
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
   readonly actionsSource?: MediaActionsSource;
+  /** Where a failed image sends the user; defaults to the web address in `actionsSource`. */
+  readonly originalUrl?: string;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
   const gt = useGT();
@@ -160,6 +164,8 @@ export function ThreadMarkdownImageView(props: {
     props.unavailable ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
+  const webUrl = () => mediaWebUrl(props.originalUrl) ?? mediaOriginalUrl(props.actionsSource);
+  const originalUrl = failed ? webUrl() : undefined;
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
   const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
@@ -172,20 +178,30 @@ export function ThreadMarkdownImageView(props: {
       {props.uri === null || failed ? (
         <MediaActionsMenu media={mediaActions}>
           <Pressable
-            accessibilityRole="imagebutton"
-            accessibilityLabel={props.alt ?? gt`Markdown image`}
+            accessibilityRole={originalUrl ? "link" : "imagebutton"}
+            accessibilityLabel={[props.alt ?? gt`Markdown image`, originalUrl && gt`Open original`]
+              .filter(Boolean)
+              .join(". ")}
             accessibilityHint={
               mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
-            className="items-center justify-center rounded-[10px] bg-md-code-bg"
+            onPress={
+              originalUrl ? () => void tryOpenWebLink(originalUrl, "markdown-link") : undefined
+            }
+            className="items-center justify-center gap-2 rounded-[10px] bg-md-code-bg"
             style={frameStyle}
           >
             {failed ? (
-              <Text className="px-3 text-center text-xs text-foreground-muted">
-                {props.unavailableDetail
-                  ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
-                  : gt`Image unavailable`}
-              </Text>
+              <>
+                <Text className="px-3 text-center text-xs text-foreground-muted">
+                  {props.unavailableDetail
+                    ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
+                    : gt`Image unavailable`}
+                </Text>
+                {originalUrl ? (
+                  <Text className="text-xs text-primary-text">{gt`Open original`}</Text>
+                ) : null}
+              </>
             ) : (
               <AppActivityIndicator />
             )}
@@ -202,7 +218,8 @@ export function ThreadMarkdownImageView(props: {
                 accessibilityHint={
                   mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
                 }
-                onPress={() =>
+                onPress={() => {
+                  const previewOriginalUrl = webUrl();
                   props.onPressPreview(
                     withGallery({
                       kind: "image",
@@ -210,9 +227,10 @@ export function ThreadMarkdownImageView(props: {
                       name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
                       sourceIdentifier,
                       actionsSource: props.actionsSource,
+                      ...(previewOriginalUrl ? { originalUrl: previewOriginalUrl } : {}),
                     }),
-                  )
-                }
+                  );
+                }}
                 className="overflow-hidden rounded-[10px] bg-md-code-bg"
                 style={{ alignSelf: "flex-start", ...frameStyle }}
               >

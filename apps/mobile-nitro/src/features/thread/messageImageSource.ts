@@ -233,10 +233,11 @@ export function buildMessageImageGallery(
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
       indexByUrl.set(image.url, items.length);
+      const page = { title: resolved.title, originalUrl: resolved.uri };
       items.push(
         resolved.forgeResource
-          ? { title: resolved.title, resource: resolved.forgeResource }
-          : { title: resolved.title, url: resolved.uri },
+          ? { ...page, resource: resolved.forgeResource }
+          : { ...page, url: resolved.uri },
       );
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);

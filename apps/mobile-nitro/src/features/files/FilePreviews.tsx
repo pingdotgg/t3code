@@ -1,4 +1,5 @@
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
+import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -7,7 +8,7 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
@@ -19,7 +20,7 @@ import {
   t3Platform,
 } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useShownAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -42,6 +43,8 @@ import { ListMessage } from "../forge/ForgeUI.tsx";
 
 export type ImageGalleryItem = {
   readonly title: string;
+  /** The image's address as its author wrote it; a failed page offers to open a web one. */
+  readonly originalUrl?: string;
 } & ({ readonly url: string } | { readonly resource: AssetResource });
 
 /** A pinch-to-zoom image fitted to the screen below the navigation bar. */
@@ -500,32 +503,13 @@ export function urlMenuItems(
  */
 export function ImagePreviewScreen() {
   const params = useRoute().params as DetailRoutes["ImagePreview"];
-  if ("items" in params) {
-    if (params.items.length === 0) {
-      return <ImagePreview title={params.title} url={null} />;
-    }
-    return (
-      <GalleryPreview
-        environmentId={params.environmentId}
-        items={params.items}
-        initialIndex={params.initialIndex ?? 0}
-      />
-    );
-  }
-  return "url" in params ? (
-    <ImagePreview title={params.title} url={params.url} />
-  ) : (
-    <AssetImagePreview {...params} />
-  );
-}
-
-function AssetImagePreview(props: {
-  readonly environmentId: EnvironmentId;
-  readonly title: string;
-  readonly resource: AssetResource;
-}) {
   return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
+    <GalleryPreview
+      environmentId={params.environmentId}
+      title={params.title}
+      items={"items" in params ? params.items : [params]}
+      initialIndex={"items" in params ? (params.initialIndex ?? 0) : 0}
+    />
   );
 }
 
@@ -569,43 +553,24 @@ export function MediaMenu(props: {
   );
 }
 
-function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
-  const theme = useTheme();
-  const m = useMessages();
-  const { url } = params;
-  return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: params.title }}
-        menu={{
-          title: m(msg("Image")),
-          items: urlMenuItems(url, m, {
-            name: params.title,
-            mimeType: inferredImageMimeType(params.title, url),
-          }),
-        }}
-      />
-      <FittedImage url={url} />
-    </View>
-  );
-}
-
 function ResolvedGalleryItemUrl(props: {
   readonly environmentId: EnvironmentId;
   readonly index: number;
   readonly resource: AssetResource;
-  readonly onResolved: (index: number, url: string | null) => void;
+  readonly onResolved: (index: number, url: string | null, refused: boolean) => void;
 }) {
-  const signed = useAssetUrl(props.environmentId, props.resource);
+  const { state, refused } = useShownAssetUrl(props.environmentId, props.resource);
+  const signed = state._tag === "Success" ? state.url : null;
   const { index, onResolved } = props;
   useEffect(() => {
-    onResolved(index, signed);
-  }, [index, onResolved, signed]);
+    onResolved(index, signed, refused);
+  }, [index, onResolved, signed, refused]);
   return null;
 }
 
 function GalleryPreview(props: {
   readonly environmentId: EnvironmentId;
+  readonly title: string;
   readonly items: ReadonlyArray<ImageGalleryItem>;
   readonly initialIndex: number;
 }) {
@@ -618,17 +583,34 @@ function GalleryPreview(props: {
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
     props.items.map((item) => ("url" in item ? item.url : null)),
   );
-  const handleResolved = useCallback((index: number, url: string | null) => {
-    setResolvedUrls((prev) => {
-      if (prev[index] === url) return prev;
-      const next = [...prev];
-      next[index] = url;
+  // A page that cannot be shown: its index when the host refuses its URL, its URL when it fails to load.
+  const [failed, setFailed] = useState<ReadonlySet<number | string>>(() => new Set());
+  const markFailed = useCallback((key: number | string, isFailed = true) => {
+    setFailed((prev) => {
+      if (prev.has(key) === isFailed) return prev;
+      const next = new Set(prev);
+      if (isFailed) next.add(key);
+      else next.delete(key);
       return next;
     });
   }, []);
+  const handleResolved = useCallback(
+    (index: number, url: string | null, refused: boolean) => {
+      setResolvedUrls((prev) => {
+        if (prev[index] === url) return prev;
+        const next = [...prev];
+        next[index] = url;
+        return next;
+      });
+      markFailed(index, refused);
+    },
+    [markFailed],
+  );
 
   const currentItem = props.items[page] ?? props.items[0];
   const currentUrl = resolvedUrls[page] ?? null;
+  const currentFailed = failed.has(page) || (currentUrl !== null && failed.has(currentUrl));
+  const originalUrl = currentFailed ? mediaWebUrl(currentItem?.originalUrl) : undefined;
   const subtitle = props.items.length > 1 ? `${page + 1} / ${props.items.length}` : undefined;
 
   return (
@@ -646,7 +628,7 @@ function GalleryPreview(props: {
       )}
       <NavigationBar
         title={{
-          text: currentItem?.title ?? m(msg("Image")),
+          text: currentItem?.title ?? props.title,
           ...(subtitle === undefined ? {} : { subtitle }),
         }}
         menu={{
@@ -676,8 +658,32 @@ function GalleryPreview(props: {
           urls={resolvedUrls.map((url) => url ?? "")}
           initialIndex={clampedInitial}
           onPageChange={setPage}
+          onImageFailed={markFailed}
           layout={{ flex: 1 }}
         />
+        {originalUrl === undefined ? null : (
+          <View
+            layout={{
+              position: "absolute",
+              top: "40%",
+              left: 24,
+              right: 24,
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
+              {m(msg("Image unavailable"))}
+            </Text>
+            <View layout={{ flexDirection: "row" }}>
+              <Button
+                label={m(msg("Open original"))}
+                compact
+                onPress={() => openUrl(originalUrl)}
+              />
+            </View>
+          </View>
+        )}
       </View>
     </View>
   );

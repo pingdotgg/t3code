@@ -26,7 +26,7 @@ import {
   filePreviewSourceIdentifier,
 } from "../../lib/filePreviewGallery";
 import { FilePreviewGallery } from "./FilePreviewGallery";
-import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import { mediaOriginalUrl, type MediaActionsSource } from "../../lib/mediaActionsSource";
 import type {
   FilePreviewItem,
   FilePreviewModalProps,
@@ -181,10 +181,12 @@ function ResolvedFilePreview(
     if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
       const uri = uris[index];
+      const originalUrl = item.originalUrl ?? mediaOriginalUrl(item.actionsSource);
       return {
         ...item,
         name: filePreviewName(item),
         sourceIdentifier: filePreviewSourceIdentifier(item),
+        ...(originalUrl ? { originalUrl } : {}),
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });

@@ -1262,6 +1262,7 @@
   "f1717c61ed32a017": "Sidan kunde inte läsas in.",
   "c6b699978e3dfc11": "Kunde inte läsa in de juridiska dokumenten",
   "0b069aa27d11360d": "Försök igen",
+  "0d28925bafe62ee3": "Öppna original",
   "ca49803f0ea85df9": "Anslutningsdiagnostik",
   "529a904149d3529b": ["När appen ansluter till en dator via ", ["product"], " registrerar den hur lång tid varje steg tog, eventuell feltyp, ett ID för den här appsessionen och appversionen. Spårningar innehåller aldrig dina trådar, prompter eller din kod."],
   "ae81653f020635c8": "Skicka anslutningsspårningar",

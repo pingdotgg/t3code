@@ -113,6 +113,7 @@ function MarkdownImage(props: {
       cacheKey={media.cacheKey}
       unavailable={media.unavailable || !/^https?:\/\//i.test(props.href)}
       alt={props.alt}
+      originalUrl={props.href}
       onPressPreview={(source) =>
         props.onPreview(
           withGallery({

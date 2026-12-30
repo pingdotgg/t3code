@@ -1262,6 +1262,7 @@
   "f1717c61ed32a017": "Nie udało się wczytać strony.",
   "c6b699978e3dfc11": "Nie udało się wczytać dokumentów prawnych",
   "0b069aa27d11360d": "Spróbuj ponownie",
+  "0d28925bafe62ee3": "Otwórz oryginał",
   "ca49803f0ea85df9": "Diagnostyka połączeń",
   "529a904149d3529b": ["Gdy aplikacja łączy się z komputerem przez ", ["product"], ", zapisuje czas trwania każdego kroku, ewentualny typ błędu, identyfikator tej sesji aplikacji i wersję aplikacji. Ślady nigdy nie zawierają Twoich wątków, promptów ani kodu."],
   "ae81653f020635c8": "Wysyłaj ślady połączeń",

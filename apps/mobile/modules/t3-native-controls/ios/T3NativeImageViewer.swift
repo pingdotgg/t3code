@@ -35,12 +35,15 @@ final class T3NativeImageViewer: NSObject {
     super.init()
   }
 
-  func present(urls: [URL?], titles: [String], selectedIndex: Int, from presenter: UIViewController) {
+  func present(urls: [URL?], titles: [String], originalUrls: [URL?], openOriginalLabel: String,
+               selectedIndex: Int, from presenter: UIViewController) {
     self.urls = urls
     self.titles = titles
     files = Array(repeating: nil, count: urls.count)
     currentIndex = selectedIndex
-    let viewer = T3ImageViewerController(titles: titles, selectedIndex: selectedIndex)
+    let viewer = T3ImageViewerController(
+      titles: titles, originalUrls: originalUrls, openOriginalLabel: openOriginalLabel,
+      selectedIndex: selectedIndex)
     viewer.sourceView = { [weak self] index in self?.sourceView(index) }
     viewer.fileForPage = { [weak self] index in self?.file(at: index) }
     viewer.onRetry = { [weak self] index in self?.load(index, retry: true) }
@@ -277,13 +280,15 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   let imageView = UIImageView()
   private let spinner = UIActivityIndicatorView(style: .large)
   private let failure = UIStackView()
+  private let retry = UIButton()
   private var spinnerDelay: DispatchWorkItem?
   private var laidOutSize = CGSize.zero
   private(set) var isFull = false
   var onRetry: (() -> Void)?
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
+  /// `original` is the web address the image was written with; it may be a page, or need a login.
+  init(original: (url: URL, label: String)?) {
+    super.init(frame: .zero)
     scroll.delegate = self
     scroll.showsVerticalScrollIndicator = false
     scroll.showsHorizontalScrollIndicator = false
@@ -301,13 +306,13 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     spinner.color = .white
     spinner.hidesWhenStopped = true
     addSubview(spinner)
-    configureFailure()
+    configureFailure(original: original)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { nil }
 
-  private func configureFailure() {
+  private func configureFailure(original: (url: URL, label: String)?) {
     let icon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
     icon.tintColor = UIColor(white: 1, alpha: 0.8)
     icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .regular)
@@ -323,12 +328,19 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
     configuration.cornerStyle = .capsule
     configuration.baseForegroundColor = .white
     configuration.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
-    let retry = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.onRetry?() })
+    retry.configuration = configuration
+    retry.addAction(UIAction { [weak self] _ in self?.onRetry?() }, for: .primaryActionTriggered)
     failure.axis = .vertical
     failure.alignment = .center
     failure.spacing = 12
     failure.isHidden = true
     for view in [icon, label, retry] { failure.addArrangedSubview(view) }
+    if let original {
+      configuration.title = original.label
+      failure.addArrangedSubview(UIButton(configuration: configuration, primaryAction: UIAction { _ in
+        UIApplication.shared.open(original.url)
+      }))
+    }
     addSubview(failure)
   }
 
@@ -369,7 +381,7 @@ private final class T3ImageViewerPage: UIView, UIScrollViewDelegate {
   func setFailed(retryable: Bool) {
     stopLoading()
     guard !isFull else { return }
-    failure.arrangedSubviews.last?.isHidden = !retryable
+    retry.isHidden = !retryable
     failure.isHidden = false
     // A thumbnail stays visible behind the message, dimmed.
     imageView.alpha = imageView.image == nil ? 1 : 0.35
@@ -479,6 +491,8 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
   var onDismissed: () -> Void = {}
 
   private let titles: [String]
+  private let originalUrls: [URL?]
+  private let openOriginalLabel: String
   private var currentIndex: Int
   private let backdrop = UIView()
   private let pager = UIScrollView()
@@ -503,8 +517,10 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     systemItem: .action, primaryAction: UIAction { [weak self] _ in self?.share() })
   private static let pageGap: CGFloat = 20
 
-  init(titles: [String], selectedIndex: Int) {
+  init(titles: [String], originalUrls: [URL?], openOriginalLabel: String, selectedIndex: Int) {
     self.titles = titles
+    self.originalUrls = originalUrls
+    self.openOriginalLabel = openOriginalLabel
     currentIndex = selectedIndex
     super.init(nibName: nil, bundle: nil)
   }
@@ -532,7 +548,8 @@ final class T3ImageViewerController: UIViewController, UIScrollViewDelegate, UIG
     pager.isHidden = true
     view.addSubview(pager)
     for index in titles.indices {
-      let page = T3ImageViewerPage()
+      let page = T3ImageViewerPage(
+        original: (originalUrls[safe: index] ?? nil).map { (url: $0, label: openOriginalLabel) })
       page.imageView.accessibilityLabel = titles[index]
       page.onRetry = { [weak self] in self?.onRetry(index) }
       page.scroll.panGestureRecognizer.require(toFail: dismissPan)

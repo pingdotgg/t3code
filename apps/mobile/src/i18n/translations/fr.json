@@ -1262,6 +1262,7 @@
   "f1717c61ed32a017": "La page n’a pas pu être chargée.",
   "c6b699978e3dfc11": "Impossible de charger les documents juridiques",
   "0b069aa27d11360d": "Réessayer",
+  "0d28925bafe62ee3": "Ouvrir l’original",
   "ca49803f0ea85df9": "Diagnostic de connexion",
   "529a904149d3529b": ["Lorsque l’app se connecte à un ordinateur via ", ["product"], ", elle enregistre la durée de chaque étape, le type d’erreur éventuel, un ID pour cette session de l’app et la version de l’app. Les traces ne contiennent jamais vos fils, vos prompts ni votre code."],
   "ae81653f020635c8": "Envoyer les traces de connexion",

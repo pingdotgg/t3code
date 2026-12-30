@@ -30,6 +30,8 @@ const NativeControls = requireNativeModule<{
     selectedIndex: number,
     sourceIdentifiers: readonly string[],
     identifier: string,
+    originalUrls: readonly (string | null)[],
+    openOriginalLabel: string,
   ): Promise<void>;
   updateFile(identifier: string, index: number, uri: string | null): Promise<void>;
   dismissFile(identifier: string): Promise<void>;
@@ -72,6 +74,8 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
         identifier,
+        images.map((image) => image.originalUrl ?? null),
+        readMessages()(msg("Open original")),
       );
     } else {
       const { uri, name, sourceIdentifier, webLink } = presented;

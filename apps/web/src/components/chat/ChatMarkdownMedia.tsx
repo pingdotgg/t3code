@@ -38,6 +38,7 @@ import { readProject, readThreadShell } from "../../state/entities";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
+import { OpenMediaLink } from "../media/OpenMediaLink";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { markdownImageGallery, markdownImageItems } from "./markdownImageGallery";
 
@@ -251,6 +252,8 @@ export function ChatMarkdownImage(props: {
     | undefined;
   readonly actionsSource: MediaActionSource;
   readonly originalUrl?: string | undefined;
+  /** The surrounding link already opens a page, and a link inside a link is invalid HTML. */
+  readonly insideLink?: boolean | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
 }) {
   const gt = useGT();
@@ -306,14 +309,24 @@ export function ChatMarkdownImage(props: {
       </MediaActions>
     );
   }
+  // `select-none` keeps the action out of copied messages.
+  const openOriginal =
+    failed && props.originalUrl && !props.insideLink ? (
+      <span className={cn("select-none", props.standalone ? "mt-2 block" : "ms-1.5")}>
+        <OpenMediaLink originalUrl={props.originalUrl} />
+      </span>
+    ) : null;
   if (!props.standalone) {
     return failed ? (
-      <ChatMarkdownImageFallback
-        alt={props.alt}
-        copyMarkdown={props.copyMarkdown}
-        actionsSource={props.actionsSource}
-        detail={props.unavailableDetail}
-      />
+      <>
+        <ChatMarkdownImageFallback
+          alt={props.alt}
+          copyMarkdown={props.copyMarkdown}
+          actionsSource={props.actionsSource}
+          detail={props.unavailableDetail}
+        />
+        {openOriginal}
+      </>
     ) : (
       <span
         id={props.imageProps?.id}
@@ -324,7 +337,7 @@ export function ChatMarkdownImage(props: {
       />
     );
   }
-  return (
+  const frame = (
     <MediaActions source={props.actionsSource}>
       <span
         id={props.imageProps?.id}
@@ -357,6 +370,15 @@ export function ChatMarkdownImage(props: {
         ) : null}
       </span>
     </MediaActions>
+  );
+  // Below the frame, which clips at the size the message gives the image.
+  return openOriginal ? (
+    <>
+      {frame}
+      {openOriginal}
+    </>
+  ) : (
+    frame
   );
 }
 
@@ -507,6 +529,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
     | Omit<ComponentProps<"img">, "src" | "alt" | "className" | "style">
     | undefined;
   readonly originalUrl?: string | undefined;
+  readonly insideLink?: boolean | undefined;
   readonly framed?: boolean | undefined;
   readonly fallbackSrc?: string | undefined;
   readonly workspaceRoot?: string | undefined;
@@ -607,6 +630,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       imageProps={props.imageProps}
       actionsSource={actionsSource}
       originalUrl={props.originalUrl}
+      insideLink={props.insideLink}
       onImageExpand={props.onImageExpand}
     />
   );

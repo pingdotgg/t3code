@@ -1,3 +1,4 @@
+import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import type { View } from "nitro-ui-renderer/hybrids";
@@ -23,12 +24,7 @@ export function openImagePreview(
     navigation.push("ImagePreview", params);
     return;
   }
-  const items =
-    "items" in params
-      ? params.items
-      : "url" in params
-        ? [{ title: params.title, url: params.url }]
-        : [{ title: params.title, resource: params.resource }];
+  const items = "items" in params ? params.items : [params];
   if (items.length === 0) return;
   const selectedIndex = "items" in params ? (params.initialIndex ?? 0) : 0;
   const token = ++presentation;
@@ -36,9 +32,11 @@ export function openImagePreview(
   presentImageViewer(
     items.map((item, index) => {
       const source = sources[index] ?? undefined;
+      const originalUrl = mediaWebUrl(item.originalUrl);
       return {
         url: "url" in item ? item.url : "",
         title: item.title,
+        ...(originalUrl === undefined ? {} : { originalUrl }),
         ...(source === undefined ? {} : { source }),
       };
     }),

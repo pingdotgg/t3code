@@ -124,6 +124,7 @@ vi.mock("react-native-image-viewing", () => ({
 import { FilePreviewModal as AndroidFilePreviewModal } from "./FilePreviewModal.android";
 import type { FilePreviewItem, FilePreviewViewerProps } from "./FilePreviewModal.types";
 import { FilePreviewSession } from "./FilePreviewSession";
+import { pullRequestImageSource } from "../../features/pull-requests/pullRequestMediaSource";
 
 function Viewer(props: FilePreviewViewerProps) {
   useState(() => harness.mounts++);
@@ -241,6 +242,36 @@ it.each([
     });
   },
 );
+
+it("gives each page the web address its image was written with, not the signed one", async () => {
+  harness.refreshAssetUrl.mockResolvedValue("https://signed.test/logo.png");
+  const page = "https://github.com/acme/app/blob/main/logo.png";
+  const pullRequestImage = pullRequestImageSource(page, { environmentId, cwd: "/repo" });
+  const chatImage: FilePreviewItem = {
+    kind: "image",
+    uri: "https://example.com/shot.png",
+    actionsSource: {
+      reference: { kind: "url", url: "//example.com/shot.png" },
+      uri: "https://example.com/shot.png",
+      name: "shot.png",
+      mimeType: "image/png",
+    },
+  };
+  const workspaceImage: FilePreviewItem = { kind: "image", uri: "file:///work/local.png" };
+  await using _preview = await openGallery(
+    pullRequestImage,
+    [pullRequestImage, chatImage, workspaceImage],
+    true,
+  );
+
+  expect(harness.previews.at(-1)).toMatchObject({
+    images: [
+      { uri: "https://signed.test/logo.png", originalUrl: page },
+      { originalUrl: "https://example.com/shot.png" },
+      expect.not.objectContaining({ originalUrl: expect.anything() }),
+    ],
+  });
+});
 
 it("closes the preview when the selected image cannot be resolved", async () => {
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {

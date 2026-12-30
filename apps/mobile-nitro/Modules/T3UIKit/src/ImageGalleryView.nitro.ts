@@ -16,4 +16,6 @@ export declare class ImageGalleryView extends View {
   /** Zero-based initial page index. */
   initialIndex: number;
   setOnPageChange(listener: ((index: number) => void) | undefined): void;
+  /** Fires with a page's URL when its download or decode fails. */
+  setOnImageFailed(listener: ((url: string) => void) | undefined): void;
 }

@@ -12,6 +12,7 @@ import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
   findLatestTurnChangingFile,
@@ -87,6 +88,7 @@ import {
   threadFamilies,
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
@@ -784,6 +786,7 @@ function openImageInPreview(
     readonly title: string;
     readonly uri?: string;
     readonly resource?: AssetResource;
+    readonly originalUrl?: string;
   },
   thumbnail?: NativeView | null,
 ) {
@@ -799,15 +802,27 @@ function openImageInPreview(
   if (fallback.resource !== undefined) {
     openImagePreview(
       navigation,
-      { environmentId, title: fallback.title, resource: fallback.resource },
+      {
+        environmentId,
+        title: fallback.title,
+        resource: fallback.resource,
+        originalUrl: fallback.originalUrl,
+      },
       [thumbnail],
     );
     return;
   }
   if (fallback.uri !== undefined) {
-    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
-      thumbnail,
-    ]);
+    openImagePreview(
+      navigation,
+      {
+        environmentId,
+        title: fallback.title,
+        url: fallback.uri,
+        originalUrl: fallback.originalUrl,
+      },
+      [thumbnail],
+    );
   }
 }
 
@@ -1096,6 +1111,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
           url: video.uri,
           name: video.name,
           mimeType: video.mimeType,
+          originalUrl: video.uri,
         });
         return;
       }
@@ -1175,6 +1191,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (resolved.kind === "direct-image") {
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
+          originalUrl: resolved.uri,
           ...(resolved.forgeResource
             ? { resource: resolved.forgeResource }
             : { uri: resolved.uri }),
@@ -1190,6 +1207,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
           environmentId: threadRef.environmentId,
           title: m(msg("Image")),
           url: href.startsWith("//") ? `https:${href}` : href,
+          originalUrl: href,
         });
         return;
       }
@@ -1283,14 +1301,17 @@ function ImageUnavailableBox(props: {
   readonly width: number;
   readonly detail?: string;
   readonly alt: string;
+  /** The image's address as its author wrote it. */
+  readonly sourceUrl?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const size = displaySize(props.width, undefined);
+  const originalUrl = mediaWebUrl(props.sourceUrl);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <View
-        layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
+        layout={{ ...size, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 }}
         style={{ background: theme.codeBackground, cornerRadius: 10 }}
       >
         <Text fontSize={12} color={theme.muted} textAlign="center" numberOfLines={0}>
@@ -1298,6 +1319,11 @@ function ImageUnavailableBox(props: {
             ? m(msg`Image unavailable. ${{ detail: props.detail }}`)
             : m(msg("Image unavailable"))}
         </Text>
+        {originalUrl === undefined ? null : (
+          <View layout={{ flexDirection: "row" }}>
+            <Button label={m(msg("Open original"))} compact onPress={() => openUrl(originalUrl)} />
+          </View>
+        )}
       </View>
       <ImageCaption alt={props.alt} />
     </View>
@@ -1352,6 +1378,7 @@ function MessageImage(props: {
       <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width }}>
         <VideoFilePreview
           url={resolved.uri}
+          originalUrl={resolved.uri}
           inline
           media={{ name: resolved.name, mimeType: resolved.mimeType }}
         />
@@ -1607,7 +1634,7 @@ function DirectMessageImage(props: {
   }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
-    return <ImageUnavailableBox width={props.width} alt={props.alt} />;
+    return <ImageUnavailableBox width={props.width} alt={props.alt} sourceUrl={props.uri} />;
   }
 
   const size = displaySize(props.width, knownDimensions);
@@ -1637,6 +1664,7 @@ function DirectMessageImage(props: {
             props.sourceUrl,
             {
               title: props.title,
+              originalUrl: props.uri,
               ...(props.forgeResource !== undefined && resolved.proxied
                 ? { resource: props.forgeResource }
                 : { uri: effectiveUrl }),

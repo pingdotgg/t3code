@@ -1262,6 +1262,7 @@
   "f1717c61ed32a017": "The page could not be loaded.",
   "c6b699978e3dfc11": "Couldn't load the legal documents",
   "0b069aa27d11360d": "Try Again",
+  "0d28925bafe62ee3": "Open original",
   "ca49803f0ea85df9": "Connection diagnostics",
   "529a904149d3529b": ["When the app connects to a computer through ", ["product"], ", it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."],
   "ae81653f020635c8": "Send connection traces",

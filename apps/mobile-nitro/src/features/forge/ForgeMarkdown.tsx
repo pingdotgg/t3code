@@ -1,6 +1,6 @@
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
+import { mediaReferenceFileName, mediaWebUrl } from "@t3tools/client-runtime/media-reference";
 import {
   expandGithubEmojiAliasesInMarkdown,
   makePullRequestMediaKindAtom,
@@ -32,6 +32,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -143,6 +144,7 @@ function ForgeInlineImage(props: {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         resource: media.source.resource,
+        originalUrl: props.url,
       });
       return;
     }
@@ -151,6 +153,7 @@ function ForgeInlineImage(props: {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         url: media.uri,
+        originalUrl: props.url,
       });
       return;
     }
@@ -158,14 +161,20 @@ function ForgeInlineImage(props: {
   };
 
   if (media.unavailable) {
+    const originalUrl = mediaWebUrl(props.url);
     return (
       <View
-        layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
+        layout={{ ...size, alignItems: "center", justifyContent: "center", gap: 8, padding: 12 }}
         style={{ background: theme.subtle, cornerRadius: 10 }}
       >
         <Text fontSize={12} color={theme.muted} textAlign="center">
           {m(msg("Image unavailable"))}
         </Text>
+        {originalUrl === undefined ? null : (
+          <View layout={{ flexDirection: "row" }}>
+            <Button label={m(msg("Open original"))} compact onPress={() => openUrl(originalUrl)} />
+          </View>
+        )}
       </View>
     );
   }
@@ -228,7 +237,9 @@ function ForgeMediaAttachment(props: {
   if (kind === "video") {
     const mimeType =
       videoMimeType({ name: props.url.split(/[?#]/)[0] ?? props.url, mimeType: "" }) ?? "video/mp4";
-    return <VideoFilePreview url={media.uri} inline media={{ name, mimeType }} />;
+    return (
+      <VideoFilePreview url={media.uri} originalUrl={props.url} inline media={{ name, mimeType }} />
+    );
   }
 
   return (
@@ -256,8 +267,9 @@ function collectGalleryItems(
     const source = forgeMediaSource(url, location);
     const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
     indexByUrl.set(url, items.length);
+    const page = { title, originalUrl: url };
     items.push(
-      "resource" in source ? { title, resource: source.resource } : { title, url: source.url },
+      "resource" in source ? { ...page, resource: source.resource } : { ...page, url: source.url },
     );
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {

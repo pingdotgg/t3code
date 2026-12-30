@@ -8,7 +8,11 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { useLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { useMediaActions } from "../../state/mediaActions";
-import { type AttachPreviewFile, type MediaActionsSource } from "../../lib/mediaActionsSource";
+import {
+  mediaOriginalUrl,
+  type AttachPreviewFile,
+  type MediaActionsSource,
+} from "../../lib/mediaActionsSource";
 import {
   mediaVideoPreviewUri,
   mediaVideoThumbnailKey,
@@ -157,6 +161,7 @@ function OpenVideoPreviewModal(props: {
             thumbnailKey={props.thumbnailKey}
             unavailable={playback.unavailable}
             unavailableDetail={playback.unavailableDetail}
+            originalUrl={mediaOriginalUrl(playback.actionsSource)}
             paused={mediaActions.sharing}
             expanded
             autoPlay

@@ -93,6 +93,7 @@ export function presentImageViewer(
     {
       loadFailed: m(msg("This image could not be loaded.")),
       tryAgain: m(msg("Try Again")),
+      openOriginal: m(msg("Open original")),
       save: m(msg("Save image")),
       saved: m(msg("Saved to Photos")),
       saveFailed: m(msg("Could not save image")),

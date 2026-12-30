@@ -3,11 +3,12 @@ import { T, useGT } from "gt-react-native";
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
 import { createContext, useContext, useEffect, useEffectEvent } from "react";
-import { Modal, View } from "react-native";
+import { Modal, Pressable, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
@@ -179,6 +180,25 @@ type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
 
 const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 
+/** A page whose image cannot be shown: its address may be a web page, or need the browser's login. */
+function ImagePreviewFailure(page: { readonly imageIndex: number }) {
+  const gt = useGT();
+  const originalUrl = useContext(ImagePreviewContext)?.source.images[page.imageIndex]?.originalUrl;
+  if (!originalUrl) return null;
+  return (
+    <View className="flex-1 items-center justify-center gap-2 px-4">
+      <Text className="text-center text-sm text-white/80">{gt`Image unavailable`}</Text>
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => void tryOpenWebLink(originalUrl, "file-preview")}
+        className="min-h-11 justify-center px-4"
+      >
+        <Text className="text-sm text-white">{gt`Open original`}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
 function ImagePreviewHeader(header: { readonly imageIndex: number }) {
   return <ImagePreviewPageHeader key={header.imageIndex} imageIndex={header.imageIndex} />;
@@ -226,6 +246,7 @@ function ImagePreview(props: ImagePreviewProps) {
         swipeToCloseEnabled={false}
         doubleTapToZoomEnabled
         HeaderComponent={ImagePreviewHeader}
+        FailedComponent={ImagePreviewFailure}
       />
     </ImagePreviewContext>
   );
@@ -247,13 +268,16 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
       />
     );
   return (
-    <ImageViewing
-      {...imageViewingProps(gallery)}
-      visible
-      onRequestClose={props.onRequestClose}
-      swipeToCloseEnabled={false}
-      doubleTapToZoomEnabled
-    />
+    <ImagePreviewContext value={{ source: gallery, onRequestClose: props.onRequestClose }}>
+      <ImageViewing
+        {...imageViewingProps(gallery)}
+        visible
+        onRequestClose={props.onRequestClose}
+        swipeToCloseEnabled={false}
+        doubleTapToZoomEnabled
+        FailedComponent={ImagePreviewFailure}
+      />
+    </ImagePreviewContext>
   );
 }
 

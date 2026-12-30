@@ -81,6 +81,8 @@ export interface ImageViewerItem {
   /** Empty while JS still mints it; {@linkcode T3UIKit.updateImageViewer} delivers it later. */
   readonly url: string;
   readonly title: string;
+  /** The web address the image was written with; a failed page offers to open it. */
+  readonly originalUrl?: string;
   /** The thumbnail the viewer opens from and closes into; its pixels show until the original loads. */
   readonly source?: View;
 }
@@ -89,6 +91,7 @@ export interface ImageViewerItem {
 export interface ImageViewerLabels {
   readonly loadFailed: string;
   readonly tryAgain: string;
+  readonly openOriginal: string;
   readonly save: string;
   readonly saved: string;
   readonly saveFailed: string;

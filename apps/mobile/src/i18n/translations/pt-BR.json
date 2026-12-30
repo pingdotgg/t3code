@@ -1262,6 +1262,7 @@
   "f1717c61ed32a017": "Não foi possível carregar a página.",
   "c6b699978e3dfc11": "Não foi possível carregar os documentos jurídicos",
   "0b069aa27d11360d": "Tentar novamente",
+  "0d28925bafe62ee3": "Abrir original",
   "ca49803f0ea85df9": "Diagnóstico de conexão",
   "529a904149d3529b": ["Quando o app se conecta a um computador pelo ", ["product"], ", ele registra quanto tempo cada etapa levou, o tipo de erro, se houver, um ID para esta sessão do app e a versão do app. Os traces nunca incluem suas threads, seus prompts ou seu código."],
   "ae81653f020635c8": "Enviar traces de conexão",

@@ -1290,6 +1290,7 @@
   "f1717c61ed32a017": "Die Seite konnte nicht geladen werden.",
   "c6b699978e3dfc11": "Die rechtlichen Dokumente konnten nicht geladen werden",
   "0b069aa27d11360d": "Erneut versuchen",
+  "0d28925bafe62ee3": "Original öffnen",
   "ca49803f0ea85df9": "Verbindungsdiagnose",
   "529a904149d3529b": ["Wenn sich die App über ", ["product"], " mit einem Computer verbindet, zeichnet sie auf, wie lange jeder Schritt gedauert hat, außerdem den Fehlertyp, falls einer auftritt, eine ID für diese App-Sitzung und die App-Version. Traces enthalten niemals deine Threads, Prompts oder deinen Code."],
   "ae81653f020635c8": "Verbindungs-Traces senden",

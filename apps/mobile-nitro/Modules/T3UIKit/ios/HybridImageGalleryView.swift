@@ -30,6 +30,10 @@ final class HybridImageGalleryView: HybridImageGalleryViewSpec {
   func setOnPageChange(listener: (any Callback<(Double), Void>)?) throws {
     view.onPageChange = listener
   }
+
+  func setOnImageFailed(listener: (any Callback<(String), Void>)?) throws {
+    view.onImageFailed = listener
+  }
 }
 
 final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
@@ -39,6 +43,7 @@ final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
   private var pendingInitialPage: Int?
 
   var onPageChange: (any Callback<(Double), Void>)?
+  var onImageFailed: (any Callback<(String), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -69,6 +74,7 @@ final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
     }
     pages = urls.map { url in
       let page = ZoomableImagePage()
+      page.onFailed = { [weak self] failedURL in self?.onImageFailed?.callAndForget(failedURL) }
       page.loadIfChanged(urlString: url)
       pager.addSubview(page)
       return page
@@ -128,6 +134,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
   private let spinner = UIActivityIndicatorView(style: .medium)
   private var task: URLSessionDataTask?
   private var currentURLString: String?
+  var onFailed: ((String) -> Void)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -243,7 +250,13 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
       imageView.image = cached
       return
     }
-    guard let url = URL(string: urlString) else { return }
+    guard let url = URL(string: urlString) else {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.currentURLString == urlString else { return }
+        self.onFailed?(urlString)
+      }
+      return
+    }
 
     if url.isFileURL || url.scheme == "data" {
       spinner.startAnimating()
@@ -256,6 +269,8 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
             Self.cache.setObject(image, forKey: urlString as NSString)
             self.imageView.image = image
             self.setNeedsLayout()
+          } else {
+            self.onFailed?(urlString)
           }
         }
       }
@@ -263,7 +278,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
     }
 
     spinner.startAnimating()
-    let dataTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+    let dataTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
       let image = data.flatMap { Self.decodeImage(from: $0, urlString: urlString) }
       DispatchQueue.main.async {
         guard let self, self.currentURLString == urlString else { return }
@@ -272,6 +287,8 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
           Self.cache.setObject(image, forKey: urlString as NSString)
           self.imageView.image = image
           self.setNeedsLayout()
+        } else if (error as? URLError)?.code != .cancelled {
+          self.onFailed?(urlString)
         }
       }
     }

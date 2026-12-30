@@ -219,19 +219,24 @@ export type DetailRoutes = AddProjectRoutes & {
       | { readonly messageId: MessageId; readonly recordingIndex: number }
     );
   };
-  VideoPreview: { readonly url: string; readonly name: string; readonly mimeType: string };
+  VideoPreview: {
+    readonly url: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly originalUrl?: string;
+  };
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {
     readonly environmentId: EnvironmentId;
     readonly title: string;
   } & (
-    | { readonly resource: AssetResource }
+    | { readonly resource: AssetResource; readonly originalUrl?: string }
     /** A web image, such as one a message embeds. */
-    | { readonly url: string }
+    | { readonly url: string; readonly originalUrl?: string }
     /** A multi-image swipeable pinch-to-zoom gallery. */
     | {
         readonly items: ReadonlyArray<
-          { readonly title: string } & (
+          { readonly title: string; readonly originalUrl?: string } & (
             | { readonly url: string }
             | { readonly resource: AssetResource }
           )
