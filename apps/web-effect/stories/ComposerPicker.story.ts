@@ -412,6 +412,12 @@ it.effect("Escape dismisses the usage limits card before it can stop the turn, a
       yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       yield* play.expect(card).toExist();
+      // A held Escape, as after closing a dialog, leaves the card open.
+      if (from === "page") {
+        yield* play.press("Escape", { repeat: true });
+        yield* play.expectIgnored();
+        yield* play.expect(card).toExist();
+      }
       if (from === "prompt") yield* play.keydown(HtmlLocator.label("Message"), "Escape");
       else yield* play.press("Escape");
       yield* play.expect(card).toBeAbsent();
