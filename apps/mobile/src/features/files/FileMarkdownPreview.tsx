@@ -54,12 +54,7 @@ interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
 }
 
-export function useMarkdownPreviewStyles(
-  surface:
-    | "--color-thread-canvas"
-    | "--color-card-alt"
-    | "--color-grouped-card" = "--color-thread-canvas",
-): MarkdownPreviewStyles {
+export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
   const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
   const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
   const theme = useUniwindTheme();
@@ -83,7 +78,7 @@ export function useMarkdownPreviewStyles(
       codeColor: codeText,
       codeBackgroundColor: codeBackground,
       codeBlockBackgroundColor: codeBackground,
-      surfaceColor: theme[surface],
+      surfaceColor: theme["--color-thread-canvas"],
       fileTextColor: codeText,
       quoteMarkerColor: blockquoteBorder,
       dividerColor: horizontalRule,
