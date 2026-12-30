@@ -5,6 +5,7 @@ import {
   getAppModalReturnHref,
   isAppModalPage,
   isShellLessPage,
+  isSidebarUtilityPage,
 } from "./components/sidebar/mainAppLocation";
 import type { ComposerHandleRef } from "./composerHandleContext";
 import {
@@ -61,22 +62,21 @@ export function takeUpdateCursor(key: string) {
 }
 
 // Only app pages. Never carry a pairing link, auth callback or prompt-link payload across launches.
-function canRestore(path: string) {
-  return (
-    path.startsWith("/") &&
-    !path.startsWith("//") &&
-    !/[?#\\]/u.test(path) &&
-    !isShellLessPage(path.replace(/\/$/u, ""))
-  );
+// Pull requests, Issues and Workflows keep their open item in the search, so theirs is kept.
+function restorableHref(href: string) {
+  const [, path = "", search = ""] = /^([^?#]*)(\?[^#]*)?/u.exec(href) ?? [];
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return undefined;
+  if (isShellLessPage(path.replace(/\/$/u, ""))) return undefined;
+  return isSidebarUtilityPage(path) ? path + search : path;
 }
 
 export function saveDesktopUpdateView(version: string | null) {
   if (version === null) return clearDesktopUpdateView();
   try {
-    const current = window.location.hash.slice(1).split(/[?#]/u)[0];
+    const current = restorableHref(window.location.hash.slice(1));
     const path =
-      current && isAppModalPage(current) ? getAppModalReturnHref()?.split(/[?#]/u)[0] : current;
-    if (!path || !canRestore(path)) return;
+      current && isAppModalPage(current) ? restorableHref(getAppModalReturnHref() ?? "") : current;
+    if (!path) return;
     const thread = mainThread && {
       key: mainThread.key,
       cursor: mainThread.composer.current?.readSnapshot().cursor,
@@ -103,7 +103,7 @@ export function restoreDesktopUpdateView(version: string) {
     clearDesktopUpdateView();
     if (saved.version !== version || window.location.hash || window.location.search) return;
     const age = Date.now() - saved.savedAt;
-    if (age < 0 || age > 10 * 60_000 || !canRestore(saved.path)) return;
+    if (age < 0 || age > 10 * 60_000 || restorableHref(saved.path) !== saved.path) return;
     window.history.replaceState(window.history.state, "", `#${saved.path}`);
     restoredThread = saved.thread;
     if (saved.thread?.position) {

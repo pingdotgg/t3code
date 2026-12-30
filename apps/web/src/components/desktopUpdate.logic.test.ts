@@ -97,6 +97,7 @@ describe("desktop update button state", () => {
     ["#/draft/old?prompt=ignored", "#/draft/old"],
     ["#/settings/about", "#/env/thread"],
     ["#/usage", "#/env/thread"],
+    ["#/pull-requests?repository=a%2Fb&number=12", "#/pull-requests?repository=a%2Fb&number=12"],
   ] as const)("reopens the underlying page once after updating from %s", (hash, expected) => {
     using _returnHref = vi
       .spyOn(mainAppLocation, "getAppModalReturnHref")
