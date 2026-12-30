@@ -143,11 +143,14 @@ export function startThreadNotifications(
     ? window.desktopBridge?.threadNotifications
     : undefined;
   let notificationSequence = 0;
+  let excludedEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
   let scopedProjectKeys: ReadonlySet<string> | null = null;
-  const inProjectScope = (
+  const inSidebarScope = (
     environmentId: EnvironmentId,
     thread: Pick<EnvironmentThreadShell, "projectId">,
-  ) => scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`);
+  ) =>
+    !excludedEnvironmentIds.has(environmentId) &&
+    (scopedProjectKeys === null || scopedProjectKeys.has(`${environmentId}:${thread.projectId}`));
 
   const activeThread = () =>
     (router.state.matches.at(-1)?.params ?? {}) as {
@@ -274,6 +277,7 @@ export function startThreadNotifications(
     const shouldClose = (key: string) => {
       if (hidden.has(key)) return true;
       const ref = parseThreadKey(key);
+      if (excludedEnvironmentIds.has(ref.environmentId)) return true;
       const entry = watched.get(ref.environmentId);
       // Restored Windows notifications can precede both discovery and the first live snapshot.
       if (nativeNotifications && (!entry || entry.reconnecting)) return false;
@@ -281,7 +285,7 @@ export function startThreadNotifications(
         entry?.previous.get(ref.threadId)?.thread ?? entry?.restingSideChats.get(ref.threadId);
       return (
         (live !== null && !live.has(key)) ||
-        (scopedProjectKeys !== null && (!thread || !inProjectScope(ref.environmentId, thread)))
+        (scopedProjectKeys !== null && (!thread || !inSidebarScope(ref.environmentId, thread)))
       );
     };
     closeMatchingNotifications(shouldClose);
@@ -392,7 +396,7 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     if (
-      !inProjectScope(environmentId, thread) ||
+      !inSidebarScope(environmentId, thread) ||
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
         .has(threadKey({ environmentId, threadId: thread.id }))
@@ -505,7 +509,7 @@ export function startThreadNotifications(
       if (
         raw &&
         !raw.archivedAt &&
-        inProjectScope(environmentId, raw) &&
+        inSidebarScope(environmentId, raw) &&
         (raw.lastVisitedAt?.epochMilliseconds ?? -Infinity) <= item.visitedAtMs
       )
         continue;
@@ -621,7 +625,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          !inProjectScope(environmentId, state.thread),
+          !inSidebarScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }
@@ -754,12 +758,15 @@ export function startThreadNotifications(
     };
   };
 
-  const syncProjectScope = () => {
+  const syncSidebarScope = () => {
+    const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } = useUiStateStore.getState();
+    excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
     const settings = selectProjectGroupingSettings(getClientSettings());
     const groups = buildSidebarProjectSnapshots(
       {
         projects: registry.get(environmentProjects.projectsAtom),
         settings,
+        excludedEnvironmentIds,
         groupScratchProjects: true,
         primaryEnvironmentId: registry.get(primaryEnvironmentIdAtom),
         resolveEnvironmentLabel: () => null,
@@ -768,23 +775,28 @@ export function startThreadNotifications(
     );
     const scope = resolveSidebarProjectScope({
       groups,
-      keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+      keys: sidebarProjectScopeKeys,
       settings,
     });
     scopedProjectKeys = scope.scopedProjectKeys;
     closeHiddenPending();
   };
-  const unsubscribeProjectScope = useUiStateStore.subscribe((state, previous) => {
-    if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) syncProjectScope();
+  const unsubscribeSidebarScope = useUiStateStore.subscribe((state, previous) => {
+    if (
+      state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys ||
+      state.sidebarExcludedEnvironmentIds !== previous.sidebarExcludedEnvironmentIds
+    ) {
+      syncSidebarScope();
+    }
   });
   const unsubscribeProjects = [
-    registry.subscribe(environmentProjects.projectsAtom, syncProjectScope),
-    registry.subscribe(primaryEnvironmentIdAtom, syncProjectScope),
+    registry.subscribe(environmentProjects.projectsAtom, syncSidebarScope),
+    registry.subscribe(primaryEnvironmentIdAtom, syncSidebarScope),
   ];
   const onSettings = () => {
     // A failed read leaves the default mode off. Only saved settings can withdraw retained toasts.
     if (nativeNotifications && !isClientSettingsHydrated()) return;
-    syncProjectScope();
+    syncSidebarScope();
     applyMode();
     if (nativeNotifications && pending.size > 0) pruneRemovedEnvironments();
     syncEnvironments();
@@ -818,7 +830,7 @@ export function startThreadNotifications(
     stopNativeEvents?.();
     void nativeNotifications?.setReady(false).catch(() => undefined);
     unsubscribeSettings();
-    unsubscribeProjectScope();
+    unsubscribeSidebarScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
