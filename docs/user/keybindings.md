@@ -30,7 +30,7 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 
 - `mod+shift+c`: Copies the open PR's URL (or copies a thread chip link when no PR is open).
 - `mod+shift+k`: Copies the open PR's `#number`.
-- `mod+c` in the command palette: Copies the highlighted thread as a chip link and closes the palette, so you can paste it into the thread you are in. Selected search text still copies as text. Not configurable.
+- `mod+c` in the command palette (web and desktop): Copies the highlighted thread as a chip link and closes the palette, so you can paste it into the thread you are in. Selected search text still copies as text. Not configurable.
 
 Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
 

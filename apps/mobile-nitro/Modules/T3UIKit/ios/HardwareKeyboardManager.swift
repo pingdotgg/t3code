@@ -57,7 +57,6 @@ public final class T3HardwareKeyboardManager {
     add("palettePrevious", UIKeyCommand.inputUpArrow, [], "Previous Result")
     add("paletteSubmit", "\r", [], "Select Result")
     add("paletteDismiss", UIKeyCommand.inputEscape, [], "Close Command Palette")
-    add("paletteCopy", "c", .command, "Copy Thread")
     add("back", "[", .command, "Back")
     add("files", "f", [.command, .shift], "Open Files")
     add("terminal", "t", [.command, .shift], "Open Terminal")
@@ -82,13 +81,6 @@ public final class T3HardwareKeyboardManager {
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,
       input.markedTextRange != nil
-    {
-      return false
-    }
-    // Selected or composing text keeps the system copy.
-    if id == "paletteCopy",
-      let input = activeFirstResponder() as? UITextInput,
-      input.markedTextRange != nil || input.selectedTextRange?.isEmpty == false
     {
       return false
     }

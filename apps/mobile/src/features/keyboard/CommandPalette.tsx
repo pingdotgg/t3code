@@ -58,10 +58,6 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import {
-  threadChipCopyTarget,
-  type ThreadReferenceCopyTarget,
-} from "@t3tools/client-runtime/thread-reference";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
@@ -101,7 +97,6 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "paletteDismiss",
   "paletteNext",
   "palettePrevious",
-  "paletteCopy",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
 const ROW_MIN_HEIGHT = 50;
@@ -253,9 +248,7 @@ export function CommandPalette(props: {
   readonly pathname: string;
   readonly onClose: () => void;
   readonly onCommand: (command: HardwareKeyboardCommand) => void;
-  readonly onCopyThread: (target: ThreadReferenceCopyTarget) => void;
 }) {
-  const messages = useMessages();
   const navigation = useNavigation();
   const gt = useGT();
   const selectTab = useSelectWorkspaceTab();
@@ -760,20 +753,6 @@ export function CommandPalette(props: {
         results[nextPaletteIndex(selectedIndex, command === "paletteNext" ? 1 : -1, results.length)]
           ?.key ?? null,
       );
-    } else if (command === "paletteCopy") {
-      const thread = threads.find(
-        (candidate) => scopedThreadKey(candidate.environmentId, candidate.id) === selectedKey,
-      );
-      if (!thread || closing.current) return;
-      props.onCopyThread(
-        threadChipCopyTarget(
-          { environmentId: thread.environmentId, threadId: thread.id },
-          thread.title,
-          undefined,
-          messages,
-        ),
-      );
-      close();
     } else {
       const item = results[threadJumpIndex(command)];
       if (item) close(() => runResult(item));

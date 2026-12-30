@@ -19,7 +19,6 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -89,7 +88,6 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText } from "../../ui/uikit.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -98,7 +96,6 @@ import {
   filterCommandPaletteItems,
   nextPaletteIndex,
 } from "./commandPaletteItems.ts";
-import { showCopiedToast } from "./copiedToast.ts";
 import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
@@ -107,7 +104,6 @@ export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> =
   "paletteNext",
   "palettePrevious",
   "paletteSubmit",
-  "paletteCopy",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
 
@@ -801,23 +797,6 @@ function OpenCommandPaletteContent() {
           results.length,
         );
         appAtomRegistry.set(selectionAtom, results[nextIdx]?.key ?? null);
-        return;
-      }
-      if (command === "paletteCopy") {
-        const key = results[selectedIndex]?.key;
-        const thread = threads.find(
-          (candidate) => scopedKey(candidate.environmentId, candidate.id) === key,
-        );
-        if (!thread) return;
-        const target = threadChipCopyTarget(
-          { environmentId: thread.environmentId, threadId: thread.id },
-          thread.title,
-          undefined,
-          m,
-        );
-        copyText(target.value);
-        // The sheet covers a toast shown before it is gone.
-        closeWithAction(() => showCopiedToast(target));
         return;
       }
       const jump = threadJumpIndex(command);
