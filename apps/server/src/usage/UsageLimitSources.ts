@@ -33,6 +33,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { codexHubPath } from "../provider/CodexProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -469,27 +470,29 @@ const HUB_READING_MAX_AGE_MS = 20 * 60_000;
 const spentPools = new WeakMap<ReadonlyArray<UsageLimitSourceSnapshot>, Map<string, number>>();
 
 function hubPoolSpentUntil(
-  provider: ServerProvider,
+  route: string,
   sources: ReadonlyArray<UsageLimitSourceSnapshot>,
   model: string,
 ): number {
-  // Hubs behind one origin differ by base path, and only the instance's own hub serves it.
-  const route = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}`;
-  const hubs = sources.filter((hub) => hub.endpoint === route);
+  const hubs = sources.filter((hub) => hub.kind === "cliproxy" && hub.endpoint === route);
   // An account T3 Code cannot read may still serve the model.
-  if (hubs.some((hub) => hub.unreadProviders?.length)) return 0;
-  const routes = hubRoutes(hubs, provider.driver, model);
+  if (hubs.some((hub) => hub.error || hub.unreadProviders?.length)) return 0;
+  const routes = hubRoutes(hubs, "codex", model);
   let until = Number.POSITIVE_INFINITY;
-  for (const { driver, usageLimits } of hubs.flatMap((hub) => hub.accounts).filter(routes)) {
-    // Only a Codex reading says whether a full allowance still serves requests.
-    if (driver !== provider.driver || usageLimits.unavailable) return 0;
-    const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
-    // Credits keep serving requests past a full allowance.
-    if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
-    const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
-    const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
-    if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
-    until = Math.min(until, recoversAt, staleAt);
+  for (const hub of hubs) {
+    for (const { driver, usageLimits } of hub.accounts.filter(routes)) {
+      // Only a Codex reading says whether a full allowance still serves requests.
+      if (driver !== "codex" || usageLimits.unavailable) return 0;
+      // A failed read retains the last good bars for display.
+      if (Date.parse(usageLimits.checkedAt) < Date.parse(hub.checkedAt)) return 0;
+      const spent = usageLimits.windows.filter((window) => window.usedPercent >= 100);
+      // Credits keep serving requests past a full allowance.
+      if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return 0;
+      const recoversAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
+      const staleAt = Date.parse(usageLimits.checkedAt) + HUB_READING_MAX_AGE_MS;
+      if (!Number.isFinite(recoversAt) || !Number.isFinite(staleAt)) return 0;
+      until = Math.min(until, recoversAt, staleAt);
+    }
   }
   return Number.isFinite(until) ? until : 0;
 }
@@ -514,9 +517,11 @@ export function hubPoolExhausted(
   }
   let pools = spentPools.get(sources);
   if (!pools) spentPools.set(sources, (pools = new Map()));
-  const key = `${provider.auth.endpoint}${provider.auth.endpointPath ?? ""}\n${model}`;
+  const auth: ServerProvider["auth"] & { [codexHubPath]?: string } = provider.auth;
+  const route = provider.auth.endpoint + (auth[codexHubPath] ?? "");
+  const key = `${route}\n${model}`;
   let until = pools.get(key);
-  if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(provider, sources, model)));
+  if (until === undefined) pools.set(key, (until = hubPoolSpentUntil(route, sources, model)));
   return now < until;
 }
 

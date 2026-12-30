@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { codexHubPath } from "../provider/CodexProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -488,6 +489,12 @@ it.each([
     expected: false,
   },
   {
+    name: "usable when the hub retains a spent reading after a failed probe",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    newerReport: true,
+    expected: false,
+  },
+  {
     name: "usable while credits pay past a full allowance",
     accounts: [{ windows: [{ ...spent("primary", 1), overageAllowed: true }] }],
     expected: false,
@@ -540,6 +547,7 @@ it.each([
   ({
     accounts,
     driver = "codex",
+    newerReport,
     afterMinutes = 0,
     unreadProviders,
     nativeUsage,
@@ -557,7 +565,7 @@ it.each([
       auth: {
         status: "authenticated",
         endpoint: origin,
-        ...(endpointPath ? { endpointPath } : {}),
+        ...(endpointPath ? { [codexHubPath]: endpointPath } : {}),
       },
       version: null,
       checkedAt: at(0),
@@ -577,6 +585,7 @@ it.each([
         ),
         origin,
         endpoint: `${origin}${hubPath}`,
+        ...(newerReport ? { checkedAt: at(0.01) } : {}),
         ...(unreadProviders ? { unreadProviders } : {}),
       },
     ];

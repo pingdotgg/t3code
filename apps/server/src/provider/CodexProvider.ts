@@ -135,6 +135,9 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
   return codexCustomEndpointUrl(config)?.origin;
 }
 
+// A custom URL can contain private path segments. Only the server needs this for routing.
+export const codexHubPath = Symbol("codexHubPath");
+
 /** The base path a hub is served from: the endpoint's path without its API version. */
 export function codexCustomEndpointPath(config: unknown): string | undefined {
   return codexCustomEndpointUrl(config)?.pathname.replace(/(\/v1)?\/*$/, "") || undefined;
@@ -1451,7 +1454,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       auth: {
         ...accountStatus.auth,
         ...(snapshot.endpoint ? { endpoint: snapshot.endpoint } : {}),
-        ...(snapshot.endpointPath ? { endpointPath: snapshot.endpointPath } : {}),
+        ...(snapshot.endpointPath ? { [codexHubPath]: snapshot.endpointPath } : {}),
         ...(snapshot.endpointUnknown ? { endpointUnknown: true } : {}),
       },
       ...(accountStatus.message

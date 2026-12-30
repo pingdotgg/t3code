@@ -344,13 +344,13 @@ const CODEX_HUB: HubProvider = {
       },
     });
     // A full included allowance still serves requests while credits pay. Reset credits are separate.
-    const balance = usage.credits?.balance;
+    const balance = Number(usage.credits?.balance?.toString().trim() || "NaN");
     const canContinue =
       usage.rate_limit?.allowed === true ||
       usage.rate_limit?.limit_reached === false ||
       (!usage.spend_control?.reached &&
         (usage.credits?.unlimited ||
-          (balance == null ? usage.credits?.has_credits : Number(balance) > 0)));
+          (Number.isFinite(balance) ? balance > 0 : usage.credits?.has_credits)));
     return {
       ...listedIdentity(account),
       plan: codexPlanLabel(planType),
