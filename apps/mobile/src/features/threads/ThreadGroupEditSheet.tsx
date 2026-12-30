@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   editedThreadGroup,
@@ -9,7 +8,6 @@ import {
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -21,38 +19,7 @@ import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useControlTheme } from "../../components/ui/useControlTheme";
-import { mobilePreferencesAtom } from "../../state/preferences";
-import { THREAD_LIST_GROUP_INSETS } from "./thread-list-row-appearance";
 import { editThreadGroup, threadGroupDraft } from "./threadGroupActions";
-
-export function ThreadGroupTint(props: {
-  readonly color: ProjectIconColor;
-  readonly heading?: boolean;
-  readonly end: boolean;
-}) {
-  const { colorScheme } = useControlTheme();
-  const enabled = useAtomValue(
-    mobilePreferencesAtom,
-    (prefs) => AsyncResult.isSuccess(prefs) && prefs.value.sidebarThreadGroupTint === true,
-  );
-  return enabled ? (
-    <View
-      pointerEvents="none"
-      className="absolute inset-y-0"
-      style={{
-        opacity: colorScheme === "dark" ? 0.1 : 0.08,
-        left: 8 - THREAD_LIST_GROUP_INSETS.marginLeft,
-        right: props.heading ? 8 : 8 - THREAD_LIST_GROUP_INSETS.marginLeft,
-        backgroundColor: PROJECT_ICON_COLORS[props.color],
-        borderTopLeftRadius: props.heading ? 10 : 0,
-        borderTopRightRadius: props.heading ? 10 : 0,
-        borderBottomLeftRadius: props.end ? 10 : 0,
-        borderBottomRightRadius: props.end ? 10 : 0,
-      }}
-    />
-  ) : null;
-}
 
 export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
   return icon.kind === "lucide" ? (

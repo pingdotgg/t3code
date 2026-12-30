@@ -17,6 +17,7 @@ import {
   ChatFileAttachment,
   ChatImageAttachment,
 } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderFailure,
@@ -41,6 +42,7 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -915,6 +917,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (yield* thread.turn("build", { runtimePolicy: policy() })).terminal.status,
         "completed",
       );
+    }),
+  );
+
+  // regression: #68991
+  it.effect("keeps a row per call when turns and threads repeat a model's call ID", () =>
+    Effect.gen(function* () {
+      const OTHER = "ses_other00000000000000000000";
+      const create = (id: string) => [
+        ...reqData("session.create", "<any>", sessionInfo({ id })),
+        ...instructionsPut(id),
+      ];
+      const run = (sid: string) => [
+        ...promptSeq("<any>", undefined, sid),
+        execStart(sid),
+        ...toolOk("functions.shell:0", "shell", { command: "echo hi" }, [], {}, false, sid),
+        execOk(sid),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...create(SESSION),
+        ...run(SESSION),
+        ...run(SESSION),
+        ...create(OTHER),
+        ...run(OTHER),
+      ]);
+      const ensure = (id: ThreadId) =>
+        harness.ensureThread({
+          threadId: id,
+          title: TITLE,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+      const first = yield* ensure(threadId);
+      yield* first.turn("hi");
+      yield* first.turn("again");
+      const second = yield* ensure(ThreadId.make("thread:opencode2-adapter:other"));
+      yield* second.turn("hi");
+      const calls = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "command_execution" && turnItem.status === "completed"
+            ? [turnItem.id]
+            : [],
+        );
+      assert.lengthOf(calls, 3);
+      assert.lengthOf(new Set(calls), 3);
     }),
   );
 
@@ -3295,7 +3343,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(
         harness
           .eventsOf("turn_item.updated")
-          .filter((e) => e.turnItem.nativeItemRef?.nativeId === "call_gap")
+          .filter((e) => e.turnItem.nativeItemRef?.nativeId?.endsWith(":call_gap"))
           .map((e) => e.turnItem.status),
         ["interrupted"],
       );
@@ -3323,7 +3371,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => [e.threadId, task.taskId])),
-          [[threadId, "call-background"]],
+          [[threadId, `attempt:${threadId}:1:call-background`]],
         );
       }),
   );
@@ -3387,6 +3435,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
           server === "exited" ? [[threadId, id, true]] : [],
         );
+        if (server === "exited") {
+          // A delegated task whose run no longer lists the work ends before the loss can hold it.
+          const events = harness.events();
+          const listed = events.findLastIndex(
+            (e) =>
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.some((task) => task.taskId === id) === true,
+          );
+          const cleared = events.findIndex(
+            (e, index) =>
+              index > listed &&
+              e.type === "provider_thread.updated" &&
+              e.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.isAbove(
+            cleared,
+            events.findIndex((e) => e.type === "background_work.lost"),
+          );
+        }
       }),
   );
 
@@ -3633,6 +3700,53 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#69157] loads the $skill a review comment names, not one in the quoted lines", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("review")]),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const text = projectComposerContextForProvider({
+        text: "[run.sh L3](t3-context://v1/review-comment/ctx_c)",
+        records: [
+          {
+            version: 1,
+            kind: "review-comment",
+            contextId: ComposerContextId.make("ctx_c"),
+            label: "run.sh L3",
+            sectionId: "file:run.sh",
+            sectionTitle: "File comment",
+            filePath: "run.sh",
+            startIndex: 2,
+            endIndex: 2,
+            rangeLabel: "L3",
+            text: "$review what does this line do?",
+            diff: "echo $greet",
+            fenceLanguage: "sh",
+          },
+        ],
+      });
+      const { terminal } = yield* thread.turn(text);
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { skills: [{ id: "review" }] });
+    }),
+  );
+
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
     Effect.gen(function* () {
       const allow = yield* Deferred.make<void>();
@@ -3718,6 +3832,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               type: "multiselect",
               required: true,
               minItems: 2,
+              maxItems: 2,
               options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
             },
             {
@@ -3774,7 +3889,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
         const item = harness.turnItems(turn).find((entry) => entry.type === "user_input_request");
-        assert.deepInclude(item?.questions[1], { id: "pair", required: true, minSelections: 2 });
+        assert.deepInclude(item?.questions[1], {
+          id: "pair",
+          required: true,
+          minSelections: 2,
+          maxSelections: 2,
+        });
       }),
   );
 
@@ -4294,7 +4414,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const items = harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
-            e.turnItem.nativeItemRef?.nativeId === "call-image" ? [e.turnItem] : [],
+            e.turnItem.nativeItemRef?.nativeId?.endsWith(":call-image") ? [e.turnItem] : [],
           );
         assert.deepEqual(
           items.map((i) => i.status),
@@ -4490,15 +4610,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.isFalse(
           all.some(
-            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.startsWith("call-todo-"),
+            (i) => i.type === "dynamic_tool" && i.nativeItemRef?.nativeId?.includes("call-todo-"),
           ),
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-denied"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-denied")),
           { type: "dynamic_tool", status: "failed" },
         );
         assert.deepInclude(
-          all.find((i) => i.nativeItemRef?.nativeId === "call-malformed"),
+          all.find((i) => i.nativeItemRef?.nativeId?.endsWith(":call-malformed")),
           { type: "dynamic_tool", status: "completed" },
         );
         const dyn = all.filter((i) => i.type === "dynamic_tool");
@@ -5338,7 +5458,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const { harness, thread } = yield* openResumed([
         ...req("message.list", { sessionID: SESSION, order: "asc", limit: "100" }, history),
         ...promptSeq(),
+        stepStarted(),
         stepEnded({ input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 2500 } }),
+        stepStarted(),
+        stepEnded({ input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }),
         execOk(),
       ]);
       const snap = yield* thread.readSnapshot();
@@ -5351,10 +5474,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "msg_user_1");
       yield* thread.turn("hi");
-      assert.deepInclude(
-        harness.providerTurns().findLast((t) => t.completedAt !== null)?.turnTokenUsage,
-        { inputTokens: 4000, cachedInputTokens: 300, cacheCreationTokens: 2500, outputTokens: 40 },
-      );
+      const ended = harness.providerTurns().findLast((t) => t.completedAt !== null);
+      assert.deepInclude(ended?.turnTokenUsage, {
+        usageStatus: "complete",
+        inputTokens: 4000,
+        cachedInputTokens: 300,
+        cacheCreationTokens: 2500,
+        outputTokens: 40,
+      });
+      assert.equal(ended?.tokenUsage?.usedTokens, 4040);
     }),
   );
 
@@ -5487,12 +5615,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("matches a whitespace-only subagent report after an earlier lost report", () =>
     Effect.gen(function* () {
+      const childTool = (id: string) =>
+        toolOk(id, "shell", { command: "echo hi" }, [], {}, false, CHILD);
       const { harness, thread } = yield* openResumed([
         ...launchedAndRunning,
+        ...childTool("prompt"),
+        ...childTool("root"),
         textEnded("msg_child_1", "FIRST_OK", CHILD),
         execOk(CHILD),
         ...callAgain(),
         execStart(CHILD),
+        ...childTool("prompt"),
         textEnded("msg_child_draft", "Earlier text", CHILD),
         textEnded("msg_child_2", "\n\n", CHILD),
         subagentReport("msg_nested", "Done", { sid: CHILD, child: DEEP }),
@@ -5512,6 +5645,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
       );
       assert.equal(second.subagent.result, "\n\n");
+      const childItems = harness
+        .turnItems()
+        .filter((i) => i.threadId === second.subagent.childThreadId);
+      assert.lengthOf(
+        childItems.filter((i) => i.type === "user_message"),
+        2,
+      );
+      assert.lengthOf(
+        childItems.filter((i) => i.type === "command_execution"),
+        3,
+      );
+      assert.isFalse(
+        harness.eventsOf("node.updated").some(({ node }) => node.parentNodeId === node.id),
+      );
     }),
   );
 
@@ -6018,9 +6165,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             true,
             threadId,
             [
-              ["call-background", undefined],
+              [`attempt:${threadId}:1:call-background`, undefined],
               ["sh_root", undefined],
-              ["sh_child", "call-background"],
+              ["sh_child", `attempt:${threadId}:1:call-background`],
             ],
           ],
         ],
