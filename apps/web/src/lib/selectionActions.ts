@@ -3,7 +3,7 @@ const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor sits across the toolbar: over its first action, past the border and padding.
-const RELEASE_INSET = 16;
+export const SELECTION_RELEASE_INSET = 16;
 
 type SelectionToolbarSpace = {
   bounds: SelectionRect;
@@ -16,16 +16,19 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
   return Math.max(0, width - 2 * SELECTION_TOOLBAR_MARGIN);
 }
 
+/** Where a mouse or pen drag let go, in viewport pixels. */
+export type SelectionRelease = { x: number; y: number };
+
 /**
- * Places a selection toolbar below the selection, else above it, lined up with `release` or
- * `anchorLeft`. It covers the selection's bottom edge only without room on either side. It stays
- * clear of `release`, which can be past the selected text, so a click there hits no action.
+ * Places a selection toolbar below the selection, else above it, lined up with `anchorLeft`. It
+ * covers the selection's bottom edge only without room on either side. It stays clear of
+ * `release`, which can be past the selected text, so a click there hits no action.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
     selection: { top: number; bottom: number };
     anchorLeft: number;
-    release?: SelectionRelease | null;
+    release: SelectionRelease | null;
     size: { width: number; height: number };
   },
 ) {
@@ -34,10 +37,12 @@ export function resolveSelectionToolbarPosition(
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
-  const left = release ? release.x - RELEASE_INSET : anchorLeft;
+  const x = Math.max(minLeft, Math.min(anchorLeft, maxLeft));
   const clearRelease = (top: number, side: "above" | "below") => {
     if (
       !release ||
+      release.x <= x - SELECTION_TOOLBAR_GAP ||
+      release.x >= x + size.width + SELECTION_TOOLBAR_GAP ||
       release.y <= top - SELECTION_TOOLBAR_GAP ||
       release.y >= top + size.height + SELECTION_TOOLBAR_GAP
     )
@@ -52,7 +57,7 @@ export function resolveSelectionToolbarPosition(
     "above",
   );
   return {
-    x: Math.max(minLeft, Math.min(left, maxLeft)),
+    x,
     y:
       below <= maxTop
         ? below
@@ -61,9 +66,6 @@ export function resolveSelectionToolbarPosition(
           : Math.max(minTop, clearRelease(maxTop, "above")),
   };
 }
-
-/** Where a mouse or pen drag let go, in viewport pixels. */
-type SelectionRelease = { x: number; y: number };
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 

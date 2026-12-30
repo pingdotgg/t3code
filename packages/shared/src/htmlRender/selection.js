@@ -3,6 +3,8 @@ import { SELECTION_METHOD } from "./protocol.ts";
 if (window.parent !== window || window.ReactNativeWebView) {
   let pending = false;
   let shown = false;
+  let changed = false;
+  let release = null;
   function report() {
     pending = false;
     const selection = document.getSelection();
@@ -29,6 +31,8 @@ if (window.parent !== window || window.ReactNativeWebView) {
         top: rect?.top ?? 0,
         bottom: rect?.bottom ?? 0,
         scrolled,
+        releaseX: release?.clientX,
+        releaseY: release?.clientY,
       },
     };
     if (window.parent !== window) window.parent.postMessage(message, "*");
@@ -48,8 +52,30 @@ if (window.parent !== window || window.ReactNativeWebView) {
     },
     true,
   );
-  document.addEventListener("selectionchange", () => {
+  function schedule() {
     if (!pending) requestAnimationFrame(report);
     pending = true;
+  }
+  document.addEventListener("selectionchange", () => {
+    changed = true;
+    schedule();
   });
+  // The menu follows the text during a drag and can end up under the cursor once it lets go.
+  window.addEventListener(
+    "mousedown",
+    () => {
+      changed = false;
+      release = null;
+    },
+    true,
+  );
+  window.addEventListener(
+    "mouseup",
+    (event) => {
+      if (event.button !== 0) return;
+      release = event;
+      if (changed) schedule();
+    },
+    true,
+  );
 }

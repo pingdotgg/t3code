@@ -28,6 +28,8 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  SELECTION_RELEASE_INSET,
+  type SelectionRelease,
   selectionClipRects,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -139,7 +141,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update: Parameters<typeof observeSelectionActions>[0]["onSelection"] = (release) => {
+    const update = (release: SelectionRelease | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -205,7 +207,9 @@ export function AssistantSelectionToolbar({
             ),
           ]),
           // The message's own edge, so selections without a release point share one column.
-          anchorLeft: captured.source.getBoundingClientRect().left,
+          anchorLeft: release
+            ? release.x - SELECTION_RELEASE_INSET
+            : captured.source.getBoundingClientRect().left,
           release,
         },
       });
