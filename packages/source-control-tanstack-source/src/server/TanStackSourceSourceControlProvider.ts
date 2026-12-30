@@ -383,8 +383,11 @@ export const make = Effect.gen(function* () {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
         const branch = SourceControlProvider.sourceBranch(input);
         const limit = input.limit ?? 20;
-        const query = new URLSearchParams({ head: branch });
-        if (input.state !== "all") query.set("state", input.state);
+        // Source lists only open pull requests when no state is named, and merged ones under closed.
+        const query = new URLSearchParams({
+          head: branch,
+          state: input.state === "merged" ? "closed" : input.state,
+        });
         const page = yield* read(
           "listChangeRequests",
           input.cwd,
@@ -394,7 +397,11 @@ export const make = Effect.gen(function* () {
         // List rows name neither the base nor the head's repository, so matches are read in full
         // and the limit counts only those whose head is the one asked for.
         const matches = page.items
-          .filter((pull) => Json.headBranchName(pull.head) === branch)
+          .filter(
+            (pull) =>
+              Json.headBranchName(pull.head) === branch &&
+              (input.state === "all" || pull.state === input.state),
+          )
           .slice(0, MAX_BRANCH_MATCHES);
         const details = yield* Effect.forEach(
           matches,
