@@ -2101,7 +2101,7 @@ export function VoiceSettingsPanel() {
               </SettingsRow>
               {settingsScope !== null ? <CleanupModelRow /> : null}
               <SettingsRow
-                {...setting("speech-correction-word")}
+                id={catalog.loading ? undefined : setting("speech-correction-word").id}
                 title={gt`Correction cue`}
                 devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}

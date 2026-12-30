@@ -803,6 +803,28 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
   expect(counter("1")).toBe("decimal");
 });
 
+it("draws an ODT list item's own start value when its level has a suffix", async () => {
+  const item = (text: string, value = "") =>
+    `<li${value} data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>${text}</p></li>`;
+  await using _screen = await render(
+    <DocumentPages
+      html={`<ol start="4">${item("Restarted", ' value="1"')}${item("Next")}${item("Jumped", ' value="7"')}${item("After")}</ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  // The DOM leaves out a marker's text, so read the text the browser laid out.
+  await vi.waitFor(async () => {
+    const { documents, strings } = await cdp().send("DOMSnapshot.captureSnapshot", {
+      computedStyles: [],
+    });
+    const drawn = documents
+      .flatMap(({ layout }) => layout.text.map((index) => strings[index] ?? ""))
+      .join("");
+    expect(drawn).toContain("1) Restarted2) Next7) Jumped8) After");
+  });
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(

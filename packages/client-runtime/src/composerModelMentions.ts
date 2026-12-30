@@ -75,11 +75,14 @@ export interface ComposerModelMentionOccurrence {
 
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
 const INSTANCE_ID = "([a-zA-Z][a-zA-Z0-9_-]*)";
+// LRM and RLM can precede a mention that runs against the text direction.
+const DIRECTION_MARK = "[\\u200E\\u200F]";
 // A curly quote that opens a mention ends it too, as a straight one does. Elsewhere it may belong to a custom slug.
+// `(?=model:)` keeps the unbounded lookbehinds from running at every character.
 const MODEL_MENTION_PATTERN = new RegExp(
-  `(?<![^\\s,(["'])model:${INSTANCE_ID}\\/([^\\s,"']+)` +
-    `|(?<=“)model:${INSTANCE_ID}\\/([^\\s,"'”]+)` +
-    `|(?<=‘)model:${INSTANCE_ID}\\/([^\\s,"'’]+)`,
+  `(?=model:)(?:(?<![^\\s,(["'\\u200E\\u200F]${DIRECTION_MARK}*)model:${INSTANCE_ID}\\/([^\\s,"']+)` +
+    `|(?<=“${DIRECTION_MARK}*)model:${INSTANCE_ID}\\/([^\\s,"'”]+)` +
+    `|(?<=‘${DIRECTION_MARK}*)model:${INSTANCE_ID}\\/([^\\s,"'’]+))`,
   "gu",
 );
 const CURLY_TAIL = /[.;:!?]*(?:’s|[”’])$/u;
@@ -154,7 +157,7 @@ export function composerModelMentionSources(text: string): ReadonlyArray<string>
   ].sort();
 }
 
-const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
+const LINK_TAIL = "(?:’s|[.;:!?”’])";
 
 /**
  * Regex source matching the known mention `sources` where `collectComposerModelMentions` and its
@@ -163,12 +166,20 @@ const LINK_TAIL = "(?:’s|[.;:!?\\)\\]”’])";
 export function modelMentionLinkPattern(sources: ReadonlyArray<string>): string {
   const known = [...sources]
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
+    .map((source) => {
+      // The collector ends a mention at the curly quote that opened it, so a slug holding that quote can't match there.
+      const guard =
+        (source.includes("”") ? `(?<!“${DIRECTION_MARK}{0,8})` : "") +
+        (source.includes("’") ? `(?<!‘${DIRECTION_MARK}{0,8})` : "");
+      return `${guard}${escapeRegExp(source)}`;
+    })
     .join("|");
+  // ICU and java.util.regex need a bounded lookbehind. Past the bound, a known mention links.
   const closed = (open: string, close: string) =>
-    `${LINK_TAIL}*(?<=${open}model:[^\\s,"'${open}${close}]{1,256})${close}`;
-  // LRM and RLM can open a paragraph whose first word runs against the text direction.
-  return `(?<![^\\s,(\\["'“‘\\u200E\\u200F])(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${closed("“", "”")}|${closed("‘", "’")})`;
+    `${LINK_TAIL}*(?<=${open}${DIRECTION_MARK}{0,8}model:[^\\s,"'${open}${close}]{1,256})${close}`;
+  // apps/mobile's renderer ignores a pattern with a quantifier in its first lookbehind.
+  const inWord = `[^\\s,(\\["'“‘\\u200E\\u200F]`;
+  return `(?<!${inWord})(?<!${inWord}${DIRECTION_MARK}{1,8})(?:${known})(?=$|[\\s,"']|${LINK_TAIL}+(?=$|[\\s,"'])|${LINK_TAIL}*[)\\]]|${closed("“", "”")}|${closed("‘", "’")})`;
 }
 
 /** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */

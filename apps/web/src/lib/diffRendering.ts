@@ -219,6 +219,11 @@ const cachedTemplateByHunks = new WeakMap<FileDiffMetadata["hunks"], FileDiffMet
 const cachedTemplateMeta = new WeakMap<FileDiffMetadata, FileDiffEntryMeta>();
 const cachedRenamedTemplateMeta = new WeakMap<FileDiffMetadata, Map<string, FileDiffEntryMeta>>();
 
+function cacheTemplates({ files, sourceFiles }: Extract<RenderablePatch, { kind: "files" }>) {
+  for (const file of sourceFiles) cachedTemplateByHunks.set(file.hunks, file);
+  for (const file of files) cachedTemplateByHunks.set(file.hunks, file);
+}
+
 // Pierre mutates hydrated FileDiffMetadata in place, so hand callers shallow file copies.
 function cloneCachedRenderablePatch(
   result: Extract<RenderablePatch, { kind: "files" }>,
@@ -278,7 +283,7 @@ function storeCachedRenderablePatch(
       largePatchesBySource.set(source, patches);
     }
     patches.set(largePatchKey(entry), entry);
-    for (const file of entry.result.files) cachedTemplateByHunks.set(file.hunks, file);
+    cacheTemplates(entry.result);
     return true;
   }
   while (
@@ -291,9 +296,7 @@ function storeCachedRenderablePatch(
   }
   renderablePatchCache.unshift(entry);
   renderablePatchCacheBytes += entry.bytes;
-  for (const file of entry.result.files) {
-    cachedTemplateByHunks.set(file.hunks, file);
-  }
+  cacheTemplates(entry.result);
   return true;
 }
 
