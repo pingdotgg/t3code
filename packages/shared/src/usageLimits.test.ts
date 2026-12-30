@@ -1192,8 +1192,8 @@ describe("/usage-limits", () => {
       creditId: "oss-credit",
     });
 
-    // A credit is spent for good, so hub names that repeat or look alike across machines must not
-    // change which machine redeems it.
+    // A credit is spent for good, so another machine's hub is listed without one, also when its
+    // name repeats or looks like a hub here.
     const here = EnvironmentId.make("here");
     const there = EnvironmentId.make("there");
     const own = [...hubs, { ...hubs[0]!, id: UsageLimitSourceId.make("there:hub") }];
@@ -1205,16 +1205,12 @@ describe("/usage-limits", () => {
       now,
     )!.accounts.filter((account) => account.id.endsWith(":oss"));
     expect(new Set(accounts.map((account) => account.id)).size).toBe(3);
-    expect(
-      accounts.map(({ resetCreditEnvironmentId, resetCreditInput }) => [
-        resetCreditEnvironmentId,
-        resetCreditInput,
-      ]),
-    ).toEqual([
-      [undefined, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
-      [undefined, { sourceId: "there:hub", accountId: "oss", creditId: "oss-credit" }],
-      [there, { sourceId: "hub", accountId: "oss", creditId: "oss-credit" }],
+    expect(accounts.map((account) => account.resetCreditInput)).toEqual([
+      { sourceId: "hub", accountId: "oss", creditId: "oss-credit" },
+      { sourceId: "there:hub", accountId: "oss", creditId: "oss-credit" },
+      undefined,
     ]);
+    expect(accounts[2]?.limits.resetCredits).toBeUndefined();
   });
 
   it("keeps unidentified custom instances separate, filtering by driver", () => {

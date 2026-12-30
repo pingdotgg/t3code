@@ -1,7 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import type { ProviderUsageLimitsReport } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { GaugeIcon } from "lucide-react";
@@ -51,7 +50,7 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
 
 export function usageLimitsBannerItem(
   id: string,
-  report: ProviderUsageLimitsReport,
+  report: UsageLimitsReport,
   environmentId: EnvironmentId,
   onDismiss: () => void,
   resolve: MessageResolver = mSource,
@@ -136,7 +135,7 @@ function UsageLimitsBannerBody({
   report,
   environmentId,
 }: {
-  readonly report: ProviderUsageLimitsReport;
+  readonly report: UsageLimitsReport;
   readonly environmentId: EnvironmentId;
 }) {
   const messages = useMessages();
@@ -180,7 +179,7 @@ function UsageLimitsBannerBody({
               ) : null}
               {resetCreditInput && account.limits.resetCredits ? (
                 <ResetCredits
-                  environmentId={account.resetCreditEnvironmentId ?? environmentId}
+                  environmentId={environmentId}
                   input={resetCreditInput}
                   credits={account.limits.resetCredits}
                   now={now}

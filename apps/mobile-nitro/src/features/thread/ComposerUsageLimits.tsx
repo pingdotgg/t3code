@@ -2,12 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageWindow,
+  UsageLimitsReport,
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   collectProviderUsageLimits,
   paceOf,
   paceRemainingPercent,
-  type ProviderUsageLimitsReport,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -36,7 +38,7 @@ const PACE_LABEL = {
   under: msg("under pace"),
 } as const;
 
-type Account = ProviderUsageLimitsReport["accounts"][number];
+type Account = UsageLimitsReport["accounts"][number];
 
 /**
  * apps/mobile's ComposerUsageLimits: the composer's `/usage` card with the limits of the accounts
@@ -193,7 +195,7 @@ function AccountLimits(props: {
       ) : null}
       {resetCreditInput && account.limits.resetCredits ? (
         <ResetCredits
-          environmentId={props.account.resetCreditEnvironmentId ?? props.environmentId}
+          environmentId={props.environmentId}
           input={resetCreditInput}
           credits={account.limits.resetCredits}
           now={now}
