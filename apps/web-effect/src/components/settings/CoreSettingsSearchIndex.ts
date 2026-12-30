@@ -458,7 +458,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "dictation-shortcut-mode",
     title: msg("Dictation shortcut"),
     to: "voice",
-    searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
+    searchTerms: [msg("Microphone"), msg("speech voice keyboard hotkey hold toggle auto")],
   },
   {
     id: "speech-language",

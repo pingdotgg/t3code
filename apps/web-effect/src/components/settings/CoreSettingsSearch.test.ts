@@ -55,6 +55,7 @@ describe("settings search", () => {
     for (const id of ["provider-update-checks", "continue-threads-after-server-update"])
       assert.include(ids("updates"), id);
     assert.include(ids("composer"), "skills-in-slash-menu");
+    assert.include(ids("microphone shortcut"), "dictation-shortcut-mode");
     for (const id of [
       "speech-translate-to-english",
       "speech-silence-filtering",
