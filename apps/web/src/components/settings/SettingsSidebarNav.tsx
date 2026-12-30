@@ -43,12 +43,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { isContextMenuOpen } from "../../contextMenuFallback";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -192,7 +191,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
-      if (isCommandPaletteOpen() || isContextMenuOpen()) return;
+      if (isCommandPaletteOpen() || isLayerOpenAboveAppModal()) return;
 
       const target = event.target;
       if (
@@ -203,18 +202,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             target.isContentEditable)) ||
         (target instanceof Element &&
           target.closest(
-            '[role="dialog"]:not([data-app-modal]), [role="alertdialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
-          ) !== null) ||
-        Array.from(
-          document.querySelectorAll(
-            `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}, [role="alertdialog"]):not([data-app-modal])`,
-          ),
-        ).some(
-          (element) =>
-            element.closest('[inert], [hidden], [aria-hidden="true"], [data-base-ui-inert]') ===
-              null &&
-            !(element.hasAttribute("data-closed") && !element.hasAttribute("data-ending-style")),
-        )
+            '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
+          ) !== null)
       ) {
         return;
       }
