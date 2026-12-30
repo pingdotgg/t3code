@@ -638,8 +638,6 @@ interface PendingOpenCodeRequest {
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
   readonly question?: QuestionRequest;
-  // Retained across delivery failures so late acknowledgements preserve T3's answer.
-  response?: Pick<OrchestrationV2RuntimeRequest, "decision" | "answers">;
 }
 
 export interface OpenCodeAdapterOptions {
@@ -2472,16 +2470,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           yield* updateProviderSession("waiting", null);
         });
 
-        const updateRequestWaitingStatus = () =>
-          updateProviderSession(
-            Array.from(pendingRequests.values()).some(
-              (pending) => pending.turn.isRoot && pending.response === undefined,
-            )
-              ? "waiting"
-              : "running",
-            null,
-          );
-
         const resolveRuntimeRequest = Effect.fnUntraced(function* (
           nativeRequestId: string,
           status: "resolved" | "cancelled",
@@ -2493,24 +2481,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (current !== undefined) {
             const resolved: OrchestrationV2RuntimeRequest = {
               ...current,
-              ...pending.response,
-              status: pending.response === undefined ? status : "resolved",
+              status,
               resolvedAt: now,
             };
             pending.state.runtimeRequests.set(String(pending.requestId), resolved);
-            if (pending.response === undefined) {
-              yield* emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: OPENCODE_PROVIDER,
-                threadId: pending.turn.threadId,
-                runtimeRequest: resolved,
-              });
-            }
+            yield* emitProviderEvent({
+              type: "runtime_request.updated",
+              driver: OPENCODE_PROVIDER,
+              threadId: pending.turn.threadId,
+              runtimeRequest: resolved,
+            });
           }
-          pendingRequests.delete(String(pending.requestId));
-          pendingRequestsByNativeId.delete(nativeRequestId);
-          // T3 persisted its response, card and node before delivery; native settlement is only cleanup.
-          if (pending.response !== undefined) return yield* updateRequestWaitingStatus();
           yield* emitProviderEvent({
             type: "node.updated",
             driver: OPENCODE_PROVIDER,
@@ -2542,7 +2523,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               now,
             ),
           });
-          yield* updateRequestWaitingStatus();
+          pendingRequests.delete(String(pending.requestId));
+          pendingRequestsByNativeId.delete(nativeRequestId);
+          const hasOtherPending = Array.from(pendingRequests.values()).some(
+            (candidate) => candidate.turn.isRoot,
+          );
+          if (!hasOtherPending) yield* updateProviderSession("running", null);
         });
 
         const resolveSessionOwner = Effect.fnUntraced(function* (sessionId: string) {
@@ -5274,8 +5260,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   pending.question,
                   requestInput.answers,
                 );
-                pending.response = { answers: requestInput.answers };
-                yield* updateRequestWaitingStatus();
                 yield* sdkCall(
                   "question.reply",
                   { requestID: pending.nativeRequestId, answers },
@@ -5296,8 +5280,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }
               const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
-              pending.response = { decision: requestInput.decision };
-              yield* updateRequestWaitingStatus();
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },
