@@ -1232,10 +1232,11 @@ it.each([
 });
 
 it.each([
+  ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
-  "pastes one line at the start of a list item as text",
+  "keeps list markers when pasting at the start of an item in %j",
   async (initial, target, pasted, result) => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
