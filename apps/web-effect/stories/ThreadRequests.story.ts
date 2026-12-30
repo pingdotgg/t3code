@@ -489,3 +489,39 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a saved machine reconnected from the link dialog drops its Not connected mark without listing again, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Choose machine…"));
+      const dialog = HtmlLocator.role("dialog", { name: "Link a machine" });
+      // Old laptop is the only machine listed that this app is not on.
+      const notConnected = Locator.inside(dialog, Locator.text("Not connected"));
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(notConnected).toExist();
+      yield* play.click(HtmlLocator.role("radio", { name: "Old laptop" }));
+      yield* play.click(Locator.inside(dialog, button("Continue")));
+      // The clock stays well inside the listing's 15 s stale time, so only the live connection
+      // state can clear the mark.
+      (yield* PlayServers).get(OLD_LAPTOP).host.setWebSocketTicketFault(null);
+      yield* play.click(Locator.inside(dialog, button("Reconnect")));
+      yield* play.expect(Locator.inside(dialog, button("Reconnect"))).toBeAbsent();
+      yield* play.click(Locator.inside(dialog, button("Back")));
+      yield* play.expect(HtmlLocator.role("radio", { name: "Old laptop" })).toExist();
+      yield* play.expect(notConnected).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        appWith([pickMachineRequest], {
+          saved: [
+            {
+              environmentId: OLD_LAPTOP,
+              label: "Old laptop",
+              transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
+            },
+          ],
+        }),
+      ),
+    ),
+);
