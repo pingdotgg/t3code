@@ -232,6 +232,7 @@ describe("createThreadFamilyAtoms", () => {
         probe: Effect.void,
         closed: Effect.never,
       } as unknown as RpcSession.RpcSession;
+      const sessionRef = yield* SubscriptionRef.make(Option.some(session));
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -242,7 +243,7 @@ describe("createThreadFamilyAtoms", () => {
           attempt: 1,
           generation: 1,
         }),
-        session: yield* SubscriptionRef.make(Option.some(session)),
+        session: sessionRef,
         prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
         connect: Effect.void,
         disconnect: Effect.void,
@@ -340,12 +341,6 @@ describe("createThreadFamilyAtoms", () => {
       expect((yield* Queue.take(requests)).before).toBe(40);
       expect(threadFamilyRead(registry.get(family))).toBe("pending");
       expect(mergedIds()).toEqual(["parent", "idle-child"]);
-      // A caller that needs only the thread's own row has it while older pages are held back.
-      const own = yield* Effect.promise(() =>
-        families.readThreadFamily(registry, TARGET.environmentId, parent.id),
-      );
-      expect(own?.threads.map(({ id }) => id)).toEqual(["idle-child", "parent"]);
-      expect(threadFamilyRead(registry.get(family))).toBe("pending");
       yield* Queue.offer(
         replies,
         Effect.succeed({ snapshotSequence: 6, threads: [row("older-child")] }),
@@ -356,6 +351,25 @@ describe("createThreadFamilyAtoms", () => {
       expect(AsyncResult.getOrElse(registry.get(family), () => null)).toMatchObject({
         snapshotSequence: 6,
       });
+
+      // A replaced session rereads the family at the same shell generation. The complete list
+      // stays in place until every page is back, not cut down to the first page.
+      yield* SubscriptionRef.set(sessionRef, Option.some({ ...session }));
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 8, threads: [child, parent], nextCursor: 40 }),
+      );
+      expect((yield* Queue.take(requests)).before).toBeUndefined();
+      expect((yield* Queue.take(requests)).before).toBe(40);
+      expect(threadFamilyRead(registry.get(family))).toBe("pending");
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 8, threads: [row("older-child")] }),
+      );
+      yield* settle;
+      expect(threadFamilyRead(registry.get(family))).toBe("settled");
+      expect(mergedIds()).toEqual(["parent", "idle-child", "older-child"]);
     }),
   );
 });

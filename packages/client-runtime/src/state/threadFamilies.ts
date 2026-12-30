@@ -107,6 +107,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         readonly generation: number;
       },
       emit: (value: OrchestrationV2ThreadFamily) => Effect.Effect<void>,
+      previous: Option.Option<OrchestrationV2ThreadFamily>,
     ) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -132,7 +133,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const first = yield* readPage();
       if (first.nextCursor === undefined) return first;
       // Provisional: the read stays pending, so nothing decides a thread is gone from this page.
-      yield* emit(first);
+      // A reread after a reconnect keeps the complete family it already shows.
+      if (Option.isNone(previous)) yield* emit(first);
       const threads = [...first.threads];
       let snapshotSequence = first.snapshotSequence;
       let before: number | undefined = first.nextCursor;
@@ -282,46 +284,6 @@ export function createThreadFamilyAtoms<R, ER, E>(
     });
   };
 
-  /**
-   * The thread's family as soon as it holds the thread's own row, which the first page of a long
-   * family can before the rest arrive; else the settled family. Null when the read fails or
-   * `timeoutMs` passes: only a settled family says the thread is gone.
-   */
-  const readThreadFamily = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    timeoutMs = 5_000,
-  ): Promise<OrchestrationV2ThreadFamily | null> =>
-    new Promise((resolve) => {
-      let done = false;
-      let unsubscribe: (() => void) | undefined;
-      let timeoutFiber: Fiber.Fiber<void> | undefined;
-      const finish = (family: OrchestrationV2ThreadFamily | null) => {
-        if (done) return;
-        done = true;
-        if (timeoutFiber !== undefined) Effect.runFork(Fiber.interrupt(timeoutFiber));
-        unsubscribe?.();
-        resolve(family);
-      };
-      timeoutFiber = Effect.runFork(
-        Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.sync(() => finish(null)))),
-      );
-      unsubscribe = registry.subscribe(
-        familyAtom(familyKey(environmentId, threadId)),
-        (result) => {
-          const read = threadFamilyRead(result);
-          if (read === "failed") return finish(null);
-          if (!AsyncResult.isSuccess(result)) return;
-          if (read === "settled" || result.value.threads.some((row) => row.id === threadId)) {
-            finish(result.value);
-          }
-        },
-        { immediate: true },
-      );
-      if (done) unsubscribe();
-    });
-
   const mountAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
     return Atom.make((get) => {
@@ -415,7 +377,6 @@ export function createThreadFamilyAtoms<R, ER, E>(
     mount,
     mountRows,
     readWithFamily,
-    readThreadFamily,
     refresh,
   };
 }

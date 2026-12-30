@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   workspaceAvailable: true,
   navigate: vi.fn(),
   openPreview: vi.fn(),
+  readThread: vi.fn(),
+  shellListsThread: true,
   setShortcuts: vi.fn(async () => undefined),
   toast: vi.fn(),
   workflowIds: ["remote"],
@@ -97,9 +99,14 @@ vi.mock(import("../state/server"), async (original) => {
 });
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
-  readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
+  readThreadShell: (() =>
+    state.shellListsThread ? { projectId: "project-1", worktreePath: null } : null) as never,
   readProject: (() =>
     state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
+}));
+vi.mock(import("../state/orchestration"), async (original) => ({
+  ...(await original()),
+  threadProjectionRead: state.readThread as never,
 }));
 vi.mock(import("./ui/toast"), async (original) => {
   const actual = await original();
@@ -151,6 +158,7 @@ function setup() {
     workspaceAvailable: true,
     workflowIds: ["remote"],
     shellLive: true,
+    shellListsThread: true,
   });
   setWorkflowRuns(["run-1"]);
   state.navigate.mockResolvedValue(undefined);
@@ -223,6 +231,39 @@ describe("root reopen shortcut", () => {
       finish(AsyncResult.success({ tabId: "new-tab" }));
     });
     expect(state.navigate).toHaveBeenCalledTimes(2);
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
+
+  it("reads an owner the shell leaves out once, by itself, and drops a view whose owner is gone", async () => {
+    setup();
+    state.shellListsThread = false;
+    const files = { kind: "files", id: "files" } as const;
+    useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef: ref, surface: files });
+    state.readThread.mockResolvedValue(
+      AsyncResult.success({ thread: { projectId: "project-1", archivedAt: null } }),
+    );
+    await using _view = await renderShortcut();
+    await act(() => {
+      press();
+    });
+    expect(state.readThread.mock.calls).toEqual([
+      [
+        { environmentId: ref.environmentId, input: { threadId: ref.threadId, fields: [] } },
+        { signal: expect.any(AbortSignal) },
+      ],
+    ]);
+    expect(state.navigate).toHaveBeenCalledTimes(1);
+    expect(useClosedViewStore.getState().entries).toEqual([]);
+
+    useClosedViewStore.getState().remember({ kind: "panel-tab", threadRef: ref, surface: files });
+    state.readThread.mockResolvedValue(
+      AsyncResult.failure(Cause.fail({ _tag: "OrchestrationV2GetThreadProjectionError" })),
+    );
+    await act(() => {
+      press();
+    });
+    expect(state.navigate).toHaveBeenCalledTimes(1);
+    expect(state.toast).not.toHaveBeenCalled();
     expect(useClosedViewStore.getState().entries).toEqual([]);
   });
 
