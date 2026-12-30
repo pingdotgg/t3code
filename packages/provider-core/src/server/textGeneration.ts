@@ -2,7 +2,6 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import type * as Duration from "effect/Duration";
@@ -49,7 +48,7 @@ export interface PrContentGenerationResult {
 }
 
 export interface BranchNameGenerationInput {
-  readonly threadProviderInstanceId?: ProviderInstanceId;
+  readonly threadModelSelection?: ModelSelection;
   naming?: BranchNamingOptions | undefined;
   cwd: string;
   message: string;
@@ -65,7 +64,7 @@ export interface BranchNameGenerationResult {
 }
 
 export interface ThreadTitleGenerationInput {
-  readonly threadProviderInstanceId?: ProviderInstanceId;
+  readonly threadModelSelection?: ModelSelection;
   linkedContext?: string | undefined;
   cwd: string;
   message: string;

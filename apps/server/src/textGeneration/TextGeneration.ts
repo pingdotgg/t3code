@@ -7,7 +7,11 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import {
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -86,7 +90,7 @@ export const make = Effect.gen(function* () {
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
-    naming?: Pick<BranchNameGenerationInput, "threadProviderInstanceId" | "responseTimeout">,
+    naming?: Pick<BranchNameGenerationInput, "threadModelSelection" | "responseTimeout">,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
@@ -120,24 +124,58 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    const run = (target: ModelSelection) =>
-      installationGate.execute(
-        target.instanceId,
-        resolveInstance(registry, operation, target.instanceId).pipe(
-          Effect.flatMap((service) => invoke(service, target)),
-        ),
+    const settingsForFallback = serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    const eligible = (provider: ServerProvider | undefined, model: string, at: number) =>
+      provider?.enabled === true &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.status !== "error" &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+        false &&
+      !exhaustedUsageWindow(provider, at, model);
+
+    const tryThreadModel = Effect.fnUntraced(function* (failure: TextGenerationError) {
+      const target = naming?.threadModelSelection;
+      if (!target || target.instanceId === selection.instanceId) return yield* failure;
+      const remaining =
+        Duration.toMillis(Duration.fromInputUnsafe(naming?.responseTimeout ?? "45 seconds")) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - now);
+      if (remaining <= 0) return yield* failure;
+      // The model slug can select an upstream account within the thread's provider.
+      const backup = Effect.gen(function* () {
+        const settings = yield* settingsForFallback;
+        if (!resolveProjectProviderInstanceEnabled(settings, projectId ?? null, target.instanceId))
+          return yield* failure;
+        const instance = yield* registry.getInstance(target.instanceId);
+        if (!instance) return yield* failure;
+        const provider = yield* instance.snapshot.getSnapshot;
+        if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+          return yield* failure;
+        return yield* invoke(instance.textGeneration, {
+          instanceId: target.instanceId,
+          model: target.model,
+        });
+      });
+      return yield* installationGate.execute(target.instanceId, backup).pipe(
+        Effect.timeout(remaining),
+        Effect.mapError(() => failure),
       );
-    const fallback = Effect.fnUntraced(function* (rejected: ModelSelection, preflight: boolean) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+    });
+
+    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      const settings = yield* settingsForFallback;
+      const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
@@ -145,27 +183,15 @@ export const make = Effect.gen(function* () {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              (preflight || instanceId === naming?.threadProviderInstanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || investigates(instanceId)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              eligible(provider, model, now)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
-      return fallbackWhere(false) ?? (preflight ? fallbackWhere(true) : null);
-    });
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      selection = (yield* fallback(selection, true)) ?? selection;
+      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
@@ -181,26 +207,17 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    if (operation !== "generateThreadTitle" && operation !== "generateBranchName") {
-      return yield* run(selection);
-    }
-    const result = yield* Effect.result(run(selection));
-    if (result._tag === "Success") return result.success;
-    if (!result.failure.usageLimit || !naming?.threadProviderInstanceId)
-      return yield* result.failure;
-    const other = yield* fallback(selection, false);
-    if (!other) return yield* result.failure;
-    // Only the extra attempt has a wall-clock cap. The primary may exclude cold startup.
-    const remaining =
-      Duration.toMillis(Duration.fromInputUnsafe(naming.responseTimeout ?? "45 seconds")) -
-      (DateTime.toEpochMillis(yield* DateTime.now) - now);
-    if (remaining <= 0) return yield* result.failure;
-    const backup = run(other);
-    // Retain the original reset guidance and never repeat the pair on a transient backup failure.
-    return yield* backup.pipe(
-      Effect.timeout(remaining),
-      Effect.mapError(() => result.failure),
+    const primary = installationGate.execute(
+      selection.instanceId,
+      resolveInstance(registry, operation, selection.instanceId).pipe(
+        Effect.flatMap((service) => invoke(service, selection)),
+      ),
     );
+    if (!naming) return yield* primary;
+    const result = yield* Effect.result(primary);
+    if (result._tag === "Success") return result.success;
+    if (!result.failure.usageLimit) return yield* result.failure;
+    return yield* tryThreadModel(result.failure);
   });
   return TextGeneration.of({
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {

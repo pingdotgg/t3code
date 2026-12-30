@@ -124,6 +124,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       model: "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
+    const threadModelSelection = { instanceId: fallback, model: "work/naming-model" };
     const threadDefault = {
       instanceId: fallback,
       model: "z-ai/glm-5.3-flash",
@@ -235,7 +236,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      threadProviderInstanceId: fallback,
+      threadModelSelection,
       cwd: "/tmp",
       message: "hello",
       linkedContext: "",
@@ -254,7 +255,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     if (refusal) {
       const switches = primaryState === "sharing limit";
       expect(Exit.isSuccess(generated)).toBe(switches);
-      expect(calls).toEqual(switches ? [selection, threadDefault] : [selection]);
+      expect(calls).toEqual(switches ? [selection, threadModelSelection] : [selection]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
