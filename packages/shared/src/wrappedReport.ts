@@ -325,6 +325,8 @@ function topPercent(
   const index = cutoffs.findLastIndex((cutoff) => value >= cutoff);
   if (index < 0) return null;
   const from = cutoffs[index]!;
+  // Cutoffs tie where many people share a value, and all of them are in the first one's percent.
+  if (value === from) return cutoffPercent(cutoffs.indexOf(from), cutoffs.length);
   const to = cutoffs[index + 1];
   const percent = cutoffPercent(index, cutoffs.length);
   if (to === undefined) return percent;
