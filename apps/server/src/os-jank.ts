@@ -8,11 +8,13 @@ import {
   mergePathEntries,
   mergePathValues,
   type PosixProbe,
+  readEnvValue,
   readEnvironmentFromLoginShell,
   readPathFromLaunchctl,
   readUserLoginShell,
   resolveWindowsEnvironment,
   runPosixProbe,
+  setWindowsEnvValue,
   setWindowsPath,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -200,11 +202,7 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     );
     for (const [key, value] of Object.entries(repairedEnvironment)) {
       if (value === undefined) continue;
-      if (key === "PATH") {
-        setWindowsPath(env, value);
-      } else {
-        env[key] = value;
-      }
+      setWindowsEnvValue(env, key, value);
     }
     return;
   }
@@ -324,7 +322,7 @@ export const refreshWindowsPath = Effect.fn("refreshWindowsPath")(function* () {
   const { PATH: registryPath } = yield* readEnvironment(["PATH"], { loadProfile: false }).pipe(
     Effect.provideService(WindowsPathRegistry, readWindowsPath),
   );
-  const currentPath = env.PATH ?? env.Path ?? env.path;
+  const currentPath = readEnvValue(env, "PATH", "win32");
   const mergedPath = mergePathValues(currentPath, registryPath, "win32");
   if (!mergedPath || mergedPath === currentPath) return false;
   setWindowsPath(env, mergedPath);

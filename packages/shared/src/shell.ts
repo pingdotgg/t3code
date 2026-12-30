@@ -230,7 +230,7 @@ async function resolveSpawnExecutableWithNode(
     return undefined;
   }
 
-  const pathValue = readEnvPath(env) ?? "";
+  const pathValue = readEnvPath(env, platform) ?? "";
   for (const pathEntry of pathValue.split(pathDelimiterForPlatform(platform))) {
     // A raw empty component of a nonempty POSIX PATH is the current directory.
     const emptyComponent = pathEntry === "" && pathValue !== "" && platform !== "win32";
@@ -395,7 +395,7 @@ export function buildEnvironmentCaptureCommand(
   const isNushell = executableName.startsWith("nu");
   const syntax = PRINTENV_CAPTURE_SYNTAX.get(executableName);
   const supportsFallback = syntax !== undefined;
-  const inheritedPath = resolvePathEnvironmentVariable(process.env)
+  const inheritedPath = resolvePathEnvironmentVariable(process.env, "linux")
     .split(POSIX_PATH_DELIMITER)
     .filter(Boolean)
     .map((entry) => NodePath.posix.resolve(entry))
@@ -697,7 +697,9 @@ export const readWindowsRegistryPath = Effect.fn("shell.readWindowsRegistryPath"
     }
     return result;
   });
-  return [readEnvPath(env), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined;
+  return (
+    [readEnvPath(env, "win32"), ...paths].filter(Boolean).join(WINDOWS_PATH_DELIMITER) || undefined
+  );
 });
 
 export const readEnvironmentFromWindowsShell = Effect.fn("shell.readEnvironmentFromWindowsShell")(
@@ -788,20 +790,40 @@ export function mergePathValues(
   return merged.length > 0 ? merged.join(delimiter) : undefined;
 }
 
-function readEnvPath(env: NodeJS.ProcessEnv): string | undefined {
-  return env.PATH ?? env.Path ?? env.path;
+/** Read an environment variable using platform case semantics (case-insensitive on Windows). */
+export function readEnvValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") return env[name];
+  const target = name.toUpperCase();
+  const keys = Object.keys(env);
+  for (let index = keys.length - 1; index >= 0; index -= 1) {
+    const key = keys[index]!;
+    if (key.toUpperCase() === target) return env[key];
+  }
+  return undefined;
 }
 
-function resolvePathEnvironmentVariable(env: NodeJS.ProcessEnv): string {
-  return readEnvPath(env) ?? "";
+function readEnvPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = "win32",
+): string | undefined {
+  return platform === "win32"
+    ? readEnvValue(env, "PATH", "win32")
+    : (env.PATH ?? env.Path ?? env.path);
+}
+
+function resolvePathEnvironmentVariable(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = "win32",
+): string {
+  return readEnvPath(env, platform) ?? "";
 }
 
 function resolveWindowsPathExtensions(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
-  const rawValue =
-    env.PATHEXT ??
-    Object.entries(env).find(
-      ([key, value]) => key.toUpperCase() === "PATHEXT" && value !== undefined,
-    )?.[1];
+  const rawValue = readEnvValue(env, "PATHEXT", "win32");
   const fallback = [".COM", ".EXE", ".BAT", ".CMD"];
   if (!rawValue) return fallback;
 
@@ -1301,7 +1323,7 @@ const resolveCommandPathForPlatform = Effect.fn("shell.resolveCommandPathForPlat
     return null;
   }
 
-  const pathValue = resolvePathEnvironmentVariable(env);
+  const pathValue = resolvePathEnvironmentVariable(env, platform);
   if (pathValue.length === 0) {
     return null;
   }
@@ -1353,7 +1375,7 @@ export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths", {
   const platform = yield* HostProcess.Platform;
   const env = options.env ?? (yield* HostProcess.Environment);
   const windowsPathExtensions = platform === "win32" ? resolveWindowsPathExtensions(env) : [];
-  const pathValue = resolvePathEnvironmentVariable(env);
+  const pathValue = resolvePathEnvironmentVariable(env, platform);
   return yield* findOnPath(
     pathValue,
     resolveCommandCandidates(command, platform, windowsPathExtensions, path.extname),
@@ -1381,7 +1403,7 @@ export function preferGitForWindowsBinary(
   env: NodeJS.ProcessEnv,
   isFile: (filePath: string) => boolean = isFileSync,
 ): string {
-  if (env.MSYSTEM) return executable;
+  if (readEnvValue(env, "MSYSTEM", "win32")) return executable;
   const path = NodePath.win32;
   if (path.basename(executable).toLowerCase() !== "git.exe") return executable;
   const launcherDirectory = path.dirname(executable);
@@ -1493,7 +1515,7 @@ const resolveMacosGit = Effect.fnUntraced(function* (
 ) {
   const locateXcodeGit = yield* XcodeGitLocation;
   const cache = yield* CommandResolutionCache;
-  const pathValue = resolvePathEnvironmentVariable(env);
+  const pathValue = resolvePathEnvironmentVariable(env, "darwin");
   const nowNanos = yield* Clock.currentTimeNanos;
   // Read after the clock, so the lookup below starts in the directory the key names.
   const cwd = pathSearchCwd(pathValue, "darwin");
@@ -1652,9 +1674,9 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     "spawn",
     String(spawnResolverCacheId(resolveExecutable)),
     platform,
-    resolvePathEnvironmentVariable(env),
+    resolvePathEnvironmentVariable(env, platform),
     resolveWindowsPathExtensions(env).join(";"),
-    env.MSYSTEM ? "msystem" : "",
+    readEnvValue(env, "MSYSTEM", "win32") ? "msystem" : "",
     command,
   ].join(COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR);
   const nowNanos = yield* Clock.currentTimeNanos;
@@ -1700,9 +1722,9 @@ export const isCommandAvailable = Effect.fn("shell.isCommandAvailable")(function
 });
 
 function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<string> {
-  const appData = env.APPDATA?.trim();
-  const localAppData = env.LOCALAPPDATA?.trim();
-  const userProfile = env.USERPROFILE?.trim();
+  const appData = readEnvValue(env, "APPDATA", "win32")?.trim();
+  const localAppData = readEnvValue(env, "LOCALAPPDATA", "win32")?.trim();
+  const userProfile = readEnvValue(env, "USERPROFILE", "win32")?.trim();
 
   return [
     ...(appData ? [`${appData}\\npm`] : []),
@@ -1714,14 +1736,32 @@ function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<strin
   ];
 }
 
+/** Keep one spelling of a Windows environment variable across copied and live env records. */
+export function setWindowsEnvValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  value: string | null,
+): void {
+  const target = name.toUpperCase();
+  const matches = Object.keys(env).filter((key) => key.toUpperCase() === target);
+  if (value !== null && matches.length === 1 && matches[0] === name && env[name] === value) {
+    return;
+  }
+  for (const key of matches) {
+    delete env[key];
+  }
+  if (value === null) {
+    if (matches.length === 0 && name in env) {
+      delete env[name];
+    }
+    return;
+  }
+  env[name] = value;
+}
+
 /** Keep one PATH spelling in copied Windows environment records. */
 export function setWindowsPath(env: NodeJS.ProcessEnv, value: string | null): void {
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === "PATH") {
-      delete env[key];
-    }
-  }
-  if (value !== null) env.PATH = value;
+  setWindowsEnvValue(env, "PATH", value);
 }
 
 function mergeWindowsEnv(
@@ -1731,11 +1771,7 @@ function mergeWindowsEnv(
   const nextEnv: NodeJS.ProcessEnv = { ...currentEnv };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "PATH") {
-      setWindowsPath(nextEnv, value);
-    } else {
-      nextEnv[key] = value;
-    }
+    setWindowsEnvValue(nextEnv, key, value);
   }
   return nextEnv;
 }
@@ -1745,7 +1781,7 @@ export const resolveWindowsEnvironment = Effect.fn("shell.resolveWindowsEnvironm
 ): Effect.fn.Return<Partial<NodeJS.ProcessEnv>, never, FileSystem.FileSystem | Path.Path> {
   const readEnvironment = yield* WindowsShellEnvironment;
   const commandAvailable = yield* CommandAvailability;
-  const inheritedPath = readEnvPath(env);
+  const inheritedPath = readEnvPath(env, "win32");
   const shellPath = (yield* readEnvironment(["PATH"], { loadProfile: false })).PATH;
   const mergedPath = mergePathValues(shellPath, inheritedPath, "win32");
   const knownCliPath = resolveKnownWindowsCliDirs(env).join(WINDOWS_PATH_DELIMITER);
@@ -1778,9 +1814,47 @@ export function applyShellEnvironment(
   patch: ShellEnvironmentPatch,
   platform: NodeJS.Platform,
 ): void {
+  if (platform === "win32") {
+    const keysByUpper = new Map<string, string[]>();
+    for (const existingKey of Object.keys(env)) {
+      const upper = existingKey.toUpperCase();
+      const group = keysByUpper.get(upper);
+      if (group === undefined) keysByUpper.set(upper, [existingKey]);
+      else group.push(existingKey);
+    }
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      const upper = key.toUpperCase();
+      const matches = keysByUpper.get(upper);
+      if (
+        value !== null &&
+        matches !== undefined &&
+        matches.length === 1 &&
+        matches[0] === key &&
+        env[key] === value
+      ) {
+        continue;
+      }
+      if (matches !== undefined) {
+        for (const existingKey of matches) {
+          delete env[existingKey];
+        }
+      }
+      if (value === null) {
+        if (matches === undefined && key in env) {
+          delete env[key];
+        }
+        keysByUpper.delete(upper);
+      } else {
+        env[key] = value;
+        keysByUpper.set(upper, [key]);
+      }
+    }
+    return;
+  }
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "PATH" && platform === "win32") setWindowsPath(env, value);
-    else if (value === null) delete env[key];
+    if (value === undefined) continue;
+    if (value === null) delete env[key];
     else env[key] = value;
   }
 }

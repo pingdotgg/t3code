@@ -833,10 +833,10 @@ effectIt.layer(NodeServices.layer)("resolveWindowsEnvironment", (it) => {
       expect(
         yield* withWindowsEnvironmentMocks(
           resolveWindowsEnvironment({
-            PATH: "C:\\Windows\\System32",
-            APPDATA: "C:\\Users\\testuser\\AppData\\Roaming",
-            LOCALAPPDATA: "C:\\Users\\testuser\\AppData\\Local",
-            USERPROFILE: "C:\\Users\\testuser",
+            pAtH: "C:\\Windows\\System32",
+            AppData: "C:\\Users\\testuser\\AppData\\Roaming",
+            LocalAppData: "C:\\Users\\testuser\\AppData\\Local",
+            UserProfile: "C:\\Users\\testuser",
           }),
           readEnvironment,
           commandAvailable,
@@ -928,6 +928,7 @@ describe("desktop shell environment updates", () => {
         platform,
         environment: {
           PATH: "C:\\fresh",
+          JAVA_HOME: "C:\\jdk-21",
           FNM_DIR: null,
           __MISE_DIFF: null,
           SSH_AUTH_SOCK: "/current.sock",
@@ -938,22 +939,35 @@ describe("desktop shell environment updates", () => {
       if (message.type !== "shellEnvironment") throw new Error("Expected shell environment update");
       const env: NodeJS.ProcessEnv = {
         Path: "C:\\stale",
-        FNM_DIR: "stale",
+        Java_Home: "C:\\old-jdk",
+        Fnm_Dir: "stale",
         __MISE_DIFF: "stale",
         UNRELATED: "keep",
       };
       applyShellEnvironment(env, message.environment, platform);
       expect(env).toEqual({
         PATH: "C:\\fresh",
-        ...(platform === "win32" ? {} : { Path: "C:\\stale" }),
+        JAVA_HOME: "C:\\jdk-21",
+        ...(platform === "win32"
+          ? {}
+          : { Path: "C:\\stale", Java_Home: "C:\\old-jdk", Fnm_Dir: "stale" }),
         SSH_AUTH_SOCK: "/current.sock",
         UNRELATED: "keep",
       });
       env.Path = "C:\\stale";
       env.path = "C:\\other";
-      applyShellEnvironment(env, { PATH: null, SSH_AUTH_SOCK: null }, platform);
+      env.Ssh_Auth_Sock = "/mixed.sock";
+      applyShellEnvironment(env, { PATH: null, JAVA_HOME: null, SSH_AUTH_SOCK: null }, platform);
       expect(env).toEqual({
-        ...(platform === "win32" ? {} : { Path: "C:\\stale", path: "C:\\other" }),
+        ...(platform === "win32"
+          ? {}
+          : {
+              Path: "C:\\stale",
+              path: "C:\\other",
+              Java_Home: "C:\\old-jdk",
+              Fnm_Dir: "stale",
+              Ssh_Auth_Sock: "/mixed.sock",
+            }),
         UNRELATED: "keep",
       });
     },

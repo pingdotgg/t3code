@@ -8,8 +8,10 @@ import {
   listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathValues,
+  readEnvValue,
   readUserLoginShell,
   readWindowsRegistryPath,
+  setWindowsEnvValue,
   setWindowsPath,
   windowsEnvironmentValueCommand,
   WindowsPathRegistry,
@@ -194,8 +196,8 @@ const usableLocale = (value: string | null | undefined): Option.Option<string> =
     ),
   );
 
-const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
-  nonEmptyPath(env.PATH ?? env.Path ?? env.path);
+const readEnvPath = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Option.Option<string> =>
+  nonEmptyPath(readEnvValue(env, "PATH", platform));
 
 const normalizeRuntimeDir = (value: string): string => value.replace(/\/+$/u, "");
 
@@ -226,19 +228,19 @@ const mergePaths = (
   );
 
 const knownWindowsCliDirs = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => [
-  ...trimNonEmpty(env.APPDATA).pipe(
+  ...trimNonEmpty(readEnvValue(env, "APPDATA", "win32")).pipe(
     Option.match({
       onNone: () => [],
       onSome: (value) => [`${value}\\npm`],
     }),
   ),
-  ...trimNonEmpty(env.LOCALAPPDATA).pipe(
+  ...trimNonEmpty(readEnvValue(env, "LOCALAPPDATA", "win32")).pipe(
     Option.match({
       onNone: () => [],
       onSome: (value) => [`${value}\\Programs\\nodejs`, `${value}\\Volta\\bin`, `${value}\\pnpm`],
     }),
   ),
-  ...trimNonEmpty(env.USERPROFILE).pipe(
+  ...trimNonEmpty(readEnvValue(env, "USERPROFILE", "win32")).pipe(
     Option.match({
       onNone: () => [],
       onSome: (value) => [`${value}\\.local\\bin`, `${value}\\.bun\\bin`, `${value}\\scoop\\shims`],
@@ -516,25 +518,21 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
       trimNonEmpty(profile.PATH),
       trimNonEmpty(knownWindowsCliDirs(config.env).join(";")),
       trimNonEmpty(noProfile.PATH),
-      readEnvPath(config.env),
+      readEnvPath(config.env, "win32"),
     ]);
 
     if (Option.isSome(mergedPath)) {
       setWindowsPath(config.env, mergedPath.value);
     }
-    if (!config.env.FNM_DIR && profile.FNM_DIR) {
-      config.env.FNM_DIR = profile.FNM_DIR;
-    }
-    if (!config.env.FNM_MULTISHELL_PATH && profile.FNM_MULTISHELL_PATH) {
-      config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
-    }
     for (const name of [
+      "FNM_DIR",
+      "FNM_MULTISHELL_PATH",
       "T3CODE_TELEMETRY_ENABLED",
       "T3CODE_TELEMETRY_TIER",
       "DO_NOT_TRACK",
     ] as const) {
-      if (!config.env[name] && profile[name]) {
-        config.env[name] = profile[name];
+      if (!readEnvValue(config.env, name, "win32") && profile[name]) {
+        setWindowsEnvValue(config.env, name, profile[name]);
       }
     }
     const prepared = Boolean(noProfile.PATH && profile.PATH);
@@ -594,7 +592,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     const probedPath = nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath));
     const mergedPath = mergePaths(config.platform, [
       probedPath,
-      readEnvPath(config.env),
+      readEnvPath(config.env, config.platform),
       Option.isNone(probedPath)
         ? nonEmptyPath(listExistingPosixCliDirs(config.env, config.platform).join(":"))
         : Option.none(),
@@ -797,8 +795,8 @@ export const make = Effect.gen(function* () {
   const key = encodeCacheKey([
     environment.platform,
     environment.homeDirectory,
-    inherited.SHELL ?? "",
-    inherited.ZDOTDIR ?? "",
+    readEnvValue(inherited, "SHELL", environment.platform) ?? "",
+    readEnvValue(inherited, "ZDOTDIR", environment.platform) ?? "",
   ]);
   const cachePath = path.join(environment.stateDir, "shell-environment-cache.json");
   const changes = yield* PubSub.unbounded<DesktopShellEnvironmentSnapshot>();
@@ -846,7 +844,10 @@ export const make = Effect.gen(function* () {
       const final = settled(discovery);
       stripAppImagePaths(fresh);
       const patch: ShellEnvironmentPatch = Object.fromEntries(
-        Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
+        Object.keys(ShellEnvironmentPatch.fields).map((name) => [
+          name,
+          readEnvValue(fresh, name, environment.platform) ?? null,
+        ]),
       );
       const kept = final ? Option.none() : yield* Ref.get(trusted);
       if (final) yield* Ref.set(trusted, Option.some({ patch, pathTrusted: true }));
@@ -933,7 +934,11 @@ export const make = Effect.gen(function* () {
           CACHED_ENV_NAMES.flatMap((name) => {
             const value = cache.value.environment[name];
             // mise's metadata must describe the cached PATH entries restored alongside it.
-            if (name !== "PATH" && name !== "__MISE_DIFF" && inherited[name] !== undefined)
+            if (
+              name !== "PATH" &&
+              name !== "__MISE_DIFF" &&
+              readEnvValue(inherited, name, environment.platform) !== undefined
+            )
               return [];
             return typeof value === "string" ? [[name, value]] : [];
           }),
@@ -943,13 +948,19 @@ export const make = Effect.gen(function* () {
         const cachedPath = cached.PATH;
         if (cachedPath) {
           cached.PATH = Option.getOrElse(
-            mergePaths(environment.platform, [Option.some(cachedPath), readEnvPath(inherited)]),
+            mergePaths(environment.platform, [
+              Option.some(cachedPath),
+              readEnvPath(inherited, environment.platform),
+            ]),
             () => cachedPath,
           );
         }
         applyShellEnvironment(baseline, cached, environment.platform);
         const restored: ShellEnvironmentPatch = Object.fromEntries(
-          Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
+          Object.keys(ShellEnvironmentPatch.fields).map((name) => [
+            name,
+            readEnvValue(baseline, name, environment.platform) ?? null,
+          ]),
         );
         if (!cache.value.fromFallback) {
           // An older unmarked cache may hold a fallback shell's PATH, which a later fallback
