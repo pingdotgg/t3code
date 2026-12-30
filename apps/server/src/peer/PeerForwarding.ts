@@ -215,12 +215,15 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    const send = (launchGroup?: ThreadGroup, onLaunchGroupAccepted?: () => void) =>
+    const send = (
+      launchGroup?: ThreadGroup,
+      onLaunchGroupResult?: (joined: boolean | "unknown") => void,
+    ) =>
       peers.call({
         environmentId,
         tool: toolName,
         launchGroup,
-        onLaunchGroupAccepted,
+        onLaunchGroupResult,
         questionCursor,
         arguments: args,
         limits,

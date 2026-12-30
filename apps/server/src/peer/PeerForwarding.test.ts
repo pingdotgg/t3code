@@ -314,6 +314,7 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
                   }),
                   projectId: input.projectId,
                   title: input.title,
+                  group: input.group ?? null,
                   modelSelection: input.modelSelection ?? {
                     instanceId: ProviderInstanceId.make("codex"),
                     model: "gpt-5.4",

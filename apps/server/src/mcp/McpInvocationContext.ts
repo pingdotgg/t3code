@@ -86,6 +86,12 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 export const LAUNCH_GROUP_HEADER = "t3-launch-group";
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
 
+/** Only a linked launch reports membership, in MCP result metadata outside the tool schema. */
+export const LaunchGroupResult = Context.Reference<{ joined?: boolean } | undefined>(
+  "t3/mcp/LaunchGroupResult",
+  { defaultValue: () => undefined },
+);
+
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
  * session keeps the name it had when it paired, so a rename reaches here this way.

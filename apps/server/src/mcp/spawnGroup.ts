@@ -131,7 +131,10 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
   threads: Threads,
   parentId: ThreadId,
   environmentId: EnvironmentId,
-  forward: (group?: ThreadGroup, accepted?: () => void) => Effect.Effect<A, E, R>,
+  forward: (
+    group?: ThreadGroup,
+    report?: (joined: boolean | "unknown") => void,
+  ) => Effect.Effect<A, E, R>,
   legacyJoin: (threadId: ThreadId, group: ThreadGroup) => Effect.Effect<unknown, E2, R2>,
   requestId?: string,
 ) {
@@ -157,26 +160,29 @@ export const launchLinked = Effect.fn("SpawnGroup.launchLinked")(function* <A, E
           (yield* claimGroup(threads, parentId, batch, newGroupFor(parent)));
         if (!group) return yield* forward();
         if (once) batch.pending.set(once, group);
-        let accepted = false;
-        const result = yield* forward(group, () => {
-          accepted = true;
+        let membership: boolean | "unknown" | undefined;
+        const result = yield* forward(group, (joined) => {
+          membership = joined;
         }).pipe(
           Effect.onExit((exit) =>
             Effect.gen(function* () {
-              if (Exit.isFailure(exit)) {
-                if (!Exit.hasInterrupts(exit) && !mayHaveLanded(Cause.squash(exit.cause))) {
-                  if (once) batch.pending.delete(once);
-                  return;
-                }
-              } else if (!accepted) return;
-              batch.joined.add(group.id);
+              if (
+                Exit.isFailure(exit) &&
+                membership !== "unknown" &&
+                !Exit.hasInterrupts(exit) &&
+                !mayHaveLanded(Cause.squash(exit.cause))
+              ) {
+                if (once) batch.pending.delete(once);
+                return;
+              }
+              if (Exit.isFailure(exit) || membership === true) batch.joined.add(group.id);
               if (once) yield* remember(threads, parentId, group, once);
             }),
           ),
         );
-        if (!accepted && isLaunch(result)) {
-          const key =
-            once ?? CommandId.make(`spawn-group:launch:${environmentId}:${result.threadId}`);
+        if (membership === undefined && isLaunch(result)) {
+          // Legacy senders recorded this key even on launches with a client request id.
+          const key = CommandId.make(`spawn-group:launch:${environmentId}:${result.threadId}`);
           if (yield* remember(threads, parentId, group, key)) {
             yield* legacyJoin(result.threadId, group).pipe(
               Effect.timeoutOption("3 seconds"),

@@ -654,7 +654,7 @@ const launchesThread = McpToolAccess.startsThreads(
             }),
         createdBy: "agent",
         creationSource: "mcp",
-        ...(scope.launchGroup && !input.delegatedFrom && !input.workflowRun
+        ...(scope.threadGroups && scope.launchGroup && !input.delegatedFrom && !input.workflowRun
           ? { group: scope.launchGroup }
           : {}),
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
@@ -700,6 +700,12 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      if (scope.launchGroup) {
+        const membership = yield* McpInvocationContext.LaunchGroupResult;
+        if (membership)
+          membership.joined =
+            scope.threadGroups === true && thread.group?.id === scope.launchGroup.id;
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)

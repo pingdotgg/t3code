@@ -458,6 +458,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         (yield* threads.getThreadShell(sleeping))?.snoozedUntil,
         DateTime.makeUnsafe(wake),
       );
+      const whileOff = yield* launch({ ...peer, threadGroups: false }, "Off", {
+        clientRequestId: "off",
+      });
+      const replayed = yield* call({ ...peer, launchGroup: claimed }, "t3_thread_launch", {
+        projectId,
+        title: "Off",
+        clientRequestId: "off",
+        modelSelection: { instanceId, model: "gpt-5" },
+      });
+      assert.equal(replayed._meta?.[McpInvocationContext.LAUNCH_GROUP_HEADER], false);
+      assert.deepEqual((replayed.structuredContent as { threadId: ThreadId }).threadId, whileOff);
+      assert.isNull((yield* threads.getThreadShell(whileOff))?.group ?? null);
       const worker = yield* start("group-lost-reply", original);
       assert.equal(yield* start("group-lost-reply", claimed), worker);
       assert.deepEqual((yield* threads.getThreadShell(worker))?.group, original);
@@ -700,7 +712,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             const local = yield* launch(agent(true), "Local beside a linked launch");
             assert.isDefined(group);
             assert.deepEqual(yield* groupOf(local), group);
-            accepted?.();
+            accepted?.(true);
             return running;
           }),
         noFallback,
@@ -716,7 +728,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           laptopId,
           (_, accepted) =>
             Effect.gen(function* () {
-              accepted?.();
+              accepted?.(true);
               if (!keyed) yield* setGroup(parent, moved);
               yield* setGroup(parent, null);
               if (keyed) yield* launch(agent(true), "New group before the reply");
@@ -743,7 +755,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           laptopId,
           (_, accepted) =>
             Effect.suspend(() => {
-              accepted?.();
+              accepted?.(true);
               return lose
                 ? Effect.fail(PeerMcpClient.PeerTransportFailure.from({ kind: "replyLost" }))
                 : Effect.succeed(existing);
@@ -761,6 +773,31 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.deepEqual(yield* groupOf(parent), yield* groupOf(next));
 
       yield* setGroup(parent, null);
+      // Old senders keyed by worker. An upgrade must not rejoin a removed worker or
+      // leave a newly claimed parent group behind, regardless of peer version.
+      yield* threads.dispatch({
+        type: "thread.group.set",
+        threadId: parent,
+        group: null,
+        commandId: CommandId.make(`spawn-group:launch:${laptopId}:${running.threadId}`),
+      });
+      for (const version of ["legacy", "current"]) {
+        const replayed = yield* SpawnGroup.launchLinked(
+          agent(true),
+          threads,
+          parent,
+          laptopId,
+          (_, report) =>
+            Effect.sync(() => {
+              if (version === "current") report?.(false);
+              return running;
+            }),
+          noFallback,
+          version,
+        );
+        assert.deepEqual(replayed, running);
+        assert.isNull(yield* groupOf(parent));
+      }
       // A linked launch runs its group step once per launched thread, so its retry changes nothing.
       const startLinked = <E>(
         service: typeof threads,

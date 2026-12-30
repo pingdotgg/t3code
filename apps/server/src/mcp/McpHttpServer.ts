@@ -574,7 +574,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return {
       ...limited,
       launchGroup:
-        threadGroups && limited.client?.linked && limited.client.senderThread
+        limited.client?.linked && limited.client.senderThread
           ? launchGroupFromHeader(request.headers[McpInvocationContext.LAUNCH_GROUP_HEADER])
           : undefined,
       questionCursor:
@@ -629,15 +629,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           }),
       }),
       Effect.map((response) => trackToolReplies(response, pending)),
-      Effect.map((response) =>
-        admitted.launchGroup
-          ? HttpServerResponse.setHeader(
-              response,
-              McpInvocationContext.LAUNCH_GROUP_HEADER,
-              "accepted",
-            )
-          : response,
-      ),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
@@ -1664,13 +1655,24 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
+          const membership: { joined?: boolean } | undefined =
+            options.tool.name === "t3_thread_launch" ? {} : undefined;
           const exit = yield* options
             .handle(payload)
             .pipe(
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
+              Effect.provideService(McpInvocationContext.LaunchGroupResult, membership),
               Effect.exit,
             );
-          return (yield* Ref.get(request)) ?? (yield* exit);
+          const result = (yield* Ref.get(request)) ?? (yield* exit);
+          if (membership?.joined === undefined || isInputRequired(result)) return result;
+          return new McpSchema.CallToolResult({
+            ...result,
+            _meta: {
+              ...result._meta,
+              [McpInvocationContext.LAUNCH_GROUP_HEADER]: membership.joined,
+            },
+          });
         }),
       });
     }),
