@@ -7,10 +7,11 @@ export const normalizeHostname = (host: string): string => {
 };
 
 const parseIpv4Address = (host: string): readonly number[] | null => {
-  const parts = normalizeHostname(host).split(".").map(Number);
+  const parts = normalizeHostname(host).split(".");
+  // `Number` also reads 1e2, 0b10 and an empty label, which only a DNS name can hold.
   return parts.length === 4 &&
-    parts.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)
-    ? parts
+    parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+    ? parts.map(Number)
     : null;
 };
 
