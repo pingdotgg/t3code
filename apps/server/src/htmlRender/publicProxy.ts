@@ -241,9 +241,12 @@ export const publicProxy = Effect.gen(function* () {
                   }
                   if (head.length) socket.unshift(head);
                   client.off("data", holdEarly);
-                  socket.once("close", () => client.destroy());
                   client.once("close", () => socket.destroy());
                   relay(track(socket));
+                  // After a clean end, let a slow browser read what is still queued.
+                  socket.once("close", () =>
+                    socket.readableEnded ? client.resume() : client.destroy(),
+                  );
                 });
                 connecting.end();
               };
