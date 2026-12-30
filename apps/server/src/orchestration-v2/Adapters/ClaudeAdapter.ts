@@ -3265,6 +3265,8 @@ export function makeClaudeQueryOptions(input: {
         ? "bypassPermissions"
         : (input.permissionMode ?? "default")),
     includePartialMessages: true,
+    // Without it, Claude Code sends no messages for a foreground subagent of another subagent.
+    forwardSubagentText: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
       ? {}
@@ -6807,9 +6809,6 @@ interface ActiveClaudeToolCall {
   backgrounded?: boolean;
 }
 
-/** Not a Claude tool: names the row for one task_progress line of a subagent whose calls are not streamed. */
-const CLAUDE_PROGRESS_STEP_TOOL_NAME = "TaskProgress";
-
 interface ClaudeSubagentProjectionTarget {
   readonly childThreadId: ThreadId;
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -8090,8 +8089,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const crashedSubagentIds = new Set<string>();
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
-        // Claude streams no messages for a foreground subagent of another subagent, only task_progress.
-        const progressOnlySubagentThreads = new Set<ThreadId>();
         const subagentProviderThreads = new Map<ThreadId, OrchestrationV2ProviderThread>();
         const subagentAutoCompactWindows = new Map<ThreadId, string>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
@@ -10819,9 +10816,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
-            if (input.status === "completed") {
-              yield* completeProgressStep(existingSubagent.childThreadId);
-            }
             const openCalls = [...subagentToolCalls.values()].filter(
               (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
             );
@@ -11300,8 +11294,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             startedAt: yield* DateTime.now,
           };
           if (subagent !== undefined) {
-            // Its calls are streamed after all, as after a move to the background.
-            progressOnlySubagentThreads.delete(subagent.childThreadId);
             return yield* startSubagentToolCall(subagentProjectionTarget(subagent), call);
           }
           return yield* startToolCall({
@@ -12229,7 +12221,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly toolCalls: ReadonlyArray<ActiveClaudeToolCall>;
           readonly status: Extract<
             OrchestrationV2ProviderTurn["status"],
-            "completed" | "interrupted" | "failed" | "cancelled"
+            "interrupted" | "failed" | "cancelled"
           >;
           readonly completedAt: DateTime.Utc;
         }) {
@@ -12255,20 +12247,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }),
             );
           }
-        });
-        const completeProgressStep = Effect.fnUntraced(function* (childThreadId: ThreadId) {
-          const steps = [...subagentToolCalls.values()].filter(
-            (toolCall) =>
-              toolCall.threadId === childThreadId &&
-              toolCall.toolName === CLAUDE_PROGRESS_STEP_TOOL_NAME,
-          );
-          yield* endToolCalls({
-            context: null,
-            toolCalls: steps,
-            status: "completed",
-            completedAt: yield* DateTime.now,
-          });
-          for (const step of steps) subagentToolCalls.delete(step.nativeItemId);
         });
         const endSubagentCallsOfClosedQuery = Effect.fnUntraced(function* (
           nativeThreadId: string,
@@ -15391,17 +15369,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 reopen: true,
                 ...(message.run_id === undefined ? {} : { nativeRunId: message.run_id }),
               });
-              const started = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
-              if (started !== undefined) {
-                if (
-                  message.is_backgrounded === false &&
-                  (yield* isNestedSubagentTask(message.task_id))
-                ) {
-                  progressOnlySubagentThreads.add(started.childThreadId);
-                } else {
-                  progressOnlySubagentThreads.delete(started.childThreadId);
-                }
-              }
               const forkedSkillToolUseId = claudeForkedSkillToolUseId(message);
               if (forkedSkillToolUseId !== undefined) {
                 forkedSkillToolUseIdsByTaskId.set(message.task_id, forkedSkillToolUseId);
@@ -15494,21 +15461,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 workflowFrame: message,
                 status: "running",
               });
-              const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
-              if (
-                progress.length > 0 &&
-                subagent?.task.status === "running" &&
-                progressOnlySubagentThreads.has(subagent.childThreadId)
-              ) {
-                yield* completeProgressStep(subagent.childThreadId);
-                yield* startSubagentToolCall(subagentProjectionTarget(subagent), {
-                  nativeItemId: `task:${message.task_id}:progress:${message.uuid}`,
-                  toolName: CLAUDE_PROGRESS_STEP_TOOL_NAME,
-                  toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
-                  presentation: { title: progress },
-                  startedAt: yield* DateTime.now,
-                });
-              }
             }
           }
 

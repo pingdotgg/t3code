@@ -13228,8 +13228,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #69463 Claude streams a nested subagent's steps only as task_progress
-  it.effect("shows a nested subagent's progress steps in its own chat", () =>
+  // regression: #69463 Claude forwards a nested foreground subagent's messages only when asked to
+  it.effect("shows a nested foreground subagent's work in its own chat", () =>
     Effect.gen(function* () {
       const OUTER_TOOL = "toolu-steps-outer";
       const NESTED_TASK = "task-steps-nested";
@@ -13237,6 +13237,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       const h = yield* makeClaudeHarness();
 
       yield* h.startTurn("Run the nested check.");
+      assert.isTrue(h.claude.openedInputs()[0]?.options.forwardSubagentText);
       yield* h.claude.emitAll([
         subagentStarted({
           taskId: "task-steps-outer",
@@ -13247,99 +13248,41 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           {
             id: NESTED_TOOL,
             name: "Agent",
-            input: { description: "Nested check", prompt: "Run the echoes" },
+            input: { description: "Nested check", prompt: "Run the echo" },
           },
           { parentToolUseId: OUTER_TOOL },
         ),
         subagentStarted({
           taskId: NESTED_TASK,
           toolUseId: NESTED_TOOL,
-          description: "Nested check",
           isBackgrounded: false,
           spawnDepth: 2,
-          prompt: "Run the echoes",
+        }),
+        F.taskProgress({
+          taskId: NESTED_TASK,
+          toolUseId: NESTED_TOOL,
+          description: "Running Echo one",
         }),
       ]);
-      for (const description of ["Running Echo one", "Running Echo two"]) {
-        yield* h.claude.emitAndWait(
-          F.taskProgress({ taskId: NESTED_TASK, toolUseId: NESTED_TOOL, description }),
-        );
-      }
-      yield* h.harness.awaitEventOf(
-        "subagent.updated",
-        (e) => e.subagent.progress === "Running Echo two",
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-steps-echo", name: "Bash", input: { command: "echo one" } },
+          { parentToolUseId: NESTED_TOOL },
+        ),
       );
       yield* h.finishTurn("Done.");
 
       const nested = h.harness
         .eventsOf("subagent.updated")
         .find((e) => e.subagent.nativeTaskRef?.nativeId === NESTED_TASK)?.subagent;
-      assert.isString(nested?.childThreadId);
-      const chat = JSON.stringify(
+      const items = new Map(
         h.harness
           .eventsOf("turn_item.updated")
-          .map((e) => e.turnItem)
-          .filter((item) => item.threadId === nested?.childThreadId),
+          .filter((e) => e.turnItem.threadId === nested?.childThreadId)
+          .map((e) => [e.turnItem.id, e.turnItem.type]),
       );
-      assert.include(chat, "Echo one");
-      assert.include(chat, "Echo two");
+      assert.deepEqual([...items.values()], ["user_message", "command_execution"]);
     }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect(
-    "shows a background nested subagent's streamed calls once, without progress steps",
-    () =>
-      Effect.gen(function* () {
-        const OUTER_TOOL = "toolu-streamed-outer";
-        const NESTED_TASK = "task-streamed-nested";
-        const NESTED_TOOL = "toolu-streamed-nested";
-        const h = yield* makeClaudeHarness();
-
-        yield* h.startTurn("Run the nested check in the background.");
-        yield* h.claude.emitAll([
-          subagentStarted({
-            taskId: "task-streamed-outer",
-            toolUseId: OUTER_TOOL,
-            isBackgrounded: false,
-          }),
-          F.assistantToolUse(
-            {
-              id: NESTED_TOOL,
-              name: "Agent",
-              input: { description: "Nested check", prompt: "Run the echo" },
-            },
-            { parentToolUseId: OUTER_TOOL },
-          ),
-          subagentStarted({ taskId: NESTED_TASK, toolUseId: NESTED_TOOL, spawnDepth: 2 }),
-          F.assistantToolUse(
-            { id: "toolu-streamed-echo", name: "Bash", input: { command: "echo one" } },
-            { parentToolUseId: NESTED_TOOL },
-          ),
-        ]);
-        yield* h.claude.emitAndWait(
-          F.taskProgress({
-            taskId: NESTED_TASK,
-            toolUseId: NESTED_TOOL,
-            description: "Running Echo one",
-          }),
-        );
-        yield* h.harness.awaitEventOf(
-          "subagent.updated",
-          (e) => e.subagent.progress === "Running Echo one",
-        );
-        yield* h.finishTurn("Done.");
-
-        const nested = h.harness
-          .eventsOf("subagent.updated")
-          .find((e) => e.subagent.nativeTaskRef?.nativeId === NESTED_TASK)?.subagent;
-        const items = new Map(
-          h.harness
-            .eventsOf("turn_item.updated")
-            .filter((e) => e.turnItem.threadId === nested?.childThreadId)
-            .map((e) => [e.turnItem.id, e.turnItem.type]),
-        );
-        assert.deepEqual([...items.values()], ["user_message", "command_execution"]);
-      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #63692 nested launches waited for the next wake and took the root's identity
