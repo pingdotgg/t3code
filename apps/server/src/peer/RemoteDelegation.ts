@@ -247,7 +247,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Resolves and validates the target provider instance on the linked environment via its capabilities. */
+  /** The usable instance there for the target, preferring this thread's instance when resolving a driver. */
   const resolveRemoteInstance = Effect.fn("RemoteDelegation.resolveRemoteInstance")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -258,32 +258,26 @@ const make = Effect.gen(function* () {
     },
   ) {
     const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
-    if (requested.providerInstanceId !== undefined || requested.driverKind === undefined) {
-      const targetInstanceId = requested.providerInstanceId ?? requested.inheritedInstanceId;
-      const named = providers.find((provider) => provider.providerInstanceId === targetInstanceId);
-      if (named === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "provider_unavailable",
-          message: `Provider instance ${targetInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
-        });
-      }
-      if (requested.driverKind !== undefined && named.driverKind !== requested.driverKind) {
+    if (requested.providerInstanceId !== undefined) {
+      const named = providers.find(
+        (provider) => provider.providerInstanceId === requested.providerInstanceId,
+      );
+      if (named && requested.driverKind && named.driverKind !== requested.driverKind) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: `Provider instance ${named.providerInstanceId} there uses driver ${named.driverKind}, not ${requested.driverKind}.`,
         });
       }
-      if (!named.canRunChildTask) {
-        const detail = named.constraints.join(" ").trim();
+      if (!named?.canRunChildTask) {
+        const detail = named?.constraints.join(" ").trim();
         return yield* new OrchestratorMcpFailure({
           code: "provider_unavailable",
-          message:
-            detail.length > 0
-              ? `Provider ${named.providerInstanceId} there cannot run a child task: ${detail}`
-              : `Provider ${named.providerInstanceId} there cannot run a child task. orchestrator_capabilities with this environmentId lists its providers.`,
+          message: named
+            ? `Provider ${named.providerInstanceId} there cannot run a child task${detail ? `: ${detail}` : ". orchestrator_capabilities with this environmentId lists its providers."}`
+            : `Provider instance ${requested.providerInstanceId} is not registered there. orchestrator_capabilities with this environmentId lists its providers.`,
         });
       }
-      return named.providerInstanceId;
+      return requested.providerInstanceId;
     }
     const candidates = providers.filter(
       (provider) => provider.driverKind === requested.driverKind && provider.canRunChildTask,
@@ -335,9 +329,13 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
+      const providerInstanceId =
+        target.driverKind === undefined
+          ? (target.providerInstanceId ?? inherited.instanceId)
+          : target.providerInstanceId;
       const instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
         driverKind: target.driverKind,
-        providerInstanceId: target.providerInstanceId,
+        providerInstanceId,
         inheritedInstanceId: inherited.instanceId,
       });
       const model =
