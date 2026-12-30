@@ -24,7 +24,6 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 import { protoFields } from "./AntigravityConfig.ts";
 export { protoFields };
 import {
-  antigravityT3McpToolName,
   boundAntigravityToolText,
   isCutAntigravityToolText,
   sanitizeAntigravityToolPayload,
@@ -711,9 +710,7 @@ function transcriptToolCallToAcpState(input: {
     };
   }
 
-  const title = name.startsWith("mcp_")
-    ? `Run ${antigravityT3McpToolName(name)}`
-    : (toolSummary ?? name);
+  const title = name.startsWith("mcp_") ? `Run ${name}` : (toolSummary ?? name);
   return {
     projectedStatus,
     toolCall: {

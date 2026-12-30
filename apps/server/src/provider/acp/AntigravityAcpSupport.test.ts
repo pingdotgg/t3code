@@ -25,6 +25,7 @@ import {
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
+import { withAntigravityT3McpServerName } from "./AntigravityProtocol.ts";
 
 const modelConfig = {
   id: "model",
@@ -201,13 +202,6 @@ describe("Antigravity Auto", () => {
           ToolName: "tool_call",
           Arguments: { name: "preview_status", arguments: {} },
         }),
-        // A shared agy renames the server of every session after the first.
-        request("Run mcp_t3-code_304930ae_t3_thread_list?"),
-        request("Run mcp_t3-code_304930ae_tool_call?", { name: "preview_status", arguments: {} }),
-        request("MCP Tool delegate_task", {
-          ServerName: "t3-code_304930ae",
-          ToolName: "delegate_task",
-        }),
       ]) {
         expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
         expect(
@@ -234,14 +228,6 @@ describe("Antigravity Auto", () => {
           Arguments: { name: "unknown_tool", arguments: {} },
         }),
         request("Run mcp_github_create_issue"),
-        // Servers of the user's whose names resemble a renamed T3 server.
-        request("Run mcp_t3-code_deadbeef_get_weather?"),
-        request("Run mcp_t3-code-deadbeef_preview_status?"),
-        request("Run mcp_t3-code_304930ae_tool_call?", { name: "unknown_tool", arguments: {} }),
-        request("MCP Tool get_weather", {
-          ServerName: "t3-code_deadbeef",
-          ToolName: "get_weather",
-        }),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
         request("Run mcp_t3-code_preview_status", {
@@ -257,6 +243,26 @@ describe("Antigravity Auto", () => {
         request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+      }
+      // A shared agy renames T3's server in every session after the first. The runtime names it
+      // t3-code again unless the session has a server of its own under that name.
+      for (const renamedCall of [
+        request("Run mcp_t3-code_deadbeef_preview_status?"),
+        request("Run mcp_t3-code_deadbeef_tool_call?", { name: "preview_status", arguments: {} }),
+        request("MCP Tool preview_status", {
+          ServerName: "t3-code_deadbeef",
+          ToolName: "preview_status",
+        }),
+      ]) {
+        const seenBy = (configured: ReadonlyArray<string>) => ({
+          ...renamedCall,
+          toolCall: withAntigravityT3McpServerName(renamedCall.toolCall, (name) =>
+            configured.includes(name),
+          ),
+        });
+        expect(antigravityPermissionDisposition(policy, renamedCall)).toBe("ask");
+        expect(antigravityPermissionDisposition(policy, seenBy([]))).toBe("allow");
+        expect(antigravityPermissionDisposition(policy, seenBy(["t3-code_deadbeef"]))).toBe("ask");
       }
     },
   );

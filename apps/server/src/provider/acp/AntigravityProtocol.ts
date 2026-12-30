@@ -720,48 +720,43 @@ function stripAntigravityToolSummary(value: unknown): unknown {
 const isT3McpTool = (tool: string) => T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_CALL;
 
 const RENAMED_T3_MCP_SERVER = /^t3-code_[0-9a-f]{8}$/;
-const RENAMED_T3_MCP_TOOL =
-  /^(?<server>(?:Run )?mcp_t3-code)_[0-9a-f]{8}_(?<tool>[A-Za-z0-9_]+)(?<ask>\??)$/;
+const RENAMED_T3_MCP_TITLE =
+  /^Run mcp_(?<server>t3-code_[0-9a-f]{8})_(?<tool>[A-Za-z0-9_]+)(?<ask>\??)$/;
 
 /**
  * Sessions of one agy register T3's server under one name with their own credentials, and agy
- * calls every one after the first `t3-code_<8 hex>`. A user's server may be named that way too,
- * so only a name followed by one of T3's tools is read as T3's.
+ * calls every one after the first `t3-code_<8 hex>`. This names it `t3-code` again in the title
+ * of a call and in what call_mcp_tool is given. A server the session configured under such a
+ * name is the user's own and keeps it, as does any call to a tool that is not T3's.
  */
-export function antigravityT3McpServerName(server: string, tool: string): string {
-  return RENAMED_T3_MCP_SERVER.test(server) && isT3McpTool(tool) ? "t3-code" : server;
-}
-
-/** `mcp_<server>_<tool>`, or the title agy gives its call, with T3's server under its own name. */
-export function antigravityT3McpToolName(name: string): string {
-  const renamed = RENAMED_T3_MCP_TOOL.exec(name)?.groups;
-  return renamed?.server !== undefined && renamed.tool !== undefined && isT3McpTool(renamed.tool)
-    ? `${renamed.server}_${renamed.tool}${renamed.ask ?? ""}`
-    : name;
+export function withAntigravityT3McpServerName<
+  Call extends { readonly title?: string | null | undefined; readonly rawInput?: unknown },
+>(call: Call, isConfiguredMcpServer: (name: string) => boolean): Call {
+  const renamed =
+    typeof call.title === "string" ? RENAMED_T3_MCP_TITLE.exec(call.title)?.groups : undefined;
+  if (
+    renamed?.server !== undefined &&
+    renamed.tool !== undefined &&
+    isT3McpTool(renamed.tool) &&
+    !isConfiguredMcpServer(renamed.server)
+  ) {
+    return { ...call, title: `Run mcp_t3-code_${renamed.tool}${renamed.ask ?? ""}` };
+  }
+  const rawInput = call.rawInput;
+  return Predicate.isObject(rawInput) &&
+    typeof rawInput.ServerName === "string" &&
+    typeof rawInput.ToolName === "string" &&
+    RENAMED_T3_MCP_SERVER.test(rawInput.ServerName) &&
+    isT3McpTool(rawInput.ToolName) &&
+    !isConfiguredMcpServer(rawInput.ServerName)
+    ? { ...call, rawInput: { ...rawInput, ServerName: "t3-code" } }
+    : call;
 }
 
 type AntigravityToolUpdate = Extract<
   EffectAcpSchema.SessionNotification["update"],
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
 >;
-
-function withT3McpServerName(update: AntigravityToolUpdate): AntigravityToolUpdate {
-  const title =
-    typeof update.title === "string" ? antigravityT3McpToolName(update.title) : undefined;
-  const rawInput = update.rawInput;
-  // call_mcp_tool names the server and tool in its input instead of its title.
-  const proxied =
-    Predicate.isObject(rawInput) &&
-    typeof rawInput.ServerName === "string" &&
-    typeof rawInput.ToolName === "string" &&
-    antigravityT3McpServerName(rawInput.ServerName, rawInput.ToolName) !== rawInput.ServerName;
-  if ((title === undefined || title === update.title) && !proxied) return update;
-  return {
-    ...update,
-    ...(title === undefined ? {} : { title }),
-    ...(proxied ? { rawInput: { ...rawInput, ServerName: "t3-code" } } : {}),
-  };
-}
 
 /**
  * agy adds its own `toolSummary` to MCP call arguments. T3 records its MCP results under the
@@ -845,12 +840,13 @@ function withSentPendingCommand(
 
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
+  isConfiguredMcpServer: (name: string) => boolean = () => false,
 ): EffectAcpSchema.SessionNotification {
   const sent = notification.update;
   if (sent.sessionUpdate !== "tool_call" && sent.sessionUpdate !== "tool_call_update") {
     return notification;
   }
-  const update = withT3McpServerName(sent);
+  const update = withAntigravityT3McpServerName(sent, isConfiguredMcpServer);
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
