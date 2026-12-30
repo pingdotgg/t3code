@@ -4314,6 +4314,18 @@ describe("UsageService", () => {
             { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },
           ],
         );
+
+        // One unreadable attempt hides the T3 Code share instead of understating it.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_run_attempts
+            (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+          VALUES ('malformed', 'thread', 'malformed', 1, 'node', 'my-pi', 'pi-thread', 'completed', 'not json')
+        `;
+        const unreadable = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          unreadable.buckets.map(({ t3CostUsd }) => t3CostUsd),
+          [undefined, undefined],
+        );
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -4326,6 +4338,37 @@ describe("UsageService", () => {
             },
           }),
         ),
+      );
+    }),
+  );
+
+  it.effect("finds the sessions T3 Code ran without parsing every run attempt", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const queries: Array<string> = [];
+        const service = yield* UsageService.make;
+        yield* service.readSummary(WINDOW).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            queries.push(statement.compile()[0]);
+            return Effect.succeed(statement);
+          }),
+        );
+        const query = queries.find((text) => text.includes("nativeConversationHeadRef"));
+        assert.isDefined(query);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.match(
+          plan,
+          /SCAN orchestration_v2_projection_run_attempts USING (COVERING )?INDEX orchestration_v2_projection_run_attempts_native_thread_idx/,
+          "usage attribution parses every run attempt",
+        );
+        assert.notInclude(plan, "USE TEMP B-TREE FOR DISTINCT");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-service-t3-sessions-plan", home, settings })),
       );
     }),
   );

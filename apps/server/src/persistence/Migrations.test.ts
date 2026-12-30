@@ -189,6 +189,11 @@ describe("runMigrations", () => {
           ('owned', 'thread-a', 'codex', 'idle', '2026-01-01', '{"nativeThreadRef":{"nativeId":"n1"}}', 'codex', 'codex'),
           ('broken', 'thread-b', 'codex', 'idle', '2026-01-01', 'not json', 'codex', 'codex')
       `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_run_attempts
+          (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+        VALUES ('broken', 'thread-b', 'run', 1, 'node', 'codex', 'broken', 'completed', 'not json')
+      `;
       yield* runMigrations();
       const rows = yield* sql<{ readonly detail: string }>`
         EXPLAIN QUERY PLAN
