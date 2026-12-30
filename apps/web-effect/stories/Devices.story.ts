@@ -1,5 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { DeviceId } from "@t3tools/contracts/device";
+import { DeviceId, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts/device";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
@@ -17,12 +17,17 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import type { DevicesOptions } from "../testkit/server/Devices.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 
 const THREAD = ThreadId.make("thread-1");
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 
-const devicesApp = (onboardingCompleted: boolean, floating = false) =>
+const devicesApp = (
+  onboardingCompleted: boolean,
+  floating = false,
+  hostStatuses?: DevicesOptions["hostStatuses"],
+) =>
   Layer.mergeAll(
     makePlayApp({
       url: "/local/thread-1",
@@ -37,6 +42,7 @@ const devicesApp = (onboardingCompleted: boolean, floating = false) =>
         serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, enableDeviceSupport: true } },
         devices: {
           onboardingCompleted,
+          ...(hostStatuses === undefined ? {} : { hostStatuses }),
           devices: [
             {
               id: DeviceId.make("ios-17-pro"),
@@ -164,6 +170,26 @@ it.effect(
               "t3code:client-settings:v1": `{"browserAutoShowFloatingPreview":false,"followUpBehavior":"teleport"}`,
             },
           },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a host that failed for a platform's missing tools names them without the connection advice, as apps/web (#67829)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", togglePanel);
+      yield* play.click(HtmlLocator.role("button", { name: /^Device/ }));
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText(/No Android SDK/);
+      yield* play
+        .expect(Locator.text("Check the host connection and network access", { exact: false }))
+        .toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        devicesApp(true, false, {
+          [LOCAL_DEVICE_HOST_ID]: { status: "failed", detail: "No Android SDK" },
         }),
       ),
     ),

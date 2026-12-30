@@ -610,6 +610,7 @@ export const DevicePanel = Html.component({
                 retryingHostId: model.retryingHostId,
                 onRetry: (hostId) => DevicePanelMessage.PressedRetryHost({ hostId }),
                 m,
+                activeHostId: active?.hostId,
               })
             : null,
           bootingDevices.length > 0

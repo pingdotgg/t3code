@@ -34,14 +34,21 @@ export const DeviceHostUpdates = <M>(
     readonly retryingHostId: DeviceHostId | null;
     readonly onRetry: (hostId: DeviceHostId) => M;
     readonly m: Messages;
+    /** Host of the device on screen; other hosts' updates stay in the picker. */
+    readonly activeHostId?: DeviceHostId | undefined;
   },
 ) => {
   const { state, m } = options;
   if (state.hostStatus === "disabled") return null;
   const rows = state.hosts.flatMap((host) => {
+    if (options.activeHostId !== undefined && host.id !== options.activeHostId) return [];
     const status = state.hostStatuses[host.id];
     if (!status || !["installing", "starting", "failed"].includes(status.status)) return [];
     const failed = status.status === "failed";
+    // A platform's own reason (such as missing Android tools) says what to fix already.
+    const platformFailure =
+      status.detail !== undefined &&
+      host.platforms.some((platform) => !platform.available && platform.reason === status.detail);
     return [
       h.div
         .key(host.id)
@@ -62,7 +69,7 @@ export const DeviceHostUpdates = <M>(
                         ? m(msg("Installing device tools…"))
                         : m(msg("Starting device tools…"))),
                 ),
-              failed
+              failed && !platformFailure
                 ? h.p
                     .class("mt-1 text-muted-foreground")
                     .children(
