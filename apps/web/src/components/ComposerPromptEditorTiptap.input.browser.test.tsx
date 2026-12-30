@@ -1338,6 +1338,22 @@ describe("Backspace at the start of a nested item", () => {
   });
 });
 
+it("extends a selection to the start of a checkbox on the first line", async () => {
+  await using screen = await mountEditor("- [ ] first task");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  window.getSelection()!.modify("extend", "backward", "documentboundary");
+  await vi.waitFor(() => expect(window.getSelection()!.toString()).toBe("first task"));
+});
+
+it("leaves the list with Shift+Enter from an empty bullet under a checkbox", async () => {
+  await using screen = await mountEditor("- [ ] task\n  - child\n  - ");
+  const { editor } = screen;
+  await focusAt(editor, "end");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}after");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("- [ ] task\n  - child\n\nafter");
+});
+
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");

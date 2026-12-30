@@ -1792,12 +1792,33 @@ const make = Effect.gen(function* () {
     ),
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
-        // A host whose plain merge lands the layers below takes no stack scope.
+        const { thread, target, ref } = yield* locate(input);
+        const landsStack = yield* pullRequests.mergeLandsStack(ref);
         const stack =
-          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
-            ? yield* stackMergeScope(ref, input)
-            : {};
+          input.stack === true && !landsStack ? yield* stackMergeScope(ref, input) : undefined;
+        // Some hosts merge lower layers implicitly and remove them from the stack as they land.
+        let layers: ReadonlyArray<{ readonly number: number }> = stack?.expectedStackHeads ?? [
+          target,
+        ];
+        if (landsStack) {
+          // Without a choice, a failed read must not refuse the merge.
+          const implicit = yield* pullRequests
+            .stack(ref, { bypassCache: true, includeDetails: false })
+            .pipe(
+              Effect.catch((error) =>
+                input.settleThread === undefined
+                  ? Effect.succeed(null)
+                  : Effect.fail(forgeFailure(error)),
+              ),
+            );
+          const end = implicit?.layers.findIndex((layer) => layer.number === target.number) ?? -1;
+          if (implicit && end > 0) {
+            layers = [
+              ...implicit.layers.slice(0, end).filter((layer) => layer.state === "open"),
+              target,
+            ];
+          }
+        }
         const summary = yield* pullRequests
           .runAction({
             replyWithSummary: true,
@@ -1808,10 +1829,50 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
-        const mergeResult = (state: PullRequestState) => ({
+        // Save the choice even when the host queued the merge or its read-back fails.
+        // A local error after acceptance must never invite another merge.
+        const { settleThread } = input;
+        const saved = yield* commandId("merge-settlement", thread.id).pipe(
+          Effect.flatMap((id) =>
+            engine.dispatch({
+              type: "thread.pull-request.merge-settlement",
+              commandId: id,
+              threadId: thread.id,
+              pullRequests: layers.map(({ number }) => ({
+                host: target.host,
+                repository: target.repository,
+                number,
+              })),
+              settleThread: settleThread ?? null,
+            }),
+          ),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Failed to save the thread preference after the host accepted the merge request",
+              { threadId: thread.id, ...identityOf(target), settleThread },
+              cause,
+            ).pipe(Effect.as(settleThread === undefined)),
+          ),
+        );
+        const identity = {
           ...identityOf(target),
+          ...(!saved
+            ? {
+                next:
+                  "The host accepted the merge request but the thread preference was not saved. Do not merge again. " +
+                  (settleThread === false
+                    ? "Use t3_thread_organize unsettle to keep the thread open."
+                    : "This thread may stay open."),
+              }
+            : {}),
+        };
+        const mergeResult = (state: PullRequestState) => ({
+          ...identity,
           state,
-          ...(state === "merged" ? { next: PULL_REQUEST_ENDED_CLOSING } : {}),
+          ...(saved && settleThread !== false && state === "merged"
+            ? { next: PULL_REQUEST_ENDED_CLOSING }
+            : {}),
         });
         if (summary?.state === "merged") return mergeResult(summary.state);
         // The host has acted by now, so a failed read is not a failed merge: an error here
@@ -1820,7 +1881,7 @@ const make = Effect.gen(function* () {
           Effect.match({
             onSuccess: ({ state }) => mergeResult(state),
             onFailure: (error) => ({
-              ...identityOf(target),
+              ...identity,
               state: null,
               note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
             }),
