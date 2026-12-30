@@ -75,6 +75,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   config: Pick<ClaudeSettings, "homePath" | "enabled">,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
+  probeCwd?: string,
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
@@ -90,6 +91,11 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );
+  // The CLI and the OAuth reader must resolve relative config paths from the same cwd.
+  const inherited = environment.CLAUDE_CONFIG_DIR?.trim();
+  if (probeCwd && !config.homePath.trim() && inherited) {
+    environment.CLAUDE_CONFIG_DIR = (yield* Path.Path).resolve(probeCwd, inherited);
+  }
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))

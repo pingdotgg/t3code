@@ -75,6 +75,26 @@ describe("claudeResetCreditsToContract", () => {
 });
 
 effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
+  it.effect("keeps missing limits unavailable and accepts zero usage", () =>
+    Effect.gen(function* () {
+      const { configDir } = yield* writeLogin;
+      const read = (body: unknown) =>
+        ClaudeResetCredits.readClaudeOAuthUsage(configDir, "2.1.0").pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HttpClient.HttpClient, respond(200, body)),
+        );
+      expect((yield* read({}))?.rateLimits).toBeNull();
+      expect(
+        (yield* read({ five_hour: null, seven_day: { utilization: null, resets_at: null } }))
+          ?.rateLimits,
+      ).toBeNull();
+      expect(
+        (yield* read({ seven_day: { utilization: 0, resets_at: null } }))?.rateLimits?.seven_day
+          ?.utilization,
+      ).toBe(0);
+    }),
+  );
+
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
@@ -99,7 +119,7 @@ effectIt.layer(NodeServices.layer)("readClaudeOAuthUsage", (it) => {
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits?.rateLimits.five_hour?.utilization).toBe(42);
+      expect(credits?.rateLimits?.five_hour?.utilization).toBe(42);
       expect(credits?.resetCredits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
     }),
   );

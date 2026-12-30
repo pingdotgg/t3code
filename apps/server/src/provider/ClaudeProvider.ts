@@ -839,7 +839,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   resolveOAuthUsage?: (version: string) => Effect.Effect<
     | {
         readonly resetCredits: ServerProviderResetCredits | undefined;
-        readonly rateLimits: NonNullable<SDKControlGetUsageResponse["rate_limits"]>;
+        readonly rateLimits: SDKControlGetUsageResponse["rate_limits"];
       }
     | undefined
   >,

@@ -233,7 +233,11 @@ export const readClaudeOAuthUsage = Effect.fn("readClaudeOAuthUsage")(
       yield* HttpClientResponse.filterStatusOk(response),
     );
     return {
-      rateLimits: { five_hour: body.five_hour ?? null, seven_day: body.seven_day ?? null },
+      rateLimits:
+        typeof body.five_hour?.utilization === "number" ||
+        typeof body.seven_day?.utilization === "number"
+          ? { five_hour: body.five_hour ?? null, seven_day: body.seven_day ?? null }
+          : null,
       resetCredits: claudeResetCreditsToContract(
         body.cedar_ember,
         DateTime.toEpochMillis(yield* DateTime.now),

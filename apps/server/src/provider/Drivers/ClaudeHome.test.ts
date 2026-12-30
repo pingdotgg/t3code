@@ -31,6 +31,23 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       }),
     );
 
+    it.effect("resolves relative config paths against the probe cwd for both CLI and OAuth", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const cwd = path.resolve("probe-state");
+        const config = { homePath: "", enabled: false };
+        const env = yield* mergeClaudeProcessEnvironment(
+          config,
+          undefined,
+          { CLAUDE_CONFIG_DIR: "work" },
+          cwd,
+        );
+        const expected = path.join(cwd, "work");
+        expect((yield* makeClaudeEnvironment(config, env)).CLAUDE_CONFIG_DIR).toBe(expected);
+        expect(yield* resolveClaudeHomePath(config, env)).toBe(expected);
+      }),
+    );
+
     it.effect("uses inherited CLAUDE_CONFIG_DIR when homePath is empty", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
