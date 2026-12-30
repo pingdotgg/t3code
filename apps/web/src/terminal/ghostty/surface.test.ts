@@ -564,6 +564,34 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(afterTop).toBeGreaterThan(beforeTop);
   });
 
+  it("ignores unfinished OSC 8 hyperlinks while displaying a committed synchronized frame", async () => {
+    const harness = createHarness();
+    const onLinkActivate = vi.fn();
+    const surface = await harness.create({
+      canActivateLink: () => true,
+      onLinkActivate,
+    });
+    surface.write("plain");
+    harness.flushFrame();
+
+    surface.setVisible(false);
+    surface.write(
+      "\x1b[?2026h\x1b[2J\x1b[H\x1b]8;;https://unfinished.example\x1b\\linked\x1b]8;;\x1b\\",
+    );
+    surface.setVisible(true);
+
+    harness.pointer("pointermove", 12, 0, { metaKey: true, ctrlKey: true });
+    harness.pointer("pointerdown", 12, 1, { metaKey: true, ctrlKey: true });
+    harness.pointer("pointerup", 12, 0, { metaKey: true, ctrlKey: true });
+    expect(onLinkActivate).not.toHaveBeenCalled();
+
+    surface.write("\x1b[?2026l");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 24, 1);
+    harness.pointer("pointerup", 24, 0);
+    expect(onLinkActivate).toHaveBeenCalledWith("https://unfinished.example", expect.anything());
+  });
+
   it("holds the cursor's line and caret in the focused input, but never while text arrives in it", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

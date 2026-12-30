@@ -1009,8 +1009,8 @@ export class GhosttyTerminalSurface {
    */
   releaseCanvasBacking(): void {
     if (this.disposed || this.visible) return;
-    this.canvas.width = 0;
-    this.canvas.height = 0;
+    if (this.canvas.width !== 0) this.canvas.width = 0;
+    if (this.canvas.height !== 0) this.canvas.height = 0;
     this.canvasConfigured = false;
     this.canvasDevicePixelRatio = 0;
     this.pendingCanvasConfiguration = null;
@@ -2716,7 +2716,7 @@ export class GhosttyTerminalSurface {
       cursorOn: this.cursorOn,
       previousCursorY: this.renderedCursorY,
       focused: this.focused,
-      hoveredLinkRange: this.hoveredLink?.range ?? null,
+      hoveredLinkRange: null,
       ...(this.theme.selectionBackground !== undefined
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),
@@ -2881,7 +2881,9 @@ export class GhosttyTerminalSurface {
     // Ghostty gives the blank cell before a wrapped wide character that character's OSC 8 link.
     if (this.snapshot.rowData[cell.y]?.cells[cell.x]?.wide === GHOSTTY_CELL_WIDE.spacerHead)
       return null;
-    const explicitHyperlink = this.core.hyperlinkAt(cell.x, cell.y);
+    const explicitHyperlink = this.core.isSynchronizedOutput()
+      ? null
+      : this.core.hyperlinkAt(cell.x, cell.y);
     if (explicitHyperlink) {
       // Wheel, resize and output dirty the viewport until its next paint.
       // Clicks and activation checks always read the full range.
