@@ -92,6 +92,9 @@ const MIGRATION_SNAPSHOT_PATH =
 const ROOM_SCHEMA_PATH = /(^|\/)schemas\/\w+(?:\.\w+)+\/\d+\.json$/;
 // `cargo sqlx prepare` saves one file per query for offline builds.
 const SQLX_QUERY_PATH = /(^|\/)\.sqlx\/query-[\da-f]+\.json$/;
+// Flutter regenerates these files when the desktop plugin list changes.
+const FLUTTER_PLUGIN_PATH =
+  /(^|\/)(?:(?:linux|windows)\/flutter\/(?:generated_plugin_registrant\.(?:cc|h)|generated_plugins\.cmake)|macos\/Flutter\/GeneratedPluginRegistrant\.swift)$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
@@ -121,7 +124,7 @@ const MOCK_DIRS = new Set([
 
 // `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|mdown|mkd|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME = /Tests?\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|mm?)$/;
@@ -143,7 +146,7 @@ const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "
 const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integration[-_]tests?)\//i;
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
-const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
+const SPEC_DOC_NAME = /\.(mdx?|markdown|mdown|mkd|rst|adoc)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
 const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
@@ -155,7 +158,7 @@ const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
 const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 
 const DOCS_NAME =
-  /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
+  /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|mdown|mkd|rst|adoc|txt)$/i;
 // `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
 const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
@@ -242,5 +245,6 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (UNITY_META_PATH.test(path)) return "generated";
   // After docs, so prose in these folders stays visible when tests are hidden.
   if (INTEGRATION_TEST_PATH.test(path)) return "tests";
+  if (FLUTTER_PLUGIN_PATH.test(path)) return "generated";
   return "code";
 }
