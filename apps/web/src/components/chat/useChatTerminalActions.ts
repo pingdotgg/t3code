@@ -59,6 +59,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
+const DOUBLE_CLICK_MS = 500;
 
 export interface TerminalLaunchContext {
   threadId: ThreadId;
@@ -348,7 +349,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const key = JSON.stringify([environmentId, activeThreadId, script.id, script.command]);
     if (launchingScripts.current.has(key)) return;
     launchingScripts.current.add(key);
-    await runProjectScript(...args).finally(() => launchingScripts.current.delete(key));
+    // A local launch can settle between the two clicks of a double click.
+    await runProjectScript(...args).finally(() =>
+      setTimeout(() => launchingScripts.current.delete(key), DOUBLE_CLICK_MS),
+    );
   };
   const runProjectScriptStable = useStableCallback(launchScriptOnce);
 
