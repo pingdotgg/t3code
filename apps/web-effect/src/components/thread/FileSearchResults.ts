@@ -137,14 +137,18 @@ export function FileSearchResults<Msg>(
     root,
   );
   if (!hasFileSearchLines(options.results)) {
-    return h.ul.class("list-none", RESULTS).children(
-      groups.map(({ fileName }, index) =>
-        h.li
-          .key(fileName)
-          .class("wrap-anywhere")
-          .children(FileToolResultPath(h, paths[index] ?? fileName)),
-      ),
-    );
+    // apps/web: Space and Shift+Space scroll the focused results.
+    return h.ul
+      .attr("aria-keyshortcuts", "Space Shift+Space")
+      .class("list-none", RESULTS)
+      .children(
+        groups.map(({ fileName }, index) =>
+          h.li
+            .key(fileName)
+            .class("wrap-anywhere")
+            .children(FileToolResultPath(h, paths[index] ?? fileName)),
+        ),
+      );
   }
   const matcher = fileSearchMatcher(
     options.pattern,
@@ -152,6 +156,7 @@ export function FileSearchResults<Msg>(
   );
   return h.div
     .attr("data-file-search-results", "")
+    .attr("aria-keyshortcuts", "Space Shift+Space")
     .class("divide-y divide-border/60 rounded-md border border-border/70 bg-muted/45", RESULTS)
     .children(
       groups.map((group, index) => {
