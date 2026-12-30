@@ -1,32 +1,16 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useGT } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { useDevicePixelRatio } from "~/hooks/useDevicePixelRatio";
 import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
   type ReactNode,
   type RefObject,
 } from "react";
-
-export function subscribeDevicePixelRatio(view: Window, onChange: () => void): () => void {
-  let query: MediaQueryList | undefined;
-  const watch = () => {
-    query?.removeEventListener("change", handle);
-    query = view.matchMedia(`(resolution: ${view.devicePixelRatio || 1}dppx)`);
-    query.addEventListener("change", handle);
-  };
-  const handle = () => {
-    watch();
-    onChange();
-  };
-  watch();
-  return () => query?.removeEventListener("change", handle);
-}
 
 export type PageSize = {
   readonly width: number;
@@ -51,11 +35,7 @@ export function OfficePages(props: {
   onPageChange?: (index: number) => void;
   onError: (error: unknown) => void;
 }) {
-  const ownerWindow = useOwnerWindow();
-  const ratio = useSyncExternalStore(
-    (onStoreChange) => subscribeDevicePixelRatio(ownerWindow, onStoreChange),
-    () => ownerWindow.devicePixelRatio || 1,
-  );
+  const ratio = useDevicePixelRatio();
   const scroller = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<number, HTMLDivElement>());
   const [width, setWidth] = useState(0);
@@ -196,23 +176,35 @@ function OfficePage(props: {
   footer?: (index: number) => ReactNode;
   onError: (error: unknown) => void;
 }) {
-  const { root, rasterScale, ratio, index, onError, page, paint, scale, register, kind, overlay } =
-    props;
+  const {
+    root,
+    rasterScale,
+    ratio,
+    index,
+    onError,
+    page,
+    paint,
+    scale,
+    register,
+    kind,
+    overlay,
+    footer,
+  } = props;
   const gt = useGT();
-  const ownerWindow = useOwnerWindow();
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
     if (!row.current) return;
-    const observer = new (ownerWindow as typeof window).IntersectionObserver(
+    const view = row.current.ownerDocument.defaultView ?? window;
+    const observer = new view.IntersectionObserver(
       ([entry]) => setNear(entry?.isIntersecting ?? false),
       { root: root.current, rootMargin: "100% 0px" },
     );
     observer.observe(row.current);
     return () => observer.disconnect();
-  }, [ownerWindow, root]);
+  }, [root]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
   useEffect(() => {
     const target = canvas.current;
@@ -254,7 +246,7 @@ function OfficePage(props: {
         <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 block size-full" />
         {near ? overlay?.(index) : null}
       </div>
-      {props.footer?.(index)}
+      {footer?.(index)}
     </div>
   );
 }

@@ -116,22 +116,9 @@ export default function WordDocument(props: {
         );
         bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
-        await new Promise<void>((resolve) => {
-          if (controller.signal.aborted) return resolve();
-          let frame = 0;
-          const abort = () => {
-            ownerWindow.cancelAnimationFrame(frame);
-            resolve();
-          };
-          const done = () => {
-            controller.signal.removeEventListener("abort", abort);
-            resolve();
-          };
-          controller.signal.addEventListener("abort", abort, { once: true });
-          frame = ownerWindow.requestAnimationFrame(() => {
-            frame = ownerWindow.requestAnimationFrame(done);
-          });
-        });
+        await new Promise((resolve) =>
+          ownerWindow.requestAnimationFrame(() => ownerWindow.requestAnimationFrame(resolve)),
+        );
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;

@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { subscribeDevicePixelRatio } from "~/hooks/useDevicePixelRatio";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
@@ -19,7 +20,6 @@ import {
 } from "@betteroffice/xlsx/headless";
 import { FileSurfaceLoading, FileSurfaceNotice } from "../fileSurfaceChrome";
 import type { WorkbookView } from "../officePreviewProtocol";
-import { subscribeDevicePixelRatio } from "./OfficePages";
 import { createWorkerClient, SupersededError } from "./worker-rpc";
 import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
 import {

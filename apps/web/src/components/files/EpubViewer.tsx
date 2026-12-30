@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
 import { externalUrl } from "./office/links";
 import { useTheme } from "~/hooks/useTheme";
@@ -46,6 +47,7 @@ function ReadingFrame(props: {
 }) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
+  const view = useOwnerWindow();
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const fixed = props.page.fixed;
@@ -154,7 +156,7 @@ function ReadingFrame(props: {
                 const href = link.getAttribute("data-epub-external");
                 if (href !== null) {
                   const url = externalUrl(href);
-                  if (url && click.isTrusted) window.open(url, "_blank", "noopener,noreferrer");
+                  if (url && click.isTrusted) view.open(url, "_blank", "noopener,noreferrer");
                   return;
                 }
                 const linkIndex = link.getAttribute("data-epub-index");
