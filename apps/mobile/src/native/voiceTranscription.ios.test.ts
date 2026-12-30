@@ -144,6 +144,21 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", locale);
   });
 
+  it.each([
+    { device: "en-US", expected: { text: "Hej världen.", locale: "en-US" } },
+    { device: null, expected: expect.objectContaining({ code: "preparation-failed" }) },
+  ])(
+    "tries the phone language ($device) after the keyboard model fails to download",
+    async ({ device, expected }) => {
+      mocks.keyboardLanguage.mockResolvedValue("pt-BR");
+      useLanguages(["en-US"], "en-US");
+      mocks.prepare.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(device);
+
+      expect(await transcribeOnce()).toEqual(expected);
+      expect(mocks.prepare.mock.calls).toEqual([["pt-BR"], ["en-US"]]);
+    },
+  );
+
   it("records while Apple prepares its speech model and transcribes once it is ready", async () => {
     const nativePrepare = Promise.withResolvers<string | null>();
     mocks.prepare.mockReturnValue(nativePrepare.promise);

@@ -101,18 +101,34 @@ internal suspend fun prepareGoogleVoiceTranscription(
   locale: Locale,
   createClient: (Locale, Int) -> GoogleSpeechClient
 ): Pair<Locale, Int> = findSpeechModel(locale, createClient, ::prepareModel)
-  ?: throw VoiceTranscriptionException(
-    "unavailable",
-    "On-device voice transcription is not available for this device language."
-  )
+  ?: throw unavailableLanguage()
 
-/** Prepares the first of [locales] with a model. The last one's failure is the one reported. */
+private fun unavailableLanguage() = VoiceTranscriptionException(
+  "unavailable",
+  "On-device voice transcription is not available for this device language."
+)
+
+/**
+ * Prepares the first of [locales] with a model. A failed download moves on to the next locale, so
+ * the keyboard's language can't block a device language that is ready.
+ */
 internal suspend fun prepareGoogleVoiceTranscription(
   locales: List<Locale>,
   createClient: (Locale, Int) -> GoogleSpeechClient
-): Pair<Locale, Int> = locales.dropLast(1)
-  .firstNotNullOfOrNull { findSpeechModel(it, createClient, ::prepareModel) }
-  ?: prepareGoogleVoiceTranscription(locales.last(), createClient)
+): Pair<Locale, Int> {
+  var failure: Exception? = null
+  for (locale in locales.dropLast(1)) {
+    try {
+      findSpeechModel(locale, createClient, ::prepareModel)?.let { return it }
+    } catch (error: GenAiException) {
+      failure = failure ?: error
+    } catch (error: VoiceTranscriptionException) {
+      failure = failure ?: error
+    }
+  }
+  return findSpeechModel(locales.last(), createClient, ::prepareModel)
+    ?: throw failure ?: unavailableLanguage()
+}
 
 private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
   val status = client.checkStatus()

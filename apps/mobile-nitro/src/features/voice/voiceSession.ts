@@ -63,24 +63,30 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const keyboard = await voice.keyboardLocale().catch(() => undefined);
   throwIfVoiceTranscriptionAborted(signal);
   const locales = onDeviceDictationLocales(keyboard, voice.preferredLocales());
+  let keyboardFailure: VoiceTranscriptionError | undefined;
   for (const [index, locale] of locales.entries()) {
+    const fromKeyboard = keyboard !== undefined && index === 0;
     let supported: string | undefined;
     try {
       supported = await voice.prepareAppleSpeech(locale);
     } catch (cause) {
       throwIfVoiceTranscriptionAborted(signal);
-      throw new VoiceTranscriptionError({
+      const failure = new VoiceTranscriptionError({
         code: "preparation-failed",
         ...translatableMessage(msg("Voice transcription could not prepare this language.")),
         cause,
       });
+      if (!fromKeyboard) throw failure;
+      // A keyboard model that fails to download must not block a device language that is ready.
+      keyboardFailure = failure;
+      continue;
     }
     throwIfVoiceTranscriptionAborted(signal);
     // Android answers an unsupported language with any installed one. Only a device language takes it.
-    const fromKeyboard = keyboard !== undefined && index === 0;
     if (fromKeyboard && supported?.split(/[-_]/)[0] !== locale.split("-")[0]) continue;
     if (supported !== undefined) return supported;
   }
+  if (keyboardFailure) throw keyboardFailure;
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",
     ...translatableMessage(msg("Voice transcription does not support any of your languages.")),

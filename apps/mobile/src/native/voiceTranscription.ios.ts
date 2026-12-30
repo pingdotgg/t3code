@@ -100,16 +100,20 @@ async function prepareLocales(
   // Read on every dictation, because the user can switch keyboards between two of them.
   const keyboard = await native.keyboardLanguage?.().catch(() => null);
   throwIfVoiceTranscriptionAborted(signal);
-  let unsupported: VoiceTranscriptionError | undefined;
-  for (const locale of onDeviceDictationLocales(keyboard, locales)) {
+  let failure: VoiceTranscriptionError | undefined;
+  for (const [index, locale] of onDeviceDictationLocales(keyboard, locales).entries()) {
     try {
       return await prepareLocale(native, locale, signal);
     } catch (error) {
-      if (!isVoiceTranscriptionError(error) || error.code !== "unsupported-locale") throw error;
-      unsupported = error;
+      throwIfVoiceTranscriptionAborted(signal);
+      if (!isVoiceTranscriptionError(error)) throw error;
+      // A keyboard model that fails to download must not block a device language that is ready.
+      const fromKeyboard = Boolean(keyboard) && index === 0;
+      if (!fromKeyboard && error.code !== "unsupported-locale") throw error;
+      if (failure?.code !== "preparation-failed") failure = error;
     }
   }
-  throw unsupported!;
+  throw failure!;
 }
 
 async function prepareLocale(
