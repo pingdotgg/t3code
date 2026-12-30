@@ -3747,6 +3747,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#69300] loads the $skill a message names, not a variable in its code", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const skill = (id: string) => ({
+        id,
+        name: id,
+        path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+        content: "Say hello.",
+      });
+      const { thread } = yield* openResumed(
+        [
+          ...req(
+            "skill.list",
+            { "location[directory]": WORK },
+            dirResp([skill("greet"), skill("deploy"), skill("review")]),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const text = "$review why `echo $greet now` fails:\n```sh\necho $deploy now\n```";
+      const { terminal } = yield* thread.turn(text);
+      assert.equal(terminal.status, "completed");
+      assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+    }),
+  );
+
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
     Effect.gen(function* () {
       const allow = yield* Deferred.make<void>();

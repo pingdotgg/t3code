@@ -344,6 +344,13 @@ describe("collectComposerInlineTokens", () => {
     expect(tokens).toHaveLength(751);
   });
 
+  it.each(["```sh\necho $deploy now\n```", "Why does `echo $deploy now` fail?"])(
+    "[#69300] keeps a variable in code as text: %s",
+    (text) => {
+      expect(collectComposerInlineTokens(text)).toEqual([]);
+    },
+  );
+
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 5, end: 17 },
