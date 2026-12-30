@@ -53,6 +53,8 @@ export function resolveStartupRecoveryOffer(
   update: DesktopUpdateState,
   kind: BackendStartupFailure["kind"],
 ): StartupRecoveryOffer {
+  // The reason already says how to recover, and no release changes that.
+  if (kind === "database") return { _tag: "None" };
   if (
     update.status === "downloading" &&
     update.availableVersion !== null &&
@@ -71,8 +73,6 @@ export function resolveStartupRecoveryOffer(
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
-  // The reason already says how to recover, and no release changes that.
-  if (kind === "database") return { _tag: "None" };
   if (update.enabled && (update.status === "idle" || update.status === "checking")) {
     return { _tag: "Checking" };
   }
