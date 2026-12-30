@@ -340,6 +340,9 @@ export declare class T3UIKit extends HybridObject {
    */
   setFocusedTextSelection(start: number, end: number): void;
 
+  /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
+  reducesMotion(): boolean;
+
   /** Whether any native List is currently being dragged or decelerating. */
   isListScrolling(): boolean;
 
@@ -348,7 +351,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
-   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
+   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`, `arrangeThreads`,
    * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
    */
   setHardwareKeyboardCommands(
