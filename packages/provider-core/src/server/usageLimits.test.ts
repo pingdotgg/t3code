@@ -40,6 +40,13 @@ describe("applyUsageLimitsUpdate", () => {
         update: { windows: [{ ...weekly, overageAllowed: true }] },
       })?.windows.find((window) => window.id === weekly.id)?.overageAllowed,
     ).toBe(true);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: { ...published, continuesOnCredits: true },
+        checkedAt,
+        update: { windows: [{ ...session, usedPercent: 100 }] },
+      })?.continuesOnCredits,
+    ).toBe(true);
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };
     expect(
@@ -104,6 +111,13 @@ describe("resolveUsageLimitsAfterProbe", () => {
       checkedAt: live.checkedAt,
       windows: live.windows,
     });
+
+    expect(
+      resolveUsageLimitsAfterProbe({
+        published: live,
+        probed: { ...probed, continuesOnCredits: true },
+      }),
+    ).not.toHaveProperty("continuesOnCredits");
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };

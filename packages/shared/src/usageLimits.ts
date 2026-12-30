@@ -59,6 +59,7 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string | null,
 ) {
+  if (provider?.usageLimits?.continuesOnCredits) return undefined;
   const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   // Claude's monthly spend cap covers extra usage when the account has plan windows.
   const hasClaudePlanWindows =

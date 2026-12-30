@@ -1,5 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,6 +13,21 @@ import {
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
+const credits = { hasCredits: true, unlimited: false, balance: "5" };
+const codexProvider = (usageLimits: ServerProviderUsageLimits): ServerProvider => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt,
+  models: [],
+  slashCommands: [],
+  skills: [],
+  usageLimits,
+});
 
 describe("codexRateLimitsToLimits", () => {
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
@@ -26,25 +43,43 @@ describe("codexRateLimitsToLimits", () => {
       },
     });
     expect(
-      exhaustedUsageWindow(
-        {
-          instanceId: ProviderInstanceId.make("codex"),
-          driver: ProviderDriverKind.make("codex"),
-          enabled: true,
-          installed: true,
-          version: null,
-          status: "ready",
-          auth: { status: "authenticated" },
-          checkedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          usageLimits,
-        },
-        Date.parse(checkedAt),
-        "gpt-6.1-sol",
-      ),
+      exhaustedUsageWindow(codexProvider(usageLimits), Date.parse(checkedAt), "gpt-6.1-sol"),
     ).toBeUndefined();
+  });
+
+  it.each([
+    ["spendable credits", { credits }, undefined],
+    ["unlimited credits", { credits: { hasCredits: false, unlimited: true } }, undefined],
+    ["a hidden balance", { credits: { ...credits, balance: null } }, undefined],
+    ["no credits", { credits: { hasCredits: false, unlimited: false, balance: "0" } }, "primary"],
+    ["an empty balance", { credits: { ...credits, balance: "0" } }, "primary"],
+    ["spend control unknown", { credits, spendControlReached: null }, "primary"],
+    [
+      "a workspace block",
+      { credits, rateLimitReachedType: "workspace_member_credits_depleted" },
+      "primary",
+    ],
+    [
+      "a spent credit cap",
+      { credits, individualLimit: { remainingPercent: 0, resetsAt: 1_796_083_200 } },
+      "primary",
+    ],
+  ])("shows a used-up session at 100% with %s", (_name, extra, exhausted) => {
+    const usageLimits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        limitId: "codex",
+        planType: "plus",
+        rateLimitReachedType: "rate_limit_reached",
+        primary: { usedPercent: 100, resetsAt: 1_784_500_000, windowDurationMins: 300 },
+        spendControlReached: false,
+        ...extra,
+      },
+    });
+    expect(usageLimits.windows[0]?.usedPercent).toBe(100);
+    expect(exhaustedUsageWindow(codexProvider(usageLimits), Date.parse(checkedAt))?.id).toBe(
+      exhausted,
+    );
   });
 
   it("maps primary and secondary onto the session and weekly windows", () => {
@@ -105,6 +140,12 @@ describe("codexRateLimitsToLimits", () => {
         windowDurationMins: 10080,
       },
     ]);
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { ...spark, credits, spendControlReached: false },
+      }),
+    ).toEqual({ checkedAt, windows: [] });
   });
 });
 
