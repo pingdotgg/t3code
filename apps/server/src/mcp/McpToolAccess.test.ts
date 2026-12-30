@@ -42,6 +42,7 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import { assertLiveCaller, loadCaller } from "./threadAccess.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const here = EnvironmentId.make("environment");
@@ -742,5 +743,54 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
       "reads_as_caller acts as its calling thread",
     );
+  }),
+);
+
+it.effect("authorizes an active-run caller without loading its full thread shell", () =>
+  Effect.gen(function* () {
+    const shellReads: ThreadId[] = [];
+    const spyingThreads = Layer.effect(
+      ThreadManagement.ThreadManagementService,
+      Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+        ThreadManagement.ThreadManagementService.of({
+          ...real,
+          getThreadShell: (threadId) => {
+            shellReads.push(threadId);
+            return real.getThreadShell(threadId);
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(makeSeededThreadsLayer()));
+
+    const activeCaller = yield* loadCaller().pipe(
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        threadCaller(fullAccessThreadId),
+      ),
+      Effect.provide(spyingThreads),
+    );
+    yield* assertLiveCaller(activeCaller);
+    expect(activeCaller.caller?.activeRunId).not.toBeNull();
+    expect(shellReads).toEqual([]);
+
+    const archivedCaller = yield* loadCaller().pipe(
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        threadCaller(archivedThreadId),
+      ),
+      Effect.provide(spyingThreads),
+    );
+    expect(archivedCaller.caller?.archivedAt).not.toBeNull();
+    expect(shellReads).toEqual([]);
+
+    const backgroundCaller = yield* loadCaller().pipe(
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        threadCaller(backgroundThreadId),
+      ),
+      Effect.provide(spyingThreads),
+    );
+    yield* assertLiveCaller(backgroundCaller);
+    expect(shellReads).toEqual([backgroundThreadId]);
   }),
 );

@@ -1,6 +1,7 @@
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
+import {
+  ProjectionStoreThreadNotFoundError,
+  type ProjectionRecordField,
+  type ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import { CommandId, EnvironmentId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -29,6 +30,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -36,6 +38,8 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+
+const isThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -188,10 +192,24 @@ export interface CallerLimits {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+export type CallerThread = Pick<
+  OrchestrationV2ThreadShell,
+  | "id"
+  | "projectId"
+  | "deletedAt"
+  | "archivedAt"
+  | "runtimeMode"
+  | "interactionMode"
+  | "providerInstanceId"
+  | "activeRunId"
+  | "pendingBackgroundTasks"
+  | "linkOrigin"
+>;
+
 export interface Caller {
   readonly scope: McpInvocationContext.McpInvocationScope;
   readonly threads: ThreadManagement.ThreadManagementService["Service"];
-  readonly caller: OrchestrationV2ThreadShell | undefined;
+  readonly caller: CallerThread | undefined;
   readonly limits: CallerLimits;
 }
 
@@ -217,14 +235,46 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
       limits: McpInvocationContext.clientModeCeiling(scope.client),
     } satisfies Caller;
   }
-  const caller = yield* threads
-    .getThreadShell(scope.thread.threadId)
-    .pipe(Effect.mapError(unavailable));
+  const notFound = new OrchestratorMcpFailure({
+    code: "thread_not_found",
+    message: "The calling thread was not found.",
+  });
+  const records = yield* threads
+    .getThreadRecords(scope.thread.threadId, ["runs"], {
+      runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
+    })
+    .pipe(
+      Effect.mapError((error) =>
+        error._tag === "OrchestratorProjectionError" && isThreadNotFoundError(error.cause)
+          ? notFound
+          : unavailable(),
+      ),
+    );
+  if (records.thread.deletedAt !== null) {
+    return yield* notFound;
+  }
+  const activeRun = ThreadManagement.latestActiveRun(records);
+  // Active runs and archived threads need no full shell snapshot; only an idle unarchived caller
+  // may still be acting from a provider background subagent.
+  const caller: CallerThread | null =
+    activeRun !== undefined || records.thread.archivedAt !== null
+      ? {
+          id: records.thread.id,
+          projectId: records.thread.projectId,
+          deletedAt: records.thread.deletedAt,
+          archivedAt: records.thread.archivedAt,
+          runtimeMode: records.thread.runtimeMode,
+          interactionMode: records.thread.interactionMode,
+          providerInstanceId: records.thread.providerInstanceId,
+          activeRunId: activeRun?.id ?? null,
+          pendingBackgroundTasks: [],
+          ...(records.thread.linkOrigin === undefined
+            ? {}
+            : { linkOrigin: records.thread.linkOrigin }),
+        }
+      : yield* threads.getThreadShell(scope.thread.threadId).pipe(Effect.mapError(unavailable));
   if (caller === null || caller.deletedAt !== null) {
-    return yield* new OrchestratorMcpFailure({
-      code: "thread_not_found",
-      message: "The calling thread was not found.",
-    });
+    return yield* notFound;
   }
   return {
     scope,
