@@ -1,0 +1,480 @@
+import type * as CopilotSdkModule from "@microsoft/copilot-sdk";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+export const COPILOT_PROVIDER = ProviderDriverKind.make("githubCopilot");
+
+type SdkClient = InstanceType<typeof CopilotSdkModule.CopilotClient>;
+type SdkSession = Awaited<ReturnType<SdkClient["createSession"]>>;
+type SdkRpc = SdkClient["rpc"];
+
+export type CopilotEvent = CopilotSdkModule.SessionEvent;
+export type CopilotEventOf<Type extends CopilotEvent["type"]> = Extract<
+  CopilotEvent,
+  { readonly type: Type }
+>;
+/** Why Copilot sends a model request again. The runtime reports it; the SDK's types leave it out. */
+export const copilotRetryReason = (event: {
+  readonly type: string;
+  readonly data: object;
+}): string | undefined =>
+  event.type === "assistant.turn_retry" &&
+  "reason" in event.data &&
+  typeof event.data.reason === "string"
+    ? event.data.reason
+    : undefined;
+
+export type CopilotSessionOptions = Omit<Parameters<SdkClient["resumeSession"]>[1], "canvases">;
+export type CopilotMessageOptions = Exclude<Parameters<SdkSession["send"]>[0], string>;
+export type CopilotModel = Awaited<ReturnType<SdkClient["listModels"]>>[number];
+export type CopilotQuota = Awaited<ReturnType<SdkRpc["account"]["getQuota"]>>;
+export type CopilotSkill = Awaited<ReturnType<SdkRpc["skills"]["discover"]>>["skills"][number];
+export type CopilotTodo = Awaited<
+  ReturnType<SdkSession["rpc"]["plan"]["readSqlTodos"]>
+>["rows"][number];
+export type CopilotTask = Awaited<ReturnType<SdkSession["rpc"]["tasks"]["list"]>>["tasks"][number];
+export type CopilotPermissionHandler = NonNullable<
+  NonNullable<CopilotSessionOptions["permissions"]>["onRequest"]
+>;
+export type CopilotPermissionInvocation = Parameters<CopilotPermissionHandler>[1];
+export type CopilotPermissionResult = Awaited<ReturnType<CopilotPermissionHandler>>;
+export type CopilotPermissionMode = NonNullable<
+  NonNullable<CopilotSessionOptions["permissions"]>["mode"]
+>;
+type InteractionOptions = NonNullable<CopilotSessionOptions["interaction"]>;
+export type CopilotUserInputRequest = Parameters<
+  NonNullable<InteractionOptions["onUserInputRequest"]>
+>[0];
+export type CopilotElicitation = Parameters<
+  NonNullable<InteractionOptions["onElicitationRequest"]>
+>[0];
+export type CopilotElicitationResult = Awaited<
+  ReturnType<NonNullable<InteractionOptions["onElicitationRequest"]>>
+>;
+
+/** Copilot's own `settings.json`, with the default of every setting beside its value. */
+export type CopilotSettingsDocument = Readonly<
+  Record<string, { readonly value: unknown; readonly default: unknown } | undefined>
+>;
+
+export interface CopilotSessionRules {
+  readonly allowedUrls: ReadonlyArray<string>;
+  readonly deniedUrls: ReadonlyArray<string>;
+  /** The user's own guidance for the review behind the assisted permission mode. */
+  readonly assistedApprovalInstructions?: string | undefined;
+}
+
+type AutoCatalog = NonNullable<Awaited<ReturnType<SdkRpc["models"]["list"]>>["auto"]>;
+export type CopilotAutoTier = AutoCatalog["tiers"][number] & { readonly isDefault: boolean };
+
+/** Copilot's own commands that stand for a prompt. The others act on its terminal interface. */
+export const COPILOT_PROMPT_COMMANDS = [
+  { name: "review", description: "Review your changes with Copilot's code review agent" },
+  { name: "security-review", description: "Check your changes for security vulnerabilities" },
+  { name: "research", description: "Investigate a topic across GitHub and the web" },
+  { name: "rubber-duck", description: "Get a second opinion on the current work" },
+  { name: "init", description: "Write Copilot instructions for this repository" },
+] as const;
+
+const PROMPT_COMMANDS: ReadonlySet<string> = new Set(
+  COPILOT_PROMPT_COMMANDS.map(({ name }) => name),
+);
+
+export interface CopilotAgent {
+  readonly id: string;
+  readonly displayName: string;
+  readonly description: string;
+  readonly userInvocable?: boolean;
+}
+
+/** The part of a native session the adapter drives, kept small so tests can stand in for it. */
+export interface CopilotSessionHandle {
+  readonly sessionId: string;
+  readonly send: (message: CopilotMessageOptions) => Promise<string>;
+  /** Stops the answer and everything the agent left running. */
+  readonly abort: () => Promise<void>;
+  /** Stops the answer only; background shells and agents keep going. */
+  readonly interruptAnswer: () => Promise<void>;
+  readonly switchModel: (
+    model: string,
+    options: {
+      readonly reasoningEffort?: string;
+      readonly contextTier?: "default" | "long_context";
+      readonly autoTier?: CopilotAutoTier["id"];
+    },
+  ) => Promise<void>;
+  readonly rename: (name: string) => Promise<void>;
+  readonly mcpConnected: (server: string) => Promise<boolean>;
+  /** The page to approve on, or undefined when the server took a sign-in Copilot already had. */
+  readonly signInToMcp: (server: string) => Promise<string | undefined>;
+  readonly events: () => Promise<ReadonlyArray<CopilotEvent>>;
+  readonly disconnect: () => Promise<void>;
+  readonly setPermissionMode: (mode: CopilotPermissionMode) => Promise<void>;
+  readonly setAgentMode: (mode: "interactive" | "plan") => Promise<void>;
+  readonly applyRules: (rules: CopilotSessionRules) => Promise<void>;
+  /** Loads a repository's own hooks when the user has trusted its folder in Copilot. */
+  readonly loadHooksIfTrusted: (cwd: string) => Promise<void>;
+  /** Without an id, returns to Copilot's own agent. False when the project has no such agent. */
+  readonly selectAgent: (id: string | undefined) => Promise<boolean>;
+  readonly todos: () => Promise<ReadonlyArray<CopilotTodo>>;
+  readonly tasks: () => Promise<ReadonlyArray<CopilotTask>>;
+  readonly cancelTask: (id: string) => Promise<boolean>;
+  /** Drops `eventId` and everything after it from the conversation. */
+  readonly truncate: (eventId: string) => Promise<void>;
+  readonly compact: () => Promise<boolean>;
+  /** The skills, and those of Copilot's own commands that T3 offers. */
+  readonly commandNames: () => Promise<ReadonlyArray<string>>;
+  /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
+  readonly commandPrompt: (name: string, input: string) => Promise<string | undefined>;
+}
+
+export interface CopilotClientHandle {
+  /** Rejects as soon as the runtime behind the client is gone. */
+  readonly ping: () => Promise<void>;
+  readonly version: () => Promise<string>;
+  readonly auth: () => Promise<{
+    readonly isAuthenticated: boolean;
+    readonly login?: string | undefined;
+  }>;
+  readonly plan: () => Promise<string | undefined>;
+  readonly settings: () => Promise<CopilotSettingsDocument>;
+  readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
+  /** What the Auto model can be told to favor, for the tiers this account may use. */
+  readonly autoTiers: () => Promise<ReadonlyArray<CopilotAutoTier>>;
+  readonly quota: () => Promise<CopilotQuota>;
+  readonly skills: (cwd: string) => Promise<ReadonlyArray<CopilotSkill>>;
+  readonly agents: (cwd: string) => Promise<ReadonlyArray<CopilotAgent>>;
+  readonly createSession: (
+    options: CopilotSessionOptions & { readonly sessionId: string },
+  ) => Promise<CopilotSessionHandle>;
+  readonly resumeSession: (
+    sessionId: string,
+    options: CopilotSessionOptions,
+  ) => Promise<CopilotSessionHandle>;
+  /** Copies a session up to, but not including, `toEventId`; all of it without one. */
+  readonly forkSession: (sessionId: string, toEventId?: string) => Promise<string>;
+  /** One answer from a session that is deleted again. */
+  readonly complete: (
+    options: CopilotSessionOptions,
+    message: CopilotMessageOptions,
+  ) => Promise<string>;
+}
+
+export interface CopilotClientInput {
+  readonly binaryPath: string;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly cwd: string;
+}
+
+export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("CopilotSdkError", {
+  operation: Schema.String,
+  reason: Schema.Literals([
+    "not_installed",
+    "unsupported_version",
+    "not_signed_in",
+    "session_missing",
+    "request_failed",
+  ]),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_installed":
+        return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
+      case "unsupported_version":
+        return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
+      case "not_signed_in":
+        return "GitHub Copilot is not signed in. Run `copilot login` in a terminal, then try again.";
+      case "session_missing":
+        return "GitHub Copilot no longer has this conversation.";
+      case "request_failed":
+        return `GitHub Copilot request failed (${this.operation}).`;
+    }
+  }
+}
+export const isCopilotSdkError = Schema.is(CopilotSdkError);
+
+export const errorText = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+
+// The SDK rejects with plain errors, so only their text tells these cases apart.
+function failureReason(cause: unknown): CopilotSdkError["reason"] {
+  const text = errorText(cause);
+  if (/protocol version mismatch|unknown option|--headless/iu.test(text)) {
+    return "unsupported_version";
+  }
+  if (/CLI not found|ENOENT/u.test(text)) return "not_installed";
+  if (/session not found|no session with id/iu.test(text)) return "session_missing";
+  if (/not (?:authenticated|signed in|logged in)|authentication required/iu.test(text)) {
+    return "not_signed_in";
+  }
+  return "request_failed";
+}
+
+export const copilotCall = <A>(operation: string, call: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: call,
+    catch: (cause) =>
+      isCopilotSdkError(cause)
+        ? cause
+        : new CopilotSdkError({ operation, reason: failureReason(cause), cause }),
+  });
+
+/** Accepts Copilot's own review of a request, recorded as such rather than as the user's answer. */
+export const acceptAssistedApproval = async (): Promise<CopilotPermissionResult> =>
+  (await import("@microsoft/copilot-sdk")).acceptAssistedApproval();
+
+// The SDK gives up after a minute by default; callers here set their own limit.
+const COMPLETE_TIMEOUT_MS = 10 * 60_000;
+
+const isWindowsShim = (command: string) => /\.(?:cmd|bat|ps1)$/iu.test(command);
+
+/**
+ * The SDK starts the CLI without a shell and only from an absolute path, so a bare command is
+ * looked up here, and npm's Windows shim becomes the binary behind it.
+ */
+const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(function* (
+  binaryPath: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const command = yield* resolveCommandPath(binaryPath, { env: environment }).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  if (command === null) {
+    return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
+  }
+  if ((yield* HostProcess.Platform) !== "win32" || !isWindowsShim(command)) return command;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.dirname(command);
+  // A global install puts the shim beside node_modules; a project install puts it in `.bin`.
+  const modules =
+    path.basename(directory).toLowerCase() === ".bin"
+      ? path.dirname(directory)
+      : path.join(directory, "node_modules");
+  const binary = path.join(
+    "@github",
+    `copilot-win32-${yield* HostProcess.Architecture}`,
+    "copilot.exe",
+  );
+  for (const candidate of [
+    path.join(modules, "@github", "copilot", "node_modules", binary),
+    path.join(modules, binary),
+  ]) {
+    if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+      return candidate;
+    }
+  }
+  return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
+});
+
+function runtimeEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(environment).flatMap(([name, value]) =>
+      // Copilot refuses to start when this is set outside its own prompt mode.
+      value === undefined || name.toUpperCase() === "COPILOT_ASSISTED_APPROVAL"
+        ? []
+        : [[name, value]],
+    ),
+  );
+}
+
+function sessionHandle(session: SdkSession): CopilotSessionHandle {
+  return {
+    sessionId: session.sessionId,
+    send: (message) => session.send(message),
+    abort: () => session.abort(),
+    interruptAnswer: async () => {
+      await session.rpc.interruptMainTurn({});
+    },
+    switchModel: async (model, options) => {
+      const { status } = await session.switchModel(model, {
+        ...options,
+        // Without a decision, a conversation too large for the new model stays on the old one.
+        compactionDecision: "compact",
+      });
+      if (status !== "applied" && status !== "unchanged") {
+        throw new Error("GitHub Copilot did not switch to the chosen model.");
+      }
+    },
+    rename: async (name) => {
+      await session.rpc.name.set({ name });
+    },
+    mcpConnected: async (server) =>
+      (await session.rpc.mcp.list()).servers.some(
+        ({ name, status }) => name === server && status === "connected",
+      ),
+    signInToMcp: async (server) =>
+      (await session.rpc.mcp.oauth.login({ serverName: server, clientName: "T3 Code" }))
+        .authorizationUrl,
+    events: () => session.getEvents(),
+    disconnect: () => session.disconnect(),
+    setPermissionMode: async (mode) => {
+      await session.rpc.permissions.setMode({ mode });
+      if (mode === "allow-all") return;
+      // Reads inside the workspace never ask, as in Copilot's own CLI; other paths still do.
+      await session.rpc.permissions.configure({
+        approveAllReadPermissionRequests: true,
+        approveReadOnlyShellPermissionRequests: true,
+      });
+    },
+    setAgentMode: async (mode) => {
+      await session.rpc.mode.set({ mode });
+    },
+    selectAgent: async (id) => {
+      if (id === undefined) {
+        await session.rpc.agent.deselect();
+        return true;
+      }
+      const has = (agents: ReadonlyArray<CopilotAgent>) => agents.some((agent) => agent.id === id);
+      if (
+        !has((await session.rpc.agent.list()).agents) &&
+        // The file can be newer than the session.
+        !has((await session.rpc.agent.reload()).agents)
+      ) {
+        return false;
+      }
+      await session.rpc.agent.select({ name: id });
+      return true;
+    },
+    applyRules: async ({ allowedUrls, deniedUrls, assistedApprovalInstructions }) => {
+      await session.rpc.permissions.configure({
+        ...(allowedUrls.length > 0 ? { urls: { initialAllowed: [...allowedUrls] } } : {}),
+        ...(deniedUrls.length > 0
+          ? {
+              rules: {
+                approved: [],
+                denied: deniedUrls.map((argument) => ({ kind: "url", argument })),
+              },
+            }
+          : {}),
+        ...(assistedApprovalInstructions === undefined ? {} : { assistedApprovalInstructions }),
+      });
+    },
+    loadHooksIfTrusted: async (cwd) => {
+      const { trusted } = await session.rpc.permissions.folderTrust.isTrusted({ path: cwd });
+      if (trusted) await session.rpc.options.update({ hooks: { enableRepositoryHooks: true } });
+    },
+    todos: async () => (await session.rpc.plan.readSqlTodos()).rows,
+    tasks: async () => (await session.rpc.tasks.list()).tasks,
+    cancelTask: async (id) => (await session.rpc.tasks.cancel({ id })).cancelled,
+    truncate: async (eventId) => {
+      await session.rpc.history.truncate({ eventId });
+    },
+    compact: async () => (await session.rpc.history.compact()).success,
+    commandNames: async () =>
+      (
+        await session.rpc.commands.list({ includeSkills: true, includeBuiltins: true })
+      ).commands.flatMap(({ kind, name }) =>
+        kind === "skill" || (kind === "builtin" && PROMPT_COMMANDS.has(name)) ? [name] : [],
+      ),
+    commandPrompt: async (name, input) => {
+      const result = await session.rpc.commands.invoke({ name, input });
+      return result.kind === "agent-prompt" ? result.prompt : undefined;
+    },
+  };
+}
+
+/** Without this flag the runtime ignores the rules a company sets for its Copilot users. */
+const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Options) => ({
+  ...options,
+  github: { ...options.github, fetchManagedSettings: true },
+});
+
+const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientInput) {
+  const executable = yield* resolveCopilotExecutable(input.binaryPath, input.environment);
+  const sdk = yield* Effect.promise(() => import("@microsoft/copilot-sdk"));
+  const client = yield* Effect.acquireRelease(
+    Effect.sync(
+      () =>
+        new sdk.CopilotClient({
+          mode: "coding-agent",
+          // Without an explicit transport the SDK loads a native runtime into this process.
+          runtime: sdk.RuntimeConnection.forSpawnedStdio({
+            path: executable,
+            workingDirectory: input.cwd,
+            env: runtimeEnvironment(input.environment),
+          }),
+        }),
+    ),
+    (client) =>
+      Effect.promise(() => client.stop()).pipe(
+        Effect.timeoutOrElse({
+          duration: "5 seconds",
+          orElse: () => Effect.promise(() => client.forceStop()),
+        }),
+        Effect.catchCause((cause) => Effect.logWarning("copilot.client-stop-failed", { cause })),
+      ),
+  );
+  yield* copilotCall("start", () => client.start());
+  const handle: CopilotClientHandle = {
+    ping: async () => {
+      await client.ping();
+    },
+    version: async () => (await client.getStatus()).version,
+    auth: async () => {
+      const auth = await client.getAuthStatus();
+      return { isAuthenticated: auth.isAuthenticated, login: auth.login };
+    },
+    plan: async () => {
+      const { authInfo } = await client.rpc.account.getCurrentAuth();
+      return authInfo !== undefined && "copilotUser" in authInfo
+        ? authInfo.copilotUser?.copilot_plan
+        : undefined;
+    },
+    settings: async () => (await client.rpc.user.settings.get()).settings,
+    models: () => client.listModels(),
+    autoTiers: async () => {
+      const { auto } = await client.rpc.models.list({});
+      return (auto?.tiers ?? []).flatMap((tier) =>
+        tier.status?.enabled === true && tier.status.pickerVisible === true
+          ? [{ ...tier, isDefault: tier.id === auto?.defaultTier }]
+          : [],
+      );
+    },
+    quota: () => client.rpc.account.getQuota({}),
+    skills: async (cwd) => (await client.rpc.skills.discover({ projectPaths: [cwd] })).skills,
+    agents: async (cwd) => (await client.rpc.agents.discover({ projectPaths: [cwd] })).agents,
+    createSession: async (options) =>
+      sessionHandle(await client.createSession(underCompanyPolicy(options))),
+    resumeSession: async (sessionId, options) =>
+      sessionHandle(await client.resumeSession(sessionId, underCompanyPolicy(options))),
+    forkSession: async (sessionId, toEventId) =>
+      (
+        await client.rpc.sessions.fork({
+          sessionId,
+          ...(toEventId === undefined ? {} : { toEventId }),
+        })
+      ).sessionId,
+    complete: async (options, message) => {
+      const session = await client.createSession(underCompanyPolicy(options));
+      try {
+        return (await session.sendAndWait(message, COMPLETE_TIMEOUT_MS))?.data.content ?? "";
+      } finally {
+        await session.disconnect();
+        await client.deleteSession(session.sessionId);
+      }
+    },
+  };
+  return handle;
+});
+
+export class CopilotSdk extends Context.Reference<{
+  /** Starts the CLI's headless runtime; it stops with the scope. */
+  readonly open: (
+    input: CopilotClientInput,
+  ) => Effect.Effect<
+    CopilotClientHandle,
+    CopilotSdkError,
+    FileSystem.FileSystem | Path.Path | Scope.Scope
+  >;
+}>("@t3tools/provider-copilot/server/CopilotSdk", {
+  defaultValue: () => ({ open: openClient }),
+}) {}

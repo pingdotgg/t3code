@@ -202,7 +202,10 @@ export function pickPromptLinkPullRequestThread(
   return null;
 }
 
-const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
+const PROVIDER_ALIASES: Record<string, string> = {
+  claude: "claudeagent",
+  copilot: "githubcopilot",
+};
 
 /**
  * Ready instances are searched before warning ones for the requested model. `exact` is
