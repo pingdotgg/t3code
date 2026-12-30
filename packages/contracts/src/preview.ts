@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
@@ -216,6 +216,14 @@ export const PreviewReportStatusInput = Schema.Struct({
   canGoForward: Schema.Boolean,
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
+
+/** A reply to one reveal, independent of the page's navigation and visibility reports. */
+export const PreviewReportOffscreenInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  offscreenRevealId: TrimmedNonEmptyString,
+});
+export type PreviewReportOffscreenInput = typeof PreviewReportOffscreenInput.Type;
 
 export const PreviewResizeInput = Schema.Struct({
   threadId: ThreadId,

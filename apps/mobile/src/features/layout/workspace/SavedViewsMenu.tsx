@@ -2,9 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type SavedViewIdentity as SavedViewIdentitySchema,
   savedViewNameError,
+  savedViewSelection,
 } from "@t3tools/client-runtime/saved-views";
 import { useGT, useMessages, select } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import * as Dialog from "../../../components/ui/Dialog";
 import type { MenuProps } from "../../../components/ui/Menu.types";
@@ -46,10 +47,10 @@ export function SavedViewsMenu<Scope extends object>({
     : EMPTY_SAVED_VIEWS;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const selectedView =
-    views.find((view) => view.id === selectedId) ?? views.find((view) => matches(view, scope));
-  if (selectedId === null && selectedView) setSelectedId(selectedView.id);
-  const modified = selectedView !== undefined && !matches(selectedView, scope);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    matches(view, scope),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
 
   // These avoid `finally`, which the React Compiler cannot lower; every path clears `busy`.
   async function applyView(view: View) {

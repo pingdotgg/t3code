@@ -2,9 +2,6 @@
   "name": "@t3tools/oxlint-plugin-t3code",
   "private": true,
   "type": "module",
-  "scripts": {
-    "test": "vp test run --config ../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@oxlint/plugins": "^1.63.0",
     "effect": "catalog:"

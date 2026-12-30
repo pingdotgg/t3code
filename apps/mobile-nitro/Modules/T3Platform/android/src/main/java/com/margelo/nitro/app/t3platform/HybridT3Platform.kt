@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3platform
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -23,6 +24,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import android.provider.Settings
@@ -30,11 +32,16 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Task
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.install.model.UpdateAvailability
+import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
@@ -43,6 +50,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
@@ -65,6 +73,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -80,6 +90,27 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import org.json.JSONObject
+
+/** Whether Android accepts clipboard writes from this app. A blocked write is dropped without an error. */
+@Suppress("DEPRECATION")
+fun canWriteClipboard(context: Context): Boolean {
+  val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+  val uid = Process.myUid()
+  val mode =
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+          appOps.checkOpNoThrow("android:write_clipboard", uid, context.packageName)
+        } else {
+          // Android 8 enforces this op but has no name for it, only the hidden number 30.
+          AppOpsManager::class
+            .java
+            .getMethod("checkOpNoThrow", Int::class.java, Int::class.java, String::class.java)
+            .invoke(appOps, 30, uid, context.packageName) as Int
+        }
+      }
+      .getOrDefault(AppOpsManager.MODE_ALLOWED)
+  return mode == AppOpsManager.MODE_ALLOWED
+}
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
@@ -164,20 +195,37 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun readCacheFile(path: String): Promise<String?> =
     Promise.async {
       val file = cacheFile(path)
-      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+      if (!file.isFile) null else readText(file)
     }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
     writeCacheData(path) { it.writeText(contents, Charsets.UTF_8) }
+
+  override fun writeCompressedCacheFile(path: String, contents: String): Promise<Unit> =
+    writeCacheData(path) { file ->
+      GZIPOutputStream(file.outputStream()).use { it.write(contents.toByteArray()) }
+    }
 
   override fun writeCacheFileBytes(path: String, contents: ArrayBuffer): Promise<Unit> {
     val bytes = contents.toByteArray()
     return writeCacheData(path) { it.writeBytes(bytes) }
   }
 
-  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+  override fun readDocumentFile(name: String): Promise<String?> =
     Promise.async {
-      val file = cacheFile(path)
+      val file = documentFile(name)
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+    }
+
+  override fun writeDocumentFile(name: String, contents: String): Promise<Unit> =
+    writeFileAtomically({ documentFile(name) }) { it.writeText(contents, Charsets.UTF_8) }
+
+  private fun writeCacheData(path: String, write: (File) -> Unit): Promise<Unit> =
+    writeFileAtomically({ cacheFile(path) }, write)
+
+  private fun writeFileAtomically(target: () -> File, write: (File) -> Unit): Promise<Unit> =
+    Promise.async {
+      val file = target()
       file.parentFile?.mkdirs()
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
@@ -310,10 +358,35 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  override fun requestReview(): Promise<Unit> =
+    Promise.async {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@async
+      val manager = ReviewManagerFactory.create(activity)
+      val review = manager.requestReviewFlow().await()
+      manager.launchReviewFlow(activity, review).await()
+      Unit
+    }
+
+  override fun readPlayStoreUpdate(): Promise<Double?> =
+    Promise.async {
+      val info = AppUpdateManagerFactory.create(AndroidHost.context).appUpdateInfo.await()
+      if (info.updateAvailability() != UpdateAvailability.UPDATE_AVAILABLE) return@async null
+      info.availableVersionCode().toDouble()
+    }
+
+  private suspend fun <T> Task<T>.await(): T =
+    suspendCancellableCoroutine { cont ->
+      addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+      addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
+    }
+
   override fun copyText(text: String) {
     mainHandler.post {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      if (!canWriteClipboard(AndroidHost.context)) return@post
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
   }
 
@@ -684,6 +757,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       return AndroidAppEvents.suppressedDeepLink == deepLink
     }
 
+    private fun documentFile(name: String): File {
+      if (name.isEmpty() || name.contains('/') || name == "." || name == "..") {
+        throw IllegalArgumentException("Invalid document name $name")
+      }
+      return File(AndroidHost.context.filesDir, name)
+    }
+
     private fun cacheFile(path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
       if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
@@ -691,6 +771,18 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       }
       val base = File(AndroidHost.context.cacheDir, "t3code")
       return parts.fold(base) { acc, segment -> File(acc, segment) }
+    }
+
+    private fun readText(file: File): String? {
+      val bytes = file.readBytes()
+      // Gzip data starts with 1f 8b, which is not valid UTF-8. A damaged copy counts as missing.
+      val packed = bytes.size > 1 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte()
+      if (!packed) return bytes.toString(Charsets.UTF_8)
+      return try {
+        GZIPInputStream(bytes.inputStream()).bufferedReader().use { it.readText() }
+      } catch (_: IOException) {
+        null
+      }
     }
 
     private fun totalSize(file: File): Long {

@@ -1,7 +1,8 @@
+import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-list";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** Matches ios/T3Intents/T3IntentCatalog.swift. */
 export interface IntentCatalog {
@@ -35,7 +36,7 @@ export interface IntentCatalog {
 /** Siri and Shortcuts list these; more than this is noise in a picker. */
 const MAX_THREADS = 50;
 const NEEDS_YOU = new Set(["approval", "input", "request", "action"]);
-const RUNNING = new Set(["working", "preparing"]);
+const RUNNING = new Set(["working", "preparing", "waiting"]);
 
 export interface IntentCatalogSource {
   readonly labels: ReadonlyMap<EnvironmentId, string>;
@@ -44,6 +45,7 @@ export interface IntentCatalogSource {
     readonly environmentId: EnvironmentId;
     readonly id: string;
     readonly title: string;
+    readonly archivedAt?: string | null;
   }>;
   readonly scheduledTasks: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -91,6 +93,7 @@ export function buildIntentCatalog(
         };
       }),
     projects: source.projects.flatMap((project) => {
+      if (!isPickableProjectMember(project)) return [];
       const environmentLabel = label(project.environmentId);
       return environmentLabel === undefined
         ? []
