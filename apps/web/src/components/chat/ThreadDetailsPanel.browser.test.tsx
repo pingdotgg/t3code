@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   refsAtom: null as unknown,
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
   openUrlInPreview: vi.fn(async (_input: { url: string }) => AsyncResult.success(undefined)),
+  pendingOpenLinks: [] as Promise<void>[],
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -168,6 +169,20 @@ vi.mock(import("~/browser/openFileInPreview"), async (importOriginal) => ({
   ...(await importOriginal()),
   openUrlInPreview: ((input: { url: string }) => state.openUrlInPreview(input)) as never,
 }));
+vi.mock(import("~/browser/useOpenLink"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useOpenLink: (...args: Parameters<typeof actual.useOpenLink>) => {
+      const openLink = actual.useOpenLink(...args);
+      return (...openArgs: Parameters<typeof openLink>) => {
+        const promise = openLink(...openArgs);
+        state.pendingOpenLinks.push(promise);
+        return promise;
+      };
+    },
+  };
+});
 vi.mock(import("~/state/sourceControl"), async (importOriginal) => {
   const actual = await importOriginal();
   const discovery = Atom.make(
@@ -368,6 +383,7 @@ function setup(input: {
       )
     : null;
   state.commitHook = Promise.withResolvers();
+  state.pendingOpenLinks = [];
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -701,12 +717,14 @@ it("opens the published repository link in the system browser on modified clicks
 
     openExternal.mockClear();
     state.openUrlInPreview.mockClear();
+    state.pendingOpenLinks = [];
     const openButtonElement = await openButton.element();
     openButtonElement.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 2 }));
-    await Promise.resolve();
+    await Promise.allSettled(state.pendingOpenLinks);
     expect(openExternal).not.toHaveBeenCalled();
     expect(state.openUrlInPreview).not.toHaveBeenCalled();
   } finally {
+    state.pendingOpenLinks = [];
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   }
 });
