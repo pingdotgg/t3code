@@ -73,6 +73,14 @@ export function useWorkingThreadPopout(): ThreadPopout | undefined {
   );
 }
 
+const popoutFocusListeners = new Set<() => void>();
+
+/** Runs `listener` each time a pop-out gets focus, which the main window's focus event misses. */
+export function onThreadPopoutFocus(listener: () => void): () => void {
+  popoutFocusListeners.add(listener);
+  return () => popoutFocusListeners.delete(listener);
+}
+
 let watchingMainWindowFocus = false;
 function watchMainWindowFocus(): void {
   if (watchingMainWindowFocus) return;
@@ -360,7 +368,10 @@ export async function openThreadPopout(
     // The user closing the window returns the thread to the main window.
     child.addEventListener("pagehide", () => closeThreadPopout(threadRef));
     watchMainWindowFocus();
-    child.addEventListener("focus", () => useThreadPopoutStore.setState({ workingKey: key }));
+    child.addEventListener("focus", () => {
+      useThreadPopoutStore.setState({ workingKey: key });
+      for (const listener of popoutFocusListeners) listener();
+    });
     // A new window opens in front, but the user can leave it while the chat loads.
     useThreadPopoutStore.setState((state) => ({
       popouts: [...state.popouts, popout],

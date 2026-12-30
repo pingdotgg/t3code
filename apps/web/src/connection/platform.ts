@@ -51,7 +51,7 @@ import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
 import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
-import { isPageInView, subscribePageReturn, subscribeWindowFocus } from "../lib/documentActivity";
+import { subscribePageReturn } from "../lib/documentActivity";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
@@ -62,6 +62,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { onThreadPopoutFocus } from "../threadPopoutStore";
 import {
   desktopLocalConnectionId,
   readDesktopBootstrapsResult,
@@ -157,13 +158,21 @@ const layerWakeups = Layer.effect(
       // A window left visible beside another app never fires visibilitychange when refocused.
       Stream.callback<"application-focused">((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() =>
-            subscribeWindowFocus((view) => {
-              if (isPageInView(view)) {
+          Effect.sync(() => {
+            const listener = () => {
+              if (document.visibilityState === "visible") {
                 Queue.offerUnsafe(queue, "application-focused");
               }
-            }),
-          ),
+            };
+            window.addEventListener("focus", listener);
+            const stopPopoutFocus = onThreadPopoutFocus(() => {
+              Queue.offerUnsafe(queue, "application-focused");
+            });
+            return () => {
+              window.removeEventListener("focus", listener);
+              stopPopoutFocus();
+            };
+          }),
           (unsubscribe) => Effect.sync(() => unsubscribe()),
         ).pipe(Effect.asVoid),
       ),
