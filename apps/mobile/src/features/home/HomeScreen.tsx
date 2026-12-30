@@ -138,6 +138,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
+import { PersonalSlackPromptCard } from "../settings/PersonalSlackPromptCard";
 import { SharedThreadsSection, useSharedThreadList } from "../sharedThread/SharedThreadsSection";
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
@@ -1104,6 +1105,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
+      {hasSearchQuery ? null : <PersonalSlackPromptCard />}
       <SharedThreadsSection
         list={sharedThreads}
         searching={hasSearchQuery}

@@ -298,6 +298,7 @@ import {
 import { SidebarMessagingHeader, SidebarMessagingNav } from "./sidebar/SidebarMessagingNav";
 import { HubSectionSwitcher } from "./hub/HubRail";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
+import { PersonalSlackPrompt } from "./settings/PersonalSlackPrompt";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
 import { ExtensionSidebar, useExtensionModeAvailable } from "../extensions/ExtensionSidebar";
@@ -4029,6 +4030,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               className="mx-0 mb-2"
               onNavigate={closeMobileSidebar}
             />
+            <PersonalSlackPrompt
+              variant="card"
+              dismissible
+              className="mx-0 mb-2"
+              onNavigate={closeMobileSidebar}
+            />
             <SidebarBotsList
               environmentIds={botsEnabledEnvironmentIds}
               environmentLabelById={environmentLabelById}
@@ -4051,6 +4058,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ) : (
           <SidebarGroup className="flex-1" role="presentation">
             <MessagingSignInPrompt
+              variant="card"
+              dismissible
+              className="mx-0 mb-2"
+              onNavigate={closeMobileSidebar}
+            />
+            <PersonalSlackPrompt
               variant="card"
               dismissible
               className="mx-0 mb-2"

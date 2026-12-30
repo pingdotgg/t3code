@@ -178,6 +178,7 @@ import {
   useSharedThreadList,
   type SharedThreadListRowData,
 } from "../sharedThread/SharedThreadListRow.tsx";
+import { PersonalSlackPromptBanner } from "../settings/PersonalSlackPromptBanner.tsx";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -1988,6 +1989,7 @@ function ChatsContent() {
           : {})}
         railCompose
       />
+      {searching || selectionMode ? null : <PersonalSlackPromptBanner inset />}
       {hasAnyThreads ? (
         chatsList
       ) : (

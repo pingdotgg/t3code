@@ -20,6 +20,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import { PersonalSlackPromptBanner } from "../settings/PersonalSlackPromptBanner.tsx";
 import {
   botDirectoryAtom,
   teamRelayEnvironment,
@@ -67,6 +68,7 @@ export function BotsScreen() {
           />
         ) : (
           <>
+            {query.trim() ? null : <PersonalSlackPromptBanner />}
             {directory.lists.map(({ environmentId, result }) =>
               result._tag === "Failure" ? (
                 <Text key={environmentId} fontSize={14} color={theme.danger} numberOfLines={0}>

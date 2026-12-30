@@ -10,6 +10,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
+import { PersonalSlackPrompt } from "./settings/PersonalSlackPrompt";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 
 export function NoProjectsHero() {
@@ -57,6 +58,7 @@ export function NoProjectsHero() {
               </div>
             </EmptyHeader>
             <MessagingSignInPrompt variant="panel" dismissible className="mx-auto mt-10" />
+            <PersonalSlackPrompt variant="panel" dismissible className="mx-auto mt-10" />
           </div>
         </Empty>
       </div>

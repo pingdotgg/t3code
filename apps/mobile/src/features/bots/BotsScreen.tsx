@@ -24,6 +24,7 @@ import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { openAccount } from "../layout/account-presentation";
+import { PersonalSlackPromptCard } from "../settings/PersonalSlackPromptCard";
 import { botDirectoryAtom } from "./botsState";
 
 export function BotsScreen() {
@@ -92,6 +93,7 @@ export function BotsScreen() {
           onChangeText={setQuery}
         />
       </View>
+      {query.trim() ? null : <PersonalSlackPromptCard />}
       {directory.lists.map(({ environmentId, result }) =>
         result._tag === "Failure" ? (
           <Text key={environmentId} className="px-5 py-3 text-sm text-danger-foreground">
