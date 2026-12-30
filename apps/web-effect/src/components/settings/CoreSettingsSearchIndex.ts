@@ -2,7 +2,10 @@
 // Keybinding rows are added at runtime from STATIC_KEYBINDING_COMMANDS.
 // Every msg() keeps apps/web's text and $context byte for byte, so its translations apply.
 // Plain-string search terms list host names, which stay English.
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlProviderName,
+} from "@t3tools/client-runtime/source-control-clients";
 import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg } from "gt-i18n";
@@ -1296,14 +1299,17 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   ...sourceControlClients.definitions.flatMap(
     (definition): ReadonlyArray<CoreSettingsSearchEntry> => {
       if (!definition.settings) return [];
-      const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
+      const names = [
+        sourceControlProviderName(definition.kind),
+        ...(definition.searchKeywords ?? []),
+      ].join(" ");
       const { credentials } = definition;
       return [
         {
           id: `source-control-host-${definition.kind}`,
           title: credentials
-            ? msg`${{ label: definition.label }} accounts and token`
-            : msg`${{ label: definition.label }} credentials`,
+            ? msg`${{ label: sourceControlProviderName(definition.kind) }} accounts and token`
+            : msg`${{ label: sourceControlProviderName(definition.kind) }} credentials`,
           to: "source-control",
           searchTerms: [
             credentials

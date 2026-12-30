@@ -1,4 +1,7 @@
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  SourceControlProviderKind,
+  type SourceControlProviderDiscoveryItem,
+} from "@t3tools/contracts/sourceControl";
 import { type VcsStatusStreamEvent } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Option from "effect/Option";
@@ -10,6 +13,8 @@ import type { ServerContext } from "./Context.ts";
 export interface SourceControlOptions {
   /** What the checkout's status reports first; open with no status yet unless set. */
   readonly vcs?: VcsStatusStreamEvent;
+  /** Forges the server reports after the signed-in GitHub CLI; none unless set. */
+  readonly providers?: ReadonlyArray<SourceControlProviderDiscoveryItem>;
 }
 
 /** The checkout's live status and refs, and its worktrees removed. */
@@ -58,6 +63,7 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
           detail: Option.none(),
         },
       },
+      ...(options.providers ?? []),
     ],
   }));
   // The signed-in account's stars, by repository, none at the start.
