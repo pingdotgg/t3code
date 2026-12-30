@@ -181,6 +181,54 @@ it.effect(
     }),
 );
 
+it.effect(
+  "an unsent line comment stays while whitespace changes show and hide, as apps/web (#68759)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(PullRequestCodeTab, {
+        reference: {
+          environmentId: EnvironmentId.make("memory"),
+          projectId: ProjectId.make("proj-1"),
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 142,
+        },
+        theme: "dark",
+        headSha: null,
+        commits: [],
+        reviewThreads: [],
+        pendingComments: [],
+        canInlineComment: true,
+        canRangeComment: false,
+        canMarkViewed: false,
+      });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
+      s.resolve(
+        LoadPullRequestDiff,
+        PullRequestCodeTabMessage.SucceededLoadDiff({
+          commit: null,
+          patch: PATCH,
+          truncated: false,
+          nextCursor: null,
+          append: false,
+        }),
+      );
+      s.send(
+        PullRequestCodeTabMessage.PressedGutter({
+          path: "src/a.ts",
+          side: "right",
+          start: 2,
+          end: 2,
+          selected: true,
+        }),
+      ).send(PullRequestCodeTabMessage.UpdatedDraftBody({ value: "Unsent review note" }));
+      s.send(PullRequestCodeTabMessage.ToggledWhitespace())
+        .send(PullRequestCodeTabMessage.ToggledWhitespace())
+        .send(PullRequestCodeTabMessage.PickedDiffOption({ value: "whitespace", checked: true }));
+      assert.strictEqual(s.model.draft?.body, "Unsent review note");
+    }),
+);
+
 it.effect("selected lines go to the agent with the request, as apps/web's Add to agent", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(PullRequestCodeTab, {

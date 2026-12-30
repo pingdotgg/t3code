@@ -942,7 +942,8 @@ export const PullRequestCodeTab = Html.component({
       PickedDiffOption: ($, { value, checked }) => {
         switch (value) {
           case "whitespace":
-            return $.evolve({ ignoreWhitespace: checked, draft: null });
+            // Hiding whitespace only filters the hunks shown; a draft's lines are the same lines.
+            return $.evolve({ ignoreWhitespace: checked });
           case "wrap":
             return $.evolve({ wrapOverride: checked });
           case "stacked":
@@ -972,7 +973,6 @@ export const PullRequestCodeTab = Html.component({
       ToggledWhitespace: ($) =>
         $.evolve({
           ignoreWhitespace: !($.model.ignoreWhitespace ?? $.model.settings.ignoreWhitespace),
-          draft: null,
         }),
       ToggledAllFiles: ($) => {
         const allFolded = shownFiles($.model).every((file) => isFolded($.model, file.path));
