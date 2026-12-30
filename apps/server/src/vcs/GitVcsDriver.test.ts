@@ -2178,13 +2178,14 @@ it.effect.each([
 );
 
 it.effect.each([
-  { started: "after", clean: false, capturedAt: 0, parents: 1 },
+  { started: "after", snapshot: "full", capturedAt: 0, parents: 1 },
   // Later than any file written here.
-  { started: "before", clean: false, capturedAt: 2_000_000_000_000, parents: 2 },
-  { started: "in the same second as", clean: true, capturedAt: 1_700_000_000_100, parents: 1 },
+  { started: "before", snapshot: "full", capturedAt: 2_000_000_000_000, parents: 2 },
+  { started: "just after", snapshot: "clean", capturedAt: 1_700_000_000_100, parents: 1 },
+  { started: "just after", snapshot: "late clean", capturedAt: 1_700_000_000_100, parents: 1 },
 ])(
-  "a commit after a rewind has $parents parent(s) when its merge started $started the checkpoint",
-  ({ clean, capturedAt, parents }) =>
+  "a commit after a rewind has $parents parent(s) when its merge started $started a $snapshot checkpoint",
+  ({ snapshot, capturedAt, parents }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const cwd = yield* fs.makeTempDirectoryScoped();
@@ -2195,19 +2196,21 @@ it.effect.each([
       const merge = git(["merge", "-q", "--no-commit", "--no-ff", theirs.stdout.trim()]);
       if (parents === 2) yield* merge;
       yield* TestClock.setTime(capturedAt);
-      if (clean) {
+      if (snapshot !== "full") {
         const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        if (snapshot === "late clean") yield* TestClock.setTime(capturedAt + 60_000);
         yield* driver.checkpoints.captureHeadCheckpoint({
           cwd,
           checkpointRef,
           head,
-          seenAt: capturedAt,
+          ...(snapshot === "late clean" ? { seenAt: capturedAt } : {}),
         });
       } else {
         yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       }
       if (parents === 1) yield* merge;
-      if (clean) {
+      if (snapshot !== "full") {
+        // Within the checkpoint's second.
         const mergedAt = (capturedAt + 200) / 1000;
         yield* fs.utimes(`${cwd}/.git/MERGE_HEAD`, mergedAt, mergedAt);
       }

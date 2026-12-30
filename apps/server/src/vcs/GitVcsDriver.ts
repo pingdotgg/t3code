@@ -3750,6 +3750,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     captureHeadCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureHeadCheckpoint")(
       function* (input) {
         const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+        const capturedAt = input.seenAt ?? (yield* Clock.currentTimeMillis);
         // Where HEAD's reflog stood when the folder was seen: the next capture needs the mark to
         // tell a branch switch. Later moves in that same second count only if they end on `head`.
         const seenAt = input.seenAt === undefined ? undefined : Math.floor(input.seenAt / 1000);
@@ -3773,7 +3774,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-m",
             [
               `t3 checkpoint ref=${input.checkpointRef}\n`,
-              ...(input.seenAt === undefined ? [] : [`${CAPTURED_AT_TRAILER}: ${input.seenAt}`]),
+              `${CAPTURED_AT_TRAILER}: ${capturedAt}`,
               ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
             ].join("\n"),
           ],
