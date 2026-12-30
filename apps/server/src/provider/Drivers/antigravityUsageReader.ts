@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as Function from "effect/Function";
 
+import type { UsageTokenTotals } from "@t3tools/contracts/usage";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,8 +23,10 @@ const STAT_CONCURRENCY = 32;
 const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
 const GEN_FIELDS: ReadonlySet<number> = new Set([3, 4, 9, 17, 19, 21]);
 const STEP_FIELDS: ReadonlySet<number> = new Set([1, 8, 9, 24, 28]);
+const STEP_USAGE_FIELDS: ReadonlySet<number> = new Set([9, 28]);
 const STEP_MODEL_FIELDS: ReadonlySet<number> = new Set([1, 8, 12]);
 const USAGE_FIELDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
+const ANTIGRAVITY_KEY_FIELDS = [11, 12, 7] as const;
 const RETRY_FIELDS: ReadonlySet<number> = new Set([2]);
 const TIME_WRAPPER_FIELDS: ReadonlySet<number> = new Set([4]);
 const TIMESTAMP_FIELDS: ReadonlySet<number> = new Set([1, 2]);
@@ -233,13 +236,7 @@ interface Metadata {
   usages: Fields[];
 }
 
-function metadata(bytes: Uint8Array, step: boolean): Metadata {
-  const root = fields(bytes, step ? STEP_FIELDS : ROOT_FIELDS);
-  if (!step && bytesAt(root, 1) === undefined) {
-    throw new Error("Missing Antigravity generation metadata");
-  }
-  const data = step ? root : nested(root, 1, GEN_FIELDS);
-  const model = step ? nested(data, 24, STEP_MODEL_FIELDS) : data;
+function extractUsages(data: Fields, step: boolean) {
   const usage = bytesAt(data, step ? 9 : 4);
   // Copy the usage bytes: subarrays kept in usages would hold each row's whole blob alive.
   const primaryUsage = usage === undefined ? undefined : fields(usage.slice(), USAGE_FIELDS);
@@ -249,6 +246,130 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
     const retryUsage = bytesAt(fields(retry, RETRY_FIELDS), 2);
     if (retryUsage !== undefined) usages.push(fields(retryUsage.slice(), USAGE_FIELDS));
   }
+  return { primaryUsage, usages };
+}
+
+function maxUsageTotals(x: UsageTokenTotals, y: UsageTokenTotals): UsageTokenTotals {
+  return {
+    uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
+    cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
+    cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
+    outputTokens: Math.max(x.outputTokens, y.outputTokens),
+    reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+  };
+}
+
+export interface AntigravityStepUsageEntry {
+  readonly totals: UsageTokenTotals;
+  readonly keys: readonly string[];
+}
+
+function parseUsageEntry(usage: Fields): AntigravityStepUsageEntry | undefined {
+  const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
+  const totals: UsageTokenTotals = {
+    uncachedInputTokens: numberAt(usage, 2),
+    cachedInputTokens: numberAt(usage, 5),
+    cacheCreationTokens: numberAt(usage, 4),
+    outputTokens,
+    reasoningTokens: Math.min(outputTokens, numberAt(usage, 9)),
+  };
+  if (
+    totals.uncachedInputTokens +
+      totals.cachedInputTokens +
+      totals.cacheCreationTokens +
+      outputTokens ===
+    0
+  ) {
+    return undefined;
+  }
+  const keys = ANTIGRAVITY_KEY_FIELDS.flatMap((key) => {
+    const id = textAt(usage, key);
+    return id ? [`antigravity:${key}:${id}`] : [];
+  });
+  return { totals, keys };
+}
+
+/** Decodes non-zero model usage entries (primary field 9 + field 28 retries) from a `steps.metadata` blob. */
+export function decodeAntigravityStepMetadataUsage(
+  bytes: Uint8Array,
+): readonly AntigravityStepUsageEntry[] {
+  const { usages } = extractUsages(fields(bytes, STEP_USAGE_FIELDS), true);
+  const entries: AntigravityStepUsageEntry[] = [];
+  for (const usage of usages) {
+    const parsed = parseUsageEntry(usage);
+    if (parsed !== undefined) entries.push(parsed);
+  }
+  return entries;
+}
+
+/** Deduplicates Antigravity usage entries by request keys (11/12/7) with per-counter max, then sums them. */
+export function summarizeAntigravityUsageEntries(
+  entries: readonly AntigravityStepUsageEntry[],
+): UsageTokenTotals | undefined {
+  if (entries.length === 0) return undefined;
+  const identities = new Map<string, number>();
+  const groups: Array<{ totals: UsageTokenTotals; parent: number; size: number }> = [];
+  const find = (index: number): number => {
+    let root = index;
+    while (groups[root]!.parent !== root) root = groups[root]!.parent;
+    while (index !== root) {
+      const parent = groups[index]!.parent;
+      groups[index]!.parent = root;
+      index = parent;
+    }
+    return root;
+  };
+  const merge = (left: number, right: number): number => {
+    let a = find(left);
+    let b = find(right);
+    if (a === b) return a;
+    if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
+    const target = groups[a]!;
+    const source = groups[b]!;
+    target.totals = maxUsageTotals(target.totals, source.totals);
+    target.size += source.size;
+    source.parent = a;
+    return a;
+  };
+  for (const entry of entries) {
+    const index = groups.length;
+    groups.push({ totals: entry.totals, parent: index, size: 1 });
+    for (const key of entry.keys) {
+      const existing = identities.get(key);
+      if (existing !== undefined) merge(index, existing);
+      identities.set(key, index);
+    }
+  }
+  let uncachedInputTokens = 0;
+  let cachedInputTokens = 0;
+  let cacheCreationTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  for (const [index, group] of groups.entries()) {
+    if (group.parent !== index) continue;
+    uncachedInputTokens += group.totals.uncachedInputTokens;
+    cachedInputTokens += group.totals.cachedInputTokens;
+    cacheCreationTokens += group.totals.cacheCreationTokens;
+    outputTokens += group.totals.outputTokens;
+    reasoningTokens += group.totals.reasoningTokens;
+  }
+  return {
+    uncachedInputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    outputTokens,
+    reasoningTokens,
+  };
+}
+
+function metadata(bytes: Uint8Array, step: boolean): Metadata {
+  const root = fields(bytes, step ? STEP_FIELDS : ROOT_FIELDS);
+  if (!step && bytesAt(root, 1) === undefined) {
+    throw new Error("Missing Antigravity generation metadata");
+  }
+  const data = step ? root : nested(root, 1, GEN_FIELDS);
+  const model = step ? nested(data, 24, STEP_MODEL_FIELDS) : data;
+  const { primaryUsage, usages } = extractUsages(data, step);
   const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
   return {
     model:
@@ -474,26 +595,9 @@ function usageCandidates(
             : generation && matches(generation)
               ? generation.model
               : "";
-        const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
-        const totals = {
-          uncachedInputTokens: numberAt(usage, 2),
-          cachedInputTokens: numberAt(usage, 5),
-          cacheCreationTokens: numberAt(usage, 4),
-          outputTokens,
-          reasoningTokens: Math.min(outputTokens, numberAt(usage, 9)),
-        };
-        if (
-          totals.uncachedInputTokens +
-            totals.cachedInputTokens +
-            totals.cacheCreationTokens +
-            outputTokens ===
-          0
-        )
-          continue;
-        const keys = ([11, 12, 7] as const).flatMap((key) => {
-          const id = textAt(usage, key);
-          return id ? [`antigravity:${key}:${id}`] : [];
-        });
+        const parsed = parseUsageEntry(usage);
+        if (parsed === undefined) continue;
+        const { totals, keys } = parsed;
         const record: UsageRecord = {
           provider: "antigravity",
           sessionId,
@@ -526,20 +630,12 @@ function mergeCandidates(first: UsageCandidate, second: UsageCandidate) {
       second.record.timestampMs < first.record.timestampMs)
       ? second
       : first;
-  const x = first.record.totals;
-  const y = second.record.totals;
   return {
     record: {
       ...first.record,
       model: bestModel.record.model,
       timestampMs: bestTime.record.timestampMs,
-      totals: {
-        uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
-        cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
-        cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
-        outputTokens: Math.max(x.outputTokens, y.outputTokens),
-        reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
-      },
+      totals: maxUsageTotals(first.record.totals, second.record.totals),
     },
     modelQuality: bestModel.modelQuality,
     timestampQuality: bestTime.timestampQuality,
@@ -629,7 +725,6 @@ export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 4 as const;
 // Version 3 holds unfolded rows with plain keys. Dropping it would lose the usage of deleted databases.
 const ANTIGRAVITY_UNFOLDED_CACHE_VERSION = 3 as const;
-const ANTIGRAVITY_KEY_FIELDS = [11, 12, 7] as const;
 
 type SerializedCandidateKeys = readonly [mask: number, sharedId: string] | readonly string[];
 

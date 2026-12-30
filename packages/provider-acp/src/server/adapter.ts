@@ -489,6 +489,15 @@ interface AcpSubagentModel {
   readonly modelSelection?: ModelSelection | undefined;
 }
 
+interface AcpTurnUsageResult {
+  /** Summed provider usage for the entire turn, in the same shape as `PromptResponse.usage`. */
+  readonly usage?: EffectAcpSchema.Usage | undefined;
+  /** True when the native record shows an unfinished model step in the turn's range. */
+  readonly partial?: boolean | undefined;
+  /** Opaque cursor handed to the next turn on the same native session (for continuation turns). */
+  readonly cursor?: unknown;
+}
+
 export interface AcpAdapterFlavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -509,6 +518,18 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
+  /**
+   * Reads a turn's provider-native token usage at finalize time when wire `PromptResponse.usage`
+   * is missing, incomplete, or outlived by deferred post-settle work, and returns a cursor for
+   * a later continuation turn on the same session. Reuses `baseline` (`watchPromptOutcome`) on
+   * prompt turns, or `previousCursor` on continuation turns.
+   */
+  readonly readTurnUsage?: (input: {
+    readonly sessionId: string;
+    readonly baseline: AcpPromptOutcomeCheck | undefined;
+    readonly previousCursor: unknown;
+    readonly readUsage: boolean;
+  }) => Effect.Effect<AcpTurnUsageResult | undefined>;
   /**
    * Whether the model answered with this steer in its context, by the agent's own record since
    * `check` was made. ACP output cannot tell: a reply after a steer can predate reading it.
@@ -2182,8 +2203,12 @@ interface ActiveAcpTurn {
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
+  readonly continuation: boolean;
   promptUsage: EffectAcpSchema.Usage | undefined;
   promptUsageCount: number;
+  promptUsageFromFallback: "complete" | "partial" | undefined;
+  deferredAfterPromptSettle: boolean;
+  postSettleOutput: boolean;
   backgroundFinalizeGeneration: number;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
@@ -4102,6 +4127,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
+        const turnUsageCursorBySessionId = new Map<string, unknown>();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -8348,6 +8374,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             return;
           }
+          if (
+            context !== null &&
+            context.nativeThreadId === notification.sessionId &&
+            context.promptSettled &&
+            acpRootSessionUpdateIngestsOutput(notification) &&
+            !isSilentCommandProgress(context, update)
+          ) {
+            context.postSettleOutput = true;
+          }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
@@ -11018,14 +11053,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(status === "running" || status === "pending"
             ? {}
             : {
-                // Records per-turn PromptResponse.usage when the agent reports it;
-                // agents that omit usage stay unavailable here.
+                // Records per-turn PromptResponse.usage (or flavor fallback usage when wire
+                // usage is missing/incomplete); turns without either stay unavailable here.
                 turnTokenUsage: acpPerTurnPromptUsage(
                   context.promptUsage,
                   context.subagents.size > 0,
                   status,
                   flavor.geminiPromptUsage,
-                  !followsAgentWorkState && context.promptUsageCount < context.promptSequence,
+                  context.promptUsageFromFallback === "complete"
+                    ? false
+                    : context.promptUsageFromFallback === "partial" ||
+                        context.continuation ||
+                        context.postSettleOutput ||
+                        (!followsAgentWorkState &&
+                          context.promptUsageCount < context.promptSequence),
                 ),
               }),
         });
@@ -11359,6 +11400,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           }
           yield* reportAgentSelectionChanges(context.input.threadId);
+          const needsFallbackUsage =
+            context.continuation ||
+            context.promptUsage === undefined ||
+            context.deferredAfterPromptSettle ||
+            (!followsAgentWorkState && context.promptUsageCount < context.promptSequence);
+          if (flavor.readTurnUsage !== undefined) {
+            const fallback = yield* flavor
+              .readTurnUsage({
+                sessionId: context.nativeThreadId,
+                baseline: context.continuation ? undefined : context.turnOutcomeCheck,
+                previousCursor: context.continuation
+                  ? turnUsageCursorBySessionId.get(context.nativeThreadId)
+                  : undefined,
+                readUsage: needsFallbackUsage,
+              })
+              .pipe(
+                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to read fallback ACP turn usage", {
+                    driver,
+                    cause,
+                  }).pipe(Effect.as(undefined)),
+                ),
+              );
+            if (fallback?.cursor !== undefined) {
+              turnUsageCursorBySessionId.set(context.nativeThreadId, fallback.cursor);
+            } else {
+              turnUsageCursorBySessionId.delete(context.nativeThreadId);
+            }
+            if (needsFallbackUsage && fallback?.usage !== undefined) {
+              context.promptUsage = fallback.usage;
+              context.promptUsageFromFallback = fallback.partial === true ? "partial" : "complete";
+            }
+          }
           const executedModel =
             flavor.executedModel === undefined
               ? undefined
@@ -12623,6 +12698,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       : false;
                   if (context.finalized) return;
                   if (deferredBackgroundWork || pendingReply) {
+                    context.deferredAfterPromptSettle = true;
+                    if (pendingReply || pendingSteerReply) context.postSettleOutput = true;
                     if (!pendingReply && !pendingSteerReply) {
                       yield* settlePendingPromptSteers(context, status);
                     }
@@ -13015,8 +13092,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               outcomeResumed: false,
               promptSentAt: null,
               promptStarted,
+              continuation: isContinuationTurn,
               promptUsage: undefined,
               promptUsageCount: 0,
+              promptUsageFromFallback: undefined,
+              deferredAfterPromptSettle: false,
+              postSettleOutput: false,
               backgroundFinalizeGeneration: 0,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
