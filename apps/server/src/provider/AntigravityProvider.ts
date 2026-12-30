@@ -402,16 +402,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const thinkingLevels = new Map<string, ThinkingConfig | null>(
     rememberedThinkingLevels(options.rememberedMetadata?.models ?? []),
   );
-  // Models whose levels are only remembered from the saved snapshot, not yet
-  // observed from the catalog in this instance. Their saved default gets
-  // different live-update treatment (see mergeLiveThinkingConfig).
-  const rememberedThinkingModels = new Set(thinkingLevels.keys());
   let defaultModelSlug: string | undefined;
   // The registry forgets a model's levels once a session omits it, e.g. agy's built-in fallback
   // catalog after gateway discovery times out, and this instance may never have observed them.
   const savedCapabilities = new Map(
     options.rememberedMetadata?.models.map((model) => [model.slug, model.capabilities] as const),
   );
+  // Models whose levels are only remembered from the saved snapshot, not yet
+  // observed from the catalog in this instance. Their saved default gets
+  // different live-update treatment (see mergeLiveThinkingConfig).
+  const rememberedThinkingModels = new Set(thinkingLevels.keys());
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
     authoritative: boolean,
