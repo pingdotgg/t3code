@@ -444,6 +444,8 @@ export type SettingsRoutes = {
   /** The MCP server form, on the draft `startMcpServerEditor` made. */
   McpServer: undefined;
   McpServerVariable: { readonly variableId: number };
+  /** Edits an added theme, or creates one. */
+  ThemeEditor: { readonly themeId: string | null };
   HomeWidgets: undefined;
   ScheduledTask: {
     readonly environmentId: EnvironmentId;
