@@ -110,7 +110,7 @@ export function CustomModelSheet(props: {
     setSaving(false);
     if (!saved) {
       const text = error ?? gt`The connection dropped before this finished.`;
-      if (left.current) Dialog.alert(gt`Could not update provider instance`, text);
+      if (left.current) Dialog.alert(gt`Could not save provider settings`, text);
       else fail({ kind: "problem", field: "form", text });
     }
     return saved;

@@ -38,7 +38,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceMenuRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 import { readProviderEditor } from "./providerEditor.ts";
 import { footerOf } from "./ProviderFields.tsx";
@@ -106,6 +106,8 @@ function FormPage(props: {
   );
 }
 
+const TYPED_SOURCE = "";
+
 /** Where the value comes from: typed here, or a secret provider the environment has set up. */
 function SourceSection(props: {
   readonly draft: SecretSettingDraft;
@@ -115,29 +117,24 @@ function SourceSection(props: {
 }) {
   const m = useMessages();
   const { draft, sources, disabled } = props;
-  const pick = (sourceId: SecretSettingDraft["sourceId"]) => {
-    if (sourceId !== draft.sourceId) props.onChange({ sourceId, text: "" });
-  };
   return (
-    <GroupedSection
-      title={m(msg({ context: "where a secret value comes from" })`Source`)}
-      separated
-    >
-      <ChoiceRow
-        title={m(msg({ context: "secret source: a value typed in directly" })`Value`)}
-        selected={draft.sourceId === null}
+    <GroupedSection>
+      <ChoiceMenuRow
+        label={m(msg({ context: "where a secret value comes from" })`Source`)}
+        options={[
+          {
+            id: TYPED_SOURCE,
+            title: msg({ context: "secret source: a value typed in directly" })`Value`,
+          },
+          ...sources.map((source) => ({ id: source.id as string, title: source.label })),
+        ]}
+        selected={draft.sourceId ?? TYPED_SOURCE}
         disabled={disabled}
-        onPress={() => pick(null)}
+        onSelect={(id) => {
+          const sourceId = sources.find((source) => source.id === id)?.id ?? null;
+          if (sourceId !== draft.sourceId) props.onChange({ sourceId, text: "" });
+        }}
       />
-      {sources.map((source) => (
-        <ChoiceRow
-          key={source.id}
-          title={source.label}
-          selected={source.id === draft.sourceId}
-          disabled={disabled}
-          onPress={() => pick(source.id)}
-        />
-      ))}
     </GroupedSection>
   );
 }
@@ -384,15 +381,11 @@ export function providerVariableSections(
       key="variable"
       separated
       problem={problem}
-      footer={
+      {...footerOf(
         original?.valueRedacted
-          ? m(
-              msg(
-                "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
-              ),
-            )
-          : m(msg("Sensitive values are stored separately and never returned to the app."))
-      }
+          ? m(msg("To rename a saved secret or make it plain text, enter its value again."))
+          : undefined,
+      )}
     >
       <FieldRow
         key="name"
