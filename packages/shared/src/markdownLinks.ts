@@ -1585,5 +1585,18 @@ export function absoluteFilePathMatches(
   return paths;
 }
 
+// Skips padded cells and delimiter rows (`|---|:-:|`), so only a compact table is read twice.
+const PIPE_TOUCHING_TEXT = /\|[^\s|:-]|[^\s|:-][:-]*\|/;
+
+/** Whether a document's Markdown source may hold a path to link. A path in a compact table cell
+ * touches its pipes, which the parsed cell text no longer holds. */
+export function mayHaveProseFilePath(markdown: string, windowsDrivePaths?: boolean): boolean {
+  return (
+    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length > 0 ||
+    (PIPE_TOUCHING_TEXT.test(markdown) &&
+      absoluteFilePathMatches(markdown.replaceAll("|", " "), windowsDrivePaths, true).length > 0)
+  );
+}
+
 // A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.
 export const UNFINISHED_DRIVE_PATH = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/;
