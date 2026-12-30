@@ -1116,10 +1116,13 @@ export function summarizeToolGroup(
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
-  const selected = [...summaries]
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
-    .slice(0, 2)
-    .sort((a, b) => a.index - b.index);
+  const selected =
+    summaries.length <= 3
+      ? summaries
+      : [...summaries]
+          .sort((a, b) => a.priority - b.priority || a.index - b.index)
+          .slice(0, 2)
+          .sort((a, b) => a.index - b.index);
   const labels = selected.map(({ label }) => label);
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
