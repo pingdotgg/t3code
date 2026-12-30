@@ -338,4 +338,35 @@ describe("CommandPalette open intents", () => {
     expect(entities.handleNewThread).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
   });
+
+  it("Ctrl+C copies the highlighted thread and closes, but leaves selected search text alone", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    // Its linked PR must not replace the thread the user picked.
+    setupThreadWithLinkedPullRequest();
+    entities.threads = [
+      ...makeSearchableThreads(2),
+      ...entities.threads.map((thread) => ({ ...thread, title: "alpha linked" })),
+    ];
+    using write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "alpha" });
+    const linked = page.getByRole("option", { name: /alpha linked/ });
+    await linked.hover();
+    await expect.element(linked).toHaveAttribute("data-active");
+    await expect.element(page.getByText("Copy thread", { exact: true })).toBeVisible();
+    const input = page.getByRole("combobox").element() as HTMLInputElement;
+
+    input.select();
+    await userEvent.keyboard("{Control>}c{/Control}");
+    expect(write).not.toHaveBeenCalled();
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+
+    input.setSelectionRange(5, 5);
+    await userEvent.keyboard("{Control>}c{/Control}");
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    const copied = await write.mock.calls[0]![0][0]!.getType("text/plain");
+    expect(await copied.text()).toContain(`/local/${entities.activeThread!.id}`);
+    expect(useCommandPaletteStore.getState().open).toBe(false);
+  });
 });

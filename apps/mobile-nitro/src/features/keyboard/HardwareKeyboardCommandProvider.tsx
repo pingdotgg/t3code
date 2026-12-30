@@ -18,7 +18,7 @@ import {
 import { subscribeTabSplitLayout } from "../../navigation/splitView.ts";
 import { beginNewChat } from "../../state/newChat.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
-import { copyText, hideToast, setHardwareKeyboardCommands, showToast } from "../../ui/uikit.ts";
+import { copyText, setHardwareKeyboardCommands } from "../../ui/uikit.ts";
 import {
   commandPaletteOpenAtom,
   handleCommandPaletteKey,
@@ -26,6 +26,7 @@ import {
   PALETTE_HARDWARE_COMMANDS,
   registerCommandPaletteCommandRunner,
 } from "./CommandPalette.tsx";
+import { showCopiedToast } from "./copiedToast.ts";
 import {
   dispatchHardwareKeyboardCommand,
   getHardwareKeyboardCommandRegistrationVersion,
@@ -122,13 +123,7 @@ export function HardwareKeyboardCommandProvider() {
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);
-        showToast({
-          message: copyTarget.successTitle,
-          actionTitle: "",
-          onAction: () => {},
-          onDismiss: () => {},
-        });
-        setTimeout(() => hideToast(), 2_500);
+        showCopiedToast(copyTarget);
         return;
       }
 

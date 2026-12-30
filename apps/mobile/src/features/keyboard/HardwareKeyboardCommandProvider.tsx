@@ -1,7 +1,10 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
-import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import {
+  resolveThreadReferenceCopyTarget,
+  type ThreadReferenceCopyTarget,
+} from "@t3tools/client-runtime/thread-reference";
 import {
   createContext,
   use,
@@ -97,6 +100,24 @@ export function HardwareKeyboardCommandProvider({
       setCopyFeedback(EMPTY_COPY_FEEDBACK);
     }, COPY_FEEDBACK_DISMISS_MS);
   }, []);
+  const copyReference = useCallback(
+    (target: ThreadReferenceCopyTarget) => {
+      const requestId = ++copyRequestIdRef.current;
+      void copyThreadReference(target).then((didCopy) => {
+        if (requestId !== copyRequestIdRef.current) return;
+        showCopyFeedback(
+          didCopy
+            ? { phase: "success", label: target.successTitle, description: target.description }
+            : {
+                phase: "error",
+                label: target.failureTitle,
+                description: messages(msg("Try again.")),
+              },
+        );
+      });
+    },
+    [messages, showCopyFeedback],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the copy feedback timer on unmount
   useEffect(
     () => () => {
@@ -145,23 +166,7 @@ export function HardwareKeyboardCommandProvider({
 
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
-        const requestId = ++copyRequestIdRef.current;
-        void copyThreadReference(copyTarget).then((didCopy) => {
-          if (requestId !== copyRequestIdRef.current) return;
-          showCopyFeedback(
-            didCopy
-              ? {
-                  phase: "success",
-                  label: copyTarget.successTitle,
-                  description: copyTarget.description,
-                }
-              : {
-                  phase: "error",
-                  label: copyTarget.failureTitle,
-                  description: messages(msg("Try again.")),
-                },
-          );
-        });
+        copyReference(copyTarget);
         return;
       }
 
@@ -196,15 +201,20 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [copyReference, copyTarget, navigation, pathname],
   );
 
   const palette = useMemo(
     () =>
       paletteOpen ? (
-        <CommandPalette pathname={pathname} onClose={closePalette} onCommand={onCommand} />
+        <CommandPalette
+          pathname={pathname}
+          onClose={closePalette}
+          onCommand={onCommand}
+          onCopyThread={copyReference}
+        />
       ) : null,
-    [closePalette, onCommand, paletteOpen, pathname],
+    [closePalette, copyReference, onCommand, paletteOpen, pathname],
   );
 
   return (

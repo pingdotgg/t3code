@@ -32,6 +32,12 @@ public final class T3KeyboardCommandsView: ExpoView {
        input.markedTextRange != nil {
       return false
     }
+    // Selected or composing text keeps the system copy.
+    if action == #selector(paletteCopy),
+       let input = window?.t3FirstResponder as? UITextInput,
+       input.markedTextRange != nil || input.selectedTextRange?.isEmpty == false {
+      return false
+    }
     return super.canPerformAction(action, withSender: sender)
   }
 
@@ -46,6 +52,7 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("paletteNext", input: UIKeyCommand.inputDownArrow, modifiers: [], action: #selector(paletteNext), title: "Next Result"),
       enabledCommand("palettePrevious", input: UIKeyCommand.inputUpArrow, modifiers: [], action: #selector(palettePrevious), title: "Previous Result"),
       enabledCommand("paletteDismiss", input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(paletteDismiss), title: "Close Command Palette"),
+      enabledCommand("paletteCopy", input: "c", modifiers: .command, action: #selector(paletteCopy), title: "Copy Thread"),
       enabledCommand("back", input: "[", modifiers: .command, action: #selector(goBack), title: "Back"),
       enabledCommand("files", input: "f", modifiers: [.command, .shift], action: #selector(openFiles), title: "Open Files"),
       enabledCommand("terminal", input: "t", modifiers: [.command, .shift], action: #selector(openTerminal), title: "Open Terminal"),
@@ -153,6 +160,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }
   @objc private func paletteDismiss() { emit("paletteDismiss") }
+  @objc private func paletteCopy() { emit("paletteCopy") }
   @objc private func jumpToThread(_ sender: UIKeyCommand) {
     guard let input = sender.input else { return }
     emit("thread.jump.\(input)")

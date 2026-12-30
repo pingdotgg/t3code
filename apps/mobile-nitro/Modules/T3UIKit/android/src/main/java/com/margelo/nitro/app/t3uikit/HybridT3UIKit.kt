@@ -150,7 +150,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
       val dialog = object : BottomSheetDialog(activity) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-          if (handleHardwareKeyEvent(event)) return true
+          // Selected text keeps the system copy.
+          val copiesSelection = event.keyCode == KeyEvent.KEYCODE_C &&
+            !event.isShiftPressed &&
+            (currentFocus as? TextView)?.hasSelection() == true
+          if (!copiesSelection && handleHardwareKeyEvent(event)) return true
           return super.dispatchKeyEvent(event)
         }
       }
@@ -1701,6 +1705,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
       return when (event.keyCode) {
         KeyEvent.KEYCODE_K -> "commandPalette"
+        KeyEvent.KEYCODE_C -> "paletteCopy"
         KeyEvent.KEYCODE_N -> "newTask"
         KeyEvent.KEYCODE_F -> "focusSearch"
         KeyEvent.KEYCODE_LEFT_BRACKET -> "back"
