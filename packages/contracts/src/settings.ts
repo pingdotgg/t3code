@@ -1702,8 +1702,8 @@ export const ServerSettings = Schema.Struct({
   responseStreamingMode: ResponseStreamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
-  /** Off until turned on: crash pop-ups and Report a problem send to TruSphere Work. */
-  problemReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Crash pop-ups and Report a problem send to TruSphere Work. */
+  problemReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   agentFeedback: Schema.Struct({
     mode: AgentFeedbackMode.pipe(
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),

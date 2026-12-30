@@ -1,7 +1,7 @@
 # Problem reports and the software factory
 
-Status: phase 1 (pop-up, menu item, TruSphere intake) is built behind settings that are off by
-default. Phases 2–3 (trigger, factory) are Hub workflows in
+Status: phase 1 (pop-up, menu item, TruSphere intake) is built. The Hub's setting is on by default;
+TruSphere's flag `trucode.problemReports.enabled` decides who can send. Phases 2–3 (trigger, factory) are Hub workflows in
 [`automation/software-factory/`](../../automation/software-factory/README.md), installed on the
 shared factory server and starting in rehearsal mode.
 
