@@ -403,6 +403,12 @@ const setup = (options: {
   };
 };
 
+const layerScriptedHelper = (path: string) =>
+  DesktopControl.layerMacHelper.pipe(
+    Layer.provide(Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: path })),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" })),
+  );
+
 describe("DesktopControl", () => {
   it("tells a research request from a quick one", () => {
     for (const text of [
@@ -1290,18 +1296,33 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         yield* Fiber.join(received);
         yield* Fiber.interrupt(notice);
         expect((yield* mac.info).front).toEqual(before.front);
-      }).pipe(
-        Effect.provide(
-          DesktopControl.layerMacHelper.pipe(
-            Layer.provide(
-              Layer.succeed(HostProcess.Environment, { T3CODE_DESKTOP_CONTROL_HELPER: helper }),
-            ),
-            Layer.provide(
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }),
-            ),
-          ),
-        ),
+      }).pipe(Effect.provide(layerScriptedHelper(helper)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("names the utterance it acknowledges apart from the request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const helper = `${directory}/helper`;
+      yield* fs.writeFileString(
+        helper,
+        `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  if (request.op === "ack") require("node:fs").writeFileSync(${JSON.stringify(`${directory}/ack`)}, line);
+  console.log(JSON.stringify({ id: request.id, ok: true }));
+});
+`,
       );
+      yield* fs.chmod(helper, 0o755);
+      yield* Effect.flatMap(DesktopControl.MacHelper, (mac) =>
+        mac.ack("u-1", 2, "dispatched"),
+      ).pipe(Effect.provide(layerScriptedHelper(helper)));
+      expect(JSON.parse(yield* fs.readFileString(`${directory}/ack`))).toMatchObject({
+        utterance: "u-1",
+        rev: 2,
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

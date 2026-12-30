@@ -633,7 +633,7 @@ func handle(_ line: String) async {
     onMain { launcher.streamFps = fps }
     answer([:])
   case "ack":
-    if let utteranceId = request["id"] as? String, let rev = request["rev"] as? Int {
+    if let utteranceId = request["utterance"] as? String, let rev = request["rev"] as? Int {
       onMain { launcher.acked(id: utteranceId, rev: rev) }
     }
     answer([:])

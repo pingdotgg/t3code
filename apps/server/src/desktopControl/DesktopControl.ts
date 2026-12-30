@@ -3060,7 +3060,9 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const cursor = (style: TandemCursorStyle, color: string) =>
     request({ op: "cursor", style, color }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   const ack = (id: string, rev: number, outcome: UtteranceAckOutcome) =>
-    request({ op: "ack", id, rev, outcome }, Duration.seconds(5)).pipe(Effect.flatMap(done));
+    request({ op: "ack", utterance: id, rev, outcome }, Duration.seconds(5)).pipe(
+      Effect.flatMap(done),
+    );
 
   return MacHelper.of({
     info,
