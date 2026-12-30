@@ -13,6 +13,7 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   findProviderHandoffAtRewindBoundary,
+  isRunInConversation,
   latestProviderTurnForAttempt,
   idleCompactionOf,
   isCompactionCommandMessage,
@@ -1329,9 +1330,11 @@ export const layer: Layer.Layer<
         projection.contextHandoffs.length > 0
           ? findProviderHandoffAtRewindBoundary(
               providerThread,
-              projection.runs,
+              projection.runs.findLast(
+                (source) => source.ordinal < firstDestination && isRunInConversation(source),
+              ),
               projection.contextHandoffs,
-            )?.handoff
+            )
           : undefined;
       const isRewoundBoundaryHandoff =
         firstHandoff !== undefined &&

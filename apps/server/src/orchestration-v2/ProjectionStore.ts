@@ -19,6 +19,7 @@ import {
 import { type GuestShareListResult, pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
   isIntermediateCheckpointBaseline,
+  isRunInConversation,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -10065,19 +10066,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE thread_id = ${threadId}
                   AND context_handoff_id = ${boundaryRuns.at(-1)?.contextHandoffId ?? null}
               `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
-              const boundary = findProviderHandoffAtRewindBoundary(
-                providerThread,
-                boundaryRuns,
-                handoffs,
+              const predecessor = boundaryRuns.findLast(
+                (run) => run.ordinal < firstOrdinal && isRunInConversation(run),
               );
               // The first run after the kept one materialized its baseline, even if since rewound.
               const ownsCheckpoint = isIntermediateCheckpointBaseline(checkpoint)
                 ? boundaryRuns.some(
                     (run) => run.ordinal > targetOrdinal && run.rootNodeId === checkpoint.nodeId,
                   )
-                : boundary?.predecessor.id === checkpoint.runId;
-              if (boundary?.predecessor.ordinal === targetOrdinal && ownsCheckpoint)
-                rewindHandoff = boundary.handoff;
+                : predecessor?.id === checkpoint.runId;
+              if (predecessor?.ordinal === targetOrdinal && ownsCheckpoint)
+                rewindHandoff = findProviderHandoffAtRewindBoundary(
+                  providerThread,
+                  predecessor,
+                  handoffs,
+                );
             }
             const [
               attemptRows,

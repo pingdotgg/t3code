@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { findProviderHandoffAtRewindBoundary } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
@@ -258,6 +259,20 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.turnStarts(t1, /FOUND_LEAK[\s\S]*WRONG_PATCH$/, { provider: claude }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "rolled_back", "completed"]),
+      // Opening the thread leaves the rewound run out; a client still finds the edit's target.
+      Story.snapshot(t1, ({ runs, providerThreads, contextHandoffs, checkpoints }) => {
+        assert.deepEqual(
+          runs.map((run) => run.ordinal),
+          [1, 3],
+        );
+        const handoff = findProviderHandoffAtRewindBoundary(
+          providerThreads.find((thread) => thread.id === runs[1]!.providerThreadId)!,
+          runs[0],
+          contextHandoffs,
+        );
+        assert.equal(handoff?.delivery?.status, "inline");
+        assert.isTrue(checkpoints.some((checkpoint) => checkpoint.runId === runs[0]!.id));
+      }),
 
       Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
       Story.call(claude.rollbackThread, { threadId: t1, target: { type: "thread_start" } }),

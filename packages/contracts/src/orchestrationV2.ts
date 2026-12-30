@@ -1967,48 +1967,36 @@ export function isIntermediateCheckpointBaseline(
   );
 }
 
+/** Rewound runs, and queued messages removed before they started, are not in the conversation. */
+export function isRunInConversation(run: Pick<OrchestrationV2Run, "status" | "startedAt">) {
+  return run.status !== "rolled_back" && !(run.status === "cancelled" && run.startedAt === null);
+}
+
 /**
- * The last run kept before a provider thread's first run, with the handoff that carried it over.
- * Ordinals keep counting past rewound runs, so those may sit between the two; any other run may not.
+ * The handoff that carried the conversation to a provider thread's first run. `predecessor` is the
+ * last run in the conversation before that one. The handoff ends at the last run kept when it was
+ * made, so any other run in between makes this return undefined.
  */
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,
-  runs: ReadonlyArray<OrchestrationV2Run>,
+  predecessor: OrchestrationV2Run | undefined,
   handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
-):
-  | { readonly predecessor: OrchestrationV2Run; readonly handoff: OrchestrationV2ContextHandoff }
-  | undefined {
-  const firstOrdinal = providerThread.firstRunOrdinal;
-  if (firstOrdinal === null) return undefined;
-  for (const handoff of handoffs) {
-    const keptOrdinal = handoff.coveredRunOrdinals.to;
-    if (
-      handoff.toProviderThreadId !== providerThread.id ||
-      handoff.strategy !== "full_thread_summary" ||
-      handoff.status !== "ready" ||
-      keptOrdinal >= firstOrdinal
-    )
-      continue;
-    const predecessor = runs.find((run) => run.ordinal === keptOrdinal);
-    if (
-      predecessor === undefined ||
-      predecessor.status === "rolled_back" ||
-      predecessor.providerThreadId === null ||
-      predecessor.providerThreadId === providerThread.id ||
-      !handoff.fromProviderThreadIds.includes(predecessor.providerThreadId)
-    )
-      continue;
-    const between = firstOrdinal - keptOrdinal - 1;
-    if (
-      between === 0 ||
-      runs.filter(
-        (run) =>
-          run.ordinal > keptOrdinal && run.ordinal < firstOrdinal && run.status === "rolled_back",
-      ).length === between
-    )
-      return { predecessor, handoff };
-  }
-  return undefined;
+): OrchestrationV2ContextHandoff | undefined {
+  if (
+    predecessor === undefined ||
+    predecessor.providerThreadId === null ||
+    predecessor.providerThreadId === providerThread.id
+  )
+    return undefined;
+  const sourceId = predecessor.providerThreadId;
+  return handoffs.find(
+    (handoff) =>
+      handoff.toProviderThreadId === providerThread.id &&
+      handoff.fromProviderThreadIds.includes(sourceId) &&
+      handoff.coveredRunOrdinals.to === predecessor.ordinal &&
+      handoff.strategy === "full_thread_summary" &&
+      handoff.status === "ready",
+  );
 }
 
 /**

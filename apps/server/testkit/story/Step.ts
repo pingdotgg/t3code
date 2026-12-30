@@ -45,7 +45,7 @@ export type Step =
     }
   | { readonly _tag: "Emit"; readonly event: ProviderEventBuilder }
   | {
-      readonly _tag: "Projection";
+      readonly _tag: "Projection" | "Snapshot";
       readonly threadId: ThreadId;
       readonly check: (projection: OrchestrationV2ThreadProjection) => void;
     }
@@ -144,6 +144,12 @@ export const projection = (
   threadId: ThreadId,
   check: (projection: OrchestrationV2ThreadProjection) => void,
 ): Step => ({ _tag: "Projection", threadId, check });
+
+/** The bounded projection a client receives when it opens the thread; it omits off-window rows. */
+export const snapshot = (
+  threadId: ThreadId,
+  check: (projection: OrchestrationV2ThreadProjection) => void,
+): Step => ({ _tag: "Snapshot", threadId, check });
 
 /** What the active shell index says about a thread, or null when the index omits it. */
 export type ShellIndexView = { readonly mayBeLive: boolean };

@@ -27,6 +27,12 @@ import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "../../src/orchestration-v2/threadHistoryPaging.ts";
+import { projectThreadProjectionForWire } from "../../src/orchestration-v2/WireProjection.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -325,10 +331,31 @@ const run = Effect.fn("Story.run")(function* (
         yield* emitEvent(step.event);
         return yield* settle;
       }
-      case "Projection": {
+      case "Projection":
+      case "Snapshot": {
         const threadId = resolve(step.threadId);
         touched.add(threadId);
-        const projection = yield* projectionOf(orchestrator, threadId);
+        const projection =
+          step._tag === "Projection"
+            ? yield* projectionOf(orchestrator, threadId)
+            : yield* orchestrator
+                .getThreadSnapshotWindow(threadId, {
+                  rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+                  userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+                  deferWork: "turn",
+                  pruneOffWindowMessages: true,
+                })
+                .pipe(
+                  Effect.map(
+                    (snapshot) =>
+                      buildBoundedThreadProjection({
+                        projection: projectThreadProjectionForWire(snapshot.projection),
+                        snapshotSequence: snapshot.snapshotSequence,
+                        pruneOffWindowMessages: true,
+                      }).projection,
+                  ),
+                  Effect.mapError((cause) => new StepFailed({ message: cause.message })),
+                );
         return yield* Effect.try({
           try: () => step.check(projection),
           catch: (cause) =>

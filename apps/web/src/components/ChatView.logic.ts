@@ -31,6 +31,7 @@ import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   findProviderHandoffAtRewindBoundary,
+  isRunInConversation,
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -1799,19 +1800,16 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
       latestTurnByAttempt.set(turn.runAttemptId, turn);
     }
   }
-  const boundary = findProviderHandoffAtRewindBoundary(
-    providerThread,
-    projection.runs,
-    projection.contextHandoffs,
-  );
-  if (
-    boundary?.handoff.delivery?.status === "inline" &&
-    (captured.has(boundary.predecessor.id) ||
-      findRevertCheckpoint(projection, boundary.predecessor.ordinal)?.conversationOnly)
-  ) {
-    available.set(boundary.predecessor.id, boundary.predecessor.ordinal);
-  }
+  const firstOrdinal = providerThread.firstRunOrdinal ?? 0;
+  let predecessor: (typeof projection.runs)[number] | undefined;
   for (const run of projection.runs) {
+    // Snapshots leave out runs that are no longer in the conversation, so none can be counted on.
+    if (
+      run.ordinal < firstOrdinal &&
+      run.ordinal > (predecessor?.ordinal ?? 0) &&
+      isRunInConversation(run)
+    )
+      predecessor = run;
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
     const attempt = attemptsById.get(run.activeAttemptId);
     const providerTurn =
@@ -1819,6 +1817,15 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
       (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
     // A ready file checkpoint alone cannot restore the provider conversation.
     if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
+  }
+  if (
+    predecessor !== undefined &&
+    findProviderHandoffAtRewindBoundary(providerThread, predecessor, projection.contextHandoffs)
+      ?.delivery?.status === "inline" &&
+    (captured.has(predecessor.id) ||
+      findRevertCheckpoint(projection, predecessor.ordinal)?.conversationOnly)
+  ) {
+    available.set(predecessor.id, predecessor.ordinal);
   }
   return available;
 }
