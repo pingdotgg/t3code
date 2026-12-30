@@ -56,6 +56,7 @@ import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.ts
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
+import { WrappedScreen } from "../features/wrapped/WrappedScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -96,6 +97,12 @@ export function detailScreens(m: MessageResolver) {
         name="NewChatEnvironment"
         component={NewChatEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
+      />
+      <DetailStack.Screen
+        name="Wrapped"
+        component={WrappedScreen}
+        getId={() => "wrapped"}
+        options={{ title: m(msg("Wrapped 2026")) }}
       />
       {addProjectScreens(m)}
       <DetailStack.Screen

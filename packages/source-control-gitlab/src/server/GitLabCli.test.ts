@@ -61,7 +61,7 @@ layer("GitLabCli.layer", (it) => {
       const glab = yield* GitLabCli.GitLabCli;
       const result = yield* glab.getMergeRequest({
         cwd: "/repo",
-        reference: "42",
+        reference: "#42\u00a0",
       });
 
       assert.deepStrictEqual(result, {
@@ -127,7 +127,7 @@ layer("GitLabCli.layer", (it) => {
       mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
 
       const glab = yield* GitLabCli.GitLabCli;
-      yield* glab.createMergeRequest({
+      const created = yield* glab.createMergeRequest({
         cwd: "/repo",
         baseBranch: "main",
         headSelector: "feature/mr",
@@ -135,6 +135,7 @@ layer("GitLabCli.layer", (it) => {
         bodyFile,
       });
 
+      assert.isUndefined(created);
       const call = mockedRun.mock.calls.at(-1)?.[0];
       expect(call?.args.join(" ")).not.toContain(bodyFile);
       expect(call?.args).toContain("description=@-");

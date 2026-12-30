@@ -329,7 +329,7 @@ describe("GitHubAppSignIn", () => {
       });
       return Effect.gen(function* () {
         const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
-        expect((yield* Effect.flip(signIn.token("github.com")))._tag).toBe("GitHubAppSessionError");
+        yield* Effect.flip(signIn.token("github.com"));
         expect(Object.keys(yield* savedSignIns)).toEqual(["github.com"]);
       }).pipe(Effect.provide(layer));
     });

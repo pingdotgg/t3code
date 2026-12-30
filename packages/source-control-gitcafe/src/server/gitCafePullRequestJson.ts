@@ -133,6 +133,7 @@ const GitCafeComment = Schema.Struct({
   side: Schema.NullOr(Schema.Literals(["left", "right"])),
   commitOid: Schema.NullOr(Schema.String),
   resolvedAt: Schema.NullOr(IsoDateTime),
+  deletedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   capabilities: Schema.optional(CommentCapabilities),
 });
 type GitCafeComment = typeof GitCafeComment.Type;
@@ -498,8 +499,9 @@ export function toActivity(input: {
     ...(reactions === undefined ? {} : { reactions: reactions.byComment.get(comment.id) ?? [] }),
   });
   const ordered = input.comments.items.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const live = ordered.filter((comment) => !comment.deletedAt);
   const groups = new Map<string, Array<GitCafeComment>>();
-  for (const comment of ordered) {
+  for (const comment of live) {
     if (!comment.path || comment.line === null || comment.line < 1 || comment.side === null)
       continue;
     groups.set(comment.threadId, [...(groups.get(comment.threadId) ?? []), comment]);
@@ -507,7 +509,7 @@ export function toActivity(input: {
   const reviewThreads = [...groups.values()].map((group): PullRequestReviewThread => {
     const first = group[0]!;
     const latest = group.at(-1)!;
-    const root = group.find((comment) => comment.id === comment.threadId);
+    const root = ordered.find((comment) => comment.id === first.threadId);
     return {
       id: first.threadId,
       path: first.path!,
@@ -528,7 +530,7 @@ export function toActivity(input: {
     };
   });
   const comments: Array<PullRequestComment> = [
-    ...ordered.map((comment) => ({
+    ...live.map((comment) => ({
       ...remark(comment),
       kind: comment.path === null ? ("issue-comment" as const) : ("review-comment" as const),
       path: comment.path,
@@ -547,7 +549,7 @@ export function toActivity(input: {
   ];
   return {
     comments: comments.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    commentCount: input.comments.items.length + input.reviews.items.length,
+    commentCount: live.length + input.reviews.items.length,
     commentsTruncated: input.comments.next !== null || input.reviews.next !== null,
     reviewThreads,
     commits: input.commits.items.map((commit) => ({
