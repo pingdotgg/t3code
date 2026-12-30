@@ -7,7 +7,11 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as DesktopControl from "./DesktopControl.ts";
@@ -47,6 +51,8 @@ it.effect("serves corrections, then approved actions, then the rest in the order
 
 /** A Mac with one window for each app, and turns on it. */
 const makeScreen = Effect.gen(function* () {
+  /** How long the user's mouse and keyboard have been quiet. */
+  const idle = yield* Ref.make(60_000);
   const queue = yield* TandemQueue.TandemQueue;
   const bounds = { x: 0, y: 0, width: 800, height: 600 };
   const windows = new Map(
@@ -61,7 +67,15 @@ const makeScreen = Effect.gen(function* () {
   let front = 1;
   const turns = yield* TandemTurns.make(
     {
-      info: Effect.die("not asked"),
+      info: Effect.map(Ref.get(idle), (userIdleMs) => ({
+        displays: [],
+        front: null,
+        pointer: { x: 0, y: 0 },
+        accessibility: true,
+        screenRecording: true,
+        ink: [],
+        userIdleMs,
+      })),
       extended: (op, params) =>
         Effect.sync(() => {
           if (op === "manage_window") front = Number(params["windowId"]);
@@ -77,6 +91,7 @@ const makeScreen = Effect.gen(function* () {
     Effect.succeed(true),
   );
   return {
+    idle,
     queue,
     turns,
     windows,
@@ -123,6 +138,48 @@ it.effect("a bubble gets its own window back after another one's slice", () =>
   }).pipe(Effect.scoped, Effect.provide(TandemQueue.layer)),
 );
 
+it.effect("a bubble brings its window forward only once the user has stopped typing", () =>
+  Effect.gen(function* () {
+    const { idle, turns, inFront, open } = yield* makeScreen;
+    yield* turns.use(MAIL, (turn) => turn.look);
+    yield* turns.use(STRIPE, (turn) => turn.take({ fresh: true }));
+    open(2);
+    yield* Ref.set(idle, 0);
+    const looked = yield* turns
+      .use(NOTES, (turn) => turn.look)
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Fiber.join(looked);
+    const taking = yield* turns
+      .use(MAIL, (turn) => turn.take({ fresh: false }))
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("2 seconds");
+    assert.strictEqual(inFront(), "Stripe");
+    yield* Ref.set(idle, 1000);
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(yield* Fiber.join(taking));
+    assert.strictEqual(inFront(), "Mail");
+  }).pipe(Effect.scoped, Effect.provide(TandemQueue.layer)),
+);
+
+it.effect("a call interrupted as it gets the screen gives it back", () =>
+  Effect.gen(function* () {
+    const { queue, turns } = yield* makeScreen;
+    // The scheduler yields after every step, so each round interrupts one step later.
+    for (let steps = 0; steps < 250; steps++) {
+      const call = yield* turns
+        .use(MAIL, (turn) => turn.take({ fresh: true }).pipe(Effect.andThen(Effect.never)))
+        .pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      for (let step = 0; step < steps; step++) yield* Effect.yieldNow;
+      yield* Fiber.interrupt(call);
+      const view = yield* queue.views.pipe(Stream.runHead);
+      assert.isNull(Option.getOrThrow(view).driving, `interrupted after ${steps} steps`);
+    }
+  }).pipe(Effect.scoped, Effect.provide(TandemQueue.layer)),
+);
+
 const step = (kind: "hold" | "release" | "open" | "wait", seconds = 0) => ({
   step:
     kind === "hold"
@@ -159,7 +216,7 @@ const seen = [];
 let running;
 require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
-  seen.push(request.op);
+  if (request.op !== "info") seen.push(request.op);
   if (request.op === "act") {
     running = request.id;
     say({ event: "heard" });

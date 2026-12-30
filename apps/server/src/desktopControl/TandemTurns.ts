@@ -188,9 +188,8 @@ export const make = Effect.fn("TandemTurns.make")(function* (
         Effect.orElseSucceed(() => false),
       );
   });
-  /** After the user took over, the queue starts again only once they are idle. */
+  /** Nothing changes the screen while the user types or moves the mouse. */
   const userIdle = Effect.fn("TandemTurns.userIdle")(function* (allowed: Effect.Effect<boolean>) {
-    if (!(yield* Ref.get(paused))) return;
     yield* screen.info.pipe(
       Effect.map(({ userIdleMs }) => userIdleMs === undefined || userIdleMs >= IDLE_MS),
       Effect.orElseSucceed(() => true),
@@ -242,29 +241,23 @@ export const make = Effect.fn("TandemTurns.make")(function* (
       const holding = yield* Ref.getAndSet(held, null);
       if (holding !== null) yield* queue.release(holding.lease);
     }).pipe(Effect.uninterruptible);
-    const hold = Effect.gen(function* () {
+    const hold = Effect.fnUntraced(function* (use: "looks" | "changes") {
       if (!nested && (yield* Ref.get(held)) === null) {
-        yield* Effect.uninterruptibleMask((restoreMask) =>
-          restoreMask(queue.acquire(threadId)).pipe(
-            Effect.flatMap((lease) =>
-              lease === undefined
-                ? Effect.void
-                : Effect.flatMap(Clock.currentTimeMillis, (since) =>
-                    Ref.set(held, { lease, since, lines: 0 }),
-                  ),
-            ),
+        yield* queue.acquire(threadId, (lease) =>
+          Effect.flatMap(Clock.currentTimeMillis, (since) =>
+            Ref.set(held, { lease, since, lines: 0 }),
           ),
         );
       }
       yield* check;
-      yield* userIdle(allowed);
+      if (use === "changes" || (yield* Ref.get(paused))) yield* userIdle(allowed);
       yield* check;
     });
     const turn: Turn = {
       take: Effect.fn("TandemTurns.take")(function* ({ fresh }) {
         yield* Ref.set(borrowed, true);
         const kept = nested || (yield* Ref.get(held)) !== null;
-        yield* hold;
+        yield* hold("changes");
         if (kept && (yield* Ref.get(current)).has(threadId)) return true;
         yield* takesOver(threadId);
         if (!fresh && !(yield* restore(threadId))) return false;
@@ -273,13 +266,14 @@ export const make = Effect.fn("TandemTurns.make")(function* (
       }),
       drive: Effect.gen(function* () {
         yield* Ref.set(borrowed, true);
-        yield* hold;
+        yield* hold("changes");
         yield* takesOver(threadId);
       }),
       look: Effect.gen(function* () {
-        yield* hold;
         // Inside a planned step it looks for that step's target, in the window it was planned on.
-        if (nested && (yield* Ref.get(places)).has(threadId)) {
+        const restores = nested && (yield* Ref.get(places)).has(threadId);
+        yield* hold(restores ? "changes" : "looks");
+        if (restores) {
           yield* takesOver(threadId);
           yield* restore(threadId);
         }

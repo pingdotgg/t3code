@@ -144,6 +144,9 @@ pub fn info() -> Map<String, Value> {
         ),
     );
     body.insert("monotonicSeconds".into(), json!(state::monotonic()));
+    if let Some(idle) = state::idle_ms() {
+        body.insert("userIdleMs".into(), json!(idle));
+    }
     body
 }
 

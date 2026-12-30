@@ -75,8 +75,14 @@ const without = <K, V>(all: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => {
 export class TandemQueue extends Context.Service<
   TandemQueue,
   {
-    /** Waits for the screen. Undefined when the thread was dropped while it waited. */
-    readonly acquire: (threadId: ThreadId) => Effect.Effect<Lease | undefined>;
+    /**
+     * Waits for the screen. Undefined when the thread was dropped while it waited. An interrupt can
+     * lose the answer, so whoever has to give the lease back later records it in `keep`.
+     */
+    readonly acquire: (
+      threadId: ThreadId,
+      keep?: (lease: Lease) => Effect.Effect<void>,
+    ) => Effect.Effect<Lease | undefined>;
     readonly release: (lease: Lease) => Effect.Effect<void>;
     readonly othersWait: Effect.Effect<boolean>;
     /** Puts the thread's next turns ahead; a correction only until it has had one. */
@@ -146,7 +152,7 @@ const make = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   return TandemQueue.of({
-    acquire: Effect.fn("TandemQueue.acquire")((threadId) =>
+    acquire: Effect.fn("TandemQueue.acquire")((threadId, keep) =>
       Effect.uninterruptibleMask(
         Effect.fnUntraced(function* (restore) {
           const granted = yield* Deferred.make<void>();
@@ -162,7 +168,10 @@ const make = Effect.gen(function* () {
               Deferred.await(dropped).pipe(Effect.as(false)),
             ),
           ).pipe(Effect.onInterrupt(() => release(lease)));
-          if (got) return lease;
+          if (got) {
+            if (keep !== undefined) yield* keep(lease);
+            return lease;
+          }
           yield* release(lease);
           return undefined;
         }),
