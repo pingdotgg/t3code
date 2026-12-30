@@ -214,3 +214,16 @@ it.effect("a disconnected machine's version reads as last known, as apps/web (#6
     yield* play.expect(Locator.text("· 0.0.1", { exact: false })).toHaveCount(0);
   }).pipe(Effect.provide(behindBoxApp)),
 );
+
+it.effect("a pairing link pasted into the code field fills both fields, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Add environment" }));
+    const code = HtmlLocator.label("Pairing code");
+    yield* play.type(code, "https://host.example.ts.net:8443/pair#token=other-pairing-code");
+    yield* play.expect(HtmlLocator.label("Host")).toHaveValue("https://host.example.ts.net:8443");
+    yield* play.expect(code).toHaveValue("other-pairing-code");
+    yield* play.type(code, "replacement-code");
+    yield* play.expect(code).toHaveValue("replacement-code");
+  }).pipe(Effect.provide(connectionsApp)),
+);

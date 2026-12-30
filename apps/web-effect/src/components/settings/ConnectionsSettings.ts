@@ -1484,6 +1484,20 @@ const sameAddress = (a: string, b: string) => {
 const expectedOf = (draft: typeof SavedDraft.Type) =>
   draft.routeTarget?.environmentId ?? draft.connectTarget?.environmentId ?? null;
 
+/** The add dialog's `field` set to `value`, or both fields from a pasted pairing link. */
+const changedAddField = (value: string, field: "host" | "pairingCode") => {
+  const parsed = parsePairingUrlFields(value);
+  return {
+    addDraft: (draft: typeof SavedDraft.Type | null): typeof SavedDraft.Type | null =>
+      draft === null
+        ? null
+        : parsed === null
+          ? { ...draft, [field]: value }
+          : { ...draft, host: parsed.host, pairingCode: parsed.pairingCode },
+    addError: null,
+  };
+};
+
 const emptyAddDraft = (routeTarget: (typeof SavedDraft.Type)["routeTarget"]) => ({
   mode: "remote" as const,
   host: "",
@@ -2119,24 +2133,9 @@ export const ConnectionsSettings = Html.component({
       PressedAddEnvironment: ($) => $.evolve({ addDraft: emptyAddDraft(null), addError: null }),
       RequestedCloseAddDialog: ($) =>
         $.model.adding ? $.model : $.evolve({ addDraft: null, addError: null }),
-      ChangedAddHost: ($, { value }) => {
-        // A pasted pairing link fills both fields, as apps/web does.
-        const parsed = parsePairingUrlFields(value);
-        return $.evolve({
-          addDraft: (draft) =>
-            draft === null
-              ? null
-              : parsed === null
-                ? { ...draft, host: value }
-                : { ...draft, host: parsed.host, pairingCode: parsed.pairingCode },
-          addError: null,
-        });
-      },
-      ChangedAddCode: ($, { value }) =>
-        $.evolve({
-          addDraft: (draft) => (draft === null ? null : { ...draft, pairingCode: value }),
-          addError: null,
-        }),
+      // A pasted pairing link fills both fields, whichever one it lands in, as apps/web does.
+      ChangedAddHost: ($, { value }) => $.evolve(changedAddField(value, "host")),
+      ChangedAddCode: ($, { value }) => $.evolve(changedAddField(value, "pairingCode")),
       PressedSubmitAdd: ($) => {
         const draft = $.model.addDraft;
         if (draft === null || $.model.adding) return $.model;
