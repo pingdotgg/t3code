@@ -30,6 +30,7 @@ import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as FactorySubscriptionPool from "../provider/FactorySubscriptionPool.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -75,6 +76,7 @@ const make = Effect.gen(function* () {
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const factoryPool = yield* Effect.serviceOption(FactorySubscriptionPool.FactorySubscriptionPool);
   const scope = yield* Effect.scope;
   // The step records its turn only once `start` returns, so a slow or down tracker must not
   // hold that up or cost the step its agent.
@@ -206,8 +208,11 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const currentSettings = yield* settings.getSettings.pipe(
+        Effect.mapError(failed("Could not read settings")),
+      );
       const models = { settings: defaults, providers: yield* providers.getProviders };
-      const modelSelection: ModelSelection | undefined =
+      const initialModelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
               defaultSelection: replaceHiddenModel(
@@ -229,11 +234,21 @@ const make = Effect.gen(function* () {
               model: input.model.model,
               ...(input.model.options === undefined ? {} : { options: input.model.options }),
             };
-      if (modelSelection === undefined) {
+      if (initialModelSelection === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      const modelSelection: ModelSelection = Option.isSome(factoryPool)
+        ? (yield* factoryPool.value.selectForWorkflow({
+            requested: initialModelSelection,
+            runId: input.origin.runId,
+            providers: models.providers,
+            providerInstances: currentSettings.providerInstances,
+            // Auto-failover from shared on-prem model to dedicated factory pool when offline/overloaded.
+            allowPoolFailoverFromShared: true,
+          })).modelSelection
+        : initialModelSelection;
       const launched = yield* launches
         .launch({
           commandId,
@@ -338,6 +353,26 @@ const make = Effect.gen(function* () {
           const items = records.success.turnItems;
           const error = items.findLast((item) => item.type === "error")?.failure.message;
           const failure = latestRootProviderFailure(run, items);
+          if (Option.isSome(factoryPool) && ending === "failed") {
+            const currentSettings = yield* settings.getSettings.pipe(Effect.option);
+            const poolIds = Option.isSome(currentSettings)
+              ? Object.entries(currentSettings.value.providerInstances)
+                  .filter(([, cfg]) => cfg.visibility === "factory")
+                  .map(([id]) => ProviderInstanceId.make(id))
+              : undefined;
+            const instanceLabel =
+              (Option.isSome(currentSettings)
+                ? currentSettings.value.providerInstances[run.providerInstanceId]?.displayName
+                : undefined) ?? run.providerInstanceId;
+            yield* factoryPool.value.recordFailure({
+              instanceId: run.providerInstanceId,
+              label: instanceLabel,
+              source: "workflow",
+              failure,
+              detail: error ?? run.status,
+              ...(poolIds !== undefined && poolIds.length > 0 ? { poolInstanceIds: poolIds } : {}),
+            });
+          }
           return {
             ending,
             detail: error ? `${run.status}: ${error}` : run.status,
@@ -346,6 +381,12 @@ const make = Effect.gen(function* () {
             // ACP's stop reason, which the Claude adapter reports under the same code.
             ...(failure?.code === "refusal" ? { refused: true } : {}),
           };
+        }
+        if (Option.isSome(factoryPool)) {
+          yield* factoryPool.value.recordSuccess({
+            instanceId: run.providerInstanceId,
+            ...(shell.workflowRun?.runId ? { runId: shell.workflowRun.runId } : {}),
+          });
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

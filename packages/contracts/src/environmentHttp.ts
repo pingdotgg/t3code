@@ -114,7 +114,10 @@ import {
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import { TEAM_RELAY_TRUSPHERE_RETURN_PATH } from "./teamRelay.ts";
 import {
+  TAILSCALE_AUTH_CONNECT_PATH,
   TEAM_RELAY_CONNECT_PATH,
+  TailscaleConnectRequest,
+  TailscaleConnectResponse,
   TeamRelayConnectRequest,
   TeamRelayConnectResponse,
 } from "./teamRelayTunnel.ts";
@@ -1208,6 +1211,14 @@ class EnvironmentTeamRelayHttpApi extends HttpApiGroup.make("teamRelay")
       headers: OptionalBearerHeaders,
       payload: TeamRelayConnectRequest,
       success: TeamRelayConnectResponse,
+      error: EnvironmentHttpCloudErrors,
+    }),
+  )
+  // Direct Tailscale Serve sign-in on a shared server (loopback headers verified against allowlist).
+  .add(
+    HttpApiEndpoint.post("tailscaleConnect", TAILSCALE_AUTH_CONNECT_PATH, {
+      payload: TailscaleConnectRequest,
+      success: TailscaleConnectResponse,
       error: EnvironmentHttpCloudErrors,
     }),
   ) {}

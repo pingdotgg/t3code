@@ -107,6 +107,9 @@ import * as IssueService from "./issue/IssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as TeamRelay from "./teamRelay/TeamRelay.ts";
 import * as TeamRelayHttp from "./teamRelay/http.ts";
+import * as TailscaleIdentityAuth from "./auth/TailscaleIdentityAuth.ts";
+import * as SharedUserSubscriptionService from "./provider/SharedUserSubscriptionService.ts";
+import * as FactorySubscriptionPool from "./provider/FactorySubscriptionPool.ts";
 import * as TeamRelayBots from "./teamRelay/TeamRelayBots.ts";
 import * as SlackBots from "./slack/SlackBots.ts";
 import * as BotSafety from "./bots/BotSafety.ts";
@@ -1180,7 +1183,11 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
-      Layer.provide(TeamRelayHttp.layer.pipe(Layer.provide(TeamRelayConnect.layer))),
+      Layer.provide(
+        TeamRelayHttp.layer.pipe(
+          Layer.provide(Layer.merge(TeamRelayConnect.layer, TailscaleIdentityAuth.layer)),
+        ),
+      ),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
@@ -1354,7 +1361,13 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
     ),
   ),
-  Layer.provide(ProviderMaintenanceRunner.layer),
+  Layer.provide(
+    Layer.mergeAll(
+      ProviderMaintenanceRunner.layer,
+      SharedUserSubscriptionService.layer,
+      FactorySubscriptionPool.layer,
+    ),
+  ),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),

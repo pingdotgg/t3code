@@ -14,6 +14,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as TailscaleIdentityAuth from "../auth/TailscaleIdentityAuth.ts";
 import { signedRequestUrl } from "../requestUrl.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 import * as TeamRelayConnect from "./TeamRelayConnect.ts";
@@ -75,6 +76,29 @@ const connectHttpErrors = <A, R>(
     Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, internalError),
   );
 
+const tailscaleHttpErrors = <A, R>(
+  effect: Effect.Effect<A, TailscaleIdentityAuth.TailscaleIdentityError, R>,
+) =>
+  effect.pipe(
+    Effect.catchTags({
+      TailscaleIdentityRequestError: (error) =>
+        Effect.fail(new EnvironmentHttpBadRequestError({ message: error.message })),
+      TailscaleIdentityRefusedError: forbidden,
+      ManagedPolicyRefusedError: forbidden,
+      TailscaleIdentityInternalError: internalError,
+    }),
+    Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, internalError),
+  );
+
+const peerRemoteAddress = (source: unknown): string | undefined => {
+  if (!source || typeof source !== "object") return undefined;
+  const candidate = source as {
+    readonly remoteAddress?: string | null;
+    readonly socket?: { readonly remoteAddress?: string | null };
+  };
+  return candidate.socket?.remoteAddress ?? candidate.remoteAddress ?? undefined;
+};
+
 /**
  * Where TruSphere's page posts the Google ID token (team-relay docs/auth.md). It carries no T3
  * credential; the service accepts only the one-use state of a sign-in this server started.
@@ -85,6 +109,9 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const teamRelay = yield* TeamRelay.TeamRelay;
     const teamRelayConnect = yield* TeamRelayConnect.TeamRelayConnect;
+    const tailscaleIdentity = yield* Effect.serviceOption(
+      TailscaleIdentityAuth.TailscaleIdentityAuth,
+    );
     return handlers
       .handleRaw("connect", ({ request }) =>
         Effect.gen(function* () {
@@ -106,6 +133,32 @@ export const layer = HttpApiBuilder.group(
               body: new Uint8Array(body.value),
             })
             .pipe(connectHttpErrors);
+        }),
+      )
+      .handleRaw("tailscaleConnect", ({ request }) =>
+        Effect.gen(function* () {
+          yield* noStore;
+          if (Option.isNone(tailscaleIdentity)) {
+            return yield* new EnvironmentHttpForbiddenError({
+              message: "Direct Tailscale sign-in is turned off on this server.",
+            });
+          }
+          const body = yield* request.arrayBuffer.pipe(
+            Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_FORM_BYTES)),
+            Effect.option,
+          );
+          if (Option.isNone(body)) {
+            return yield* new EnvironmentHttpBadRequestError({
+              message: "The Tailscale sign-in request was not understood.",
+            });
+          }
+          return yield* tailscaleIdentity.value
+            .connect({
+              remoteAddress: peerRemoteAddress(request.source),
+              headers: request.headers,
+              body: new Uint8Array(body.value),
+            })
+            .pipe(tailscaleHttpErrors);
         }),
       )
       .handleRaw(

@@ -24,6 +24,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SharedUserSubscriptionService from "../provider/SharedUserSubscriptionService.ts";
+import { userSubjectForEmail } from "../provider/sharedUserIdentity.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { checkNip98, NIP98_REPLAY_MARKER_PREFIX } from "./nip98Check.ts";
@@ -120,6 +122,16 @@ const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(TeamRelay
 const KeyAnswer = Schema.Struct({ mine: Schema.Boolean, phone: Schema.Boolean });
 const isKeyAnswer = Schema.is(KeyAnswer);
 const isMyPhone = (answer: unknown) => isKeyAnswer(answer) && answer.mine && answer.phone;
+/** Shared-server authorization answer from `teamrelay.checktunnelkey`. */
+const SharedTunnelKeyAnswer = Schema.Struct({
+  allowed: Schema.Boolean,
+  owner: Schema.Boolean,
+  phone: Schema.Boolean,
+  personId: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  displayName: Schema.NullOr(Schema.String),
+});
+const isSharedTunnelKeyAnswer = Schema.is(SharedTunnelKeyAnswer);
 /** This server's own key was turned away: its person was deactivated, or the key was revoked. */
 const isTurnedAway = (error: TeamRelayError) => error.reason === "refused" && error.status === 403;
 
@@ -136,6 +148,8 @@ const Phones = Schema.Struct({
       pubkey: Schema.String,
       proofKeyThumbprint: Schema.String,
       connectedAt: Schema.Number,
+      /** Session subject minted for this client (`"connect"` when omitted). */
+      subject: Schema.optionalKey(Schema.String),
     }),
   ),
 });
@@ -154,6 +168,9 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const policy = yield* ManagedPolicy.ManagedPolicy;
+  const sharedSubscriptions = yield* Effect.serviceOption(
+    SharedUserSubscriptionService.SharedUserSubscriptionService,
+  );
 
   const phonesFailed = (cause: unknown) =>
     new TeamRelayConnectInternalError({ operation: "phones", cause });
@@ -188,7 +205,11 @@ const make = Effect.gen(function* () {
     const ended = known.phones.filter((phone) => ends(phone.pubkey));
     yield* Effect.forEach(
       ended,
-      (phone) => auth.revokeConnectDevice(phone.proofKeyThumbprint, "connect"),
+      (phone) =>
+        auth.revokeConnectDevice(
+          phone.proofKeyThumbprint,
+          phone.subject !== undefined ? { subject: phone.subject } : "connect",
+        ),
       { discard: true },
     );
     const kept = known.phones.filter(
@@ -206,17 +227,39 @@ const make = Effect.gen(function* () {
 
   const recheckPhones: TeamRelayConnect["Service"]["recheckPhones"] = Effect.gen(function* () {
     const { phones } = yield* readPhones;
+    const current = yield* readSettings;
+    const envId = yield* environment.getEnvironmentId;
     const disowned = new Set<string>();
     for (const pubkey of new Set(phones.map((phone) => phone.pubkey))) {
-      const answer = yield* teamRelay
-        .call("teamrelay.ismykey", [pubkey])
-        .pipe(
+      if (current.sharedEnvironment) {
+        const answer = yield* teamRelay.call("teamrelay.checktunnelkey", [envId, pubkey]).pipe(
           Effect.catch((error) =>
-            Effect.succeed(isTurnedAway(error) ? { mine: false, phone: false } : null),
+            Effect.succeed(
+              isTurnedAway(error)
+                ? {
+                    allowed: false,
+                    owner: false,
+                    phone: false,
+                    personId: null,
+                    email: null,
+                    displayName: null,
+                  }
+                : null,
+            ),
           ),
         );
-      // No answer isn't a no: the sessions end by themselves within the hour.
-      if (isKeyAnswer(answer) && !isMyPhone(answer)) disowned.add(pubkey);
+        if (isSharedTunnelKeyAnswer(answer) && !answer.allowed) disowned.add(pubkey);
+      } else {
+        const answer = yield* teamRelay
+          .call("teamrelay.ismykey", [pubkey])
+          .pipe(
+            Effect.catch((error) =>
+              Effect.succeed(isTurnedAway(error) ? { mine: false, phone: false } : null),
+            ),
+          );
+        // No answer isn't a no: the sessions end by themselves within the hour.
+        if (isKeyAnswer(answer) && !isMyPhone(answer)) disowned.add(pubkey);
+      }
     }
     yield* Effect.gen(function* () {
       // Also finishes what a failed attempt left when access was turned off or the relay changed.
@@ -273,16 +316,40 @@ const make = Effect.gen(function* () {
       if (environmentId !== (yield* environment.getEnvironmentId))
         return yield* new TeamRelayConnectRefusedError({ reason: "other-environment" });
 
-      const asked = { account, relayUrl: (yield* readSettings).teamRelayUrl.trim() };
-      const answer = yield* teamRelay
-        .call("teamrelay.ismykey", [signature.pubkey])
-        .pipe(
-          Effect.mapError(
-            (cause) => new TeamRelayConnectRefusedError({ reason: "unanswered", cause }),
-          ),
-        );
-      if (!isMyPhone(answer))
-        return yield* new TeamRelayConnectRefusedError({ reason: "not-your-phone" });
+      const settingsSnapshot = yield* readSettings;
+      const asked = { account, relayUrl: settingsSnapshot.teamRelayUrl.trim() };
+      let sessionSubject: string | undefined;
+      let sessionLabel: string | undefined;
+      let sharedEmail: string | undefined;
+      let sharedDisplayName: string | null | undefined;
+      if (settingsSnapshot.sharedEnvironment) {
+        const answer = yield* teamRelay
+          .call("teamrelay.checktunnelkey", [environmentId, signature.pubkey])
+          .pipe(
+            Effect.mapError(
+              (cause) => new TeamRelayConnectRefusedError({ reason: "unanswered", cause }),
+            ),
+          );
+        if (!isSharedTunnelKeyAnswer(answer) || !answer.allowed || !answer.email) {
+          return yield* new TeamRelayConnectRefusedError({ reason: "not-your-phone" });
+        }
+        sharedEmail = answer.email;
+        sharedDisplayName = answer.displayName;
+        sessionSubject = userSubjectForEmail(answer.email);
+        sessionLabel = answer.displayName
+          ? `Team Relay (${answer.displayName})`
+          : `Team Relay (${answer.email})`;
+      } else {
+        const answer = yield* teamRelay
+          .call("teamrelay.ismykey", [signature.pubkey])
+          .pipe(
+            Effect.mapError(
+              (cause) => new TeamRelayConnectRefusedError({ reason: "unanswered", cause }),
+            ),
+          );
+        if (!isMyPhone(answer))
+          return yield* new TeamRelayConnectRefusedError({ reason: "not-your-phone" });
+      }
 
       // Recorded after the relay's answer: anyone can sign with a fresh key, and each record is a file.
       yield* secrets
@@ -294,6 +361,13 @@ const make = Effect.gen(function* () {
               : new TeamRelayConnectInternalError({ operation: "record-signature", cause }),
           ),
         );
+
+      if (sharedEmail !== undefined && Option.isSome(sharedSubscriptions)) {
+        yield* sharedSubscriptions.value.ensureUserProviders({
+          email: sharedEmail,
+          displayName: sharedDisplayName,
+        });
+      }
 
       const issued = yield* Effect.gen(function* () {
         const current = yield* readSettings;
@@ -317,12 +391,15 @@ const make = Effect.gen(function* () {
               pubkey: signature.pubkey,
               proofKeyThumbprint: clientProofKeyThumbprint,
               connectedAt: now,
+              ...(sessionSubject === undefined ? {} : { subject: sessionSubject }),
             },
           ],
         });
         return yield* auth.issueConnectCredential({
           proofKeyThumbprint: clientProofKeyThumbprint,
           requireApproval: current.requireConnectDeviceApproval,
+          ...(sessionSubject === undefined ? {} : { subject: sessionSubject }),
+          ...(sessionLabel === undefined ? {} : { label: sessionLabel }),
         });
       }).pipe(lock.withPermits(1));
       return {
