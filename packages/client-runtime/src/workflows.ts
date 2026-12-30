@@ -44,6 +44,64 @@ export interface WorkflowQuestionView {
   readonly links: ReadonlyArray<WorkflowQuestionLink>;
 }
 
+/** Where a press landed, in window coordinates. */
+export interface WorkflowPressArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface WorkflowAnswerPress {
+  readonly question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">;
+  /** Null for a press with no place, such as one from the keyboard or a screen reader. */
+  readonly area: WorkflowPressArea | null;
+  readonly atMs: number;
+}
+
+const DOUBLE_PRESS_MS = 500;
+// How far apart the two presses of a double press land: a mouse stays put, a finger does not.
+const MOUSE_REACH = 8;
+const TOUCH_REACH = 40;
+
+/** The place of a press at a point: two of them overlap when one pointer made both in place. */
+export function workflowPointerArea(
+  x: number,
+  y: number,
+  pointerType: string | undefined,
+): WorkflowPressArea {
+  const reach = pointerType === "touch" || pointerType === "pen" ? TOUCH_REACH : MOUSE_REACH;
+  return { x: x - reach / 2, y: y - reach / 2, width: reach, height: reach };
+}
+
+const overlaps = (a: WorkflowPressArea, b: WorkflowPressArea) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * False for the second press of a double press that lands on another question: answering one moves
+ * the next one's choices under the pointer, which each question's own busy state cannot catch. A
+ * retry on the same question and a press anywhere else go through.
+ */
+export function createWorkflowPressGuard(): (press: WorkflowAnswerPress) => boolean {
+  let last: WorkflowAnswerPress | null = null;
+  return (press) => {
+    if (
+      last !== null &&
+      last.area !== null &&
+      press.area !== null &&
+      press.atMs - last.atMs < DOUBLE_PRESS_MS &&
+      (last.question.runId !== press.question.runId ||
+        last.question.name !== press.question.name ||
+        last.question.askedAt !== press.question.askedAt) &&
+      overlaps(last.area, press.area)
+    ) {
+      return false;
+    }
+    last = press;
+    return true;
+  };
+}
+
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Readonly<Record<string, unknown>>)[key]

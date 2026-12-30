@@ -1,9 +1,11 @@
 import {
+  createWorkflowPressGuard,
   readWorkflowQuestion,
   type WorkflowRunNode,
   workflowReferenceIssue,
   workflowReferenceLabel,
   workflowReferencePullRequest,
+  workflowPointerArea,
   workflowReferenceThreadId,
   type WorkflowQuestionView,
 } from "@t3tools/client-runtime/workflows";
@@ -227,4 +229,25 @@ export function workflowInboxLinks(
   }
   for (const link of row.ask?.view.links ?? []) addExternal(link.label, link.url);
   return { inApp, external };
+}
+
+const acceptsPress = createWorkflowPressGuard();
+
+/**
+ * False for the second click of a double click whose first already answered another question.
+ * One guard for the inbox and the run feed. The keyboard and screen readers click with detail 0
+ * and no place, so they always answer.
+ */
+export function acceptsWorkflowAnswerClick(
+  question: Pick<WorkflowQuestion, "runId" | "name" | "askedAt">,
+  click: Pick<MouseEvent, "detail" | "clientX" | "clientY"> & { readonly pointerType?: string },
+): boolean {
+  return acceptsPress({
+    question,
+    area:
+      click.detail === 0
+        ? null
+        : workflowPointerArea(click.clientX, click.clientY, click.pointerType),
+    atMs: Date.now(),
+  });
 }

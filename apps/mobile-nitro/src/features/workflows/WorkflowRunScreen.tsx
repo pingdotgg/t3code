@@ -3,6 +3,7 @@ import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-t
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  createWorkflowPressGuard,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -10,6 +11,7 @@ import {
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
+  type WorkflowPressArea,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
   withWorkflowRun,
@@ -18,9 +20,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ComponentProps, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { Text, TextInput, type TextInputRef, View, type ViewRef } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -58,6 +60,24 @@ function focusOnMount(input: TextInputRef | null) {
   input?.focus();
 }
 
+// One for the screen: answering a question moves the next card's choices under the finger.
+const acceptsPress = createWorkflowPressGuard();
+
+/** Says where it is when pressed: a tap reports no touch position. */
+function ChoiceButton({
+  onPress,
+  ...button
+}: Omit<ComponentProps<typeof Button>, "onPress"> & {
+  readonly onPress: (area: WorkflowPressArea | null) => void;
+}) {
+  const box = useRef<ViewRef | null>(null);
+  return (
+    <View ref={box}>
+      <Button {...button} onPress={() => onPress(box.current?.getFrameInWindow() ?? null)} />
+    </View>
+  );
+}
+
 // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
 type QuestionReason = { readonly for: string; readonly text: string };
 
@@ -78,8 +98,12 @@ function QuestionCard(props: {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const [busy, setBusy] = useState<string | null>(null);
-  const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
+  const choose = async (
+    { value: choice, requireReason }: WorkflowQuestionChoice,
+    area: WorkflowPressArea | null,
+  ) => {
     if (busy !== null || !props.canAnswer) return;
+    if (!acceptsPress({ question, area, atMs: Date.now() })) return;
     const given = reason?.text.trim() ?? "";
     if (requireReason && given === "") {
       setReason({ for: choice, text: reason?.text ?? "" });
@@ -137,12 +161,12 @@ function QuestionCard(props: {
       <View layout={{ gap: 8, paddingTop: 4 }}>
         {view.choices.map((choice, index) => (
           <View key={choice.value} layout={{ gap: 4 }}>
-            <Button
+            <ChoiceButton
               label={choice.value}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
-              onPress={() => void choose(choice)}
+              onPress={(area) => void choose(choice, area)}
             />
             {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>

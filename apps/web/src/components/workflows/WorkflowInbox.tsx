@@ -76,6 +76,7 @@ import {
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
+  acceptsWorkflowAnswerClick,
   workflowInboxLinks,
   workflowInboxNext,
   workflowInboxPrimaryLink,
@@ -680,9 +681,14 @@ export function WorkflowInbox({
     focusViewer();
   };
 
-  const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
+  const submit = async (
+    row: WorkflowInboxRow,
+    choice: WorkflowQuestionChoice,
+    click: MouseEvent | null,
+  ) => {
     const question = row.ask;
     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
+    if (click !== null && !acceptsWorkflowAnswerClick(question.question, click)) return;
     const reason = reasonFor(question.key);
     if (choice.requireReason && reason === "") {
       setArmed({ key: question.key, choice: choice.value });
@@ -734,7 +740,7 @@ export function WorkflowInbox({
         const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
         if (choice !== undefined) {
           event.preventDefault();
-          if (!event.repeat) void submit(selected, choice);
+          if (!event.repeat) void submit(selected, choice, null);
         }
       }
       return;
@@ -780,7 +786,7 @@ export function WorkflowInbox({
       const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
       if (choice === undefined) return;
       event.preventDefault();
-      if (!event.repeat) void submit(selected, choice);
+      if (!event.repeat) void submit(selected, choice, null);
     };
     const navigate = () => {
       if (key === "j" || key === "k") {
@@ -1396,7 +1402,7 @@ export function WorkflowInbox({
                 setReasons((current) => setIn(current, ask.key, value === "" ? undefined : value))
               }
               onArm={(choice) => setArmed(choice === null ? null : { key: ask.key, choice })}
-              onSubmit={(choice) => void submit(selected, choice)}
+              onSubmit={(choice, click) => void submit(selected, choice, click)}
               onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
               runOpen={runLayer}
               runDetail={
@@ -1647,7 +1653,7 @@ function InboxPreview({
   readonly onBack: () => void;
   readonly onReason: (value: string) => void;
   readonly onArm: (choice: string | null) => void;
-  readonly onSubmit: (choice: WorkflowQuestionChoice) => void;
+  readonly onSubmit: (choice: WorkflowQuestionChoice, click: MouseEvent) => void;
   readonly onOpenRun: (opener: HTMLButtonElement) => void;
   readonly runOpen: boolean;
   /** The question's run, shown in place of the question, under any linked item. */
@@ -1785,7 +1791,7 @@ function InboxPreview({
                     type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
-                    onClick={() => onSubmit(choice)}
+                    onClick={(event) => onSubmit(choice, event.nativeEvent)}
                     className={cn(
                       "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed

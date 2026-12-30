@@ -93,6 +93,7 @@ import {
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
+import { acceptsWorkflowAnswerClick } from "./workflowInbox.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
@@ -2018,8 +2019,8 @@ function WorkflowQuestionCard({
   const reachable =
     useWorkflowThreadOpen(environmentId, threadEnvironmentId).open !== "unavailable";
   const [reasonFor, setReasonFor] = useState<string | null>(null);
-  const choose = async (choice: WorkflowQuestionChoice) => {
-    if (busy) return;
+  const choose = async (choice: WorkflowQuestionChoice, click: MouseEvent) => {
+    if (busy || !acceptsWorkflowAnswerClick(question, click)) return;
     const given = reason?.trim() ?? "";
     // The server refuses it without a reason, so the field opens and says so instead.
     if (choice.requireReason && given === "") {
@@ -2082,7 +2083,7 @@ function WorkflowQuestionCard({
               size="sm"
               variant={index === 0 ? "default" : "outline"}
               disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
+              onClick={(event) => void choose(choice, event.nativeEvent)}
             >
               {choice.value}
             </Button>

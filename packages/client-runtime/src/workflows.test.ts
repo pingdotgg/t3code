@@ -12,6 +12,7 @@ import {
   allWorkflowRunNodes,
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  createWorkflowPressGuard,
   defaultWorkflowListTab,
   groupWorkflowRuns,
   readWorkflowQuestion,
@@ -19,6 +20,7 @@ import {
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
+  workflowPointerArea,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
@@ -482,6 +484,38 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("createWorkflowPressGuard", () => {
+  const press = (name: string, x: number, atMs: number, pointerType = "mouse") => ({
+    question: { runId: "r1", name, askedAt: at(0) },
+    area: workflowPointerArea(x, 300, pointerType),
+    atMs,
+  });
+
+  it("drops the second press of a double press that lands on another question", () => {
+    const accepts = createWorkflowPressGuard();
+    expect(accepts(press("a", 490, 1_000))).toBe(true);
+    expect(accepts(press("b", 492, 1_100))).toBe(false);
+    // The dropped press does not extend the window, and a press of its own answers.
+    expect(accepts(press("b", 492, 1_500))).toBe(true);
+  });
+
+  it("lets through a retry, a press elsewhere and a press with no place", () => {
+    const accepts = createWorkflowPressGuard();
+    expect(accepts(press("a", 490, 1_000))).toBe(true);
+    expect(accepts(press("a", 490, 1_100))).toBe(true);
+    // The pointer moved to the choice beside it: a mouse click 28px away is a new click.
+    expect(accepts(press("b", 518, 1_350))).toBe(true);
+    expect(accepts({ ...press("c", 518, 1_400), area: null })).toBe(true);
+    expect(accepts(press("d", 518, 1_450))).toBe(true);
+  });
+
+  it("gives a finger more room than a mouse", () => {
+    const accepts = createWorkflowPressGuard();
+    expect(accepts(press("a", 490, 1_000, "touch"))).toBe(true);
+    expect(accepts(press("b", 518, 1_350, "touch"))).toBe(false);
   });
 });
 
