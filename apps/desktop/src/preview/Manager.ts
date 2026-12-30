@@ -489,7 +489,11 @@ export const previewWindowOpenAction = (details: {
     : "navigate";
 };
 
-const isPreviewRefreshKey = (input: Electron.Input): boolean =>
+const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
+  input.type === "keyDown" &&
+  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+  !input.shift &&
+  !input.alt &&
   /^\p{L}$/u.test(input.key) &&
   resolveEventKeys({
     key: input.key,
@@ -499,13 +503,6 @@ const isPreviewRefreshKey = (input: Electron.Input): boolean =>
     shiftKey: input.shift,
     altKey: input.alt,
   }).has("r");
-
-const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
-  input.type === "keyDown" &&
-  (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
-  !input.shift &&
-  !input.alt &&
-  isPreviewRefreshKey(input);
 
 const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
@@ -1668,20 +1665,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const findForwardedShortcut = (keys: Parameters<typeof matchesKeybindingShortcut>[0]) =>
       matchForwardedShortcut(keys, false) ??
       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
-    // Some Macs deliver held Cmd+R repeats as ordinary keyDown events with isAutoRepeat=false.
+    // Some Macs deliver repeats as ordinary keydowns.
     let isRefreshHeld = () => false;
     let detached = false;
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
-      if (input.type === "keyUp") {
-        if (
-          hostPlatform === "darwin" &&
-          (input.key.toLowerCase() === "meta" || isPreviewRefreshKey(input))
-        ) {
-          isRefreshHeld = () => false;
-        }
-        return;
-      }
       const host = wc.hostWebContents;
       const forwarded =
         input.type === "keyDown" &&
@@ -1740,7 +1728,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         isPreviewRefreshShortcut(input, hostPlatform)
       ) {
         event.preventDefault();
-        if (input.isAutoRepeat || (hostPlatform === "darwin" && isRefreshHeld())) return;
+        if (input.isAutoRepeat || isRefreshHeld()) return;
         if (hostPlatform === "darwin") isRefreshHeld = watchMacKeyHold();
         runFork(
           leaveBusyPage(wc).pipe(
