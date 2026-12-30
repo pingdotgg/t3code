@@ -659,7 +659,8 @@ describe("waitForRevertedMessage", () => {
         messages: [],
         providerThreads: projection.providerThreads.map((thread) => ({
           ...thread,
-          firstRunOrdinal: turnCount + 1,
+          // A rewound run sits between the kept turn and this provider's first run.
+          firstRunOrdinal: turnCount + 2,
           lastRunOrdinal: 9,
         })),
         runs: [

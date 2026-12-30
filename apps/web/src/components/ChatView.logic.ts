@@ -1089,8 +1089,8 @@ export async function waitForRevertedMessage(
         thread.providerThreads.some(
           (providerThread) =>
             (providerThread.id === providerThreadId ||
-              // Claude resets to a fresh root session when rewinding to thread start.
-              ((turnCount === 0 || initialProviderThread?.firstRunOrdinal === turnCount + 1) &&
+              // Claude resets to a fresh root session when rewinding past its first run.
+              ((turnCount === 0 || (initialProviderThread?.firstRunOrdinal ?? 0) > turnCount) &&
                 providerThread.ownerNodeId === null &&
                 providerThread.appThreadId === initial?.thread.id &&
                 providerThread.providerInstanceId === initialProviderThread?.providerInstanceId &&
@@ -1799,15 +1799,19 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null
       latestTurnByAttempt.set(turn.runAttemptId, turn);
     }
   }
+  const boundary = findProviderHandoffAtRewindBoundary(
+    providerThread,
+    projection.runs,
+    projection.contextHandoffs,
+  );
+  if (
+    boundary?.handoff.delivery?.status === "inline" &&
+    (captured.has(boundary.predecessor.id) ||
+      findRevertCheckpoint(projection, boundary.predecessor.ordinal)?.conversationOnly)
+  ) {
+    available.set(boundary.predecessor.id, boundary.predecessor.ordinal);
+  }
   for (const run of projection.runs) {
-    if (
-      providerThread.firstRunOrdinal === run.ordinal + 1 &&
-      findProviderHandoffAtRewindBoundary(providerThread, run, projection.contextHandoffs)?.delivery
-        ?.status === "inline" &&
-      findRevertCheckpoint(projection, run.ordinal)?.conversationOnly
-    ) {
-      available.set(run.id, run.ordinal);
-    }
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
     const attempt = attemptsById.get(run.activeAttemptId);
     const providerTurn =

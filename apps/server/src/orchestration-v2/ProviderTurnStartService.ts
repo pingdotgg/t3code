@@ -1329,9 +1329,9 @@ export const layer: Layer.Layer<
         projection.contextHandoffs.length > 0
           ? findProviderHandoffAtRewindBoundary(
               providerThread,
-              projection.runs.find((source) => source.ordinal === firstDestination - 1),
+              projection.runs,
               projection.contextHandoffs,
-            )
+            )?.handoff
           : undefined;
       const isRewoundBoundaryHandoff =
         firstHandoff !== undefined &&
@@ -2595,7 +2595,7 @@ export const layer: Layer.Layer<
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.
-          // A reused rewound handoff ends at the failed predecessor, so later runs still need it.
+          // A reused rewound handoff ends at the last kept run before it, so later runs still need it.
           const handoffs =
             missedItems.length === 0 || (resumeFellBack && rewoundHandoff === undefined)
               ? []

@@ -10047,25 +10047,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
             const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
             let rewindHandoff: ProjectionCheckpointRollbackContext["rewindHandoff"];
-            if (scope.kind === "root_run" && isIntermediateCheckpointBaseline(checkpoint)) {
-              const rows = yield* sql<{ source: string; handoff: string }>`
-                SELECT source.payload_json AS source, handoff.payload_json AS handoff
-                FROM orchestration_v2_projection_runs AS source
-                JOIN orchestration_v2_projection_runs AS destination
-                  ON destination.thread_id = source.thread_id AND destination.ordinal = source.ordinal + 1
-                JOIN orchestration_v2_projection_context_handoffs AS handoff
-                  ON handoff.context_handoff_id = json_extract(destination.payload_json, '$.contextHandoffId')
-                WHERE source.thread_id = ${threadId} AND source.ordinal = ${targetOrdinal}
-                  AND source.status = 'failed' AND handoff.thread_id = source.thread_id
-                  AND json_extract(destination.payload_json, '$.rootNodeId') = ${checkpoint.nodeId}
-              `;
-              if (rows[0] !== undefined) {
-                rewindHandoff = findProviderHandoffAtRewindBoundary(
-                  providerThread,
-                  yield* decodeRunPayload(rows[0].source),
-                  [yield* decodeContextHandoffPayload(rows[0].handoff)],
-                );
-              }
+            const firstOrdinal = providerThread.firstRunOrdinal;
+            if (
+              scope.kind === "root_run" &&
+              targetOrdinal > 0 &&
+              firstOrdinal !== null &&
+              firstOrdinal > targetOrdinal
+            ) {
+              const boundaryRuns = yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId}
+                  AND ordinal BETWEEN ${targetOrdinal} AND ${firstOrdinal}
+                ORDER BY ordinal ASC
+              `.pipe(Effect.flatMap(decodeRows(decodeRunPayload, threadId)));
+              const handoffs = yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_context_handoffs
+                WHERE thread_id = ${threadId}
+                  AND context_handoff_id = ${boundaryRuns.at(-1)?.contextHandoffId ?? null}
+              `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
+              const boundary = findProviderHandoffAtRewindBoundary(
+                providerThread,
+                boundaryRuns,
+                handoffs,
+              );
+              // The first run after the kept one materialized its baseline, even if since rewound.
+              const ownsCheckpoint = isIntermediateCheckpointBaseline(checkpoint)
+                ? boundaryRuns.some(
+                    (run) => run.ordinal > targetOrdinal && run.rootNodeId === checkpoint.nodeId,
+                  )
+                : boundary?.predecessor.id === checkpoint.runId;
+              if (boundary?.predecessor.ordinal === targetOrdinal && ownsCheckpoint)
+                rewindHandoff = boundary.handoff;
             }
             const [
               attemptRows,

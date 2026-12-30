@@ -87,6 +87,8 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(snapshot.status).toBe("ready");
       expect(snapshot.message).toBeUndefined();
       expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
+      // Clients offer Edit from here unless this says the server would refuse it.
+      expect(snapshot.supportsConversationRollback).toBe(false);
       expect(snapshot.auth).toEqual({ status: "unknown" });
       expect(snapshot.version).toBe("1.0.3-R2198.1");
       expect(snapshot.models.map((model) => model.slug)).toEqual([
