@@ -825,15 +825,15 @@ export const Composer = memo(function Composer(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
   }, [chipInputsKey, theme, m, locale]);
 
-  const track = (text: string, range: Selection | null) => {
+  const track = (text: string, range: Selection) => {
     selection.current = range;
-    if (range !== null) saveComposerDraftSelection(draftKey, text, range);
+    saveComposerDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
     const next = triggerAt(text, range, previous);
     trackedTrigger.current = {
       draftKey,
-      snapshot: { text, cursor: range?.end ?? 0, trigger: next },
+      snapshot: { text, cursor: range.end, trigger: next },
     };
     setTrigger((current) => (sameComposerTrigger(current, next) ? current : next));
   };

@@ -2008,7 +2008,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (typeof nextCustomAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
-        const { cursor, trigger } = composerStateAtPromptEnd(prompt);
+        const { cursor, trigger } = composerStateForDraft(composerDraftTargetKey, prompt);
         setComposerCursor(cursor);
         resetComposerTrigger(trigger);
       }
@@ -2042,6 +2042,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingProgress?.activeQuestion?.id,
     isLiteralPendingAnswer,
     activePendingUserInput?.requestId,
+    composerDraftTargetKey,
     prompt,
     promptRef,
     resetComposerTrigger,
