@@ -120,7 +120,7 @@ const Fixed = Schema.Struct({
 const Released = Schema.Struct({
   version: Schema.String,
   published: Schema.Boolean,
-  gateResults: Schema.Array(
+  runs: Schema.Array(
     Schema.Struct({
       name: Schema.String,
       conclusion: Schema.String,
@@ -319,7 +319,7 @@ export const softwareFactory = workflow(
       );
       yield* comment("rehearsal", `rehearsal: would release v${plan.version}`, [
         "The pull request stays a draft and is not merged.",
-        `Would release v${plan.version} from ${plan.sha.slice(0, 12)} once main is cleared, gated on the update path from ${plan.from}.`,
+        `Would release v${plan.version} from ${plan.sha.slice(0, 12)} once main is cleared (after v${plan.from}).`,
         plan.busy.length === 0
           ? "No other release is under way."
           : `Would wait for: ${plan.busy.join("; ")}.`,
@@ -463,9 +463,7 @@ export const softwareFactory = workflow(
             released.outcome === "failed"
               ? released.reason
               : (released.value.reason ??
-                released.value.gateResults
-                  .map((gate) => `${gate.name}: ${gate.conclusion}`)
-                  .join(", "));
+                released.value.runs.map((run) => `${run.name}: ${run.conclusion}`).join(", "));
           yield* comment("release-failed", `release failed: ${reason}`);
           yield* handOver;
           return yield* stop(`release failed: ${reason}`);
@@ -473,7 +471,7 @@ export const softwareFactory = workflow(
         yield* comment(
           "released",
           `released v${released.value.version}`,
-          released.value.gateResults.map((gate) => `${gate.name}: ${gate.conclusion}`),
+          released.value.runs.map((run) => `${run.name}: ${run.conclusion}`),
         );
       }),
     );

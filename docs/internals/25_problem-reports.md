@@ -21,7 +21,7 @@ desktop main ──detects──▶ spool (logs/problem-reports/*.json)
                      phase 2: Work webhook (Team Relay) ──▶ software-factory workflows (shared server)
                                                                                │
                                          phase 3: reproduce → failing test → fix → PR → merge
-                                                  → patch release gated on the auto-update check
+                                                  → patch release: build → release → publish
 ```
 
 ## Boundaries
@@ -176,7 +176,9 @@ with one agent working at a time (pool `factory-agents`) and one release at a ti
    pinned commit's line above every version published, drafted, tagged or ever dispatched (a
    dispatch publishes the Work add-on, so a used version is never rebuilt); ask a person unless
    `factory/release-mode` is `"auto"`; then an agent runs the release coordinator's procedure and
-   publishes only if every update-path gate passes.
+   publishes once both release runs (Mac/Linux and Windows) have built. Releases wait on build →
+   release → publish only, not on full test suites or update-path runs: Braden's rule (2026-12-30).
+   The update-path test covers startup-crash recovery and is run by the release coordinators.
 6. **done**: summary comment, item to Done.
 
 Any agent failure comments `failed: <reason>`, hands the item to the lead and stops. In
@@ -224,8 +226,8 @@ forwarder, the `truly-free-software-factory` GitHub App.
 For Braden; nothing below is decided here unless it says so.
 
 1. **Release approval.** Decided: the factory asks before publishing (`factory/release-mode`
-   `"ask"`) until its stage rehearsal passes, then switches to `"auto"`. The update-path gate
-   always applies, and releases ship from `main` only.
+   `"ask"`) until its stage rehearsal passes, then switches to `"auto"`. Releases wait on build →
+   release → publish only, and ship from `main` only.
 2. **Replies to users.** Do reporters see a reply or status (in The Hub, by Slack, by email), or is
    the report one-way?
 3. **Log retention and access in TruSphere.** Phase 1's reversible default: logs are Work

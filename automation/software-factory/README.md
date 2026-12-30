@@ -104,7 +104,8 @@ Set with `t3 workflow store set <key> '<json>'` on the hosting server.
 | `factory/main-frozen`  | `false`                                 | `true` holds merges; set it back and `t3 workflow signal null --workflow software-factory --channel main-unfrozen` |
 
 `factory/release-mode` stays `"ask"` until the stage rehearsal passes; then switch it to
-`"auto"`. The update-path gate applies either way.
+`"auto"`. Either way a release waits only on build → release → publish (no update-path or full
+test-suite gate).
 
 Releases ship from `main` only. The release coordinators set the t3code Actions variable
 `FACTORY_SHIPPABLE_MAIN_SHA` when `main` is cleared; a job releases once that commit is on
