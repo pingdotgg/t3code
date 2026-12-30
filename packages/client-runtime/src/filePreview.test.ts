@@ -1,6 +1,35 @@
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { readFilePreviewResponse } from "./filePreview.ts";
+import { decodeUndeclaredUtf8Html, readFilePreviewResponse } from "./filePreview.ts";
+
+describe("decodeUndeclaredUtf8Html", () => {
+  it("ignores a charset declaration in an HTML comment", () => {
+    const html = '<!doctype html><!-- legacy\n<meta charset="windows-1252">\n--><p>caffè</p>';
+    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBe(html);
+  });
+
+  it("keeps a charset declaration after an HTML comment", () => {
+    const html = '<!-- legacy --><meta charset="windows-1252"><p>caffè</p>';
+    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
+  });
+
+  it.each([
+    ["a quoted attribute", '<x-preview.v2 data-example="<!--"></x-preview.v2>'],
+    ["a title", "<title>What <!-- means</title>"],
+  ])("keeps a declaration after comment syntax in %s", (_, prefix) => {
+    const html = `${prefix}<meta charset = "iso-2022-jp"><p>\x1b$BF|K\\8l\x1b(B</p>`;
+    expect(decodeUndeclaredUtf8Html(new TextEncoder().encode(html))).toBeNull();
+  });
+
+  it("ignores charset text in a description but honors a legacy Content-Type declaration", () => {
+    const description = '<meta name="description"content="Headers > charset=windows-1252">';
+    const html = `${description}<p>caffè</p>`;
+    const declaration = '<meta content="text/html; charset=windows-1252"http-equiv="Content-Type">';
+    const encode = (text: string) => new TextEncoder().encode(text);
+    expect(decodeUndeclaredUtf8Html(encode(html))).toBe(html);
+    expect(decodeUndeclaredUtf8Html(encode(`${declaration}${html}`))).toBeNull();
+  });
+});
 
 describe("readFilePreviewResponse", () => {
   it("supports native AbortSignal implementations without throwIfAborted", async () => {

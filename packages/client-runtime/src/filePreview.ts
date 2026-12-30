@@ -36,11 +36,42 @@ export async function readFilePreviewSize(
   }
 }
 
+const HTML_TAG_BODY = String.raw`(?:[^"'<>]|"[^"]*"|'[^']*')*`;
+// Text-only elements can contain literal comment syntax without opening an HTML comment.
+const HTML_MARKUP = new RegExp(
+  [
+    String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))`,
+    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*>|$)`,
+    String.raw`<(\?xml|[a-z][^\s"'<>/]*)(?=[\s/>]|$)(${HTML_TAG_BODY})`,
+  ].join("|"),
+  "gi",
+);
+const HTML_ATTRIBUTE = /([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+)|"[^"]*"|'[^']*'/g;
+
+function htmlTagAttributes(body: string) {
+  const attributes = new Map<string, string>();
+  for (const [, name, value = ""] of body.matchAll(HTML_ATTRIBUTE)) {
+    if (name === undefined) continue;
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, value.replace(/^["']|["']$/g, ""));
+  }
+  return attributes;
+}
+
+function metaTagDeclaresEncoding(body: string): boolean {
+  const attributes = htmlTagAttributes(body);
+  return (
+    attributes.has("charset") ||
+    (attributes.get("http-equiv")?.toLowerCase() === "content-type" &&
+      /\bcharset\s*=/i.test(attributes.get("content") ?? ""))
+  );
+}
+
 function declaresHtmlEncoding(html: string): boolean {
-  // Each match consumes its whole tag: one pattern for tag and attribute rescans the page from
-  // every unclosed `<meta`.
-  for (const [tag] of html.matchAll(/<(?:meta|\?xml)\b[^>]*/gi)) {
-    if ((tag[1] === "?" ? /\bencoding\s*=/i : /\bcharset\s*=/i).test(tag)) return true;
+  for (const [, , name, body = ""] of html.matchAll(HTML_MARKUP)) {
+    const kind = name?.toLowerCase();
+    if (kind === "meta" && metaTagDeclaresEncoding(body)) return true;
+    if (kind === "?xml" && htmlTagAttributes(body).has("encoding")) return true;
   }
   return false;
 }
