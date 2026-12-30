@@ -167,6 +167,27 @@ describe("profile cards", () => {
       .not.toBeInTheDocument();
   });
 
+  it("falls back to initials when the profile photo fails to load", async () => {
+    await using screen = await render(
+      <ProfilePanelView
+        pubkey={ADA}
+        people={people}
+        person={people[0]}
+        profile={{ ...profile, avatarUrl: "data:text/plain,not-an-image" }}
+        status={null}
+        presence="online"
+        now={NOW}
+        onOpenPerson={() => {}}
+      />,
+    );
+    await expect
+      .poll(
+        () => screen.container.querySelector("[data-profile-panel] [data-dm-avatar]")?.textContent,
+      )
+      .toBe("AL");
+    expect(screen.container.querySelector("[data-profile-panel] img")).toBeNull();
+  });
+
   it("previews one's own profile as a coworker sees it", async () => {
     function Own({ showMobile }: { readonly showMobile: boolean }) {
       const [viewer, setViewer] = useState<ProfileViewer>("self");

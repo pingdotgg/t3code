@@ -53,7 +53,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
-import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { isFailedPicture, rememberFailedPicture, TeamRelayAvatar } from "./TeamRelayAvatar";
 
 /**
  * What a profile card shows, without fetching anything: the popover, the Slack-style profile panel,
@@ -412,6 +412,8 @@ const isFullProfile = (
 export function ProfilePanelView(props: ProfilePanelViewProps) {
   const gt = useGT();
   const { profile, own } = props;
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const photo = profile?.avatarUrl;
   const editing = own?.viewer === "self" ? own : undefined;
   const preview = own?.viewer === "coworker";
   const name = shownName(props.person, profile);
@@ -430,12 +432,16 @@ export function ProfilePanelView(props: ProfilePanelViewProps) {
         </p>
       ) : null}
       <div className="grid gap-3 px-6 pt-4 pb-5">
-        {profile?.avatarUrl ? (
+        {photo && failedPhoto !== photo && !isFailedPicture(photo) ? (
           <img
-            src={profile.avatarUrl}
+            src={photo}
             alt=""
             referrerPolicy="no-referrer"
             className="aspect-square w-full max-w-64 justify-self-center rounded-2xl bg-muted object-cover"
+            onError={() => {
+              rememberFailedPicture(photo);
+              setFailedPhoto(photo);
+            }}
           />
         ) : (
           <TeamRelayAvatar
