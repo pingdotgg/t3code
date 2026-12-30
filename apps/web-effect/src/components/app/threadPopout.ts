@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
+import { CommandPaletteEvents, CommandPaletteProps } from "../palette/commandPaletteSchema.ts";
 import { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 
 // apps/web's threadPopoutStore and ThreadPopoutHost: a thread in its own desktop window. The window
@@ -20,12 +21,18 @@ export const ThreadPopoutArgs = Schema.Struct({
   locale: Schema.String,
   /** Labs Broadcast mode, which masks this window too. */
   broadcasting: Schema.Boolean,
+  /**
+   * App's command palette, drawn in this window since it opened for this thread here, as apps/web's
+   * DialogWindow. It stays while closed, so focus goes back to where it was in this window.
+   */
+  palette: Schema.optional(CommandPaletteProps),
 });
 export type ThreadPopoutArgs = typeof ThreadPopoutArgs.Type;
 
 export const ThreadPopoutResult = UiSchema.TaggedEnum({
   Opened: { name: Schema.String },
   Emitted: { event: ThreadViewEvents },
+  EmittedFromPalette: { event: CommandPaletteEvents },
   /** The user closed the window, or it never opened. */
   Closed: {},
 });

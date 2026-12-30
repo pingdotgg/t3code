@@ -109,6 +109,8 @@ import {
   homeEnvironmentOf,
   primaryEnvironmentOf,
   openRightPanelKeys,
+  paletteOpenInPopout,
+  palettePopoutOf,
   rightPanelKey,
   rightPanelMaximizedIn,
   rightPanelOpenIn,
@@ -789,6 +791,7 @@ export const AppNoDeps = Html.component({
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
         commandPaletteMoveThread: null,
+        commandPalettePopout: null,
         commandPaletteAddProjectGroup: null,
         pageCopy: null,
         threadWorkspaceDialog: null,
@@ -910,6 +913,7 @@ export const AppNoDeps = Html.component({
             ? { threadWorkspaceDialog: null }
             : {}),
           ...(folderPicker !== null &&
+          !paletteOpenInPopout($.model) &&
           (active === null || !sameThreadRef(active, folderPicker.thread))
             ? {
                 commandPaletteOpen: false,
@@ -1302,25 +1306,31 @@ export const AppNoDeps = Html.component({
           ? $.run(ConfirmUnpinThread.make({ thread, title, locale: $.model.locale }))
           : $.run(RunThreadAction.make({ thread, action: "unpin" }));
       },
-      RequestedThreadWorkspace: ($, { thread, mode, projectId }) =>
-        mode === "directory" || mode === "project-directory"
+      RequestedThreadWorkspace: ($, { thread, mode, projectId, fromPopout }) => {
+        // apps/web's DialogWindow: the picker opens in the window it was asked from.
+        const commandPalettePopout =
+          fromPopout === true && threadPopoutOf($.model, thread) !== undefined ? thread : null;
+        return mode === "directory" || mode === "project-directory"
           ? $.evolve({
               commandPaletteOpen: true,
-              paletteOpened: true,
+              paletteOpened: commandPalettePopout === null || $.model.paletteOpened,
               commandPaletteMode: "workspace-folder",
               commandPaletteWorkspaceFolder: { thread, mode },
+              commandPalettePopout,
               commandPaletteQuery: null,
             })
           : mode === "project"
             ? $.evolve({
                 commandPaletteOpen: true,
-                paletteOpened: true,
+                paletteOpened: commandPalettePopout === null || $.model.paletteOpened,
                 commandPaletteMode: "move-thread",
                 commandPaletteMoveThread:
                   projectId === undefined ? { thread } : { thread, droppedOn: projectId },
+                commandPalettePopout,
                 commandPaletteQuery: null,
               })
-            : $.evolve({ threadWorkspaceDialog: thread }),
+            : $.evolve({ threadWorkspaceDialog: thread });
+      },
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
       RequestedThreadPopout: ($, { thread, open }) => {
@@ -1328,7 +1338,10 @@ export const AppNoDeps = Html.component({
         if (!open) {
           return entry === undefined
             ? $.model
-            : $.evolve({ threadPopouts: (list) => list.filter((item) => item !== entry) });
+            : $.evolve({
+                threadPopouts: (list) => list.filter((item) => item !== entry),
+                ...paletteLeavingPopout($.model, thread),
+              });
         }
         if (entry === undefined) {
           return $.evolve({ threadPopouts: (list) => [...list, { thread, name: null }] });
@@ -1351,6 +1364,7 @@ export const AppNoDeps = Html.component({
           ? $.model
           : $.evolve({
               threadPopouts: (list) => list.filter((item) => !sameThreadRef(item.thread, thread)),
+              ...paletteLeavingPopout($.model, thread),
             }),
       // apps/web: a pop-out draws the thread's right panel and terminal drawer itself.
       RequestedPopoutPanel: ($, { thread, panel, open }) => {
@@ -2750,6 +2764,22 @@ export const AppNoDeps = Html.component({
 
 const threadPopoutOf = (model: Pick<AppModel, "threadPopouts">, thread: ScopedThreadRef) =>
   model.threadPopouts.find((item) => sameThreadRef(item.thread, thread));
+
+/** A picker open in a closing pop-out's window closes with it, as apps/web's DialogWindow. */
+const paletteLeavingPopout = (model: AppModel, thread: ScopedThreadRef) => {
+  const popout = palettePopoutOf(model);
+  if (popout === null || !sameThreadRef(popout, thread)) return {};
+  return paletteOpenInPopout(model)
+    ? {
+        commandPalettePopout: null,
+        commandPaletteOpen: false,
+        commandPaletteMode: "command" as const,
+        commandPaletteWorkspaceFolder: null,
+        commandPaletteMoveThread: null,
+        commandPaletteQuery: null,
+      }
+    : { commandPalettePopout: null };
+};
 
 /** Archived, or deleted: no longer listed by its environment's loaded thread list. */
 const threadLeftShells = (

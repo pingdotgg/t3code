@@ -68,6 +68,7 @@ import { keptDiffSelection, panelSurfaceCopy, rightPanelFrontSurface } from "../
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { ThreadPopoutWindow, type ThreadPopoutResult } from "./threadPopout.ts";
+import type { CommandPaletteEvents, CommandPaletteProps } from "../palette/commandPaletteSchema.ts";
 import {
   type PoppedOutThreadAction,
   PoppedOutThreadState,
@@ -77,6 +78,8 @@ import {
   activeThreadOf,
   expectedPullRequestHosts,
   type PanelStores,
+  paletteOpenInPopout,
+  palettePopoutOf,
   rightPanelOpenIn,
   rightPanelOpenedIn,
   tagFilterRoute,
@@ -789,12 +792,151 @@ export function AppView(
     }
   };
 
+  // The palette's props, for the window that draws it open or kept mounted closed.
+  const palettePopout = palettePopoutOf(model);
+  const paletteProps = (open: boolean): CommandPaletteProps => ({
+    open,
+    panelCopy: open ? panelCopyOf(model, activeThread, m) : null,
+    panelPreview: open ? panelPreviewOf(model, activeThread) : null,
+    mode: model.commandPaletteMode,
+    ...(model.commandPaletteMode === "workspace-folder"
+      ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
+      : {}),
+    ...(model.commandPaletteMode === "move-thread" ? { moveThread: moveThreadOf(model) } : {}),
+    ...(model.commandPaletteMode === "add-project" && model.commandPaletteAddProjectGroup !== null
+      ? { addProjectGroup: model.commandPaletteAddProjectGroup }
+      : {}),
+    ...(model.commandPaletteQuery !== null
+      ? {
+          initialQuery: model.commandPaletteQuery.query,
+          ...(model.commandPaletteQuery.linkedThreads
+            ? {
+                linkedThreads: visibleLinkedRows(
+                  model.commandPaletteQuery.linkedThreads,
+                  model.tagFilter,
+                ),
+              }
+            : {}),
+        }
+      : {}),
+    activeThread,
+    draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
+    primaryEnvironmentId: primaryId,
+    providerFallbacks: newThreadFallbacks(model),
+    palette: model.palette,
+    projects: rows.projects,
+    threads: rows.threads,
+    archivedThreads: rows.archivedThreads,
+    projectSortOrder: model.projectSortOrder,
+    boringSidebar: model.folderSidebar,
+    olderSettled: model.olderSettled,
+    olderSettledCuts: model.olderSettledCuts,
+    theme: model.theme,
+  });
+  const paletteMessageOf = (event: CommandPaletteEvents) => {
+    switch (event._tag) {
+      case "RequestedClose":
+        return AppMessage.RequestedCloseCommandPalette();
+      case "RequestedFocusWorkspaceArea":
+        return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
+      case "SelectedThread":
+        return AppMessage.SelectedThread({
+          thread: event.thread,
+          ...(event.find === undefined ? {} : { find: event.find }),
+        });
+      case "RequestedCreateThread":
+        return AppMessage.RequestedCreateThread({
+          project: event.project,
+          ...(event.group === undefined ? {} : { group: event.group }),
+        });
+      case "RequestedCreateThreadOnBranch":
+        return AppMessage.RequestedNewThreadOnBranch({
+          project: event.project,
+          branch: event.branch,
+        });
+      case "RequestedSelectTheme":
+        return AppMessage.SelectedTheme({ theme: event.theme });
+      case "RequestedSelectPalette":
+        return AppMessage.SelectedPalette({ palette: event.palette });
+      case "RequestedSetBoringSidebar":
+        return AppMessage.RequestedSetBoringSidebar({ enabled: event.enabled });
+      case "RequestedUnsnoozeThread":
+        return AppMessage.RequestedUnsnoozeThread({ thread: event.thread });
+      case "RequestedTogglePinThread":
+        return AppMessage.RequestedTogglePinThread({
+          thread: event.thread,
+          pinned: event.pinned,
+        });
+      case "RequestedUnpinThread":
+        return AppMessage.RequestedConfirmUnpinThread({
+          thread: event.thread,
+          title: event.title,
+        });
+      case "RequestedDeleteThread":
+        return AppMessage.RequestedDeleteThread({ thread: event.thread });
+      case "RequestedOpenSettings":
+        return AppMessage.RequestedOpenSettings();
+      case "RequestedUseInAnotherApp":
+        return AppMessage.RequestedUseInAnotherApp({
+          environmentId: event.environmentId,
+        });
+      case "RequestedOpenSettingsSection":
+        return AppMessage.RequestedSettingsSection({
+          section: event.section,
+          ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
+        });
+      case "RequestedForkThread":
+        return AppMessage.RequestedForkThread({ thread: event.thread });
+      case "RequestedSnoozeThread":
+        return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+      case "SnoozedThread":
+        return AppMessage.RequestedNextThread({ thread: event.thread, wrap: true });
+      case "RequestedSettleThread":
+        return AppMessage.RequestedSettleThread({ thread: event.thread });
+      case "RequestedUnsettleThread":
+        return AppMessage.RequestedUnsettleThread({ thread: event.thread });
+      case "RequestedArchiveThread":
+        return AppMessage.RequestedArchiveThread({ thread: event.thread });
+      case "RequestedMarkThreadUnread":
+        return AppMessage.RequestedMarkThreadUnread({
+          thread: event.thread,
+        });
+      case "RequestedFindInThread":
+        return AppMessage.RequestedFindInThread();
+      case "RequestedFindInPreview":
+        return AppMessage.PressedShortcut({ command: "preview.find" });
+      case "RequestedOpenFile":
+        return AppMessage.RequestedOpenFile({ path: event.path, line: event.line });
+      case "RequestedNavigate":
+        return AppMessage.RequestedNavigateWorkspace({ target: event.target });
+      case "RequestedShowLinkedItems":
+        return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+      case "RequestedCopyReference":
+        return AppMessage.RequestedCopyReference({ target: event.target });
+      case "RequestedCopyPanelReference":
+        return AppMessage.RequestedCopyPanelReference();
+      case "RequestedShowSubagents":
+        return AppMessage.RequestedShowSubagents({ thread: event.thread });
+      case "RequestedMoveThreadWorkspace":
+        return AppMessage.RequestedThreadWorkspace({
+          thread: event.thread,
+          mode: "project",
+        });
+      case "RequestedThreadHandoff":
+        return AppMessage.RequestedThreadHandoff({ thread: event.thread });
+      case "RequestedAddThreadToGroup":
+        return AppMessage.RequestedAddThreadToGroup({ thread: event.thread });
+    }
+  };
+
   const threadPopoutMessageOf = (ref: ScopedThreadRef, result: ThreadPopoutResult) => {
     switch (result._tag) {
       case "Opened":
         return AppMessage.OpenedThreadPopout({ thread: ref, name: result.name });
       case "Closed":
         return AppMessage.ClosedThreadPopout({ thread: ref });
+      case "EmittedFromPalette":
+        return paletteMessageOf(result.event);
       case "Emitted": {
         const event = result.event;
         switch (event._tag) {
@@ -804,6 +946,12 @@ export function AppView(
             return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal" });
           case "RequestedOpenTerminal":
             return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal", open: true });
+          case "RequestedMoveThreadWorkspace":
+            return AppMessage.RequestedThreadWorkspace({
+              thread: ref,
+              mode: event.mode,
+              fromPopout: true,
+            });
           // apps/web's pop-out router: a thread opens in its own window, or else the main one.
           case "CreatedFork":
             return AppMessage.SelectedThread({
@@ -1127,6 +1275,9 @@ export function AppView(
                 primary: item.thread.environmentId === primaryId,
                 locale: model.locale,
                 broadcasting: model.broadcastMode,
+                ...(palettePopout !== null && sameThreadRef(palettePopout, item.thread)
+                  ? { palette: paletteProps(paletteOpenInPopout(model)) }
+                  : {}),
               }).pipe(Mount.map((result) => threadPopoutMessageOf(item.thread, result))),
             ),
         ),
@@ -1220,143 +1371,8 @@ export function AppView(
 
         model.paletteOpened &&
           CommandPalette(h, {
-            props: {
-              open: model.commandPaletteOpen,
-              panelCopy: model.commandPaletteOpen ? panelCopyOf(model, activeThread, m) : null,
-              panelPreview: model.commandPaletteOpen ? panelPreviewOf(model, activeThread) : null,
-              mode: model.commandPaletteMode,
-              ...(model.commandPaletteMode === "workspace-folder"
-                ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
-                : {}),
-              ...(model.commandPaletteMode === "move-thread"
-                ? { moveThread: moveThreadOf(model) }
-                : {}),
-              ...(model.commandPaletteMode === "add-project" &&
-              model.commandPaletteAddProjectGroup !== null
-                ? { addProjectGroup: model.commandPaletteAddProjectGroup }
-                : {}),
-              ...(model.commandPaletteQuery !== null
-                ? {
-                    initialQuery: model.commandPaletteQuery.query,
-                    ...(model.commandPaletteQuery.linkedThreads
-                      ? {
-                          linkedThreads: visibleLinkedRows(
-                            model.commandPaletteQuery.linkedThreads,
-                            model.tagFilter,
-                          ),
-                        }
-                      : {}),
-                  }
-                : {}),
-              activeThread,
-              draftThreadRoute: model.route._tag === "Draft" || model.route._tag === "NewThread",
-              primaryEnvironmentId: primaryId,
-              providerFallbacks: newThreadFallbacks(model),
-              palette: model.palette,
-              projects: rows.projects,
-              threads: rows.threads,
-              archivedThreads: rows.archivedThreads,
-              projectSortOrder: model.projectSortOrder,
-              boringSidebar: model.folderSidebar,
-              olderSettled: model.olderSettled,
-              olderSettledCuts: model.olderSettledCuts,
-              theme: model.theme,
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "RequestedClose":
-                  return AppMessage.RequestedCloseCommandPalette();
-                case "RequestedFocusWorkspaceArea":
-                  return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
-                case "SelectedThread":
-                  return AppMessage.SelectedThread({
-                    thread: event.thread,
-                    ...(event.find === undefined ? {} : { find: event.find }),
-                  });
-                case "RequestedCreateThread":
-                  return AppMessage.RequestedCreateThread({
-                    project: event.project,
-                    ...(event.group === undefined ? {} : { group: event.group }),
-                  });
-                case "RequestedCreateThreadOnBranch":
-                  return AppMessage.RequestedNewThreadOnBranch({
-                    project: event.project,
-                    branch: event.branch,
-                  });
-                case "RequestedSelectTheme":
-                  return AppMessage.SelectedTheme({ theme: event.theme });
-                case "RequestedSelectPalette":
-                  return AppMessage.SelectedPalette({ palette: event.palette });
-                case "RequestedSetBoringSidebar":
-                  return AppMessage.RequestedSetBoringSidebar({ enabled: event.enabled });
-                case "RequestedUnsnoozeThread":
-                  return AppMessage.RequestedUnsnoozeThread({ thread: event.thread });
-                case "RequestedTogglePinThread":
-                  return AppMessage.RequestedTogglePinThread({
-                    thread: event.thread,
-                    pinned: event.pinned,
-                  });
-                case "RequestedUnpinThread":
-                  return AppMessage.RequestedConfirmUnpinThread({
-                    thread: event.thread,
-                    title: event.title,
-                  });
-                case "RequestedDeleteThread":
-                  return AppMessage.RequestedDeleteThread({ thread: event.thread });
-                case "RequestedOpenSettings":
-                  return AppMessage.RequestedOpenSettings();
-                case "RequestedUseInAnotherApp":
-                  return AppMessage.RequestedUseInAnotherApp({
-                    environmentId: event.environmentId,
-                  });
-                case "RequestedOpenSettingsSection":
-                  return AppMessage.RequestedSettingsSection({
-                    section: event.section,
-                    ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
-                  });
-                case "RequestedForkThread":
-                  return AppMessage.RequestedForkThread({ thread: event.thread });
-                case "RequestedSnoozeThread":
-                  return AppMessage.RequestedSnoozeThread({ thread: event.thread });
-                case "SnoozedThread":
-                  return AppMessage.RequestedNextThread({ thread: event.thread, wrap: true });
-                case "RequestedSettleThread":
-                  return AppMessage.RequestedSettleThread({ thread: event.thread });
-                case "RequestedUnsettleThread":
-                  return AppMessage.RequestedUnsettleThread({ thread: event.thread });
-                case "RequestedArchiveThread":
-                  return AppMessage.RequestedArchiveThread({ thread: event.thread });
-                case "RequestedMarkThreadUnread":
-                  return AppMessage.RequestedMarkThreadUnread({
-                    thread: event.thread,
-                  });
-                case "RequestedFindInThread":
-                  return AppMessage.RequestedFindInThread();
-                case "RequestedFindInPreview":
-                  return AppMessage.PressedShortcut({ command: "preview.find" });
-                case "RequestedOpenFile":
-                  return AppMessage.RequestedOpenFile({ path: event.path, line: event.line });
-                case "RequestedNavigate":
-                  return AppMessage.RequestedNavigateWorkspace({ target: event.target });
-                case "RequestedShowLinkedItems":
-                  return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
-                case "RequestedCopyReference":
-                  return AppMessage.RequestedCopyReference({ target: event.target });
-                case "RequestedCopyPanelReference":
-                  return AppMessage.RequestedCopyPanelReference();
-                case "RequestedShowSubagents":
-                  return AppMessage.RequestedShowSubagents({ thread: event.thread });
-                case "RequestedMoveThreadWorkspace":
-                  return AppMessage.RequestedThreadWorkspace({
-                    thread: event.thread,
-                    mode: "project",
-                  });
-                case "RequestedThreadHandoff":
-                  return AppMessage.RequestedThreadHandoff({ thread: event.thread });
-                case "RequestedAddThreadToGroup":
-                  return AppMessage.RequestedAddThreadToGroup({ thread: event.thread });
-              }
-            },
+            props: paletteProps(model.commandPaletteOpen && !paletteOpenInPopout(model)),
+            onEmit: paletteMessageOf,
           }),
       )
   );

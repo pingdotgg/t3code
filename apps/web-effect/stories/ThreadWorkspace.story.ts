@@ -6,14 +6,27 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { AppNoDeps } from "../src/components/App.ts";
+import { AppMessage, AppNoDeps } from "../src/components/App.ts";
+import {
+  ThreadPopoutArgs,
+  ThreadPopoutResult,
+  ThreadPopoutWindow,
+} from "../src/components/app/threadPopout.ts";
+import { CommandPaletteEvents } from "../src/components/palette/commandPaletteSchema.ts";
+import { ThreadViewEvents } from "../src/components/ThreadView.ts";
 import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
-import { DEFAULT_CAPABILITIES, type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
+import {
+  DEFAULT_CAPABILITIES,
+  type PlayAppOptions,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
 const HEBREW = "פרויקט";
@@ -258,4 +271,57 @@ it.effect(
         }),
       ),
     ),
+);
+
+/** The palette App hands the thread's pop-out window, which the test host never opens. */
+const popoutPalette = Effect.map(TestHost.TestHost, (test) => {
+  const popout = test.host.mounts().find((entry) => entry.mount.name === "ThreadPopoutWindow");
+  return (popout?.mount.args as ThreadPopoutArgs | undefined)?.palette;
+});
+
+it.effect(
+  "Move to project… in a thread's pop-out opens the picker in that window and keeps it there closed, so focus returns there, as apps/web (#68269)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const popped = { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") };
+      // Desktop only: the sidebar's "Pop out into window" item.
+      play.root.send(AppMessage.RequestedThreadPopout({ thread: popped, open: true }));
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Opened({ name: "t3-thread-popout:1" }),
+      );
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Emitted({
+          event: ThreadViewEvents.RequestedMoveThreadWorkspace({ mode: "project" }),
+        }),
+      );
+      // Not over the main window's thread.
+      yield* play.expect(picker).toBeAbsent();
+      const opened = yield* popoutPalette;
+      assert.strictEqual(opened?.open, true);
+      assert.strictEqual(opened?.mode, "move-thread");
+      assert.deepStrictEqual(opened?.moveThread?.thread, popped);
+
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.EmittedFromPalette({ event: CommandPaletteEvents.RequestedClose() }),
+      );
+      // Its dialog closes in place in the pop-out's document, which takes focus back.
+      assert.strictEqual((yield* popoutPalette)?.open, false);
+      yield* play.expect(picker).toBeAbsent();
+
+      // Asked again, then the window closes under it: the picker goes with it.
+      yield* play.mounted(
+        ThreadPopoutWindow,
+        ThreadPopoutResult.Emitted({
+          event: ThreadViewEvents.RequestedMoveThreadWorkspace({ mode: "project" }),
+        }),
+      );
+      assert.strictEqual((yield* popoutPalette)?.open, true);
+      yield* play.mounted(ThreadPopoutWindow, ThreadPopoutResult.Closed());
+      yield* play.expect(picker).toBeAbsent();
+      assert.strictEqual(play.root.model()?.commandPaletteOpen, false);
+    }).pipe(Effect.provide(appWith())),
 );

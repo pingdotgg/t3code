@@ -1,4 +1,5 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import * as Component from "effect/ui/Component";
 import * as Head from "effect/ui/Head";
 import * as Router from "effect/ui/Router";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -18,6 +19,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
+import { CommandPaletteEvents } from "../palette/commandPaletteSchema.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
 import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
 import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
@@ -26,10 +28,21 @@ import { trackPenPresses } from "../../lib/pressPointer.ts";
 
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
-// its own language, as an account page's root does. Its toasts and dialogs show in the main window.
+// its own language, as an account page's root does. Its toasts and most dialogs show in the main
+// window; App's command palette shows here when it opened for this thread here.
+
+const CommandPalette = Component.lazy("CommandPalette", () =>
+  import("../CommandPalette.ts").then((module) => module.CommandPalette),
+);
 
 const ThreadPopoutRootMessage = UiSchema.TaggedEnum({
   EmittedFromThread: { event: ThreadViewEvents },
+  EmittedFromPalette: { event: CommandPaletteEvents },
+});
+
+const ThreadPopoutRootEvents = UiSchema.TaggedEnum({
+  Thread: { event: ThreadViewEvents },
+  Palette: { event: CommandPaletteEvents },
 });
 
 const ThreadPopoutRoot = Html.component({
@@ -37,16 +50,21 @@ const ThreadPopoutRoot = Html.component({
   props: ThreadPopoutArgs,
   model: Schema.Null,
   message: ThreadPopoutRootMessage,
-  events: ThreadViewEvents,
+  events: ThreadPopoutRootEvents,
 }).make({
   init: () => null,
-  update: ($, { event }) => $.emit(event),
+  update: ($, message) =>
+    $.emit(
+      message._tag === "EmittedFromThread"
+        ? ThreadPopoutRootEvents.Thread({ event: message.event })
+        : ThreadPopoutRootEvents.Palette({ event: message.event }),
+    ),
   // The window's name in the OS is the thread's title.
   head: ({ props }) => [
     Head.title(props.broadcasting ? APP_NAME : (props.view.fallbackThread?.title ?? "")),
   ],
   view: (h) => {
-    const { view, primary, locale, broadcasting } = h.props;
+    const { view, primary, locale, broadcasting, palette } = h.props;
     const props = { ...view, onScreen: true };
     const onEmit = (event: ThreadViewEvents) =>
       ThreadPopoutRootMessage.EmittedFromThread({ event });
@@ -55,13 +73,17 @@ const ThreadPopoutRoot = Html.component({
       props: { locale },
       view: () =>
         Toast.ForwardingOwners(h, () =>
-          h.div
-            .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
-            .children(
-              primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
-              isElectron && QuitHoldOverlay(h, {}),
-              broadcasting && h.div.attr("hidden", "").onMount(MaskBroadcastText({})),
-            ),
+          h.div.class("flex h-dvh min-h-0 flex-col bg-background text-foreground").children(
+            primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
+            isElectron && QuitHoldOverlay(h, {}),
+            broadcasting && h.div.attr("hidden", "").onMount(MaskBroadcastText({})),
+            palette !== undefined &&
+              CommandPalette(h, {
+                key: "command-palette",
+                props: palette,
+                onEmit: (event) => ThreadPopoutRootMessage.EmittedFromPalette({ event }),
+              }),
+          ),
         ),
     });
   },
@@ -237,7 +259,13 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       child.document.body.appendChild(container);
       const root = yield* BrowserHost.mountEffect(ThreadPopoutRoot, args, container, {
         key: name,
-        onEmit: (event) => Queue.offerUnsafe(queue, ThreadPopoutResult.Emitted({ event })),
+        onEmit: (emitted) =>
+          Queue.offerUnsafe(
+            queue,
+            emitted._tag === "Thread"
+              ? ThreadPopoutResult.Emitted({ event: emitted.event })
+              : ThreadPopoutResult.EmittedFromPalette({ event: emitted.event }),
+          ),
       });
       let seq = args.view.request?.seq;
       yield* Effect.forkScoped(
