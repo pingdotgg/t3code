@@ -215,6 +215,18 @@ export function newProviderInstanceIdProblem(
     : null;
 }
 
+// Reusing a name or instance ID after removal must not reopen the old Claude login.
+export function newClaudeAccountConfig(
+  uuid: string,
+  config: Record<string, unknown> | undefined,
+  homeLocked: boolean | undefined,
+): Record<string, unknown> {
+  // A folder copied into the draft can become managed when another environment is selected.
+  const { homePath, ...rest } = config ?? {};
+  if (homeLocked || homePath === "") return rest;
+  return { ...rest, homePath: homePath ?? `~/.claude-t3/${uuid}` };
+}
+
 const CHATGPT_NAME_PREFIX = "ChatGPT - ";
 
 export const newChatGptAccountId = (uuid: string) => ProviderInstanceId.make(`codex_${uuid}`);
@@ -655,6 +667,8 @@ const isBlankVariable = ({ form }: NewProviderVariable): boolean =>
 
 interface NewProviderEntry {
   readonly draft: NewProviderDraft;
+  /** Stable while editing, separate from user input so choosing Claude alone isn't an edit. */
+  readonly claudeAccountId?: string;
   /** The provider's own text settings as typed, valid or not. */
   readonly texts: ProviderInstanceDraft;
   /** Whether the user typed a name. Until then it follows what the environments have. */
@@ -693,6 +707,7 @@ export function chooseNewProvider(
       ...form.drafts,
       [key]: form.drafts[key] ?? {
         draft: newProviderDraft(option, uuid, resolve),
+        ...(option.driverKind === "claudeAgent" ? { claudeAccountId: uuid() } : {}),
         texts: EMPTY_PROVIDER_DRAFT,
         named: false,
         variables: [],
@@ -1038,6 +1053,16 @@ export function newProviderView(
   const needsName = !chatGpt && taken.has(defaultInstanceIdForDriver(driver));
   const draft: NewProviderDraft = {
     ...shown.draft,
+    config:
+      shown.claudeAccountId === undefined
+        ? shown.draft.config
+        : newClaudeAccountConfig(
+            shown.claudeAccountId,
+            shown.draft.config,
+            ready.some(({ config }) =>
+              managedInstanceLocks(config.managedPolicy, driver)?.configKeys.has("homePath"),
+            ),
+          ),
     label: shown.named || !needsName ? shown.draft.label : "",
   };
   const describe = (edited: NewProviderDraft) =>

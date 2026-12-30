@@ -6,6 +6,7 @@ import {
   acpManualProblems,
   defaultNewProviderName,
   NEW_PROVIDER_DEFINITIONS,
+  newClaudeAccountConfig,
   newProviderInstance,
   newProviderInstanceId,
   newProviderInstanceIdProblem,
@@ -38,7 +39,7 @@ import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -320,6 +321,7 @@ export function AddProviderInstanceDialog({
     choice.kind === "provider" ? choice.driver : CODEX_DRIVER_KIND,
   );
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [claudeAccountId] = useState(randomUUID);
   const [codexAccount, setCodexAccount] = useState<"cli" | "chatgpt">("cli");
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -391,8 +393,13 @@ export function AddProviderInstanceDialog({
           : gt`Enter the agent's ID as the ACP Registry lists it, such as ${{ example: "devin" }}.`
       : null;
 
-  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
+  const homeLocked = driverLocks?.configKeys.has("homePath");
+  const config =
+    driver === "claudeAgent"
+      ? newClaudeAccountConfig(claudeAccountId, draft.config, homeLocked)
+      : draft.config;
+  // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const choosesCodexAccount =
     driver === CODEX_DRIVER_KIND &&
     offerChatGptAccount &&
@@ -455,7 +462,7 @@ export function AddProviderInstanceDialog({
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: id,
-      instance: newProviderInstance({ ...draft, driver, label }),
+      instance: newProviderInstance({ ...draft, driver, label, config }),
     });
     setIsSaving(false);
     if (result._tag === "Failure") {
@@ -522,7 +529,11 @@ export function AddProviderInstanceDialog({
           ? gt`Local command`
           : gt`Registry ID`;
   const managedFields = driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason };
-  const setConfig = (config: Record<string, unknown> | undefined) => updateDraft({ config });
+  const setConfig = (next: Record<string, unknown> | undefined) => {
+    // The form omits cleared fields. Remember an explicit choice to share the CLI default.
+    const cleared = driver === "claudeAgent" && !homeLocked && next?.homePath === undefined;
+    updateDraft({ config: cleared ? { ...next, homePath: "" } : next });
+  };
 
   return (
     <Dialog
@@ -781,7 +792,7 @@ export function AddProviderInstanceDialog({
                           deriveProviderSettingsFields(definition, undefined, m).length > 0 ? (
                             <ProviderSettingsForm
                               definition={definition}
-                              value={draft.config}
+                              value={config}
                               idPrefix={`add-provider-${key}`}
                               onChange={setConfig}
                               managed={managedFields}

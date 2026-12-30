@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { settleFormSave, startFormSave } from "./environmentForm.ts";
 import {
   addProviderTo,
+  applyNewProviderInstance,
   chooseAcpAgent,
   chooseNewProvider,
   newProviderOptions,
@@ -65,6 +66,47 @@ const view = (form: NewProviderForm, ...environments: ProvidersEnvironment[]) =>
   newProviderView(form, environments)!;
 
 describe("new provider", () => {
+  it("keeps new Claude logins separate even when an account name is reused", () => {
+    const mac = environment("mac");
+    const add = (id: string) => {
+      const form = chooseNewProvider(newProviderForm([mac]), claude, () => id);
+      expect(hasNewProviderInput(form, [mac])).toBe(false);
+      return updateNewProvider(form, { label: "Work" });
+    };
+    const form = add("first");
+    const first = view(form, mac).sent!;
+    expect(first.instance.config).toEqual({ homePath: "~/.claude-t3/first" });
+    expect(view(form, mac).sent).toEqual(first);
+    const cleared = updateNewProviderText(form, first.instance, "config.homePath", "");
+    expect(view(cleared, mac).sent!.instance.config).toBeUndefined();
+    expect(view(add("second"), mac).sent?.instance.config).toEqual({
+      homePath: "~/.claude-t3/second",
+    });
+
+    const managed = {
+      ...mac,
+      config: {
+        ...mac.config!,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { providers: { lockedInstanceFields: { claudeAgent: ["config.homePath"] } } },
+        },
+      },
+    };
+    expect(view(form, managed).sent!.instance.config).toBeUndefined();
+    const edited = applyNewProviderInstance(form, {
+      ...first.instance,
+      config: { homePath: "~/.claude-t3/first", idleCompaction: "off" },
+    });
+    expect(view(edited, managed).sent!.instance.config).toEqual({ idleCompaction: "off" });
+    const unlocked = applyNewProviderInstance(form, view(edited, managed).sent!.instance);
+    expect(view(unlocked, mac).sent!.instance.config).toEqual({
+      homePath: "~/.claude-t3/first",
+      idleCompaction: "off",
+    });
+  });
+
   it("adds a signed-in config folder as another account, with an ID free on every environment", () => {
     const work = { driver: claude.driverKind, displayName: "Work" };
     const mac = environment("mac");

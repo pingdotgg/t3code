@@ -172,6 +172,8 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await choose("Claude");
     await click("Next");
     await click("Advanced");
+    const homePath = input("#add-provider-claudeAgent-homePath").value;
+    expect(homePath).toMatch(/^~\/\.claude-t3\/[^/]+$/);
     await type("#add-provider-instance-id", "1 bad id");
     await click("Advanced");
     await click("Add provider");
@@ -192,7 +194,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
         driver: "claudeAgent",
         enabled: true,
         displayName: "Claude 2",
-        config: { binaryPath: "/opt/claude" },
+        config: { homePath, binaryPath: "/opt/claude" },
       },
     });
     expect(actions.onOpenChange).not.toHaveBeenCalled();
@@ -201,6 +203,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Back");
     await click("Next");
     expect(input("#add-provider-instance-id").value).toBe("claude_work");
+    expect(input("#add-provider-claudeAgent-homePath").value).toBe(homePath);
   });
 
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
