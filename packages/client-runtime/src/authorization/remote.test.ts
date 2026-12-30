@@ -343,8 +343,8 @@ describe("remote environment authorization", () => {
       expect(attempts).toHaveLength(1);
       yield* TestClock.adjust(Duration.millis(1));
       expect(attempts).toHaveLength(2);
-      // Without this, Chrome holds the second GET until the first one settles.
-      expect(attempts.map(({ cache }) => cache)).toEqual(["no-store", "no-store"]);
+      // Chrome holds a second cacheable GET until the first one settles.
+      expect(attempts.map(({ cache }) => cache)).toEqual([undefined, "no-store"]);
 
       // A failure after the hedge starts must not cancel the attempt that is about to succeed.
       attempts[0]?.reject(new TypeError("Network request failed"));
