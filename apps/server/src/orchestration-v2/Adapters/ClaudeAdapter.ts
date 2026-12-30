@@ -11354,8 +11354,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return liveQuery;
         });
 
-        // Only sources provably shared across all projects map to projectId: null.
-        // Read `source` alone (never `scope`) so mcpServerStatus and system/init stay symmetric on older CLIs.
+        // `scope` says the same but is missing from init, so a failure read from it on a CLI
+        // without `source` would never be cleared by the next healthy init.
         const isEveryProjectMcpSource = (source: string | undefined) =>
           source === "user" || source === "managed" || source === "enterprise";
 

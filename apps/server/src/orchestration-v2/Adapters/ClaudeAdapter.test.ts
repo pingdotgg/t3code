@@ -6753,12 +6753,11 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
-        // User/managed agent servers share one environment-wide failure across projects and clear on init or status
+        // Claude's user and managed servers load in every project; both init and status say so.
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
             const misc = ProjectId.make("project-misc");
-            const skills = ProjectId.make("project-skills");
             const other = ProjectId.make("project-other");
 
             const hMisc = yield* makeClaudeHarness({
@@ -6792,27 +6791,6 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             );
             yield* hMisc.finishTurn();
 
-            const hSkills = yield* makeClaudeHarness({
-              threadId: ThreadId.make("thread-skills"),
-              query: {
-                mcp: {
-                  mcpServerStatus: Effect.succeed([
-                    { name: "user-docs", status: "failed", scope: "user", source: "user" },
-                  ]),
-                },
-              },
-            });
-            yield* sessions.set(
-              makeMcpSession(hSkills.threadId, { mcpProject: { id: skills, servers: new Set() } }),
-            );
-            yield* hSkills.startTurn("Two");
-            yield* hSkills.claude.emitAndWait(
-              F.init({
-                mcp_servers: [{ name: "user-docs", status: "failed", source: "user" }],
-              }),
-            );
-            yield* hSkills.finishTurn();
-
             assert.deepEqual(
               (yield* sessions.startupFailures).map(({ name, definedBy, projectId }) => [
                 name,
@@ -6828,10 +6806,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ],
             );
 
-            // Once both failing threads unload, a healthy init (user) or settled mcpServerStatus (managed)
-            // from any project clears only the global rows.
             yield* sessions.clear(hMisc.threadId);
-            yield* sessions.clear(hSkills.threadId);
             const hOther = yield* makeClaudeHarness({
               threadId: ThreadId.make("thread-other"),
               query: {

@@ -113,7 +113,7 @@ export interface StartupLoad {
 export interface StartupReportOptions {
   readonly settings?: ServerSettings | undefined;
   readonly load?: Readonly<StartupLoad> | undefined;
-  /** Agent-defined server loaded from a user/machine scope shared across all projects. */
+  /** The agent loads this server in every project, so its failure isn't the reporting project's. */
   readonly everyProject?: boolean | undefined;
 }
 
@@ -362,18 +362,20 @@ const make = Effect.gen(function* () {
   /**
    * The row for the threads still waiting: `row` itself when what it shows still holds, none when
    * nobody waits. A thread that is no longer loaded on the instance reports again when it next
-   * loads, so only `reporter`, whose report this is, may wait without a session.
+   * loads, so by default only loaded threads wait.
    */
   const shownFailure = (
     row: StartupFailureScope | StartupFailure,
     waiting: WaitingThreads,
     sessions: ThreadStoreState["sessions"],
-    reporter?: ThreadId,
+    stillWaits = (threadId: ThreadId, _thread: WaitingThread) =>
+      isLoaded(threadId, waiting, row.instanceId, sessions),
   ): StartupFailure | undefined => {
     // The row offers the latest sign-in, since a thread's plain failure can't use another's.
     let shown: StartupStatus | undefined;
-    for (const [threadId, { status }] of waiting.threads) {
-      if (threadId !== reporter && !isLoaded(threadId, waiting, row.instanceId, sessions)) {
+    for (const [threadId, thread] of waiting.threads) {
+      const { status } = thread;
+      if (!stillWaits(threadId, thread)) {
         waiting.threads.delete(threadId);
       } else if (status.signIn !== undefined || shown?.signIn === undefined) {
         shown = status;
@@ -441,72 +443,39 @@ const make = Effect.gen(function* () {
             : sessionProjectId;
         yield* SubscriptionRef.updateSome(failures, (current) => {
           if (load?.ended) return Option.none();
-          let changed = false;
-          const cleaned =
-            definedBy !== "agent"
-              ? current
-              : current.flatMap((entry) => {
-                  if (
-                    entry.instanceId !== instanceId ||
-                    entry.name !== name ||
-                    entry.definedBy !== "agent" ||
-                    entry.projectId === projectId
-                  )
-                    return [entry];
-                  const otherWaiting = waitingThreads.get(entry);
-                  if (otherWaiting === undefined) return [entry];
-                  let pruned = otherWaiting.threads.delete(threadId);
-                  // Same project, other scope: drop unloaded waiters from this project only,
-                  // preserving loaded threads and waiters from other projects.
-                  if (sessionProjectId !== null) {
-                    for (const [waiterId, waiter] of otherWaiting.threads) {
-                      if (
-                        waiter.projectId === sessionProjectId &&
-                        !isLoaded(waiterId, otherWaiting, instanceId, sessions)
-                      ) {
-                        otherWaiting.threads.delete(waiterId);
-                        pruned = true;
-                      }
-                    }
-                  }
-                  if (!pruned) return [entry];
-                  if (
-                    otherWaiting.shownBy !== undefined &&
-                    otherWaiting.threads.has(otherWaiting.shownBy)
-                  )
-                    return [entry];
-                  let shown: StartupStatus | undefined;
-                  for (const [waiterId, { status: waiterStatus }] of otherWaiting.threads) {
-                    if (waiterStatus.signIn !== undefined || shown?.signIn === undefined) {
-                      shown = waiterStatus;
-                      otherWaiting.shownBy = waiterId;
-                    }
-                  }
-                  if (shown === undefined) {
-                    changed = true;
-                    return [];
-                  }
-                  if (sameStatus(entry, shown)) return [entry];
-                  const updated: StartupFailure = {
-                    instanceId: entry.instanceId,
-                    name: entry.name,
-                    definedBy: entry.definedBy,
-                    projectId: entry.projectId,
-                    ...shown,
-                  };
-                  waitingThreads.set(updated, otherWaiting);
-                  changed = true;
-                  return [updated];
-                });
-          const unchanged = changed ? Option.some(cleaned) : Option.none();
-          const index = cleaned.findIndex(
+          // A server moved between the user's and the project's config leaves its old row behind.
+          // Only this project's threads leave that row: the others may still load the old server.
+          const rows = current.flatMap((row) => {
+            const waiting = waitingThreads.get(row);
+            if (
+              waiting === undefined ||
+              definedBy !== "agent" ||
+              row.definedBy !== "agent" ||
+              row.instanceId !== instanceId ||
+              row.name !== name ||
+              row.projectId === projectId
+            )
+              return [row];
+            const stillWaits = (waitingThreadId: ThreadId, thread: WaitingThread) =>
+              waitingThreadId !== threadId &&
+              (thread.projectId !== sessionProjectId ||
+                isLoaded(waitingThreadId, waiting, instanceId, sessions));
+            return Array.from(waiting.threads).every((entry) => stillWaits(...entry))
+              ? [row]
+              : (shownFailure(row, waiting, sessions, stillWaits) ?? []);
+          });
+          const unchanged =
+            rows.length === current.length && rows.every((row, index) => row === current[index])
+              ? Option.none()
+              : Option.some(rows);
+          const index = rows.findIndex(
             (entry) =>
               entry.instanceId === instanceId &&
               entry.name === name &&
               entry.definedBy === definedBy &&
               entry.projectId === projectId,
           );
-          const row = cleaned[index];
+          const row = rows[index];
           if (row === undefined && status === null) return unchanged;
           const waiting: WaitingThreads = (row && waitingThreads.get(row)) ?? {
             threads: new Map(),
@@ -535,11 +504,14 @@ const make = Effect.gen(function* () {
             row ?? { instanceId, name, definedBy, projectId },
             waiting,
             sessions,
-            threadId,
+            // The reporter may wait without a session.
+            (waitingThreadId) =>
+              waitingThreadId === threadId ||
+              isLoaded(waitingThreadId, waiting, instanceId, sessions),
           );
           if (next === row) return unchanged;
-          if (next === undefined) return Option.some(cleaned.toSpliced(index, 1));
-          return Option.some(row === undefined ? [...cleaned, next] : cleaned.with(index, next));
+          if (next === undefined) return Option.some(rows.toSpliced(index, 1));
+          return Option.some(row === undefined ? [...rows, next] : rows.with(index, next));
         });
       },
     ),
