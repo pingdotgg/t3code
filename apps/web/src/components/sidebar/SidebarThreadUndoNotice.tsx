@@ -8,6 +8,7 @@ import {
   undoLatestThreadAction,
   useThreadUndoNotice,
 } from "../../hooks/showThreadUndoNotice";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
@@ -60,6 +61,7 @@ const SHORT_SUMMARY = {
 export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const isTouch = useMediaQuery({ pointer: "coarse" });
   const m = useMessages();
   // Short enough to fit beside the utility icons; screen readers hear the full summary.
   const summary = notice ? m(SHORT_SUMMARY[notice.action]({ count: notice.count })) : null;
@@ -93,7 +95,7 @@ export function SidebarThreadUndoNotice() {
               clipped space; once the label is too wide it wraps away and the icon shows. */}
           <span className="flex h-6 min-w-0 flex-wrap justify-end overflow-hidden">
             <Undo2Icon className="-ml-4 h-6 w-4 @max-[1rem]:invisible" />
-            <span>{threadUndoLabel(keybindings, m)}</span>
+            <span>{threadUndoLabel(keybindings, isTouch, m)}</span>
           </span>
         </InlineButton>
         <span>{text}</span>
