@@ -28,7 +28,7 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
-/** Branch lookups the running periodic sweep plans, before cache hits; 0 outside one. */
+/** Branch lookups planned for this project in a periodic sweep, before cache hits. */
 export const BranchSweepSize = Context.Reference<number>(
   "@t3tools/source-control-core/server/SourceControlRateLimit/BranchSweepSize",
   { defaultValue: () => 0 },

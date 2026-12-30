@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2DomainEvent,
@@ -323,13 +323,17 @@ export const make = Effect.gen(function* () {
       })),
     );
 
-    const sweepSize =
-      request.threadId === null && !request.backfill
-        ? [...groups].filter(
-            ([key, group]) =>
-              group[0]!.branch !== null && (!scheduled.has(key) || scheduledLookups.has(key)),
-          ).length
-        : 0;
+    const isDue = (key: string) => !scheduled.has(key) || scheduledLookups.has(key);
+    // A project with no usable remote must not lengthen another project's batch window.
+    const sweepSizes = new Map<ProjectId, number>();
+    if (request.threadId === null && !request.backfill) {
+      for (const [key, group] of groups) {
+        const { projectId, branch } = group[0]!;
+        if (branch !== null && isDue(key)) {
+          sweepSizes.set(projectId, (sweepSizes.get(projectId) ?? 0) + 1);
+        }
+      }
+    }
     yield* Effect.forEach(
       groups,
       ([key, group]) =>
@@ -337,7 +341,7 @@ export const make = Effect.gen(function* () {
           const first = group[0]!;
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
-          if (scheduled.has(key) && !scheduledLookups.has(key)) return;
+          if (!isDue(key)) return;
           const { project: resolvedProject, repository } =
             yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
               refresh: request.refresh,
@@ -357,7 +361,7 @@ export const make = Effect.gen(function* () {
                     Effect.provideService(
                       SourceControlRateLimit.BranchSweepSize,
                       // A finished turn's lookup waits for this sweep, so stop trading time for quota.
-                      queuedThreadRequests.size === 0 ? sweepSize : 0,
+                      queuedThreadRequests.size === 0 ? (sweepSizes.get(first.projectId) ?? 0) : 0,
                     ),
                   );
           if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);

@@ -21,6 +21,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -316,6 +317,60 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       Path.layer,
     );
   };
+
+  it.effect("only counts the current project's due branches when widening a periodic sweep", () =>
+    Effect.gen(function* () {
+      const projects = [
+        defaultProject(),
+        defaultProject({ id: ProjectId.make("other"), workspaceRoot: "/other" }),
+      ];
+      const linked = (id: string, projectId: ProjectId, branch: string | null) =>
+        makeThread(id, {
+          projectId,
+          branch,
+          branchPullRequest: {
+            projectId,
+            repository: "acme/project",
+            number: 42,
+            url: "https://github.com/acme/project/pull/42",
+          },
+        });
+      const threads = [
+        linked("first", projects[0]!.id, "one"),
+        linked("second", projects[0]!.id, "two"),
+        linked("cleanup", projects[0]!.id, null),
+        linked("third", projects[1]!.id, "three"),
+      ];
+      const sizes = new Map<string, number>();
+      const sweeps = yield* Queue.unbounded<void>();
+      const dependencies = makeHarnessLayer({
+        projects,
+        threads,
+        forwardDispatch: false,
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: ({ branch }) =>
+            Effect.gen(function* () {
+              sizes.set(branch, yield* SourceControlRateLimit.BranchSweepSize);
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(Object.fromEntries(sizes)).toEqual({ one: 0, two: 0, three: 0 });
+        sizes.clear();
+        yield* TestClock.adjust("1 minute");
+        yield* service.drain;
+        expect(Object.fromEntries(sizes)).toEqual({ one: 2, two: 2, three: 1 });
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
 
   it.effect("does not sweep branch pull requests while no client is connected", () =>
     Effect.gen(function* () {
