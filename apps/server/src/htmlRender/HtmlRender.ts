@@ -622,6 +622,7 @@ const make = Effect.gen(function* () {
             if (heights.length === MEASURE_WIDTHS.length) return Effect.succeed("");
             return Effect.fail(
               new HeadlessChrome.HtmlRenderBrowserError({
+                stage: "timeout",
                 reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
               }),
             );

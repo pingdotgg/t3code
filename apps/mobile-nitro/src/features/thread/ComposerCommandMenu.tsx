@@ -75,11 +75,19 @@ import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { memo, useEffect, useLayoutEffect, useState } from "react";
+import { createContext, memo, use, useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import {
+  List,
+  ListDataSource,
+  type ListRenderers,
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  View,
+} from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
@@ -119,6 +127,9 @@ const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
 const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
+// Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
+const MAX_PLAIN_ROWS = 50;
+const ESTIMATED_ROW_HEIGHT = 40;
 
 type CommandItem =
   | {
@@ -772,6 +783,59 @@ function Row(props: {
   );
 }
 
+type MenuRows = {
+  row: {
+    readonly item: CommandItem;
+    readonly slashSkill: boolean;
+    readonly isFirst: boolean;
+  };
+};
+
+const SelectContext = createContext<(item: CommandItem) => void>(() => {});
+
+function MenuRow({ item, slashSkill, isFirst }: MenuRows["row"]) {
+  const theme = useTheme();
+  const select = use(SelectContext);
+  return (
+    <View>
+      {isFirst ? null : <View layout={{ height: 1 }} style={{ background: theme.border }} />}
+      <Row item={item} slashSkill={slashSkill} onPress={() => select(item)} />
+    </View>
+  );
+}
+
+const menuRenderers: ListRenderers<MenuRows> = {
+  row: ({ item }) => <MenuRow {...item.data} />,
+};
+
+/** A long result list, mounting only the rows near its viewport. */
+function VirtualizedRows(props: { readonly rows: ReadonlyArray<MenuRows["row"]> }) {
+  const [source] = useState(
+    () =>
+      new ListDataSource<MenuRows>({
+        // Rows are rebuilt on every render of the menu; unchanged ones keep their native cells.
+        isContentEqualByType: {
+          row: (left, right) =>
+            left.data.item === right.data.item &&
+            left.data.slashSkill === right.data.slashSkill &&
+            left.data.isFirst === right.data.isFirst,
+        },
+      }),
+  );
+  // The native List owns its rows outside React; a layout effect fills it in the frame that mounts it.
+  useLayoutEffect(() => {
+    source.replaceData(props.rows.map((row) => ({ type: "row", key: row.item.id, data: row })));
+  }, [source, props.rows]);
+  return (
+    <List
+      dataSource={source}
+      renderers={menuRenderers}
+      estimatedItemSize={ESTIMATED_ROW_HEIGHT}
+      layout={{ flex: undefined, height: MAX_LIST_HEIGHT }}
+    />
+  );
+}
+
 function MenuPopover(props: {
   readonly threadRef: ScopedThreadRef;
   readonly draftKey: string;
@@ -820,7 +884,7 @@ function MenuPopover(props: {
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
     trigger.kind === "path" && trigger.query.trim() !== ""
-      ? environmentThreadShells.threadShellsAtom
+      ? environmentThreadShells.visibleThreadShellsAtom
       : NO_SHELLS,
   );
   const projects = useAtomValue(
@@ -1012,6 +1076,11 @@ function MenuPopover(props: {
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
     if (item.type === "command" && item.command === "wrapped") navigation.navigate("Wrapped");
   };
+  const rows = items.map((item, index) => ({
+    item,
+    slashSkill: trigger.kind === "slash-command" && item.type === "skill",
+    isFirst: index === 0,
+  }));
   return (
     <View
       style={{
@@ -1042,22 +1111,19 @@ function MenuPopover(props: {
         </Text>
       )}
       {pullRequestNotice === null ? (
-        <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
-          <ScrollViewContent>
-            {items.map((item, index) => (
-              <View key={item.id}>
-                {index === 0 ? null : (
-                  <View layout={{ height: 1 }} style={{ background: theme.border }} />
-                )}
-                <Row
-                  item={item}
-                  slashSkill={trigger.kind === "slash-command" && item.type === "skill"}
-                  onPress={() => select(item)}
-                />
-              </View>
-            ))}
-          </ScrollViewContent>
-        </ScrollView>
+        <SelectContext value={select}>
+          {rows.length > MAX_PLAIN_ROWS ? (
+            <VirtualizedRows rows={rows} />
+          ) : (
+            <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
+              <ScrollViewContent>
+                {rows.map((row) => (
+                  <MenuRow key={row.item.id} {...row} />
+                ))}
+              </ScrollViewContent>
+            </ScrollView>
+          )}
+        </SelectContext>
       ) : (
         <Text
           fontSize={12}

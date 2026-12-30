@@ -681,11 +681,40 @@ it.effect("record reads restrict provider histories to delivery identities", () 
         { ownerNodeId, lastRunOrdinal: null, firstRunOrdinal: 2 },
       ),
     });
+    // Step retention can delete a subagent's node, so its record alone must name the owner's thread.
+    for (const [name, owner] of [
+      ["task-owned", threadId],
+      ["foreign-task-owned", ThreadId.make("thread:delivery-identities:other")],
+    ] as const) {
+      const taskId = NodeId.make(`node:delivery-identities:${name}`);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id, thread_id, parent_node_id, provider, origin, status, updated_at, payload_json)
+        VALUES (${taskId}, ${owner}, ${ownerNodeId}, 'codex', 'provider_native', 'completed', '', '{}')
+      `;
+      yield* store.apply({
+        id: EventId.make(`event:delivery-identities:${name}`),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: makeProviderThread(
+          ThreadId.make("thread:delivery-identities:child"),
+          ProviderThreadId.make(`provider-thread:${name}`),
+          now,
+          { ownerNodeId: taskId, lastRunOrdinal: null, firstRunOrdinal: 3 },
+        ),
+      });
+    }
     assert.deepEqual(
       (yield* store.getThreadRecords(threadId, ["providerThreads"])).providerThreads.map(
         (row) => row.id,
       ),
-      ["provider-thread:history", "provider-thread:selected", "provider-thread:owned"],
+      [
+        "provider-thread:history",
+        "provider-thread:selected",
+        "provider-thread:owned",
+        "provider-thread:task-owned",
+      ],
     );
     // Unselected history must not be decoded, even if its payload is unreadable.
     yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{}'
@@ -2773,6 +2802,8 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         // A shared session can hold every provider thread of the server: read no row of either table.
         "SEARCH shared USING COVERING INDEX orchestration_v2_projection_provider_threads_session_idx (provider_session_id=?)",
         "USING COVERING INDEX orchestration_v2_projection_subagents_provider_thread_idx (provider_thread_id=? AND thread_id=?)",
+        // The same for the owner of every owned provider thread.
+        "SEARCH owner_task USING COVERING INDEX orchestration_v2_projection_subagents_id_thread_idx (subagent_id=?)",
         ...unsettledTaskSeeks,
       ],
     ],
@@ -5849,9 +5880,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(yield* read, page);
       }
       {
+        // A long tail of commands must not turn finding one message into a scan of the tail.
+        yield* sql`
+          WITH RECURSIVE tail(n) AS (VALUES(1001) UNION ALL SELECT n+1 FROM tail WHERE n < 5096)
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+          ) SELECT 'tail:' || n, ${threadId}, n, 'command_execution', 'completed', ${nowIso}, '{}'
+          FROM tail`;
+        const start = pageStatements.length;
+        const latest = yield* recordPageStatements(
+          projectionStore.getTimelinePage(threadId, {
+            view: "messages",
+            beforePosition: Number.POSITIVE_INFINITY,
+            limit: 1,
+          }),
+        );
+        assert.deepEqual(
+          latest.items.map((row) => row.position),
+          [999],
+        );
         const pagePath = "file:/history-page-steps?vfs=memdb";
         using copy = new NodeSqlite.DatabaseSync(pagePath);
         yield* sql`VACUUM INTO ${pagePath}`;
+        yield* sql`DELETE FROM orchestration_v2_projection_turn_items
+          WHERE thread_id = ${threadId} AND turn_item_id LIKE 'tail:%'`;
         // Only statements that count positions may grow with the history, and those read an
         // index alone. Every other statement costs the same when the rows below the page are gone.
         const countsPositions = ([query]: readonly [string, ReadonlyArray<unknown>]) =>
@@ -5867,19 +5919,29 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             `${query}\n${plan.join("\n")}`,
           );
         }
-        const rowReads = pageStatements.filter((statement) => !countsPositions(statement));
-        const rowReadSteps = () =>
-          rowReads.reduce((steps, [query, params]) => {
+        const stepsFor = (reads: typeof pageStatements) =>
+          reads.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
             statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
             return steps + statement.stat("vmStep");
           }, 0);
-        const fullSteps = rowReadSteps();
+        const counts = pageStatements.slice(start).filter(countsPositions);
+        const tailSteps = stepsFor(counts);
+        const trimTail = copy.prepare(
+          "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND ordinal > ?",
+        );
+        trimTail.run(threadId, 3048);
+        assert.isAtMost(tailSteps, stepsFor(counts) * 1.1);
+        trimTail.run(threadId, 1000);
+        const rowReads = pageStatements
+          .slice(0, start)
+          .filter((statement) => !countsPositions(statement));
+        const fullSteps = stepsFor(rowReads);
         assert.isAbove(fullSteps, 0);
         copy.exec(
           "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 400",
         );
-        assert.isAtMost(fullSteps, rowReadSteps() * 1.1);
+        assert.isAtMost(fullSteps, stepsFor(rowReads) * 1.1);
       }
       // Rows that a rolled-back run hides below the page still shift every position above them.
       const setOldRunStatus = (status: "rolled_back" | "completed") => sql`
@@ -6433,6 +6495,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         using copy = new NodeSqlite.DatabaseSync(copyPath);
         yield* sql`VACUUM INTO ${copyPath}`;
         assert.isNotEmpty(windowStatements);
+        assert.isFalse(windowStatements.some(([query]) => query.includes("visible_tail")));
         const windowSteps = () =>
           windowStatements.reduce((steps, [query, params]) => {
             const statement = copy.prepare(query);
@@ -8205,18 +8268,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       );
       for (const excludeLocalSubagents of [false, true]) {
         const visible = excludeLocalSubagents ? expected.filter((id) => id !== childId) : expected;
-        for (let cursor = 0; cursor <= visible.length; cursor++) {
-          const page = yield* projectionStore.listActiveThreadPage({
-            projectId,
-            cursor,
-            limit: 1,
-            excludeLocalSubagents,
-          });
-          assert.equal(page.total, visible.length);
-          assert.deepEqual(
-            page.threads.map(({ id }) => id),
-            visible.slice(cursor, cursor + 1),
-          );
+        for (const limit of [1, 10]) {
+          for (let cursor = 0; cursor <= visible.length; cursor++) {
+            const page = yield* projectionStore.listActiveThreadPage({
+              projectId,
+              cursor,
+              limit,
+              excludeLocalSubagents,
+            });
+            assert.equal(page.total, visible.length);
+            assert.deepEqual(
+              page.threads.map(({ id }) => id),
+              visible.slice(cursor, cursor + limit),
+            );
+          }
         }
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
