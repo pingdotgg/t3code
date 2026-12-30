@@ -1115,11 +1115,28 @@ async function resolveAntigravityInvokeRecord(
 }
 
 const BACKGROUND_TASK_ID = /^(?:([A-Za-z0-9-]{1,64})\/)?task-(\d{1,9})$/;
+const DONE_STEP_STATUS = 3;
 const stepToolCallId = safely((payload) =>
   text(message(message(payload, STEP_METADATA), METADATA_TOOL_CALL), 1),
 );
 
 /** agy names a background task after the session step that started it; that step has the call id. */
+function backgroundTaskToolCallId(
+  database: NodeSqlite.DatabaseSync,
+  stepIdx: number,
+  options?: { readonly excludeFinished: boolean },
+) {
+  const payload = payloadOf(
+    database
+      .prepare(
+        `SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?
+         ${options?.excludeFinished ? `AND status IS NOT ${DONE_STEP_STATUS}` : ""}`,
+      )
+      .get(stepIdx, MAX_STEP_BYTES),
+  );
+  return payload === undefined ? undefined : stepToolCallId(payload);
+}
+
 export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
   "readAntigravityBackgroundTaskToolCallId",
 )(function* (input: {
@@ -1141,14 +1158,7 @@ export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
     if (file === undefined) return undefined;
     const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
     try {
-      const payload = payloadOf(
-        database
-          .prepare(
-            "SELECT step_payload FROM steps WHERE idx = ? AND step_format = 0 AND length(step_payload) <= ?",
-          )
-          .get(Number(parsed[2]), MAX_STEP_BYTES),
-      );
-      return payload === undefined ? undefined : stepToolCallId(payload);
+      return backgroundTaskToolCallId(database, Number(parsed[2]));
     } finally {
       database.close();
     }
@@ -1158,6 +1168,64 @@ export const readAntigravityBackgroundTaskToolCallId = Effect.fn(
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
 });
+
+const TASK_LOG_NAME = /^task-(\d{1,9})\.log$/;
+
+/**
+ * When unfinished background commands last wrote output after `since`, by tool call id. agy writes that
+ * output only to the task's log and never reports it over ACP.
+ */
+export const readAntigravityCommandOutputTimes = Effect.fn("readAntigravityCommandOutputTimes")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly since: number;
+  }) {
+    const read = async () => {
+      const times = new Map<string, number>();
+      if (!NATIVE_ID.test(input.sessionId)) return times;
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return times;
+      const tasks = await antigravityManagedPath(
+        profileRoot,
+        ["antigravity-acp", "brain", input.sessionId, ".system_generated", "tasks"],
+        "directory",
+      );
+      if (tasks === undefined) return times;
+      const written: Array<{ readonly stepIdx: number; readonly at: number }> = [];
+      for (const name of await NodeFSP.readdir(tasks.path)) {
+        const stepIdx = TASK_LOG_NAME.exec(name)?.[1];
+        if (stepIdx === undefined) continue;
+        const info = await NodeFSP.lstat(NodePath.join(tasks.path, name)).catch(() => undefined);
+        const at = info?.isFile() ? Math.floor(info.mtimeMs) : 0;
+        if (at > input.since) written.push({ stepIdx: Number(stepIdx), at });
+      }
+      if (written.length === 0) return times;
+      const file = await antigravityManagedPath(
+        profileRoot,
+        ["antigravity-acp", "conversations", `${input.sessionId}.db`],
+        "file",
+      );
+      if (file === undefined) return times;
+      const database = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+      try {
+        for (const { stepIdx, at } of written) {
+          const toolCallId = backgroundTaskToolCallId(database, stepIdx, {
+            excludeFinished: true,
+          });
+          if (toolCallId !== undefined) times.set(toolCallId, at);
+        }
+      } finally {
+        database.close();
+      }
+      return times;
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => new Map<string, number>()));
+  },
+);
 
 interface SubagentTranscript {
   readonly entries: ReadonlyArray<AcpSubagentTranscriptEntry>;

@@ -39,6 +39,7 @@ import {
   makeAntigravitySubagentTranscriptBatch,
   readAntigravityBackgroundTaskToolCallId,
   readAntigravityChildrenAtWork,
+  readAntigravityCommandOutputTimes,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
   readAntigravityPendingReply,
@@ -464,10 +465,16 @@ export function makeAntigravityAcpAdapterFlavor(
     replyEndsWithUsageUpdate: true,
     toolOutlivesPrompt: antigravityToolOutlivesPrompt,
     // agy sometimes loses the terminal update or wake for a background command, which would
-    // hold the turn in Working forever. 30 minutes still leaves long commands room.
+    // hold the turn in Working forever. 30 minutes without output still leaves long commands room.
     postSettleCommandHold: {
       timeout: "30 minutes",
       isCommand: antigravityCommandOutlivesPrompt,
+      ...(profileDirectory === undefined
+        ? {}
+        : {
+            readCommandOutputTimes: (sessionId, since) =>
+              readAntigravityCommandOutputTimes({ profileDirectory, sessionId, since }),
+          }),
     },
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.

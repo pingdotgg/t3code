@@ -44,6 +44,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -386,7 +387,16 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
   };
   /** agy 1.6.4's `run_command` step: metadata{4: tool call{1: id}}; its task id is `task-<index>`. */
   const writeCommandStep = (index: number, toolCallId: string) =>
-    writeStep(index, 132, 6, field(5, field(4, field(1, Buffer.from(toolCallId)))));
+    writeStep(index, 132, 2, field(5, field(4, field(1, Buffer.from(toolCallId)))));
+  /** Writes a command's task log as if agy had written it at the test clock's time. */
+  const writeTaskLog = Effect.fnUntraced(function* (index: number, body: string) {
+    const name = `task-${index}.log`;
+    yield* writeFile(SESSION_ID, "tasks", name, body);
+    const seconds = (yield* Clock.currentTimeMillis) / 1000;
+    yield* Effect.orDie(
+      fileSystem.utimes(path.join(brainDir(SESSION_ID, "tasks"), name), seconds, seconds),
+    );
+  });
   return {
     dir,
     dbPath,
@@ -400,6 +410,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     appendStep,
     writePlannerStep,
     writeCommandStep,
+    writeTaskLog,
   };
 });
 
@@ -435,6 +446,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+  const commandHoldChecks = yield* Queue.unbounded<"extended" | "released">();
   const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
@@ -525,6 +537,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+          onCommandHoldCheck: (outcome) => Queue.offer(commandHoldChecks, outcome),
           onParkedSubagentPollSleep: (asleep) =>
             Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
         },
@@ -569,6 +582,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     promptSettledWithBackgroundWork,
     promptCallbacks,
     inactivityChecks,
+    commandHoldChecks,
     /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
     pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
@@ -2023,6 +2037,33 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           e.turnItem.status === "completed",
       );
       assert.isFalse(yield* agy.harness.session.hasRunningDetachedCommand!);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #68927 a command whose output only reaches its task log ended the turn mid-run
+  it.effect("holds the turn while a background command's task log grows, then settles it", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-log-hold-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir },
+      );
+      yield* profile.writeCommandStep(2, agy.command.toolCallId);
+      yield* profile.writeCommandStep(3, "call_other");
+      const turn = yield* agy.thread.startTurn("long suite");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("20 minutes");
+      yield* profile.writeTaskLog(2, "line 1\n");
+      // Stops on the deadline: a later clock would also fire the log read's timeout.
+      yield* TestClock.adjust("10 minutes");
+      assert.equal(yield* Queue.take(agy.commandHoldChecks), "extended");
+      assert.isEmpty(agy.harness.eventsOf("turn.terminal"));
+
+      // Another command's output does not count for the one that went silent.
+      yield* profile.writeTaskLog(3, "other\n");
+      yield* TestClock.adjust("20 minutes");
+      assert.equal(yield* Queue.take(agy.commandHoldChecks), "released");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -4221,7 +4262,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   );
 
   // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
-  it.effect("stops awaiting a detached command that never reports again", () =>
+  it.effect("stops awaiting a detached command once its task log and ACP are both silent", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-silent-");
       const agy = yield* openRunningCommand(
@@ -4245,16 +4286,22 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
       assert.lengthOf([...settledUpdates].at(-1)?.providerThread.pendingBackgroundTasks ?? [], 1);
 
-      yield* TestClock.adjust("3 hours");
-      yield* Effect.yieldNow;
-      const released = agy.harness
-        .eventsOf("provider_thread.updated")
-        .find(
-          (event) =>
-            !settledUpdates.has(event) &&
-            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
-        );
-      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+      yield* profile.writeCommandStep(1, agy.command.toolCallId);
+      yield* TestClock.adjust("20 minutes");
+      yield* profile.writeTaskLog(1, "line 1\n");
+      // Stops on the deadline: a later clock would also fire the log read's timeout.
+      yield* TestClock.adjust("10 minutes");
+      assert.equal(yield* Queue.take(agy.commandHoldChecks), "extended");
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      yield* TestClock.adjust("20 minutes");
+      assert.equal(yield* Queue.take(agy.commandHoldChecks), "released");
+      yield* agy.harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          !settledUpdates.has(event) &&
+          (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

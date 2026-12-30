@@ -840,6 +840,15 @@ export interface AcpAdapterFlavor {
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
     readonly isCommand: (toolCall: AcpToolCallState) => boolean;
+    /**
+     * When commands of a session last wrote output that ACP does not report, in epoch millis by
+     * tool call id, for output after `since`. Read only when a hold is about to expire; the hold
+     * then runs on from that output.
+     */
+    readonly readCommandOutputTimes?: (
+      sessionId: string,
+      since: number,
+    ) => Effect.Effect<ReadonlyMap<string, number>>;
   };
   readonly deferFinalizeForBackgroundWork?: AcpNegotiatedFlag;
   /**
@@ -1084,6 +1093,8 @@ export interface AcpAdapterOptions {
     readonly onCancelHeld?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
     readonly afterPromptCallback?: () => Effect.Effect<void>;
+    /** A command hold reached its timeout and was extended by unreported output, or released. */
+    readonly onCommandHoldCheck?: (outcome: "extended" | "released") => Effect.Effect<void>;
     /** The parked-subagent poller entered (`true`) or left (`false`) its sleep between reads. */
     readonly onParkedSubagentPollSleep?: (asleep: boolean) => Effect.Effect<void>;
   };
@@ -2248,6 +2259,7 @@ interface ActiveAcpTurn {
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
+const NO_COMMAND_OUTPUT: ReadonlyMap<string, number> = new Map();
 /** Bounds `readPromptBackgroundActivity`; send and steer hold runtime permits while it runs. */
 const PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT = Duration.seconds(5);
 
@@ -11703,6 +11715,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ? isDetachableOpenPromptCommand
           : undefined;
 
+        const readCommandOutputTimes = Effect.fn("AcpAdapter.readCommandOutputTimes")(function* (
+          sessionId: string,
+          since: number,
+        ) {
+          const read = flavor.postSettleCommandHold?.readCommandOutputTimes;
+          if (read === undefined) return NO_COMMAND_OUTPUT;
+          // A failed or hung read reports no output, so a silent command still releases.
+          return yield* read(sessionId, since).pipe(
+            Effect.timeout(PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to read ACP command output times", {
+                driver,
+                reason: Cause.isTimeoutError(Cause.squash(cause)) ? "timeout" : "defect",
+              }).pipe(Effect.as(NO_COMMAND_OUTPUT)),
+            ),
+          );
+        });
+
         // agy keeps a detached command's stdin open, so one that reads stdin never exits. Stop
         // awaiting it once it has been silent for the post-settle hold; the command keeps running.
         const releaseSilentDetachedAwaitedCommands = Effect.fnUntraced(function* (
@@ -11725,16 +11755,46 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Effect.sleep(Duration.millis(remaining));
               continue;
             }
-            const released = new Set(
-              watched
-                .filter(({ progressAt }) => progressAt + timeoutMillis <= now)
-                .map(({ toolCallId }) => toolCallId),
-            );
-            yield* Ref.update(detachedAwaitedToolIds, (current) => {
+            const commandOwners = yield* Ref.get(detachedUnawaitedTools);
+            const overdue = watched.filter(({ progressAt }) => progressAt + timeoutMillis <= now);
+            // One read answers for every command of a session.
+            const readSince = new Map<string, number>();
+            for (const { toolCallId, progressAt } of overdue) {
+              const sessionId = commandOwners.get(toolCallId)?.nativeThreadId;
+              if (sessionId === undefined) continue;
+              readSince.set(
+                sessionId,
+                Math.min(readSince.get(sessionId) ?? progressAt, progressAt),
+              );
+            }
+            const outputTimes = new Map<string, number>();
+            for (const [sessionId, since] of readSince) {
+              for (const [toolCallId, at] of yield* readCommandOutputTimes(sessionId, since)) {
+                outputTimes.set(toolCallId, Math.min(at, now));
+              }
+            }
+            const released = yield* Ref.modify(detachedAwaitedToolIds, (current) => {
               const next = new Map(current);
-              for (const toolCallId of released) next.delete(toolCallId);
-              return next;
+              const silent = new Set<string>();
+              for (const { toolCallId, progressAt } of overdue) {
+                // It ended, reported, or was awaited again during the read.
+                if (current.get(toolCallId) !== progressAt) continue;
+                const outputAt = outputTimes.get(toolCallId);
+                if (outputAt !== undefined && outputAt > progressAt) {
+                  next.set(toolCallId, outputAt);
+                  continue;
+                }
+                next.delete(toolCallId);
+                silent.add(toolCallId);
+              }
+              return [silent, next] as const;
             });
+            yield* (
+              options.testHooks?.onCommandHoldCheck?.(
+                released.size === 0 ? "extended" : "released",
+              ) ?? Effect.void
+            );
+            if (released.size === 0) continue;
             yield* Effect.logWarning("orchestration-v2.acp-detached-awaited-command-released", {
               driver,
               toolCallIds: [...released],
@@ -11981,6 +12041,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
+            const heldOnlyByCommands = () =>
+              context.tools.values().some(isRunningCommand) &&
+              !hasDeferredBackgroundWork(context, isRunningCommand);
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
@@ -11992,16 +12055,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   yield* Effect.sleep(Duration.millis(remaining));
                   continue;
                 }
-                if (
-                  context.tools.values().some(isRunningCommand) &&
-                  !hasDeferredBackgroundWork(context, isRunningCommand)
-                ) {
+                if (heldOnlyByCommands()) {
+                  const outputTimes = yield* readCommandOutputTimes(
+                    context.nativeThreadId,
+                    quietSince,
+                  );
+                  // A steer reopened the turn during the read; its own settle arms a new hold.
+                  if (context.finalized || !context.promptSettled) return;
+                  let activeAt = context.lastProgressAt;
+                  for (const tool of context.tools.values()) {
+                    if (!isRunningCommand(tool)) continue;
+                    if (context.unawaitedToolCallIds.has(tool.toolCallId)) continue;
+                    activeAt = Math.max(activeAt, outputTimes.get(tool.toolCallId) ?? 0);
+                  }
+                  if (activeAt > quietSince) {
+                    quietSince = Math.min(activeAt, yield* Clock.currentTimeMillis);
+                    yield* options.testHooks?.onCommandHoldCheck?.("extended") ?? Effect.void;
+                    continue;
+                  }
+                  if (!heldOnlyByCommands()) continue;
                   // No longer waited on, but still running: detach it so its runtime survives.
                   for (const tool of context.tools.values()) {
                     if (!isRunningCommand(tool)) continue;
                     context.unawaitedToolCallIds.add(tool.toolCallId);
                     holdExpiredCommandIds.add(tool.toolCallId);
                   }
+                  yield* options.testHooks?.onCommandHoldCheck?.("released") ?? Effect.void;
                   yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
                   return;
                 }
