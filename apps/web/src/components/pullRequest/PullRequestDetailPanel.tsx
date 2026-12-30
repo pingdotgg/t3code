@@ -2373,10 +2373,12 @@ export function PullRequestDetailPanel({
           if (event.target !== scroller || scroller === null || scroller === undefined) return;
           const top = scroller.scrollTop;
           const previous = condensedByTab[tab] ?? false;
+          // A condensed header only unfolds at the top, so measuring the fold can wait until there.
+          if (previous && top >= 4) return;
           const foldHeight = foldRef.current?.scrollHeight ?? 0;
           let next = previous;
           if (previous) {
-            if (top < 4 && foldHeight > 0) next = false;
+            if (foldHeight > 0) next = false;
           } else if (foldHeight > 0 && top > foldHeight + 32) {
             const chromeDelta = foldHeight - (condensedRowRef.current?.scrollHeight ?? 0);
             compensationRef.current = { tab, scroller, target: top - chromeDelta };
