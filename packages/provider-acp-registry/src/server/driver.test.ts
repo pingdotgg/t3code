@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -702,7 +703,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("drops cached and session-reported models when its caches are invalidated", () =>
+  it.effect("keeps a settled catalog idle until invalidation clears cached and live models", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -713,6 +714,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-model", "other-model"]));
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
 
+      let resolutions = 0;
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
         displayName: identity.displayName,
@@ -728,9 +730,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             distribution: "npx",
           }),
           resolve: () =>
-            Effect.succeed({
-              distribution: "npx" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+            Effect.sync(() => {
+              resolutions++;
+              return {
+                distribution: "npx" as const,
+                spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+              };
             }),
         }),
       );
@@ -746,8 +751,11 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const probed = yield* waitForModels(["old-model", "other-model"]).pipe(
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* instance.snapshot.refresh;
       yield* Fiber.join(probed);
+      const initialResolutions = resolutions;
+      yield* TestClock.adjust("21 minutes");
+      expect(resolutions).toBe(initialResolutions);
+
       yield* coordinator.publishLiveConfiguration(
         identity.instanceId,
         normalizeAcpRegistryLiveConfiguration([], undefined, {
@@ -766,7 +774,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
-    }),
+    }).pipe(Effect.provide(Layer.mergeAll(TestProviderHost.layer(), TestClock.layer()))),
   );
 
   it.effect("keeps options learned for each model across a refresh", () =>
