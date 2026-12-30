@@ -5,8 +5,10 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  matchSkillMentions,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
+import { trimMessageText } from "./model.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 
@@ -350,6 +352,14 @@ describe("collectComposerInlineTokens", () => {
       expect(collectComposerInlineTokens(text)).toEqual([]);
     },
   );
+
+  it.each([
+    ["    echo $deploy now", ["deploy"]],
+    ["    $deploy `$review it`", ["deploy"]],
+  ])("[#69300] chips the skills that sending the draft invokes: %j", (draft, skills) => {
+    expect(collectComposerInlineTokens(draft).map((token) => token.value)).toEqual(skills);
+    expect(matchSkillMentions(trimMessageText(draft)).map(({ name }) => name)).toEqual(skills);
+  });
 
   it("keeps a file link chip wrapped in parentheses", () => {
     expect(collectComposerInlineTokens("See ([a.md](a.md)) ")).toEqual([

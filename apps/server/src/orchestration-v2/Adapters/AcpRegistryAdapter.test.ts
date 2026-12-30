@@ -2059,6 +2059,46 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#69300] invokes Devin's skill after handed-off history that leaves code open", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const reg = yield* openRegistryHarness({
+        settings: "devin",
+        continuationEnabled: false,
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("devinSkill.onPrompt")(function* (prompt, _o, ctrl) {
+            prompts.push(prompt.prompt);
+            yield* emit(ctrl, {
+              sessionUpdate: "available_commands_update",
+              availableCommands: [
+                {
+                  name: "review",
+                  description: "Review changes",
+                  _meta: { "cognition.ai/category": "Skills" },
+                },
+              ],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      const first = yield* reg.thread.startTurn("test prompt");
+      yield* first.awaitTerminal();
+      const history = "Command output:\n```\nUser message:\n";
+      const second = yield* reg.thread.startTurn(`${history}$review why \`$review x\` fails`, {
+        inlineContextLength: history.length,
+      });
+      yield* second.awaitTerminal();
+      assert.deepEqual(prompts[1], [
+        { type: "text", text: `${history}/review why \`$review x\` fails` },
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
     Effect.gen(function* () {
       let recordedOutcome: unknown;

@@ -66,6 +66,18 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
+const MAY_HOLD_CODE = /`|~~~|\n(?: {4}|\t)/;
+
+/**
+ * Blanks a message's code, keeping every offset. Sending can strip the first line's indentation,
+ * so it never makes that line code: a draft and its sent message must name the same skills.
+ */
+export function blankMessageCode(text: string): string {
+  if (!MAY_HOLD_CODE.test(text)) return text;
+  const body = text.trimStart();
+  return text.slice(0, text.length - body.length) + blankMarkdownCode(body, false);
+}
+
 function skillMatchesOutsideCode(text: string, pattern: RegExp) {
   const mentions = Array.from(text.matchAll(pattern), (match) => ({
     name: match[2] ?? "",
@@ -73,7 +85,7 @@ function skillMatchesOutsideCode(text: string, pattern: RegExp) {
     end: match.index + match[0].length,
   }));
   if (mentions.length === 0) return mentions;
-  const prose = blankMarkdownCode(text, false);
+  const prose = blankMessageCode(text);
   return mentions.filter(({ start }) => prose[start] !== " ");
 }
 

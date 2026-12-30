@@ -8,7 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
-import { blankMarkdownCode } from "@t3tools/shared/markdownLinks";
+import { blankMessageCode } from "@t3tools/shared/composerInlineTokens";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -116,6 +116,7 @@ import {
   PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  piMcpConfig,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -433,11 +434,13 @@ interface PiPromptSend {
   readonly inlineContextLength?: number;
 }
 
-/** Offsets of the currency signs outside code, or `undefined` when no code holds one. */
+const PI_SKILL_SIGN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
+
+/** Offsets of the signs that may name a skill, or `undefined` when none of them is in code. */
 function piSkillSigns(text: string): ReadonlyArray<number> | undefined {
-  const signs = Array.from(text.matchAll(/\p{Sc}/gu), (match) => match.index);
+  const signs = Array.from(text.matchAll(PI_SKILL_SIGN), (match) => match.index);
   if (signs.length === 0) return undefined;
-  const prose = blankMarkdownCode(text, false);
+  const prose = blankMessageCode(text);
   const outsideCode = signs.filter((index) => prose[index] !== " ");
   return outsideCode.length === signs.length ? undefined : outsideCode;
 }

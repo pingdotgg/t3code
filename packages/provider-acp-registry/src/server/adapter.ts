@@ -369,14 +369,16 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             ),
           ...(isDevin
             ? {
-                rewriteUserText: (text) =>
+                rewriteUserText: (text, { inlineContextLength = 0 }) =>
                   runtimeCoordinator.getAvailableCommands(options.instanceId).pipe(
                     Effect.map(
                       Option.match({
                         onNone: () => text,
                         onSome: ({ skills }) =>
+                          // Code left open in handed-off history must not hide this turn's skill.
+                          text.slice(0, inlineContextLength) +
                           rewriteDevinSkillMentions(
-                            text,
+                            text.slice(inlineContextLength),
                             new Set(skills.map((skill) => skill.name)),
                           ),
                       }),
