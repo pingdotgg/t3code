@@ -25,7 +25,7 @@ export function redactedPlaceholder(value: string): string {
   }).join("");
 }
 
-/** One reveal state shared by several values, so a single control hides them all. */
+/** Reveal state held by the parent, so another control can change it too. */
 export interface SensitiveTextVisibility {
   readonly revealed: boolean;
   readonly onChange: (revealed: boolean) => void;

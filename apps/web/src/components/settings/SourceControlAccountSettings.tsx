@@ -246,14 +246,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
-  visibility,
+  summaryVisibility,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
-  readonly visibility: SensitiveTextVisibility;
+  /** The card's summary can name another identity, so only the eye button acts on both. */
+  readonly summaryVisibility: SensitiveTextVisibility;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -266,8 +267,9 @@ export function SourceControlAccountSettings({
     label: `save ${label} account settings`,
   });
   const [saving, setSaving] = useState(false);
-  const { revealed } = visibility;
-  const toggleRevealed = () => visibility.onChange(!revealed);
+  const [revealed, setRevealed] = useState(false);
+  const toggleRevealed = () => setRevealed((current) => !current);
+  const anyRevealed = revealed || summaryVisibility.revealed;
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -319,11 +321,16 @@ export function SourceControlAccountSettings({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          onClick={toggleRevealed}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
+          onClick={() => {
+            setRevealed(!anyRevealed);
+            summaryVisibility.onChange(!anyRevealed);
+          }}
+          aria-label={
+            anyRevealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`
+          }
+          aria-pressed={anyRevealed}
         >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          {anyRevealed ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       </div>
       {groups.map((entry) => {

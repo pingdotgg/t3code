@@ -574,7 +574,7 @@ export function SourceControlSettingsPanel() {
                 definition={definition}
                 credentials={credentials}
                 auth={item.auth}
-                visibility={accountVisibility(item)}
+                summaryVisibility={accountVisibility(item)}
                 onSaved={handleScan}
               />
             ) : null}
