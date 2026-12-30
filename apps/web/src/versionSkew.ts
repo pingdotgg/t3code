@@ -47,9 +47,15 @@ function versionCore(version: string): string {
   return version.replace(/[-+].*$/, "");
 }
 
+export function serverUpdateVersion(appVersion: string = APP_VERSION): string {
+  return appVersion === APP_VERSION
+    ? import.meta.env.VITE_AKCODE_SERVER_VERSION || appVersion
+    : appVersion;
+}
+
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
-  clientVersion: string = APP_VERSION,
+  clientVersion: string = serverUpdateVersion(),
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
@@ -88,7 +94,11 @@ export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
+  return resolveVersionMismatch(
+    serverConfig?.environment.serverVersion,
+    serverUpdateVersion(),
+    resolve,
+  );
 }
 
 export function resolveServerSelfUpdateCapability(

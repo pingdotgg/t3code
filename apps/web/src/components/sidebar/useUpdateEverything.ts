@@ -6,6 +6,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { serverUpdateVersion } from "~/versionSkew";
 import { isElectron } from "~/env";
 import { useRunningAppVersion } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
@@ -100,7 +101,7 @@ export function useUpdateEverything(
       : noRegistryLookupAtom,
   );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? appVersion,
+    serverUpdateVersion(localUpdateVersion ?? appVersion),
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const {

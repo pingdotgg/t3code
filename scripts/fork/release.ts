@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  AKCODE_RELEASES_LATEST_URL,
+  CLI_RELEASE_CHECKSUMS_FILE,
+  cliArchiveFileName,
+  parseChecksums,
+} from "@t3tools/shared/cliRelease";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -14,6 +21,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -68,6 +77,43 @@ const targetLabels: Record<Target, string> = {
   web: "Web Bundle",
 };
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// Desktop-only tags have no downloadable server. Pin these builds to the last full release.
+export const serverVersionForBuild = Effect.fn("release.serverVersionForBuild")(function* (
+  version: string,
+  selected: readonly Target[],
+) {
+  if (
+    selected.includes("cli-linux-x64") &&
+    selected.includes("cli-win-x64") &&
+    selected.includes("cli-mac-arm64")
+  )
+    return version;
+
+  const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const manifest = yield* client
+    .get(`${AKCODE_RELEASES_LATEST_URL}/download/${CLI_RELEASE_CHECKSUMS_FILE}`)
+    .pipe(
+      Effect.flatMap((response) => response.text),
+      Effect.timeout("30 seconds"),
+      Effect.mapError(
+        (cause) =>
+          new ReleaseError({ message: `Cannot read published server checksums: ${cause}` }),
+      ),
+    );
+  const sums = parseChecksums(manifest);
+  for (const file of sums.keys()) {
+    const candidate = /^t3-(\d+\.\d+\.\d+)-linux-x64\.tar\.gz$/.exec(file)?.[1];
+    if (
+      candidate &&
+      compareSemverVersions(candidate, version) <= 0 &&
+      sums.has(cliArchiveFileName(candidate, "darwin-arm64")) &&
+      sums.has(cliArchiveFileName(candidate, "win32-x64"))
+    )
+      return candidate;
+  }
+  return yield* new ReleaseError({ message: "No compatible CLI archives in SHA256SUMS" });
+}, Effect.provide(FetchHttpClient.layer));
 
 const nativeMonitor = Effect.fn("release.nativeMonitor")(function* (
   machine: Machine,
@@ -258,7 +304,10 @@ export const release = Effect.fn("release.personal")(function* (config: {
         immediate: true,
       });
       yield* Console.log("Building the shared renderer, server and Electron main process");
+      const serverVersion = yield* serverVersionForBuild(version, selected);
+      yield* Console.log(`Server update target: ${serverVersion}`);
       yield* buildDesktopBundlesUnlocked(root, version, false, {
+        VITE_AKCODE_SERVER_VERSION: serverVersion,
         T3CODE_WEB_SOURCEMAP: "0",
         RAYON_NUM_THREADS: "2",
         GOMAXPROCS: "2",

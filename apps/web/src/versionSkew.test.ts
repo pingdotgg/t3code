@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
-import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+import {
+  manualServerUpdateCommand,
+  resolveVersionMismatch,
+  serverUpdateVersion,
+} from "./versionSkew";
 
 const MISMATCH_HINT =
   "Version mismatch. Try syncing the client and server to the same T3 Code version.";
@@ -32,6 +36,20 @@ describe("versionSkew", () => {
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("targets the published CLI on a desktop-only build without downgrading servers", () => {
+    branding.APP_VERSION = "1.0.10";
+    vi.stubEnv("VITE_AKCODE_SERVER_VERSION", "1.0.8");
+    expect(serverUpdateVersion("1.0.10")).toBe("1.0.8");
+    expect(resolveVersionMismatch("1.0.7")?.clientVersion).toBe("1.0.8");
+    expect(resolveVersionMismatch("1.0.8")).toBeNull();
+    expect(resolveVersionMismatch("1.0.9")).toBeNull();
+    expect(serverUpdateVersion("1.0.11")).toBe("1.0.11");
   });
 
   it("returns a mismatch when the server is behind the client", () => {

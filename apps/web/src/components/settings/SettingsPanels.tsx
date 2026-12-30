@@ -150,6 +150,7 @@ import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, ServerUpdateAction } from "../ServerUpdateAction";
 import {
+  serverUpdateVersion,
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
@@ -482,7 +483,9 @@ function AboutVersionSection() {
               const config = env.serverConfig;
               const version = config?.environment.serverVersion;
               const isAk = isAkCodeServer(config?.environment);
-              const targetVersion = updateState?.availableVersion ?? appVersion;
+              const targetVersion = serverUpdateVersion(
+                updateState?.availableVersion ?? appVersion,
+              );
               const mismatch = resolveVersionMismatch(version, targetVersion, messages);
               const selfUpdate = resolveServerSelfUpdateCapability(config);
               return (
